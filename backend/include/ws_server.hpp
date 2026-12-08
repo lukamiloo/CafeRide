@@ -30,6 +30,12 @@ public:
     // Broadcast raw bytes as one binary frame to every connected client.
     void broadcast(const uint8_t* data, size_t len);
 
+    // Send raw bytes as one binary frame to a single client (by fd).
+    void send_to(int fd, const uint8_t* data, size_t len);
+
+    // Invoked with the client fd immediately after a successful handshake.
+    void set_on_connect(std::function<void(int fd)> handler);
+
 private:
     struct Client {
         int fd = -1;
@@ -40,6 +46,7 @@ private:
     int listen_fd_ = -1;
     bool running_ = false;
     std::vector<Client> clients_;
+    std::function<void(int)> on_connect_;
 
     bool accept_new();
     void handle_read(Client& c);

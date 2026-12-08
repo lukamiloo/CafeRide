@@ -125,6 +125,32 @@ timestamp : u32    (ms since epoch, low 32 bits)
 | 4    | DISTANCE | m |
 | 5    | ENERGY   | kJ |
 
+### `SENSOR_LIST` payload
+
+Repeated sensor records, each:
+
+```
+sensor_id : u16
+name_len  : u8
+name      : name_len bytes (UTF-8)
+```
+
+### `HEARTBEAT` payload
+
+```
+uptime_s : u32   (seconds since backend start)
+```
+
+### `ERROR` payload
+
+```
+code    : u16    (see error codes)
+msg_len : u16
+message : msg_len bytes (UTF-8)
+```
+
+Error codes: `1` sensor source disconnected, `2` unknown metric.
+
 > **Why binary, not JSON:** a `SENSOR_DATA` frame for 5 sensors is ~5 × 11 + 3 = 58
 > bytes. The same data in JSON is several hundred bytes and needs a parser. Binary keeps
 > per-frame cost near zero on both ends.
@@ -181,8 +207,9 @@ These caused the classic "client connects, then everything freezes" symptom:
 ## 7. Milestones
 
 - **Phase 0 — Scaffold** ✅ (this commit): repo layout, CMake, mock sensor → WS → graph.
-- **Phase 1 — Protocol & transport**: binary encoder/decoder + WS server broadcasting
-  mock data; frontend renders live graphs.
+- **Phase 1 — Protocol & transport** ✅: binary encoder/decoder + WS server broadcasting
+  mock data (`SENSOR_DATA` / `SENSOR_LIST` / `HEARTBEAT` / `ERROR`); frontend renders
+  live graphs.
 - **Phase 2 — Real BLE (macOS)**: CoreBluetooth transport behind `SensorSource`.
 - **Phase 3 — Real BLE (Linux/Windows)**: BlueZ and WinRT transports.
 - **Phase 4 — Product features**: ride recording, multiple trainers, calibration,

@@ -26,6 +26,7 @@ export const METRIC_NAMES: Record<number, string> = {
   [METRIC_ENERGY]: "Energy",
 };
 
+// Display units. Wire values are SI (m/s, m, kJ); the renderer converts.
 export const METRIC_UNITS: Record<number, string> = {
   [METRIC_POWER]: "W",
   [METRIC_HEART_RATE]: "bpm",
@@ -42,10 +43,25 @@ export interface SensorSample {
   timestampMs: number;
 }
 
+export interface SensorInfo {
+  id: number;
+  name: string;
+}
+
+export interface ServerError {
+  code: number;
+  message: string;
+}
+
 export interface DecodedMessage {
   type: number;
   samples: SensorSample[];
+  sensors: SensorInfo[];
+  uptimeS: number | null;
+  error: ServerError | null;
 }
+
+const textDecoder = new TextDecoder();
 
 // Decode one complete application frame (the bytes AFTER the WebSocket
 // framing has been stripped by the browser).
@@ -58,22 +74,65 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
 
   if (view.byteLength < 3 + len) return null;
 
-  const samples: SensorSample[] = [];
+  const msg: DecodedMessage = {
+    type,
+    samples: [],
+    sensors: [],
+    uptimeS: null,
+    error: null,
+  };
+  const end = 3 + len;
 
-  if (type === MSG_SENSOR_DATA) {
-    // repeated [sensor_id:u16][metric:u8][value:f32][timestamp:u32]
-    let offset = 3;
-    // A record occupies 11 bytes; require the whole record to be present.
-    while (offset + 11 <= 3 + len) {
-      samples.push({
-        sensorId: view.getUint16(offset, true),
-        metric: view.getUint8(offset + 2),
-        value: view.getFloat32(offset + 3, true),
-        timestampMs: view.getUint32(offset + 7, true),
-      });
-      offset += 11;
+  switch (type) {
+    case MSG_SENSOR_DATA: {
+      // repeated [sensor_id:u16][metric:u8][value:f32][timestamp:u32]
+      let offset = 3;
+      // A record occupies 11 bytes; require the whole record to be present.
+      while (offset + 11 <= end) {
+        msg.samples.push({
+          sensorId: view.getUint16(offset, true),
+          metric: view.getUint8(offset + 2),
+          value: view.getFloat32(offset + 3, true),
+          timestampMs: view.getUint32(offset + 7, true),
+        });
+        offset += 11;
+      }
+      break;
+    }
+
+    case MSG_SENSOR_LIST: {
+      // repeated [sensor_id:u16][name_len:u8][name: UTF-8 bytes]
+      let offset = 3;
+      while (offset + 3 <= end) {
+        const id = view.getUint16(offset, true);
+        const nameLen = view.getUint8(offset + 2);
+        offset += 3;
+        if (offset + nameLen > end) break;
+        const name = textDecoder.decode(new Uint8Array(bytes, offset, nameLen));
+        msg.sensors.push({ id, name });
+        offset += nameLen;
+      }
+      break;
+    }
+
+    case MSG_HEARTBEAT: {
+      if (len >= 4) msg.uptimeS = view.getUint32(3, true);
+      break;
+    }
+
+    case MSG_ERROR: {
+      if (len >= 4) {
+        const code = view.getUint16(3, true);
+        const msgLen = view.getUint16(5, true);
+        const available = Math.min(msgLen, end - 7);
+        msg.error = {
+          code,
+          message: textDecoder.decode(new Uint8Array(bytes, 7, available)),
+        };
+      }
+      break;
     }
   }
 
-  return { type, samples };
+  return msg;
 }

@@ -7,17 +7,12 @@
 
 #include "protocol.hpp"
 
+#include <chrono>
 #include <cstdint>
-#include <string>
+#include <random>
 #include <vector>
 
 namespace caferide {
-
-// A named sensor the backend knows about (id + human-readable name).
-struct SensorInfo {
-    uint16_t    id;
-    std::string name;
-};
 
 // Interface a transport must implement.
 class SensorSource {
@@ -54,13 +49,15 @@ public:
 
 private:
     bool connected_ = false;
-    // Per-metric simulated state.
-    float power_ = 0.f;
-    float heart_rate_ = 0.f;
-    float cadence_ = 0.f;
-    float speed_ = 0.f;
-    float distance_ = 0.f;
-    float energy_ = 0.f;
+    // Per-metric simulated state, initialised to a plausible cruising effort.
+    float power_ = 180.f;      // W
+    float heart_rate_ = 130.f; // bpm
+    float cadence_ = 85.f;     // rpm
+    float speed_ = 8.f;        // m/s (~29 km/h)
+    float distance_ = 0.f;     // m
+    float energy_ = 0.f;       // kJ
+    std::chrono::steady_clock::time_point last_update_;
+    std::mt19937 rng_{12345};
 };
 
 } // namespace caferide
