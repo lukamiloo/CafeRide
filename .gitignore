@@ -4,12 +4,16 @@
 
 # --- CMake build output ---
 build/
+cmake-build-*/
 CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake
 CTestTestfile.cmake
+Testing/
 install_manifest.txt
 compile_commands.json
+.ninja_deps
+.ninja_log
 
 # --- Compiled objects / binaries ---
 *.o
@@ -25,7 +29,15 @@ compile_commands.json
 *.app
 *.dSYM/
 
+# --- Coverage / profiling ---
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+
 # --- Frontend (Vite / TypeScript) ---
+# Lockfiles (package-lock.json, etc.) are intentionally NOT ignored.
 node_modules/
 dist/
 dist-ssr/
@@ -34,11 +46,20 @@ dist-ssr/
 *.tsbuildinfo
 coverage/
 
-# --- Logs / temp / cache ---
+# --- Logs / temp / patch artifacts ---
 *.log
 *.tmp
 *.temp
+*.pid
+*.orig
+*.rej
 .cache/
+
+# --- C++ tooling caches ---
+.clangd/
+.ccls-cache/
+tags
+TAGS
 
 # --- Editors / IDEs ---
 # (c_cpp_properties.json is machine-specific; un-ignore here if you

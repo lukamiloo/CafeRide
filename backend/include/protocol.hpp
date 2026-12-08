@@ -8,9 +8,16 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace caferide {
+
+// A named sensor exposed by a sensor source (id + human-readable name).
+struct SensorInfo {
+    uint16_t    id;
+    std::string name;
+};
 
 // ---- Message types -------------------------------------------------------
 enum : uint8_t {
@@ -28,6 +35,12 @@ enum : uint8_t {
     METRIC_SPEED     = 3,
     METRIC_DISTANCE  = 4,
     METRIC_ENERGY    = 5,
+};
+
+// ---- Error codes (ERROR message) ------------------------------------------
+enum : uint16_t {
+    ERR_SENSOR_DISCONNECTED = 1,
+    ERR_UNKNOWN_METRIC      = 2,
 };
 
 // ---- Little-endian writers -------------------------------------------------
@@ -51,6 +64,13 @@ inline void put_f32(std::vector<uint8_t>& b, float v) {
     uint32_t bits;
     std::memcpy(&bits, &v, 4);
     put_u32(b, bits);
+}
+
+// Backfill the 16-bit payload length at offset 1 of a frame.
+inline void finish_frame(std::vector<uint8_t>& frame, size_t payload_start) {
+    size_t payload_len = frame.size() - payload_start;
+    frame[1] = static_cast<uint8_t>(payload_len & 0xFF);
+    frame[2] = static_cast<uint8_t>((payload_len >> 8) & 0xFF);
 }
 
 // ---- Frame builder ---------------------------------------------------------
@@ -79,10 +99,58 @@ inline std::vector<uint8_t> build_sensor_data(const std::vector<SensorSample>& s
         put_u32(out, s.timestamp_ms);
     }
 
-    size_t payload_len = out.size() - payload_start;
-    // Backfill the 16-bit length at offset 1.
-    out[1] = static_cast<uint8_t>(payload_len & 0xFF);
-    out[2] = static_cast<uint8_t>((payload_len >> 8) & 0xFF);
+    finish_frame(out, payload_start);
+    return out;
+}
+
+// Build a complete SENSOR_LIST message.
+// Payload: repeated [sensor_id:u16][name_len:u8][name: UTF-8 bytes].
+inline std::vector<uint8_t> build_sensor_list(const std::vector<SensorInfo>& sensors) {
+    std::vector<uint8_t> out;
+    out.reserve(3 + sensors.size() * 12);
+
+    put_u8(out, MSG_SENSOR_LIST);
+    put_u16(out, 0); // placeholder for the payload length
+
+    size_t payload_start = out.size();
+    for (const auto& s : sensors) {
+        put_u16(out, s.id);
+        size_t name_len = s.name.size() > 255 ? 255 : s.name.size();
+        put_u8(out, static_cast<uint8_t>(name_len));
+        out.insert(out.end(), s.name.data(), s.name.data() + name_len);
+    }
+
+    finish_frame(out, payload_start);
+    return out;
+}
+
+// Build a complete HEARTBEAT message. Payload: uptime_s:u32.
+inline std::vector<uint8_t> build_heartbeat(uint32_t uptime_s) {
+    std::vector<uint8_t> out;
+    out.reserve(7);
+    put_u8(out, MSG_HEARTBEAT);
+    put_u16(out, 4);
+    put_u32(out, uptime_s);
+    return out;
+}
+
+// Build a complete ERROR message.
+// Payload: code:u16, msg_len:u16, message: UTF-8 bytes.
+inline std::vector<uint8_t> build_error(uint16_t code, const std::string& message) {
+    size_t msg_len = message.size() > 65535 ? 65535 : message.size();
+
+    std::vector<uint8_t> out;
+    out.reserve(3 + 4 + msg_len);
+
+    put_u8(out, MSG_ERROR);
+    put_u16(out, 0); // placeholder for the payload length
+
+    size_t payload_start = out.size();
+    put_u16(out, code);
+    put_u16(out, static_cast<uint16_t>(msg_len));
+    out.insert(out.end(), message.data(), message.data() + msg_len);
+
+    finish_frame(out, payload_start);
     return out;
 }
 

@@ -7,9 +7,10 @@
 #include "ws_server.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <csignal>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -63,30 +64,61 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // Cache the sensor table once: it is used both for SENSOR_LIST (sent to
+    // each new client) and for the per-tick poll.
+    const auto sensor_infos = source.sensors();
+    const auto started = std::chrono::steady_clock::now();
+
+    // Send the sensor table to every client as soon as it finishes the
+    // WebSocket handshake, so the UI can label metrics before data arrives.
+    server.set_on_connect([&](int fd) {
+        auto frame = caferide::build_sensor_list(sensor_infos);
+        server.send_to(fd, frame.data(), frame.size());
+    });
+
     std::printf("[caferide] broadcasting at 10 Hz\n");
 
     // Single-threaded event loop: the server polls for client activity and
     // fires on_tick at 10 Hz to push a fresh SENSOR_DATA frame.
     server.run([&]() {
-        std::vector<caferide::SensorSample> samples;
-        samples.reserve(source.sensors().size());
-        for (const auto& s : source.sensors()) {
-            float value = 0.f;
-            uint32_t ts = 0;
-            if (source.latest(s.id, metric_for(s.name), value, ts)) {
-                samples.push_back({s.id, metric_for(s.name), value, ts});
+        static int ticks = 0;
+        static auto last_error = std::chrono::steady_clock::time_point{};
+        ++ticks;
+
+        if (source.is_connected()) {
+            std::vector<caferide::SensorSample> samples;
+            samples.reserve(sensor_infos.size());
+            for (const auto& s : sensor_infos) {
+                const uint8_t metric = metric_for(s.name);
+                if (metric == 0xFF) continue; // unknown sensor name
+                float value = 0.f;
+                uint32_t ts = 0;
+                if (source.latest(s.id, metric, value, ts)) {
+                    samples.push_back({s.id, metric, value, ts});
+                }
+            }
+            if (!samples.empty()) {
+                auto frame = caferide::build_sensor_data(samples);
+                server.broadcast(frame.data(), frame.size());
+            }
+        } else {
+            // Rate-limit the disconnect notice to once per second.
+            auto now = std::chrono::steady_clock::now();
+            if (now - last_error >= std::chrono::seconds(1)) {
+                auto frame = caferide::build_error(
+                    caferide::ERR_SENSOR_DISCONNECTED, "sensor source disconnected");
+                server.broadcast(frame.data(), frame.size());
+                last_error = now;
             }
         }
 
-        if (!samples.empty()) {
-            auto frame = caferide::build_sensor_data(samples);
-            // Broadcast every tick, but only log once per second to avoid
-            // flooding stdout at 10 Hz.
-            static int ticks = 0;
-            if (++ticks % 10 == 0)
-                std::printf("[caferide] broadcasting %zu samples (%zu bytes)\n",
-                            samples.size(), frame.size());
+        // Heartbeat once per second (10 ticks at 10 Hz).
+        if (ticks % 10 == 0) {
+            auto uptime = std::chrono::duration_cast<std::chrono::seconds>(
+                              std::chrono::steady_clock::now() - started).count();
+            auto frame = caferide::build_heartbeat(static_cast<uint32_t>(uptime));
             server.broadcast(frame.data(), frame.size());
+            std::printf("[caferide] uptime %us\n", static_cast<unsigned>(uptime));
         }
     }, 10);
 

@@ -3,6 +3,12 @@ import {
   decodeFrame,
   METRIC_NAMES,
   METRIC_UNITS,
+  METRIC_SPEED,
+  METRIC_DISTANCE,
+  MSG_SENSOR_DATA,
+  MSG_SENSOR_LIST,
+  MSG_HEARTBEAT,
+  MSG_ERROR,
   type SensorSample,
 } from "./protocol";
 
@@ -19,9 +25,29 @@ const metrics = new Map<number, MetricState>();
 const statusEl = document.getElementById("status") as HTMLSpanElement;
 const gridEl = document.getElementById("metrics") as HTMLElement;
 
-function setStateConnected(connected: boolean): void {
-  statusEl.textContent = connected ? "connected" : "disconnected";
+let connected = false;
+let sensorCount = 0;
+let uptimeS = 0;
+
+function updateStatus(): void {
   statusEl.classList.toggle("connected", connected);
+
+  if (!connected) {
+    statusEl.textContent = "disconnected";
+    return;
+  }
+
+  const parts = ["connected"];
+  if (sensorCount > 0) parts.push(`${sensorCount} sensors`);
+  if (uptimeS > 0) parts.push(`${uptimeS}s`);
+  statusEl.textContent = parts.join(" · ");
+}
+
+// Wire values are SI; convert to the display units advertised in METRIC_UNITS.
+function displayValue(metric: number, value: number): number {
+  if (metric === METRIC_SPEED) return value * 3.6; // m/s -> km/h
+  if (metric === METRIC_DISTANCE) return value / 1000; // m -> km
+  return value;
 }
 
 function ensureCard(metric: number): HTMLElement {
@@ -72,11 +98,11 @@ function drawSparkline(canvas: HTMLCanvasElement, history: number[]): void {
 function render(): void {
   for (const [metric, state] of metrics) {
     const card = ensureCard(metric);
-    const valueEl = card.querySelector('[data-role="value"]');
+    const valueEl = card.querySelector('[data-role="value"]') as HTMLElement;
     const spark = card.querySelector('[data-role="spark"]') as HTMLCanvasElement;
 
     if (state.latest) {
-      valueEl.textContent = state.latest.value.toFixed(1);
+      valueEl.textContent = displayValue(metric, state.latest.value).toFixed(1);
     }
     drawSparkline(spark, state.history);
   }
@@ -95,31 +121,67 @@ function ingest(samples: SensorSample[]): void {
   }
 }
 
+function resetView(): void {
+  metrics.clear();
+  gridEl.innerHTML = "";
+  sensorCount = 0;
+  uptimeS = 0;
+}
+
 function connect(): void {
   const ws = new WebSocket(WS_URL);
   ws.binaryType = "arraybuffer";
 
   ws.onopen = () => {
-    setStateConnected(true);
+    connected = true;
+    updateStatus();
   };
 
   ws.onmessage = (ev: MessageEvent) => {
-    if (typeof ev.data !== "string") return;
+    // The server only sends binary frames; ignore anything else.
+    if (!(ev.data instanceof ArrayBuffer)) return;
+
     const msg = decodeFrame(ev.data);
-    if (msg && msg.samples.length) {
-      ingest(msg.samples);
-      render();
+    if (!msg) return;
+
+    switch (msg.type) {
+      case MSG_SENSOR_DATA:
+        if (msg.samples.length > 0) {
+          ingest(msg.samples);
+          render();
+        }
+        break;
+
+      case MSG_SENSOR_LIST:
+        sensorCount = msg.sensors.length;
+        updateStatus();
+        break;
+
+      case MSG_HEARTBEAT:
+        if (msg.uptimeS !== null) {
+          uptimeS = msg.uptimeS;
+          updateStatus();
+        }
+        break;
+
+      case MSG_ERROR:
+        if (msg.error) {
+          console.error(`[caferide] server error ${msg.error.code}: ${msg.error.message}`);
+          statusEl.textContent = `error: ${msg.error.message}`;
+        }
+        break;
     }
   };
 
   ws.onclose = () => {
-    setStateConnected(false);
-    metrics.clear();
-    gridEl.innerHTML = "";
+    connected = false;
+    resetView();
+    updateStatus();
     setTimeout(connect, RECONNECT_MS);
   };
 
   ws.onerror = () => ws.close();
 }
 
+updateStatus();
 connect();

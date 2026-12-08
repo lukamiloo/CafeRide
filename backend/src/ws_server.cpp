@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <poll.h>
 
 namespace caferide {
@@ -287,6 +288,7 @@ bool WebSocketServer::accept_new() {
     c.fd = fd;
     clients_.push_back(c);
     std::printf("[caferide] client connected (%zu total)\n", clients_.size());
+    if (on_connect_) on_connect_(fd);
     return true;
 }
 
@@ -320,16 +322,18 @@ void WebSocketServer::run(std::function<void()> on_tick, int tick_hz) {
     auto last_tick = std::chrono::steady_clock::now();
 
     while (running_) {
-        pollfd pf[32];
-        size_t n = 0;
-        pf[n++] = {listen_fd_, POLLIN, 0};
+        // Build the poll set from the current clients. A vector (rather than a
+        // fixed array) means every connected client is polled, so disconnects
+        // are noticed even with more than 31 clients.
+        std::vector<pollfd> pf;
+        pf.reserve(1 + clients_.size());
+        pf.push_back({listen_fd_, POLLIN, 0});
         for (auto& c : clients_) {
-            if (n >= 32) break;
-            pf[n++] = {c.fd, POLLIN, 0};
+            if (c.fd >= 0) pf.push_back({c.fd, POLLIN, 0});
         }
 
         // Short timeout so we notice stop() and fire the tick regularly.
-        int rc = ::poll(pf, n, 50);
+        int rc = ::poll(pf.data(), pf.size(), 50);
         if (rc < 0 && errno == EINTR) continue;
         if (rc < 0) break;
 
@@ -337,7 +341,7 @@ void WebSocketServer::run(std::function<void()> on_tick, int tick_hz) {
             while (accept_new() && clients_.size() < 64) {}
         }
 
-        for (size_t i = 1; i < n; ++i) {
+        for (size_t i = 1; i < pf.size(); ++i) {
             if (pf[i].revents & POLLIN) {
                 bool dead = false;
                 // Drain this client's inbound frames.
@@ -373,6 +377,15 @@ void WebSocketServer::broadcast(const uint8_t* data, size_t len) {
         if (c.fd < 0) continue;
         write_frame(c.fd, OP_BINARY, data, len);
     }
+}
+
+void WebSocketServer::send_to(int fd, const uint8_t* data, size_t len) {
+    if (fd < 0) return;
+    write_frame(fd, OP_BINARY, data, len);
+}
+
+void WebSocketServer::set_on_connect(std::function<void(int)> handler) {
+    on_connect_ = std::move(handler);
 }
 
 } // namespace caferide

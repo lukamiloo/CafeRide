@@ -1,29 +1,28 @@
 #include "sensors.hpp"
 
+#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <random>
 
 namespace caferide {
 
 namespace {
+using Clock = std::chrono::steady_clock;
+
 // Milliseconds since epoch (low 32 bits are all the protocol carries).
 uint32_t now_ms() {
     using namespace std::chrono;
-    return uint32_t(duration_cast<milliseconds>(
-                         steady_clock::now().time_since_epoch())
-                         .count());
+    return uint32_t(duration_cast<milliseconds>(Clock::now().time_since_epoch()).count());
 }
 
-// Deterministic-ish smooth wander so the graphs look alive.
-float drift(float base, float amp) {
-    static std::mt19937 rng(12345);
+// Uniform noise in [-amp, +amp].
+float jitter(std::mt19937& rng, float amp) {
     std::uniform_real_distribution<float> d(-amp, amp);
-    return base + d(rng);
+    return d(rng);
 }
 } // namespace
 
-MockSensorSource::MockSensorSource() = default;
+MockSensorSource::MockSensorSource() : last_update_(Clock::now()) {}
 
 std::vector<SensorInfo> MockSensorSource::sensors() const {
     return {
@@ -37,6 +36,7 @@ std::vector<SensorInfo> MockSensorSource::sensors() const {
 
 bool MockSensorSource::start() {
     connected_ = true;
+    last_update_ = Clock::now();
     return true;
 }
 
@@ -52,23 +52,33 @@ bool MockSensorSource::latest(uint16_t sensor_id, uint8_t metric, float& value_o
                               uint32_t& timestamp_ms_out) {
     if (!connected_) return false;
 
-    // Update the underlying simulated state a little each call.
-    power_      = std::max(0.f, drift(power_ ? power_ : 180.f, 25.f));
-    heart_rate_ = std::max(40.f, drift(heart_rate_ ? heart_rate_ : 130.f, 8.f));
-    cadence_   = std::max(0.f, drift(cadence_ ? cadence_ : 85.f, 10.f));
-    speed_    = std::max(0.f, drift(speed_ ? speed_ : 28.f, 6.f));
-    // Distance / energy accumulate.
-    distance_ += (speed_ / 3600.f) * 0.25f; // m over the tick
-    energy_   += (power_ / 1000.f) * 0.25f; // kJ over the tick
+    // Advance the simulation by the real elapsed time. `latest` is called once
+    // per sensor per tick, so the first call after a tick advances the state
+    // and the remaining calls see a ~0 dt.
+    auto now = Clock::now();
+    float dt = std::chrono::duration<float>(now - last_update_).count();
+    last_update_ = now;
+    if (dt > 0.5f) dt = 0.5f; // don't leap forward after a stall
+
+    if (dt > 0.f) {
+        // Mean-reverting random walk around a plausible cruising effort.
+        power_      = std::clamp(power_ + ((180.f - power_) * 2.f + jitter(rng_, 80.f)) * dt, 0.f, 600.f);
+        heart_rate_ = std::clamp(heart_rate_ + ((130.f - heart_rate_) * 2.f + jitter(rng_, 20.f)) * dt, 40.f, 200.f);
+        cadence_    = std::clamp(cadence_ + ((85.f - cadence_) * 2.f + jitter(rng_, 30.f)) * dt, 0.f, 140.f);
+        speed_      = std::clamp(speed_ + ((8.f - speed_) * 2.f + jitter(rng_, 8.f)) * dt, 0.f, 20.f);
+
+        distance_ += speed_ * dt;            // m/s * s = m
+        energy_   += (power_ / 1000.f) * dt; // kW * s = kJ
+    }
 
     switch (metric) {
-        case METRIC_POWER:     value_out = power_; break;
+        case METRIC_POWER:      value_out = power_; break;
         case METRIC_HEART_RATE: value_out = heart_rate_; break;
-        case METRIC_CADENCE:   value_out = cadence_; break;
-        case METRIC_SPEED:     value_out = speed_; break;
-        case METRIC_DISTANCE:  value_out = distance_; break;
-        case METRIC_ENERGY:    value_out = energy_; break;
-        default:               value_out = 0.f; break;
+        case METRIC_CADENCE:    value_out = cadence_; break;
+        case METRIC_SPEED:      value_out = speed_; break;
+        case METRIC_DISTANCE:   value_out = distance_; break;
+        case METRIC_ENERGY:     value_out = energy_; break;
+        default:                value_out = 0.f; break;
     }
 
     timestamp_ms_out = now_ms();
