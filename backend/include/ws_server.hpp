@@ -1,0 +1,54 @@
+// Minimal, dependency-free RFC 6455 WebSocket server (binary frames).
+// Single-threaded, poll()-based, supports N clients and broadcast.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace caferide {
+
+class WebSocketServer {
+public:
+    explicit WebSocketServer(uint16_t port);
+    ~WebSocketServer();
+
+    WebSocketServer(const WebSocketServer&) = delete;
+    WebSocketServer& operator=(const WebSocketServer&) = delete;
+
+    // Bind + listen. Returns false on failure.
+    bool start();
+
+    // Run the event loop: accept/read client frames and call on_tick at the
+    // given rate. Blocks until stop() or a signal.
+    void run(std::function<void()> on_tick, int tick_hz);
+
+    // Ask run() to return on the next loop iteration.
+    void stop() { running_ = false; }
+
+    // Broadcast raw bytes as one binary frame to every connected client.
+    void broadcast(const uint8_t* data, size_t len);
+
+private:
+    struct Client {
+        int fd = -1;
+        std::vector<uint8_t> rx; // accumulated inbound bytes
+    };
+
+    uint16_t port_;
+    int listen_fd_ = -1;
+    bool running_ = false;
+    std::vector<Client> clients_;
+
+    bool accept_new();
+    void handle_read(Client& c);
+    void close_client(Client& c);
+
+    // Frame I/O helpers.
+    static bool read_exact(int fd, void* buf, size_t len);
+    static std::vector<uint8_t> read_frame(int fd, bool& more, std::string& err);
+    static bool write_frame(int fd, uint8_t opcode, const uint8_t* payload, size_t len);
+};
+
+} // namespace caferide
