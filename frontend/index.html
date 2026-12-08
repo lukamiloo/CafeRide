@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CafeRide — Live Trainer Stats</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --panel: #1a1d27;
+      --accent: #4fd1c5;
+      --text: #e2e8f0;
+      --muted: #8b93a7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      padding: 2rem;
+    }
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 1.5rem;
+    }
+    h1 { font-size: 1.4rem; font-weight: 600; }
+    #status {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    #status.connected { color: var(--accent); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1rem;
+    }
+    .card {
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 1rem;
+    }
+    .card .label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .card .value {
+      font-size: 2rem;
+      font-weight: 700;
+      margin: 0.25rem 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .card .unit {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .card canvas {
+      width: 100%;
+      height: 48px;
+      margin-top: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CafeRide</h1>
+    <span id="status">disconnected</span>
+  </header>
+  <main class="grid" id="metrics"></main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+# ---------------------------------------------------------------
+# CafeRide — C++/CMake backend + TypeScript (Vite) frontend
+# ---------------------------------------------------------------
+
+# --- CMake build output ---
+build/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+
+# --- Compiled objects / binaries ---
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.app
+*.dSYM/
+
+# --- Frontend (Vite / TypeScript) ---
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+*.tsbuildinfo
+coverage/
+
+# --- Logs / temp / cache ---
+*.log
+*.tmp
+*.temp
+.cache/
+
+# --- Editors / IDEs ---
+# (c_cpp_properties.json is machine-specific; un-ignore here if you
+#  want to share the VS Code config with the repo.)
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- OS files ---
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Thumbs.db
+desktop.ini
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
