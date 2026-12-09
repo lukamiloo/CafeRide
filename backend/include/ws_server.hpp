@@ -36,6 +36,10 @@ public:
     // Invoked with the client fd immediately after a successful handshake.
     void set_on_connect(std::function<void(int fd)> handler);
 
+    // Invoked with (client fd, payload, length) for every inbound data frame.
+    // The callback runs on the event-loop thread, so it must not block.
+    void set_on_message(std::function<void(int fd, const uint8_t* data, size_t len)> handler);
+
 private:
     struct Client {
         int fd = -1;
@@ -47,6 +51,7 @@ private:
     bool running_ = false;
     std::vector<Client> clients_;
     std::function<void(int)> on_connect_;
+    std::function<void(int, const uint8_t*, size_t)> on_message_;
 
     bool accept_new();
     void handle_read(Client& c);

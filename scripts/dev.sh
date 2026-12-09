@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 #
-# CafeRide dev runner: builds the C++ backend, then starts the backend and the
-# Vite frontend together. Ctrl+C stops both.
+# CafeRide end-to-end runner: builds the C++ backend, typechecks the frontend,
+# launches both servers together, and verifies the whole pipeline with the
+# protocol smoke test. Ctrl+C stops everything.
 #
 # Usage:
-#   ./scripts/dev.sh
+#   ./scripts/dev.sh                          # real BLE backend + full verification
+#   BACKEND_ARGS="--mock" ./scripts/dev.sh    # demo data
+#   SMOKE=0 ./scripts/dev.sh                  # skip the smoke test
 #   BACKEND_PORT=9002 FRONTEND_PORT=5173 ./scripts/dev.sh
+#   BACKEND_ARGS="--device Hammer --hr Polar" ./scripts/dev.sh
 #
 # Note: the frontend currently hardcodes the backend port (9002) in
 # frontend/src/main.ts. If you change BACKEND_PORT, update WS_URL there too.
@@ -15,6 +19,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND_PORT="${BACKEND_PORT:-9002}"
 FRONTEND_PORT="${FRONTEND_PORT:-5173}"
+BACKEND_ARGS="${BACKEND_ARGS:-}"
+RUN_SMOKE="${SMOKE:-1}"
 BACKEND_PID=""
 FRONTEND_PID=""
 
@@ -44,12 +50,28 @@ if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     exit 1
 fi
 
+# 1. Build the C++ backend.
 echo "==> Building backend"
 cmake -S "$ROOT" -B "$ROOT/build" >/dev/null
 cmake --build "$ROOT/build" -j
 
+# 2. Typecheck the frontend so TS errors surface before the server starts.
+echo "==> Typechecking frontend"
+(cd "$ROOT/frontend" && npx tsc --noEmit)
+
+# 3. Start the backend.
 echo "==> Starting backend on :$BACKEND_PORT"
-"$ROOT/build/bin/caferide-backend" "$BACKEND_PORT" &
+if [[ "$BACKEND_ARGS" == *--mock* ]]; then
+    echo "    sensor source: mock"
+else
+    echo "    sensor source: real BLE (BACKEND_ARGS=--mock for demo data)"
+fi
+# Intentional word splitting: BACKEND_ARGS is a user-supplied argument list.
+# shellcheck disable=SC2206
+EXTRA_ARGS=( $BACKEND_ARGS )
+# The ${arr[@]+"${arr[@]}"} guard keeps bash 3.2 (macOS) happy under `set -u`:
+# an empty array otherwise expands as "unbound variable".
+"$ROOT/build/bin/caferide-backend" "$BACKEND_PORT" "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}" &
 BACKEND_PID=$!
 
 # Fail fast if the backend could not bind.
@@ -59,15 +81,37 @@ if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
     exit 1
 fi
 
+# 4. Install frontend dependencies if needed, then start Vite.
 if [[ ! -d "$ROOT/frontend/node_modules" ]]; then
     echo "==> Installing frontend dependencies"
     (cd "$ROOT/frontend" && npm install --no-audit --no-fund)
 fi
 
 echo "==> Starting frontend on :$FRONTEND_PORT"
-echo "    Open http://localhost:$FRONTEND_PORT  (Ctrl+C stops both)"
+echo "    Open http://localhost:$FRONTEND_PORT  (Ctrl+C stops everything)"
 
 cd "$ROOT/frontend"
 npm run dev -- --port "$FRONTEND_PORT" --strictPort &
 FRONTEND_PID=$!
+
+# 5. Verify the full pipeline: wait for the backend to accept connections,
+#    then exercise every wire feature with the protocol smoke test.
+if [[ "$RUN_SMOKE" == "1" ]]; then
+    echo "==> Running end-to-end protocol smoke test"
+    for _ in $(seq 1 30); do
+        if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+            break
+        fi
+        sleep 0.2
+    done
+    # A failing smoke test is reported but does not kill the servers, so you
+    # can still inspect the UI manually. (Against real BLE it exercises real
+    # ERG/switch if the trainer is awake.)
+    if node "$ROOT/scripts/protocol_smoke.mjs" "ws://127.0.0.1:$BACKEND_PORT"; then
+        echo "==> Smoke test passed"
+    else
+        echo "==> Smoke test reported failures (servers still running)" >&2
+    fi
+fi
+
 wait "$FRONTEND_PID"

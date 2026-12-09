@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "device_switcher.hpp"
+
 namespace caferide {
 
 // A named sensor exposed by a sensor source (id + human-readable name).
@@ -25,6 +27,23 @@ enum : uint8_t {
     MSG_SENSOR_LIST = 0x02,
     MSG_HEARTBEAT  = 0x03,
     MSG_ERROR      = 0x04,
+    MSG_SET_TARGET_POWER = 0x05, // client -> server: mode:u8, target_w:i16
+    MSG_TRAINER_STATE    = 0x06, // server -> client: mode:u8, target_w:i16, control:u8
+    MSG_DEVICE_LIST      = 0x07, // server -> client: repeated device records
+    MSG_SCAN             = 0x08, // client -> server: (no payload)
+    MSG_SELECT_DEVICE    = 0x09, // client -> server: kind:u8, id_len:u8, id:bytes
+};
+
+// ---- Trainer mode / control state ----------------------------------------
+enum : uint8_t {
+    TRAINER_MODE_OFF = 0,
+    TRAINER_MODE_ERG = 1,
+};
+
+enum : uint8_t {
+    TRAINER_CONTROL_UNAVAILABLE = 0, // no writable control point discovered
+    TRAINER_CONTROL_AVAILABLE   = 1, // control point present, control not granted
+    TRAINER_CONTROL_ACQUIRED    = 2, // control granted
 };
 
 // ---- Metric codes ---------------------------------------------------------
@@ -41,6 +60,9 @@ enum : uint8_t {
 enum : uint16_t {
     ERR_SENSOR_DISCONNECTED = 1,
     ERR_UNKNOWN_METRIC      = 2,
+    ERR_BLE_UNAVAILABLE     = 3,
+    ERR_BLE_CONNECT         = 4,
+    ERR_TRAINER_CONTROL     = 5,
 };
 
 // ---- Little-endian writers -------------------------------------------------
@@ -131,6 +153,51 @@ inline std::vector<uint8_t> build_heartbeat(uint32_t uptime_s) {
     put_u8(out, MSG_HEARTBEAT);
     put_u16(out, 4);
     put_u32(out, uptime_s);
+    return out;
+}
+
+// Build a complete TRAINER_STATE message.
+// Payload: mode:u8 (0=off, 1=ERG), target_w:i16, control:u8 (see
+// TRAINER_CONTROL_* above).
+inline std::vector<uint8_t> build_trainer_state(uint8_t mode, int16_t target_w,
+                                                uint8_t control) {
+    std::vector<uint8_t> out;
+    out.reserve(7);
+    put_u8(out, MSG_TRAINER_STATE);
+    put_u16(out, 4);
+    put_u8(out, mode);
+    put_u16(out, static_cast<uint16_t>(target_w));
+    put_u8(out, control);
+    return out;
+}
+
+// Build a complete DEVICE_LIST message.
+// Payload: count:u8, then per device: kind:u8, rssi:i8, connected:u8,
+// id_len:u8, id:bytes, name_len:u8, name:bytes.
+inline std::vector<uint8_t> build_device_list(const std::vector<DeviceInfo>& devices) {
+    std::vector<uint8_t> out;
+    out.reserve(3 + devices.size() * 40);
+
+    put_u8(out, MSG_DEVICE_LIST);
+    put_u16(out, 0); // placeholder for the payload length
+
+    size_t payload_start = out.size();
+    const size_t n = devices.size() > 255 ? 255 : devices.size();
+    put_u8(out, static_cast<uint8_t>(n));
+    for (size_t i = 0; i < n; ++i) {
+        const auto& d = devices[i];
+        put_u8(out, static_cast<uint8_t>(d.kind));
+        out.push_back(static_cast<uint8_t>(d.rssi)); // i8 as raw byte
+        put_u8(out, d.connected ? 1 : 0);
+        const size_t id_len = d.id.size() > 255 ? 255 : d.id.size();
+        put_u8(out, static_cast<uint8_t>(id_len));
+        out.insert(out.end(), d.id.data(), d.id.data() + id_len);
+        const size_t name_len = d.name.size() > 255 ? 255 : d.name.size();
+        put_u8(out, static_cast<uint8_t>(name_len));
+        out.insert(out.end(), d.name.data(), d.name.data() + name_len);
+    }
+
+    finish_frame(out, payload_start);
     return out;
 }
 

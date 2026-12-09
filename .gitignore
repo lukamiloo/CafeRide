@@ -3,6 +3,8 @@
 # ---------------------------------------------------------------
 
 # --- CMake build output ---
+# CafeRide uses two out-of-source build trees: `build/` (main backend) and
+# `cmake-build-spike/` (the Phase 2a probe). Both are generated, never tracked.
 build/
 cmake-build-*/
 CMakeCache.txt
@@ -28,6 +30,8 @@ compile_commands.json
 *.out
 *.app
 *.dSYM/
+*.pch
+*.gch
 
 # --- Coverage / profiling ---
 *.gcda
