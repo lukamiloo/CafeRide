@@ -301,9 +301,9 @@ void WebSocketServer::handle_read(Client& c) {
             close_client(c);
             return;
         }
-        // We only care about binary frames carrying sensor data; ignore the rest
-        // for now (a real client could send control frames later).
-        (void)payload;
+        if (!payload.empty() && on_message_) {
+            on_message_(c.fd, payload.data(), payload.size());
+        }
     }
 }
 
@@ -350,7 +350,9 @@ void WebSocketServer::run(std::function<void()> on_tick, int tick_hz) {
                     std::string err;
                     auto payload = read_frame(pf[i].fd, more, err);
                     if (!err.empty()) { dead = true; break; }
-                    (void)payload;
+                    if (!payload.empty() && on_message_) {
+                        on_message_(pf[i].fd, payload.data(), payload.size());
+                    }
                 }
                 if (dead) {
                     for (auto& c : clients_)
@@ -386,6 +388,11 @@ void WebSocketServer::send_to(int fd, const uint8_t* data, size_t len) {
 
 void WebSocketServer::set_on_connect(std::function<void(int)> handler) {
     on_connect_ = std::move(handler);
+}
+
+void WebSocketServer::set_on_message(
+    std::function<void(int, const uint8_t*, size_t)> handler) {
+    on_message_ = std::move(handler);
 }
 
 } // namespace caferide
