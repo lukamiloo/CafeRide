@@ -1,20 +1,11 @@
-// CafeRide frontend: WebSocket client + live stats renderer.
+// CafeRide dashboard: renderer for the web client. Telemetry transport lives
+// in @caferide/core; this file is presentation only.
 import {
-  decodeFrame,
-  encodeSetTargetPower,
-  encodeScan,
-  encodeSelectDevice,
+  TelemetryClient,
   METRIC_NAMES,
   METRIC_UNITS,
   METRIC_SPEED,
   METRIC_DISTANCE,
-  MSG_SENSOR_DATA,
-  MSG_SENSOR_LIST,
-  MSG_HEARTBEAT,
-  MSG_TRAINER_STATE,
-  MSG_DEVICE_LIST,
-  MSG_ERROR,
-  ERR_SENSOR_DISCONNECTED,
   DEVICE_KIND_TRAINER,
   DEVICE_KIND_HR,
   TRAINER_CONTROL_ACQUIRED,
@@ -25,10 +16,18 @@ import {
   type SensorSample,
   type TrainerState,
   type DeviceInfo,
-} from "./protocol";
+  type ServerError,
+} from "@caferide/core";
+
+// Exposed by the Electron preload script when this dashboard runs inside the
+// desktop app. Absent in a plain browser, so the "Pop out HUD" button is hidden.
+declare global {
+  interface Window {
+    caferide?: { showHud(): void; hideHud(): void };
+  }
+}
 
 const WS_URL = `ws://${location.hostname || "localhost"}:9002`;
-const RECONNECT_MS = 1500;
 const HISTORY_LEN = 120; // ~12s at 10 Hz
 
 interface MetricState {
@@ -61,7 +60,6 @@ let sensorCount = 0;
 let uptimeS = 0;
 let devices: DeviceInfo[] = [];
 
-let socket: WebSocket | null = null;
 let trainerState: TrainerState | null = null;
 let sliderDragging = false;
 let pendingTarget: number | null = null;
@@ -139,19 +137,16 @@ function queueTarget(watts: number): void {
     targetTimer = undefined;
     const target = pendingTarget;
     pendingTarget = null;
-    if (target !== null && socket?.readyState === WebSocket.OPEN) {
-      socket.send(encodeSetTargetPower(TRAINER_MODE_ERG, target));
-    }
+    if (target !== null) client.sendSetTargetPower(TRAINER_MODE_ERG, target);
   }, 120);
 }
 
 function setErgEnabled(on: boolean): void {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return;
   if (on) {
     const watts = Number(ergSliderEl.value) || 150;
-    socket.send(encodeSetTargetPower(TRAINER_MODE_ERG, watts));
+    client.sendSetTargetPower(TRAINER_MODE_ERG, watts);
   } else {
-    socket.send(encodeSetTargetPower(TRAINER_MODE_OFF, 0));
+    client.sendSetTargetPower(TRAINER_MODE_OFF, 0);
   }
 }
 
@@ -220,20 +215,28 @@ function renderDevices(): void {
     btn.type = "button";
     btn.textContent = d.connected ? "Active" : "Select";
     btn.disabled = d.connected || !connected;
-    btn.addEventListener("click", () => {
-      if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(encodeSelectDevice(d.kind, d.id));
-      }
-    });
+    btn.addEventListener("click", () => client.sendSelectDevice(d.kind, d.id));
 
     li.append(badge, meta, status, btn);
     deviceListEl.appendChild(li);
   }
 }
 
-scanBtnEl.addEventListener("click", () => {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(encodeScan());
-});
+scanBtnEl.addEventListener("click", () => client.sendScan());
+
+// "Pop out HUD" — only shown when running inside the Electron desktop app,
+// where the preload exposes window.caferide. Toggles the floating HUD.
+const hudBtnEl = document.getElementById("hud-btn") as HTMLButtonElement;
+if (window.caferide) {
+  hudBtnEl.hidden = false;
+  let hudVisible = false;
+  hudBtnEl.addEventListener("click", () => {
+    hudVisible = !hudVisible;
+    if (hudVisible) window.caferide!.showHud();
+    else window.caferide!.hideHud();
+    hudBtnEl.textContent = hudVisible ? "Hide HUD" : "Pop out HUD";
+  });
+}
 
 // Wire values are SI; convert to the display units advertised in METRIC_UNITS.
 function displayValue(metric: number, value: number): number {
@@ -346,89 +349,41 @@ function resetView(): void {
   updateErgUi();
 }
 
-function connect(): void {
-  const ws = new WebSocket(WS_URL);
-  socket = ws;
-  ws.binaryType = "arraybuffer";
-
-  ws.onopen = () => {
-    connected = true;
+const client = new TelemetryClient(WS_URL, {
+  onStatus(wsConnected, srcConnected) {
+    connected = wsConnected;
+    sourceConnected = srcConnected;
+    if (!wsConnected) resetView();
     updateStatus();
     updateErgUi();
     renderDevices();
-  };
-
-  ws.onmessage = (ev: MessageEvent) => {
-    // The server only sends binary frames; ignore anything else.
-    if (!(ev.data instanceof ArrayBuffer)) return;
-
-    const msg = decodeFrame(ev.data);
-    if (!msg) return;
-
-    switch (msg.type) {
-      case MSG_SENSOR_DATA:
-        if (msg.samples.length > 0) {
-          if (!sourceConnected) {
-            sourceConnected = true;
-            updateErgUi();
-          }
-          ingest(msg.samples);
-          render();
-        }
-        break;
-
-      case MSG_SENSOR_LIST:
-        sensorCount = msg.sensors.length;
-        updateStatus();
-        break;
-
-      case MSG_HEARTBEAT:
-        if (msg.uptimeS !== null) {
-          uptimeS = msg.uptimeS;
-          updateStatus();
-        }
-        break;
-
-      case MSG_TRAINER_STATE:
-        trainerState = msg.trainerState;
-        updateErgUi();
-        break;
-
-      case MSG_DEVICE_LIST:
-        devices = msg.devices;
-        renderDevices();
-        break;
-
-      case MSG_ERROR:
-        if (msg.error) {
-          if (msg.error.code === ERR_SENSOR_DISCONNECTED) {
-            // A sleeping trainer is expected; the status line already shows
-            // "waiting for sensors". Don't spam the console for it.
-            if (sourceConnected) {
-              sourceConnected = false;
-              updateErgUi();
-              updateStatus();
-            }
-            break;
-          }
-          console.error(`[caferide] server error ${msg.error.code}: ${msg.error.message}`);
-          statusEl.textContent = `error: ${msg.error.message}`;
-        }
-        break;
-    }
-  };
-
-  ws.onclose = () => {
-    socket = null;
-    connected = false;
-    resetView();
+  },
+  onSamples(samples) {
+    ingest(samples);
+    render();
+  },
+  onSensorList(sensors) {
+    sensorCount = sensors.length;
     updateStatus();
-    setTimeout(connect, RECONNECT_MS);
-  };
-
-  ws.onerror = () => ws.close();
-}
+  },
+  onTrainerState(state) {
+    trainerState = state;
+    updateErgUi();
+  },
+  onDeviceList(list) {
+    devices = list;
+    renderDevices();
+  },
+  onError(error: ServerError) {
+    console.error(`[caferide] server error ${error.code}: ${error.message}`);
+    statusEl.textContent = `error: ${error.message}`;
+  },
+  onHeartbeat(uptime) {
+    uptimeS = uptime;
+    updateStatus();
+  },
+});
 
 updateStatus();
 updateErgUi();
-connect();
+client.start();

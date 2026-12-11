@@ -1,0 +1,78 @@
+// Window — abstract base for every window the desktop app creates. Wraps an
+// Electron BrowserWindow and exposes a small, intent-revealing API so concrete
+// window types (MainWindow, HudWindow) declare only their differences.
+import { BrowserWindow } from "electron";
+
+export interface WindowOptions {
+  width?: number;
+  height?: number;
+  frameless?: boolean;
+  transparent?: boolean;
+  alwaysOnTop?: boolean;
+  resizable?: boolean;
+  show?: boolean;
+  preload?: string; // absolute path to a preload script
+}
+
+export abstract class Window {
+  protected readonly win: BrowserWindow;
+
+  constructor(options: WindowOptions = {}) {
+    this.win = new BrowserWindow({
+      width: options.width ?? 800,
+      height: options.height ?? 600,
+      frame: !(options.frameless ?? false),
+      transparent: options.transparent ?? false,
+      alwaysOnTop: options.alwaysOnTop ?? false,
+      resizable: options.resizable ?? true,
+      show: options.show ?? true,
+      hasShadow: !(options.transparent ?? false),
+      backgroundColor: options.transparent ? "#00000000" : undefined,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        preload: options.preload,
+      },
+    });
+  }
+
+  // Load whatever content this window type is meant to show.
+  abstract load(): void;
+
+  setAlwaysOnTop(level: "normal" | "floating" | "screen-saver"): void {
+    this.win.setAlwaysOnTop(true, level);
+    this.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+
+  setTransparent(transparent: boolean): void {
+    this.win.setBackgroundColor(transparent ? "#00000000" : "#ffffff");
+  }
+
+  // Let clicks fall through to the window underneath (unused today, available
+  // for a future read-only "lock" mode).
+  setClickThrough(ignore: boolean): void {
+    this.win.setIgnoreMouseEvents(ignore, { forward: true });
+  }
+
+  move(x: number, y: number): void {
+    this.win.setPosition(x, y);
+  }
+
+  show(): void {
+    if (!this.win.isDestroyed()) this.win.show();
+  }
+
+  hide(): void {
+    if (!this.win.isDestroyed()) this.win.hide();
+  }
+
+  close(): void {
+    if (!this.win.isDestroyed()) this.win.close();
+  }
+
+  // Invoked after the window has been closed (its close button, Cmd+W, etc.).
+  onClosed(callback: () => void): void {
+    this.win.on("closed", callback);
+  }
+}

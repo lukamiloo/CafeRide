@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CafeRide HUD</title>
+  <style>
+    :root {
+      --text: #e2e8f0;
+      --muted: #8b93a7;
+      --accent: #4fd1c5;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { background: transparent; }
+    body {
+      font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: grab;
+    }
+    .hud {
+      background: rgba(15, 17, 23, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 12px 16px 10px;
+      -webkit-app-region: drag; /* read-only: the whole surface drags */
+      backdrop-filter: blur(6px);
+    }
+    .metrics {
+      display: flex;
+      gap: 20px;
+    }
+    .metric .label {
+      font-size: 0.62rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .metric .value {
+      font-size: 1.7rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+    .metric .unit {
+      font-size: 0.7rem;
+      color: var(--muted);
+      margin-left: 2px;
+    }
+    .progress {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    #status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4b5563;
+      flex-shrink: 0;
+    }
+    #status-dot.on { background: var(--accent); }
+    #elapsed { font-weight: 600; color: var(--text); }
+    #erg-status { font-weight: 600; }
+    #erg-status.on { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="metrics">
+      <div class="metric"><div class="label">Power</div><div><span class="value" id="v-power">--</span><span class="unit">W</span></div></div>
+      <div class="metric"><div class="label">HR</div><div><span class="value" id="v-hr">--</span><span class="unit">bpm</span></div></div>
+      <div class="metric"><div class="label">Cadence</div><div><span class="value" id="v-cad">--</span><span class="unit">rpm</span></div></div>
+      <div class="metric"><div class="label">Speed</div><div><span class="value" id="v-spd">--</span><span class="unit">km/h</span></div></div>
+      <div class="metric"><div class="label">Dist</div><div><span class="value" id="v-dist">--</span><span class="unit">km</span></div></div>
+    </div>
+    <div class="progress">
+      <span id="status-dot"></span>
+      <span id="elapsed">0:00</span>
+      <span id="erg-status">connecting…</span>
+    </div>
+  </div>
+  <script type="module" src="/src/hud.ts"></script>
+</body>
+</html>

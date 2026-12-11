@@ -27,6 +27,21 @@
       margin-bottom: 1.5rem;
     }
     h1 { font-size: 1.4rem; font-weight: 600; }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 0.9rem;
+    }
+    #hud-btn {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 0.35rem 0.8rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    #hud-btn:hover { background: rgba(79, 209, 197, 0.12); }
     #status {
       font-size: 0.85rem;
       color: var(--muted);
@@ -180,7 +195,10 @@
 <body>
   <header>
     <h1>CafeRide</h1>
-    <span id="status">disconnected</span>
+    <div class="header-right">
+      <button id="hud-btn" type="button" hidden>Pop out HUD</button>
+      <span id="status">disconnected</span>
+    </div>
   </header>
   <section id="erg" class="erg disabled">
     <div class="erg-head">

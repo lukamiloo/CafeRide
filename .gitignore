@@ -40,11 +40,12 @@ compile_commands.json
 *.profraw
 *.profdata
 
-# --- Frontend (Vite / TypeScript) ---
+# --- Clients (Vite / TypeScript / Electron) ---
 # Lockfiles (package-lock.json, etc.) are intentionally NOT ignored.
 node_modules/
 dist/
 dist-ssr/
+dist-electron/
 .vite/
 *.local
 *.tsbuildinfo

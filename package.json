@@ -1,0 +1,10 @@
+{
+  "name": "caferide",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CafeRide — cycling trainer dashboard (C++ server + TS clients)",
+  "workspaces": [
+    "packages/*",
+    "clients/*"
+  ]
+}
