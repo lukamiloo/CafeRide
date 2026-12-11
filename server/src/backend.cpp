@@ -1,28 +1,27 @@
-#include "sensor_factory.hpp"
+#include "backend.hpp"
 
 namespace caferide {
 
-SensorRuntime create_sensor_runtime(const SensorOptions& options) {
-    auto finish = [](std::string backend, std::unique_ptr<SensorSource> src,
-                     bool fell_back) {
-        SensorRuntime runtime;
-        runtime.source = std::move(src);
-        runtime.backend = std::move(backend);
-        runtime.fell_back = fell_back;
-        runtime.control = dynamic_cast<TrainerControl*>(runtime.source.get());
-        runtime.switcher = dynamic_cast<DeviceSwitcher*>(runtime.source.get());
-        return runtime;
+Backend create_backend(const BackendOptions& options) {
+    auto finish = [](std::string name, std::unique_ptr<SensorSource> src, bool fell_back) {
+        Backend backend;
+        backend.source_ = std::move(src);
+        backend.name_ = std::move(name);
+        backend.fell_back_ = fell_back;
+        backend.control_ = dynamic_cast<TrainerControl*>(backend.source_.get());
+        backend.switcher_ = dynamic_cast<DeviceSwitcher*>(backend.source_.get());
+        return backend;
     };
 
     // Explicit backend: fall back to mock when it is unknown or unavailable.
-    if (!options.backend.empty()) {
-        if (options.backend == "ble") {
+    if (!options.name.empty()) {
+        if (options.name == "ble") {
             if (auto src = make_ble_source(options.ble)) {
                 return finish("ble", std::move(src), false);
             }
             return finish("mock", std::make_unique<MockSensorSource>(), true);
         }
-        if (options.backend == "mock") {
+        if (options.name == "mock") {
             return finish("mock", std::make_unique<MockSensorSource>(), false);
         }
         return finish("mock", std::make_unique<MockSensorSource>(), true);

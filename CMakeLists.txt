@@ -13,8 +13,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Keep build trees tidy.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-# BLE transport: SimpleBLE provides one cross-platform implementation for
-# macOS/Linux/Windows (see ARCHITECTURE.md §5). It is optional and wired up in
-# backend/CMakeLists.txt so the backend still builds (mock-only) without it.
+# Unit tests are registered by the server subdirectory; enable_testing() here
+# so `ctest` at the top level discovers them.
+enable_testing()
 
-add_subdirectory(backend)
+# BLE transport: SimpleBLE provides one cross-platform implementation for
+# macOS/Linux/Windows (see docs/ARCHITECTURE.md §5). It is optional and wired up
+# in server/CMakeLists.txt so the backend still builds (mock-only) without it.
+
+add_subdirectory(server)

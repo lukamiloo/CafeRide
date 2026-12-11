@@ -24,11 +24,11 @@ float jitter(std::mt19937& rng, float amp) {
 
 const std::vector<SensorInfo>& default_sensors() {
     static const std::vector<SensorInfo> kSensors = {
-        {0x0001, "Power"},
-        {0x0002, "Heart Rate"},
-        {0x0003, "Cadence"},
-        {0x0004, "Speed"},
-        {0x0005, "Distance"},
+        {0x0001, "Power", METRIC_POWER},
+        {0x0002, "Heart Rate", METRIC_HEART_RATE},
+        {0x0003, "Cadence", METRIC_CADENCE},
+        {0x0004, "Speed", METRIC_SPEED},
+        {0x0005, "Distance", METRIC_DISTANCE},
     };
     return kSensors;
 }

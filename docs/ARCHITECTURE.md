@@ -14,7 +14,7 @@ tiny on-the-wire footprint.
 | Low latency, "little to no lag" | Real-time power/cadence/HR graphs must update as you pedal |
 | Lightweight updates | Streaming raw sensor deltas, not re-sending whole state each frame |
 | OS-agnostic | Backend must run on macOS, Linux, (and ideally Windows) without code changes |
-| Decoupled frontend/backend | Any number of clients (web dashboard, mobile, smart display) can subscribe |
+| Decoupled server/clients | Any number of clients (web dashboard, mobile, smart display) can subscribe |
 
 ### Why WebSocket + binary structs (not MQTT / gRPC-Web)
 
@@ -61,35 +61,44 @@ tiny on-the-wire footprint.
 
 ```
 CafeRide/
-├── ARCHITECTURE.md        ← this file
+├── docs/                    ← ARCHITECTURE.md (this file) + protocol.md (wire spec)
 ├── README.md
-├── CMakeLists.txt          ← top-level build
-├── backend/
+├── CMakeLists.txt           ← top-level build + test registration
+├── server/                  ← C++ backend (the single service)
 │   ├── CMakeLists.txt
+│   ├── Info.plist           ← macOS Bluetooth usage description
 │   ├── include/
-│   │   ├── protocol.hpp      ← binary frame encode/decode (shared spec)
-│   │   ├── ws_server.hpp     ← minimal RFC 6455 WebSocket server
-│   │   ├── sensors.hpp       ← sensor source interface + mock + shared channel list
-│   │   ├── sensor_factory.hpp ← backend registry + SensorRuntime resolution
-│   │   ├── ble_source.hpp    ← SimpleBLE source factory / config
-│   │   └── trainer_control.hpp ← TrainerControl (2d ✅); DeviceSwitcher planned for 2e
-│   └── src/
-│       ├── main.cpp
-│       ├── ws_server.cpp
-│       ├── sensors.cpp
-│       ├── sensor_factory.cpp ← registers "ble" and "mock" backends
-│       └── ble_source.cpp     ← BLE worker thread + FTMS/CPS/HR parsers
-├── spike/                     ← Phase 2a throwaway SimpleBLE probe
-│   ├── ble_spike.cpp
-│   ├── Info.plist             ← macOS Bluetooth usage description
-│   └── CMakeLists.txt
-└── frontend/
-    ├── package.json
-    ├── tsconfig.json
-    ├── index.html
-    └── src/
-        ├── main.ts         ← WS client + render loop
-        └── protocol.ts     ← DataView decoder (mirror of backend)
+│   │   ├── protocol.hpp       ← binary frame builders (shared wire spec)
+│   │   ├── ws_server.hpp      ← minimal RFC 6455 WebSocket server
+│   │   ├── sensors.hpp        ← SensorSource interface + mock + shared channel list
+│   │   ├── trainer_control.hpp ← TrainerControl capability interface
+│   │   ├── device_switcher.hpp ← DeviceSwitcher capability interface
+│   │   ├── ble_source.hpp     ← SimpleBLE source factory / config
+│   │   ├── ble_parsers.hpp    ← pure FTMS/CPS/HR parsers (unit-tested)
+│   │   ├── ble_control.hpp    ← FTMS control-point state machine (unit-testable)
+│   │   ├── backend.hpp        ← Backend owner: source + resolved capabilities
+│   │   ├── cli.hpp            ← CliOptions (parsed command line)
+│   │   ├── session.hpp        ← Session: owns backend, poll + broadcast loop
+│   │   └── application.hpp    ← Application: wires server + session, runs the loop
+│   ├── src/                   ← one .cpp per header above
+│   └── tests/
+│       └── unit_tests.cpp     ← protocol + parser unit tests (no hardware)
+├── clients/                 ← user interfaces (one or more)
+│   └── web/                 ← Vite + TypeScript dashboard
+│       ├── package.json
+│       ├── tsconfig.json
+│       ├── index.html
+│       └── src/
+│           ├── main.ts        ← WS client + render loop
+│           └── protocol.ts    ← DataView decoder (mirror of protocol.hpp)
+├── tools/
+│   └── spike/               ← Phase 2a throwaway SimpleBLE probe
+│       ├── ble_spike.cpp
+│       ├── Info.plist
+│       └── CMakeLists.txt
+└── scripts/
+    ├── dev.sh               ← build + test + run the whole stack
+    └── protocol_smoke.mjs   ← end-to-end protocol smoke test
 ```
 
 ---
@@ -283,7 +292,7 @@ class TrainerControl {
     virtual void release_control() = 0;             // target 0 / idle
 };
 
-// discovery + switching (planned for 2e)
+// discovery + switching
 class DeviceSwitcher {
   public:
     virtual ~DeviceSwitcher() = default;
@@ -293,21 +302,32 @@ class DeviceSwitcher {
 };
 ```
 
-`main` receives a `SensorRuntime { source, control }` from the factory; it never constructs
-a concrete source. Device list stays **static** (Power, Heart Rate, Cadence, Speed,
-Distance — ids 1–5); customization comes later.
+`create_backend()` resolves a source and returns a `Backend` that owns it and caches its
+`TrainerControl*` / `DeviceSwitcher*` capabilities (null when unsupported). `Session` owns
+the `Backend` and drives it; neither `main` nor `Application` ever sees a concrete source.
+The sensor list stays **static** (Power, Heart Rate, Cadence, Speed, Distance — ids 1–5);
+customization comes later.
 
 ### Source construction
 
-`SensorRegistry` maps backend names to creators. `create_sensor_runtime()` resolves an
-explicit `--backend` (falling back to mock with `fell_back = true`) or auto-selects `ble`
-then `mock`, and performs the single `dynamic_cast` to `TrainerControl`. Adding a replay
-file or ANT+ backend is one registration call.
+`create_backend()` is a single free function that resolves an explicit `--backend`
+(falling back to mock with `fell_back = true`) or auto-selects `ble` then `mock`, and
+performs the `dynamic_cast`s to the capability interfaces once. With only two backends
+this is an honest `if`/`switch`, not a plugin registry; adding a replay-file or ANT+
+backend is one extra branch here plus a new source class.
+
+### Application / session split
+
+- **`Application`** owns the `WebSocketServer` and the `Session`, wires the server's
+  connect/message/tick callbacks to the session, and runs the event loop.
+- **`Session`** owns the `Backend`, holds the broadcast state (trainer state, device list,
+  heartbeat), and implements `on_tick` / `on_connect` / `on_message`.
+- **`main`** is ~10 lines: parse `CliOptions`, construct `Application`, run.
 
 ### Long-runtime behaviour
 
-- Frontend history uses fixed `Float64Array` ring buffers with cached DOM refs: O(1)
-  writes, constant memory, and no `querySelector` per frame.
+- The web client history uses fixed `Float64Array` ring buffers with cached DOM refs:
+  O(1) writes, constant memory, and no `querySelector` per frame.
 - BLE distance integrates `steady_clock` deltas in `double`; the trainer's own odometer is
   ignored (see 2a findings). The wire timestamp is only for display.
 - ERG targets use one last-write-wins slot rather than a growing command queue, so a long
@@ -509,13 +529,18 @@ These caused the classic "client connects, then everything freezes" symptom:
     mock ERG, UI watts slider + Start/Stop. Backend loopback verified in `--mock`; the real
     `Request Control` / `Set Target Power` path is the same sequence the spike confirmed,
     but has not yet been replayed through the backend because the trainer was asleep.
-  - **2e — Switching:** `DEVICE_LIST` / `SCAN` / `SELECT_DEVICE`, trainer/HR dropdowns.
+  - **2e — Switching ✅:** `DEVICE_LIST` / `SCAN` / `SELECT_DEVICE`, trainer/HR switching (verified in `--mock`; the real path awaits a wakeful trainer).
   - **2f — Polish:** error frames, backoff reconnect, docs, smoke tests.
 
-  **Robustness pass (before 2e) ✅:** backend registry factory (`SensorRegistry` /
-  `SensorRuntime`), last-write-wins ERG target, `steady_clock` distance integration,
-  three-state `control` byte, frontend ring buffers + cached DOM refs, edge-triggered
-  disconnect notices.
+  **Robustness pass ✅:** `Backend` owner + capability resolution, last-write-wins ERG
+  target, `steady_clock` distance integration, three-state `control` byte, web-client ring
+  buffers + cached DOM refs, edge-triggered disconnect notices.
+
+  **Rearchitecture ✅ (2026-12-11):** monorepo layout (`server/`, `clients/web/`, `tools/`,
+  `docs/`), OO backend split into `Application` / `Session` / `Backend` / `CliOptions`, and
+  BLE parsing + FTMS control-point state extracted into unit-testable `ble_parsers` /
+  `ble_control`. Added a CTest target (protocol + parser round-trips) and a canonical
+  `docs/protocol.md`.
 - **Phase 3 — Cross-platform hardening:** use the same SimpleBLE source on Linux/Windows,
   verify BlueZ/WinRT behaviour, package binaries. (No separate transport code needed.)
 - **Phase 4 — Product features:** ride recording, multiple trainers, calibration,

@@ -15,7 +15,7 @@ const url = process.argv[2] || "ws://127.0.0.1:9002";
 const dec = new TextDecoder();
 const enc = new TextEncoder();
 
-// ---- protocol constants (mirror of backend/include/protocol.hpp) ----------
+// ---- protocol constants (mirror of server/include/protocol.hpp) ----------
 const MSG_SENSOR_DATA = 0x01;
 const MSG_SENSOR_LIST = 0x02;
 const MSG_HEARTBEAT = 0x03;

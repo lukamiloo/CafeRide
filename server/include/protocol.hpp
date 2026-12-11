@@ -15,10 +15,13 @@
 
 namespace caferide {
 
-// A named sensor exposed by a sensor source (id + human-readable name).
+// A named sensor exposed by a sensor source (id + human-readable name). The
+// metric code ties the name to a METRIC_* value so the poller doesn't have to
+// match strings; it is not part of the wire format.
 struct SensorInfo {
     uint16_t    id;
     std::string name;
+    uint8_t     metric;
 };
 
 // ---- Message types -------------------------------------------------------

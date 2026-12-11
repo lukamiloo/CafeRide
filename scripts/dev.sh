@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# CafeRide end-to-end runner: builds the C++ backend, typechecks the frontend,
-# launches both servers together, and verifies the whole pipeline with the
-# protocol smoke test. Ctrl+C stops everything.
+# CafeRide end-to-end runner: builds the C++ server, runs its unit tests,
+# typechecks the web client, launches both together, and verifies the whole
+# pipeline with the protocol smoke test. Ctrl+C stops everything.
 #
 # Usage:
 #   ./scripts/dev.sh                          # real BLE backend + full verification
@@ -11,8 +11,8 @@
 #   BACKEND_PORT=9002 FRONTEND_PORT=5173 ./scripts/dev.sh
 #   BACKEND_ARGS="--device Hammer --hr Polar" ./scripts/dev.sh
 #
-# Note: the frontend currently hardcodes the backend port (9002) in
-# frontend/src/main.ts. If you change BACKEND_PORT, update WS_URL there too.
+# Note: the web client currently hardcodes the backend port (9002) in
+# clients/web/src/main.ts. If you change BACKEND_PORT, update WS_URL there too.
 
 set -euo pipefail
 
@@ -41,8 +41,8 @@ cleanup() {
 trap cleanup EXIT INT TERM HUP
 
 if [[ "$BACKEND_PORT" != "9002" ]]; then
-    echo "warning: backend on :$BACKEND_PORT, but the frontend connects to :9002" >&2
-    echo "         (update WS_URL in frontend/src/main.ts to match)" >&2
+    echo "warning: backend on :$BACKEND_PORT, but the web client connects to :9002" >&2
+    echo "         (update WS_URL in clients/web/src/main.ts to match)" >&2
 fi
 
 if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -50,14 +50,18 @@ if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     exit 1
 fi
 
-# 1. Build the C++ backend.
-echo "==> Building backend"
+# 1. Build the C++ server.
+echo "==> Building server"
 cmake -S "$ROOT" -B "$ROOT/build" >/dev/null
 cmake --build "$ROOT/build" -j
 
-# 2. Typecheck the frontend so TS errors surface before the server starts.
-echo "==> Typechecking frontend"
-(cd "$ROOT/frontend" && npx tsc --noEmit)
+# 1.5 Run the unit tests (protocol + BLE parsers) — no hardware needed.
+echo "==> Running unit tests"
+(cd "$ROOT/build" && ctest --output-on-failure)
+
+# 2. Typecheck the web client so TS errors surface before the server starts.
+echo "==> Typechecking web client"
+(cd "$ROOT/clients/web" && npx tsc --noEmit)
 
 # 3. Start the backend.
 echo "==> Starting backend on :$BACKEND_PORT"
@@ -81,16 +85,16 @@ if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
     exit 1
 fi
 
-# 4. Install frontend dependencies if needed, then start Vite.
-if [[ ! -d "$ROOT/frontend/node_modules" ]]; then
-    echo "==> Installing frontend dependencies"
-    (cd "$ROOT/frontend" && npm install --no-audit --no-fund)
+# 4. Install web client dependencies if needed, then start Vite.
+if [[ ! -d "$ROOT/clients/web/node_modules" ]]; then
+    echo "==> Installing web client dependencies"
+    (cd "$ROOT/clients/web" && npm install --no-audit --no-fund)
 fi
 
-echo "==> Starting frontend on :$FRONTEND_PORT"
+echo "==> Starting web client on :$FRONTEND_PORT"
 echo "    Open http://localhost:$FRONTEND_PORT  (Ctrl+C stops everything)"
 
-cd "$ROOT/frontend"
+cd "$ROOT/clients/web"
 npm run dev -- --port "$FRONTEND_PORT" --strictPort &
 FRONTEND_PID=$!
 

@@ -1,4 +1,4 @@
-// CafeRide binary wire protocol (v1) — TypeScript mirror of backend/include/protocol.hpp.
+// CafeRide binary wire protocol (v1) — TypeScript mirror of server/include/protocol.hpp.
 //
 // Every WebSocket message is one frame:
 //   [type:u8][len:u16][payload: len bytes]
