@@ -124,7 +124,7 @@ Emitted on change, on connect, and once per second.
 ```
 count : u8
 repeat count times:
-  kind      : u8  (0 = trainer, 1 = heart rate)
+  kind      : u8  (0 = trainer/power meter, 1 = heart rate, 2 = cadence)
   rssi      : i8  (dBm; 0 when unknown)
   connected : u8  (0/1)
   id_len    : u8
@@ -140,9 +140,11 @@ Empty. Requests a one-shot BLE scan; the backend answers with `DEVICE_LIST`.
 ## `SELECT_DEVICE` payload (client → server)
 
 ```
-kind   : u8  (0 = trainer, 1 = heart rate)
+kind   : u8  (0 = trainer/power meter, 1 = heart rate, 2 = cadence)
 id_len : u8
 id     : id_len bytes (UTF-8; a device id from DEVICE_LIST)
 ```
 
 Disconnects the current device (leaving ERG off) and reconnects to the chosen one.
+Selections are persisted server-side (`~/.caferide/prefs`) so they auto-reconnect
+on the next launch.

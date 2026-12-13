@@ -39,6 +39,8 @@ MockSensorSource::MockSensorSource() : last_update_(Clock::now()) {
         {DeviceKind::Trainer, -72, false, "mock-trainer-2", "Kickr Core (mock)"},
         {DeviceKind::HeartRate, -61, true, "mock-hr-1", "Polar H10 (mock)"},
         {DeviceKind::HeartRate, -80, false, "mock-hr-2", "Wahoo TICKR (mock)"},
+        {DeviceKind::Cadence, -66, true, "mock-cad-1", "Wahoo Cadence (mock)"},
+        {DeviceKind::Cadence, -85, false, "mock-cad-2", "Garmin Cadence (mock)"},
     };
 }
 

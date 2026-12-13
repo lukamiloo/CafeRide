@@ -1,5 +1,6 @@
-// CafeRide dashboard: renderer for the web client. Telemetry transport lives
-// in @caferide/core; this file is presentation only.
+// CafeRide dashboard — screen shell (Home / Ride / Workouts / Settings).
+// Telemetry transport lives in @caferide/core; this file is presentation +
+// navigation only.
 import {
   TelemetryClient,
   METRIC_NAMES,
@@ -8,6 +9,7 @@ import {
   METRIC_DISTANCE,
   DEVICE_KIND_TRAINER,
   DEVICE_KIND_HR,
+  DEVICE_KIND_CADENCE,
   TRAINER_CONTROL_ACQUIRED,
   TRAINER_CONTROL_AVAILABLE,
   TRAINER_CONTROL_UNAVAILABLE,
@@ -19,8 +21,6 @@ import {
   type ServerError,
 } from "@caferide/core";
 
-// Exposed by the Electron preload script when this dashboard runs inside the
-// desktop app. Absent in a plain browser, so the "Pop out HUD" button is hidden.
 declare global {
   interface Window {
     caferide?: { showHud(): void; hideHud(): void };
@@ -30,17 +30,16 @@ declare global {
 const WS_URL = `ws://${location.hostname || "localhost"}:9002`;
 const HISTORY_LEN = 120; // ~12s at 10 Hz
 
-interface MetricState {
-  latest: SensorSample | null;
-  // Fixed-size ring buffer: O(1) writes and constant memory over any ride.
-  history: Float64Array;
-  head: number; // next write index
-  count: number; // valid samples, saturates at history.length
-  valueEl: HTMLElement;
-  spark: HTMLCanvasElement;
-}
+// ---- Element references ---------------------------------------------------
+const screens = {
+  home: document.getElementById("screen-home") as HTMLElement,
+  ride: document.getElementById("screen-ride") as HTMLElement,
+  workouts: document.getElementById("screen-workouts") as HTMLElement,
+  settings: document.getElementById("screen-settings") as HTMLElement,
+};
+type ScreenName = keyof typeof screens;
 
-const metrics = new Map<number, MetricState>();
+const homeStatusEl = document.getElementById("home-status") as HTMLSpanElement;
 const statusEl = document.getElementById("status") as HTMLSpanElement;
 const gridEl = document.getElementById("metrics") as HTMLElement;
 
@@ -50,36 +49,68 @@ const ergSliderEl = document.getElementById("erg-slider") as HTMLInputElement;
 const ergTargetEl = document.getElementById("erg-target") as HTMLSpanElement;
 const ergStatusEl = document.getElementById("erg-status") as HTMLSpanElement;
 
-const deviceListEl = document.getElementById("device-list") as HTMLUListElement;
-const deviceEmptyEl = document.getElementById("device-empty") as HTMLDivElement;
-const scanBtnEl = document.getElementById("scan-btn") as HTMLButtonElement;
+const hudBtnEl = document.getElementById("hud-btn") as HTMLButtonElement;
+
+// ---- State ----------------------------------------------------------------
+interface MetricState {
+  latest: SensorSample | null;
+  history: Float64Array; // ring buffer: O(1) writes, constant memory
+  head: number;
+  count: number;
+  valueEl: HTMLElement;
+  spark: HTMLCanvasElement;
+}
+
+const metrics = new Map<number, MetricState>();
 
 let connected = false;
 let sourceConnected = false;
 let sensorCount = 0;
 let uptimeS = 0;
 let devices: DeviceInfo[] = [];
-
 let trainerState: TrainerState | null = null;
 let sliderDragging = false;
 let pendingTarget: number | null = null;
 let targetTimer: number | undefined;
+let currentScreen: ScreenName = "home";
 
-function updateStatus(): void {
-  statusEl.classList.toggle("connected", connected);
-
-  if (!connected) {
-    statusEl.textContent = "disconnected";
-    return;
+// ---- Navigation -----------------------------------------------------------
+function showScreen(name: ScreenName): void {
+  currentScreen = name;
+  for (const [key, el] of Object.entries(screens)) {
+    el.hidden = key !== name;
   }
-
-  const parts = ["connected"];
-  if (!sourceConnected) parts.push("waiting for sensors");
-  if (sensorCount > 0) parts.push(`${sensorCount} sensors`);
-  if (uptimeS > 0) parts.push(`${uptimeS}s`);
-  statusEl.textContent = parts.join(" · ");
+  if (name === "ride") render();
+  if (name === "settings") renderDevices();
 }
 
+document.addEventListener("click", (ev) => {
+  const target = (ev.target as HTMLElement).closest<HTMLElement>("[data-screen]");
+  if (target?.dataset.screen) {
+    showScreen(target.dataset.screen as ScreenName);
+  }
+});
+
+// ---- Status ---------------------------------------------------------------
+function updateStatus(): void {
+  const text = !connected
+    ? "disconnected"
+    : [
+        "connected",
+        !sourceConnected ? "waiting for sensors" : "",
+        sensorCount > 0 ? `${sensorCount} sensors` : "",
+        uptimeS > 0 ? `${uptimeS}s` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+  homeStatusEl.textContent = text;
+  homeStatusEl.classList.toggle("connected", connected);
+  statusEl.textContent = text;
+  statusEl.classList.toggle("connected", connected);
+}
+
+// ---- ERG ------------------------------------------------------------------
 function updateErgUi(): void {
   const on = trainerState?.mode === TRAINER_MODE_ERG;
   const unavailable =
@@ -92,8 +123,6 @@ function updateErgUi(): void {
   ergSliderEl.disabled = disabled;
   ergEl.classList.toggle("disabled", disabled);
 
-  // While off, keep the slider where the user left it; while on, mirror the
-  // target the trainer confirmed (unless the user is currently dragging).
   if (connected && !sliderDragging && trainerState && trainerState.targetW > 0) {
     ergSliderEl.value = String(trainerState.targetW);
   }
@@ -107,29 +136,25 @@ function updateErgUi(): void {
 
   if (!connected) {
     ergStatusEl.textContent = "disconnected";
-    return;
-  }
-  if (!trainerState) {
+  } else if (!trainerState) {
     ergStatusEl.textContent = "waiting for trainer…";
-    return;
-  }
-
-  switch (trainerState.controlState) {
-    case TRAINER_CONTROL_ACQUIRED:
-      ergStatusEl.textContent = on ? `ERG on · ${trainerState.targetW} W` : "ERG off";
-      break;
-    case TRAINER_CONTROL_AVAILABLE:
-      ergStatusEl.textContent = on ? "requesting control…" : "ERG off";
-      break;
-    default:
-      ergStatusEl.textContent = sourceConnected
-        ? "ERG not supported by this trainer"
-        : "trainer disconnected";
-      break;
+  } else {
+    switch (trainerState.controlState) {
+      case TRAINER_CONTROL_ACQUIRED:
+        ergStatusEl.textContent = on ? `ERG on · ${trainerState.targetW} W` : "ERG off";
+        break;
+      case TRAINER_CONTROL_AVAILABLE:
+        ergStatusEl.textContent = on ? "requesting control…" : "ERG off";
+        break;
+      default:
+        ergStatusEl.textContent = sourceConnected
+          ? "ERG not supported by this trainer"
+          : "trainer disconnected";
+        break;
+    }
   }
 }
 
-// Coalesce slider drags into ~8 updates/s; the backend keeps only the newest.
 function queueTarget(watts: number): void {
   pendingTarget = watts;
   if (targetTimer !== undefined) return;
@@ -150,7 +175,9 @@ function setErgEnabled(on: boolean): void {
   }
 }
 
-ergToggleEl.addEventListener("click", () => setErgEnabled(trainerState?.mode !== TRAINER_MODE_ERG));
+ergToggleEl.addEventListener("click", () =>
+  setErgEnabled(trainerState?.mode !== TRAINER_MODE_ERG),
+);
 ergSliderEl.addEventListener("pointerdown", () => {
   sliderDragging = true;
 });
@@ -163,70 +190,7 @@ ergSliderEl.addEventListener("input", () => {
   if (trainerState?.mode === TRAINER_MODE_ERG) queueTarget(Number(ergSliderEl.value));
 });
 
-// ---- Device list ----------------------------------------------------------
-
-function renderDevices(): void {
-  scanBtnEl.disabled = !connected;
-  deviceListEl.innerHTML = "";
-  deviceEmptyEl.hidden = devices.length > 0;
-
-  for (const d of devices) {
-    const li = document.createElement("li");
-
-    const badge = document.createElement("span");
-    badge.className = "badge";
-    if (d.kind === DEVICE_KIND_TRAINER) badge.classList.add("trainer");
-    let kindLabel: string;
-    switch (d.kind) {
-      case DEVICE_KIND_TRAINER:
-        kindLabel = "trainer";
-        break;
-      case DEVICE_KIND_HR:
-        kindLabel = "heart rate";
-        break;
-      default:
-        kindLabel = "device";
-        break;
-    }
-    badge.textContent = kindLabel + (d.rssi !== 0 ? ` · ${d.rssi} dBm` : "");
-
-    const meta = document.createElement("span");
-    meta.className = "meta";
-
-    const name = document.createElement("span");
-    name.className = "name";
-    // SimpleBLE has no friendly name, so `name` is the identifier there; skip
-    // it when it duplicates the id to avoid showing the same string twice.
-    if (d.name && d.name !== d.id) {
-      name.textContent = d.name;
-      meta.appendChild(name);
-    }
-
-    const idEl = document.createElement("span");
-    idEl.className = "id";
-    idEl.textContent = d.id;
-    meta.appendChild(idEl);
-
-    const status = document.createElement("span");
-    status.className = `badge${d.connected ? " connected" : ""}`;
-    status.textContent = d.connected ? "connected" : "available";
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = d.connected ? "Active" : "Select";
-    btn.disabled = d.connected || !connected;
-    btn.addEventListener("click", () => client.sendSelectDevice(d.kind, d.id));
-
-    li.append(badge, meta, status, btn);
-    deviceListEl.appendChild(li);
-  }
-}
-
-scanBtnEl.addEventListener("click", () => client.sendScan());
-
-// "Pop out HUD" — only shown when running inside the Electron desktop app,
-// where the preload exposes window.caferide. Toggles the floating HUD.
-const hudBtnEl = document.getElementById("hud-btn") as HTMLButtonElement;
+// ---- HUD pop-out (desktop only) ------------------------------------------
 if (window.caferide) {
   hudBtnEl.hidden = false;
   let hudVisible = false;
@@ -238,13 +202,13 @@ if (window.caferide) {
   });
 }
 
-// Wire values are SI; convert to the display units advertised in METRIC_UNITS.
+// ---- Metrics --------------------------------------------------------------
 function displayValue(metric: number, value: number): number {
   switch (metric) {
     case METRIC_SPEED:
-      return value * 3.6; // m/s -> km/h
+      return value * 3.6;
     case METRIC_DISTANCE:
-      return value / 1000; // m -> km
+      return value / 1000;
     default:
       return value;
   }
@@ -260,7 +224,6 @@ function createMetricState(metric: number): MetricState {
     <canvas data-role="spark" width="200" height="48"></canvas>
   `;
   gridEl.appendChild(card);
-
   return {
     latest: null,
     history: new Float64Array(HISTORY_LEN),
@@ -283,7 +246,6 @@ function ensureMetricState(metric: number): MetricState {
 function drawSparkline(state: MetricState): void {
   const ctx = state.spark.getContext("2d");
   if (!ctx) return;
-
   const w = state.spark.width;
   const h = state.spark.height;
   ctx.clearRect(0, 0, w, h);
@@ -337,30 +299,105 @@ function ingest(samples: SensorSample[]): void {
   }
 }
 
-function resetView(): void {
-  metrics.clear();
-  gridEl.innerHTML = "";
-  sensorCount = 0;
-  uptimeS = 0;
-  sourceConnected = false;
-  trainerState = null;
-  devices = [];
-  renderDevices();
-  updateErgUi();
+// ---- Settings: sensor groups ---------------------------------------------
+interface SensorGroup {
+  kind: number;
+  listEl: HTMLUListElement;
+  emptyEl: HTMLElement;
+  scanBtn: HTMLButtonElement;
 }
 
+const SENSOR_KINDS: { kind: number; title: string }[] = [
+  { kind: DEVICE_KIND_TRAINER, title: "Trainer / Power Meter" },
+  { kind: DEVICE_KIND_HR, title: "Heart Rate" },
+  { kind: DEVICE_KIND_CADENCE, title: "Cadence" },
+];
+
+function buildSensorGroups(): Map<number, SensorGroup> {
+  const container = document.getElementById("sensors") as HTMLElement;
+  const groups = new Map<number, SensorGroup>();
+
+  for (const { kind, title } of SENSOR_KINDS) {
+    const section = document.createElement("section");
+    section.className = "sensor-group";
+    section.innerHTML = `
+      <div class="sensor-head">
+        <h3></h3>
+        <button class="scan" type="button">Scan</button>
+      </div>
+      <ul class="device-list"></ul>
+      <div class="empty">No devices found. Click Scan.</div>
+    `;
+    (section.querySelector("h3") as HTMLElement).textContent = title;
+    container.appendChild(section);
+
+    const scanBtn = section.querySelector(".scan") as HTMLButtonElement;
+    scanBtn.addEventListener("click", () => client.sendScan());
+
+    groups.set(kind, {
+      kind,
+      listEl: section.querySelector(".device-list") as HTMLUListElement,
+      emptyEl: section.querySelector(".empty") as HTMLElement,
+      scanBtn,
+    });
+  }
+  return groups;
+}
+
+const sensorGroups = buildSensorGroups();
+
+function renderDevices(): void {
+  for (const group of sensorGroups.values()) {
+    group.scanBtn.disabled = !connected;
+    const list = devices.filter((d) => d.kind === group.kind);
+    group.listEl.innerHTML = "";
+    group.emptyEl.hidden = list.length > 0;
+    group.emptyEl.textContent = connected
+      ? "No devices found. Click Scan."
+      : "Not connected to the server.";
+
+    for (const d of list) {
+      const li = document.createElement("li");
+
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = d.name && d.name !== d.id ? d.name : d.id;
+
+      const status = document.createElement("span");
+      status.className = `badge${d.connected ? " connected" : ""}`;
+      status.textContent = d.connected ? "connected" : "available";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = d.connected ? "Active" : "Select";
+      btn.disabled = d.connected || !connected;
+      btn.addEventListener("click", () => client.sendSelectDevice(d.kind, d.id));
+
+      li.append(name, status, btn);
+      group.listEl.appendChild(li);
+    }
+  }
+}
+
+// ---- Telemetry wiring -----------------------------------------------------
 const client = new TelemetryClient(WS_URL, {
   onStatus(wsConnected, srcConnected) {
     connected = wsConnected;
     sourceConnected = srcConnected;
-    if (!wsConnected) resetView();
+    if (!wsConnected) {
+      metrics.clear();
+      gridEl.innerHTML = "";
+      sensorCount = 0;
+      uptimeS = 0;
+      trainerState = null;
+    }
     updateStatus();
     updateErgUi();
     renderDevices();
   },
   onSamples(samples) {
     ingest(samples);
-    render();
+    if (currentScreen === "ride") render();
   },
   onSensorList(sensors) {
     sensorCount = sensors.length;
@@ -384,6 +421,8 @@ const client = new TelemetryClient(WS_URL, {
   },
 });
 
+showScreen("home");
 updateStatus();
 updateErgUi();
+renderDevices();
 client.start();

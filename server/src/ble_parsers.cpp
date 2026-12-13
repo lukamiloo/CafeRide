@@ -115,6 +115,24 @@ std::optional<float> parse_heart_rate(std::span<const uint8_t> b) {
     return bpm;
 }
 
+std::optional<CscData> parse_csc(std::span<const uint8_t> b) {
+    if (b.size() < 1) return std::nullopt;
+    const uint8_t flags = b[0];
+    size_t off = 1;
+
+    CscData d;
+    if (flags & 0x01) { // wheel revolution data: u32 revs + u16 event time
+        if (off + 6 > b.size()) return std::nullopt;
+        off += 6;
+    }
+    if (flags & 0x02) { // crank revolution data: u16 revs + u16 event time
+        if (off + 4 > b.size()) return std::nullopt;
+        d.crank_revs = le16(b, off);
+        d.crank_time1024 = le16(b, off + 2);
+    }
+    return d;
+}
+
 std::optional<float> CrankCadence::update(uint16_t revs, uint16_t time1024) {
     std::optional<float> rpm;
     if (have_) {

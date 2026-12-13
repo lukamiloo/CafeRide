@@ -24,6 +24,7 @@ export const MSG_SELECT_DEVICE = 0x09; // client -> server
 
 export const DEVICE_KIND_TRAINER = 0;
 export const DEVICE_KIND_HR = 1;
+export const DEVICE_KIND_CADENCE = 2;
 
 export const TRAINER_MODE_OFF = 0;
 export const TRAINER_MODE_ERG = 1;

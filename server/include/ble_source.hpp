@@ -14,9 +14,11 @@ namespace caferide {
 
 struct BleConfig {
     // Case-insensitive substring of the SimpleBLE identifier or address.
-    // Empty means "auto-select the first FTMS trainer" / "first HR strap".
+    // Empty means "auto-select the first FTMS trainer" / "first HR strap" /
+    // "first cadence sensor".
     std::string trainer_id;
     std::string hr_id;
+    std::string cadence_id;
     int scan_ms = 5000;
 };
 

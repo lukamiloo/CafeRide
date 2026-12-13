@@ -13,8 +13,9 @@
 namespace caferide {
 
 enum class DeviceKind : uint8_t {
-    Trainer = 0,
-    HeartRate = 1,
+    Trainer = 0,    // smart trainer (FTMS) or standalone power meter (CPS)
+    HeartRate = 1,  // heart-rate strap (0x180D)
+    Cadence = 2,    // standalone cadence sensor (CSC 0x1816)
 };
 
 struct DeviceInfo {

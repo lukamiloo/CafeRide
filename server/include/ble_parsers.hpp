@@ -31,6 +31,14 @@ std::optional<CyclingPowerData> parse_cycling_power(std::span<const uint8_t> byt
 // Heart Rate Measurement (0x2A37). Returns bpm, or nullopt when absent/zero.
 std::optional<float> parse_heart_rate(std::span<const uint8_t> bytes);
 
+// Cycling Speed and Cadence Measurement (0x2A5B). We only surface the crank
+// (cadence) fields; wheel data is ignored.
+struct CscData {
+    std::optional<uint16_t> crank_revs;     // cumulative crank revolutions
+    std::optional<uint16_t> crank_time1024; // last crank event time, 1/1024 s
+};
+std::optional<CscData> parse_csc(std::span<const uint8_t> bytes);
+
 // Converts successive crank-revolution samples to cadence (rpm). Stateful only
 // across samples; otherwise transport-agnostic.
 class CrankCadence {
