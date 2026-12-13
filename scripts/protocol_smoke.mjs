@@ -31,6 +31,7 @@ const MODE_ERG = 1;
 const CONTROL_ACQUIRED = 2;
 const KIND_TRAINER = 0;
 const KIND_HR = 1;
+const KIND_CADENCE = 2;
 
 // ---- frame helpers --------------------------------------------------------
 function frame(type, payload = new Uint8Array(0)) {
@@ -108,14 +109,13 @@ ws.onopen = () => {
     ws.send(frame(MSG_SCAN));
   }, 2000));
 
-  // t=3.0s — switch to a currently-unselected device (if any).
+  // t=3.0s — switch the cadence sensor (exercises the new third kind).
   timers.push(setTimeout(() => {
     const list = deviceLists[deviceLists.length - 1];
     if (!list) return;
-    const connectedKinds = new Set(list.filter((d) => d.connected).map((d) => d.kind));
-    const target = list.find((d) => !d.connected && connectedKinds.has(d.kind));
+    const target = list.find((d) => d.kind === KIND_CADENCE && !d.connected);
     if (!target) {
-      console.log("→ SELECT_DEVICE skipped (no alternate device to switch to)");
+      console.log("→ SELECT_DEVICE cadence skipped (no alternate cadence device)");
       return;
     }
     selected = { kind: target.kind, id: target.id };
@@ -124,7 +124,7 @@ ws.onopen = () => {
     payload[0] = target.kind;
     payload[1] = id.length;
     payload.set(id, 2);
-    console.log(`→ SELECT_DEVICE ${target.kind === KIND_TRAINER ? "trainer" : "HR"} ${target.id}`);
+    console.log(`→ SELECT_DEVICE cadence ${target.id}`);
     ws.send(frame(MSG_SELECT_DEVICE, payload));
   }, 3000));
 
@@ -239,6 +239,9 @@ function evaluate() {
     const latest = deviceLists[deviceLists.length - 1];
     const target = latest.find((d) => d.id === selected.id);
     check("switched device is now connected", !!target && target.connected);
+    if (selected.kind === KIND_CADENCE) {
+      check("cadence sensor selectable", !!target && target.connected);
+    }
   } else {
     check("device switching exercised", false, "no alternate device available");
   }

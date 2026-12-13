@@ -11,6 +11,7 @@
 #include "ble_control.hpp"
 #include "ble_parsers.hpp"
 #include "device_switcher.hpp"
+#include "prefs.hpp"
 #include "trainer_control.hpp"
 
 #include <algorithm>
@@ -91,7 +92,15 @@ struct Sample {
 class BleSensorSource final : public SensorSource, public TrainerControl,
                               public DeviceSwitcher {
 public:
-    explicit BleSensorSource(BleConfig cfg) : cfg_(std::move(cfg)) {}
+    explicit BleSensorSource(BleConfig cfg) : cfg_(std::move(cfg)) {
+        // Seed the selector overrides from the last saved selection so the app
+        // reconnects the same sensors on launch. An explicit CLI filter still
+        // acts as a fallback when nothing is saved.
+        const auto saved = load_selection();
+        if (!saved.trainer_id.empty()) trainer_override_ = saved.trainer_id;
+        if (!saved.hr_id.empty()) hr_override_ = saved.hr_id;
+        if (!saved.cadence_id.empty()) cadence_override_ = saved.cadence_id;
+    }
     ~BleSensorSource() override { stop(); }
 
     // ---- SensorSource -----------------------------------------------------
@@ -165,17 +174,31 @@ public:
             }
             if (!found) return false;
         }
+        StoredSelection saved;
         {
             std::lock_guard<std::mutex> lock(switch_m_);
             // Selecting the device we're already connected to is a no-op.
             if ((kind == DeviceKind::Trainer && active_trainer_id_ == id) ||
-                (kind == DeviceKind::HeartRate && active_hr_id_ == id)) {
+                (kind == DeviceKind::HeartRate && active_hr_id_ == id) ||
+                (kind == DeviceKind::Cadence && active_cadence_id_ == id)) {
                 return true;
             }
-            if (kind == DeviceKind::Trainer) trainer_override_ = id;
-            else hr_override_ = id;
+            switch (kind) {
+                case DeviceKind::Trainer:
+                    trainer_override_ = id;
+                    break;
+                case DeviceKind::HeartRate:
+                    hr_override_ = id;
+                    break;
+                case DeviceKind::Cadence:
+                    cadence_override_ = id;
+                    break;
+            }
             reconnect_ = true;
+            saved = {trainer_override_, hr_override_, cadence_override_};
         }
+        // Persist outside the lock so the next launch auto-reconnects this set.
+        save_selection(saved);
         return true;
     }
 
@@ -194,7 +217,10 @@ private:
         const uint32_t ts = to_ms(now);
         std::lock_guard<std::mutex> lock(cache_m_);
         if (s->power_w) cache_[METRIC_POWER] = Sample{*s->power_w, ts};
-        if (s->cadence_rpm) cache_[METRIC_CADENCE] = Sample{*s->cadence_rpm, ts};
+        // A dedicated cadence sensor takes precedence over the trainer's.
+        if (s->cadence_rpm && !cadence_external_.load()) {
+            cache_[METRIC_CADENCE] = Sample{*s->cadence_rpm, ts};
+        }
         if (s->speed_mps) {
             // Derive session distance from speed; the trainer's own odometer is
             // not trustworthy (see docs/ARCHITECTURE.md, Phase 2a findings). Use
@@ -216,7 +242,7 @@ private:
         auto s = ble::parse_cycling_power(to_span(b));
         if (!s) return;
         set_metric(METRIC_POWER, s->power_w, now_ms());
-        if (s->crank_revs && s->crank_time1024) {
+        if (s->crank_revs && s->crank_time1024 && !cadence_external_.load()) {
             if (auto rpm = crank_.update(*s->crank_revs, *s->crank_time1024)) {
                 set_metric(METRIC_CADENCE, *rpm, now_ms());
             }
@@ -226,6 +252,17 @@ private:
     void on_hr(const ByteArray& b) {
         auto bpm = ble::parse_heart_rate(to_span(b));
         if (bpm) set_metric(METRIC_HEART_RATE, *bpm, now_ms());
+    }
+
+    // Cycling Speed and Cadence (0x2A5B) from a dedicated cadence sensor.
+    void on_csc(const ByteArray& b) {
+        auto s = ble::parse_csc(to_span(b));
+        if (!s) return;
+        if (s->crank_revs && s->crank_time1024) {
+            if (auto rpm = cadence_crank_.update(*s->crank_revs, *s->crank_time1024)) {
+                set_metric(METRIC_CADENCE, *rpm, now_ms());
+            }
+        }
     }
 
     // ---- FTMS control point ------------------------------------------------
@@ -280,78 +317,109 @@ private:
         }
     }
 
-    // Scan, refresh the device cache, and resolve which trainer/HR to connect
-    // to. Honors any overrides set by select(); otherwise auto-picks the best
-    // trainer / first strap matching the CLI filters. Consumes the reconnect
-    // and refresh flags.
-    void scan_and_resolve(SimpleBLE::Adapter& adapter, Peripheral& trainer,
-                          bool& have_trainer, Peripheral& strap, bool& have_strap) {
+    // Peripherals resolved from the last scan, one optional candidate per kind.
+    struct Resolved {
+        Peripheral trainer;
+        bool have_trainer = false;
+        Peripheral strap;
+        bool have_strap = false;
+        Peripheral cadence;
+        bool have_cadence = false;
+    };
+
+    // Scan, refresh the device cache, and resolve which trainer/HR/cadence to
+    // connect to. Honors any overrides set by select(); otherwise auto-picks
+    // the best trainer / first strap / first cadence sensor. Consumes the
+    // reconnect and refresh flags.
+    Resolved scan_and_resolve(SimpleBLE::Adapter& adapter) {
         std::printf("[ble] scanning for %d s...\n", cfg_.scan_ms / 1000);
         adapter.scan_for(cfg_.scan_ms);
         auto results = adapter.scan_get_results();
 
-        std::string t_override, h_override;
+        std::string t_override, h_override, c_override;
         {
             std::lock_guard<std::mutex> lock(switch_m_);
             t_override = trainer_override_;
             h_override = hr_override_;
+            c_override = cadence_override_;
             reconnect_ = false;
             refresh_ = false;
         }
 
+        Resolved res;
         std::vector<DeviceInfo> discovered;
         int best_score = 0;
         for (auto& p : results) {
-            int score = 0;
-            bool is_hr = false;
+            bool has_ftms = false, has_cps = false, has_csc = false, is_hr = false;
             try {
                 for (auto& svc : p.services()) {
                     const std::string u = svc.uuid();
-                    if (uuid_eq(u, "1826")) score = std::max(score, 3);
-                    else if (uuid_eq(u, "1818")) score = std::max(score, 2);
-                    else if (uuid_eq(u, "1816")) score = std::max(score, 1);
-                    if (uuid_eq(u, "180d")) is_hr = true;
+                    if (uuid_eq(u, "1826")) has_ftms = true;
+                    else if (uuid_eq(u, "1818")) has_cps = true;
+                    else if (uuid_eq(u, "1816")) has_csc = true;
+                    else if (uuid_eq(u, "180d")) is_hr = true;
                 }
             } catch (const std::exception&) {
                 continue; // advertisement not available
             }
 
-            if (score > 0 || is_hr) {
-                DeviceInfo d;
-                d.kind = is_hr ? DeviceKind::HeartRate : DeviceKind::Trainer;
-                d.rssi = clamp_rssi(p);
-                d.id = p.identifier();
-                d.name = p.identifier();
-                d.connected = false;
-                discovered.push_back(d);
-            }
+            // Classify each device into exactly one kind (trainer > cadence >
+            // heart rate) so a single device is never used for two roles.
+            DeviceKind kind;
+            if (has_ftms || has_cps) kind = DeviceKind::Trainer;
+            else if (has_csc) kind = DeviceKind::Cadence;
+            else if (is_hr) kind = DeviceKind::HeartRate;
+            else continue;
 
-            // Trainer: an explicit override selects by identifier; otherwise
-            // auto-pick the highest-scoring trainer matching the CLI filter.
-            if (score > 0) {
-                if (!t_override.empty()) {
-                    if (p.identifier() == t_override) {
-                        trainer = p;
-                        have_trainer = true;
-                    }
-                } else if (score > best_score && matches(p, cfg_.trainer_id)) {
-                    trainer = p;
-                    have_trainer = true;
-                    best_score = score;
-                }
-            }
+            DeviceInfo d;
+            d.kind = kind;
+            d.rssi = clamp_rssi(p);
+            d.id = p.identifier();
+            d.name = p.identifier();
+            d.connected = false;
+            discovered.push_back(d);
 
-            // Heart-rate strap: override by identifier, else first match.
-            if (is_hr && !have_strap) {
-                if (!h_override.empty()) {
-                    if (p.identifier() == h_override) {
-                        strap = p;
-                        have_strap = true;
+            switch (kind) {
+                case DeviceKind::Trainer: {
+                    const int score = has_ftms ? 3 : 2;
+                    if (!t_override.empty()) {
+                        if (p.identifier() == t_override) {
+                            res.trainer = p;
+                            res.have_trainer = true;
+                        }
+                    } else if (score > best_score && matches(p, cfg_.trainer_id)) {
+                        res.trainer = p;
+                        res.have_trainer = true;
+                        best_score = score;
                     }
-                } else if (matches(p, cfg_.hr_id)) {
-                    strap = p;
-                    have_strap = true;
+                    break;
                 }
+                case DeviceKind::Cadence:
+                    if (!res.have_cadence) {
+                        if (!c_override.empty()) {
+                            if (p.identifier() == c_override) {
+                                res.cadence = p;
+                                res.have_cadence = true;
+                            }
+                        } else if (matches(p, cfg_.cadence_id)) {
+                            res.cadence = p;
+                            res.have_cadence = true;
+                        }
+                    }
+                    break;
+                case DeviceKind::HeartRate:
+                    if (!res.have_strap) {
+                        if (!h_override.empty()) {
+                            if (p.identifier() == h_override) {
+                                res.strap = p;
+                                res.have_strap = true;
+                            }
+                        } else if (matches(p, cfg_.hr_id)) {
+                            res.strap = p;
+                            res.have_strap = true;
+                        }
+                    }
+                    break;
             }
         }
 
@@ -359,6 +427,7 @@ private:
             std::lock_guard<std::mutex> lock(dev_m_);
             devices_ = std::move(discovered);
         }
+        return res;
     }
 
     void mark_connected(const std::string& id, DeviceKind kind, bool connected) {
@@ -394,17 +463,18 @@ private:
                     continue;
                 }
 
-                Peripheral trainer;
-                Peripheral strap;
-                bool have_trainer = false;
-                bool have_strap = false;
-                scan_and_resolve(adapter, trainer, have_trainer, strap, have_strap);
+                auto res = scan_and_resolve(adapter);
 
-                if (!have_trainer) {
-                    std::printf("[ble] no FTMS/CPS/CSC trainer found, retrying\n");
+                if (!res.have_trainer) {
+                    std::printf("[ble] no FTMS/CPS trainer found, retrying\n");
                     sleep_retry();
                     continue;
                 }
+                Peripheral trainer = res.trainer;
+                const bool have_strap = res.have_strap;
+                Peripheral strap = res.strap;
+                const bool have_cadence = res.have_cadence;
+                Peripheral cadence = res.cadence;
 
                 std::printf("[ble] connecting to trainer %s (%s)\n",
                             trainer.identifier().c_str(), trainer.address().c_str());
@@ -423,6 +493,7 @@ private:
                 mark_connected(active_trainer_id_, DeviceKind::Trainer, true);
 
                 std::string ftms_svc, bike_chr, cps_svc, cps_chr, ctl_chr;
+                std::string csc_svc, csc_chr;
                 bool ctl_indicate = false;
                 bool ctl_notify = false;
                 try {
@@ -522,6 +593,38 @@ private:
                     }
                 }
 
+                if (have_cadence) {
+                    try {
+                        std::printf("[ble] connecting to cadence %s (%s)\n",
+                                    cadence.identifier().c_str(), cadence.address().c_str());
+                        cadence.connect();
+                        if (cadence.is_connected()) {
+                            for (auto& svc : cadence.services()) {
+                                const std::string su = svc.uuid();
+                                if (uuid_eq(su, "1816")) {
+                                    csc_svc = su;
+                                    for (auto& ch : svc.characteristics()) {
+                                        if (uuid_eq(ch.uuid(), "2a5b")) csc_chr = ch.uuid();
+                                    }
+                                }
+                            }
+                            if (!csc_chr.empty()) {
+                                cadence.notify(csc_svc, csc_chr,
+                                               [this](ByteArray payload) { on_csc(payload); });
+                                cadence_external_.store(true);
+                                std::printf("[ble] subscribed to CSC Measurement\n");
+                            }
+                            {
+                                std::lock_guard<std::mutex> lock(switch_m_);
+                                active_cadence_id_ = cadence.identifier();
+                            }
+                            mark_connected(active_cadence_id_, DeviceKind::Cadence, true);
+                        }
+                    } catch (const std::exception& e) {
+                        std::printf("[ble] cadence connect failed: %s\n", e.what());
+                    }
+                }
+
                 // Stay connected until the trainer drops, a switch/refresh is
                 // requested, or the app shuts down — applying the latest desired
                 // ERG target in the meantime.
@@ -558,37 +661,45 @@ private:
                         break;
                     }
                     if (refresh) {
-                        Peripheral ignored1, ignored2;
-                        bool ih1 = false, ih2 = false;
                         try {
-                            scan_and_resolve(adapter, ignored1, ih1, ignored2, ih2);
+                            (void)scan_and_resolve(adapter);
                         } catch (const std::exception& e) {
                             std::printf("[ble] refresh scan failed: %s\n", e.what());
                         }
-                        std::string cur_trainer, cur_hr;
+                        std::string cur_trainer, cur_hr, cur_cadence;
                         {
                             std::lock_guard<std::mutex> lock(switch_m_);
                             cur_trainer = active_trainer_id_;
                             cur_hr = active_hr_id_;
+                            cur_cadence = active_cadence_id_;
                         }
                         if (!cur_trainer.empty()) mark_connected(cur_trainer, DeviceKind::Trainer, true);
                         if (!cur_hr.empty()) mark_connected(cur_hr, DeviceKind::HeartRate, true);
+                        if (!cur_cadence.empty()) mark_connected(cur_cadence, DeviceKind::Cadence, true);
                     }
+
+                    // If a companion sensor drops, drop everything and rescan so
+                    // it can reconnect alongside the trainer.
+                    if (have_strap && !strap.is_connected()) break;
+                    if (have_cadence && !cadence.is_connected()) break;
 
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
 
                 connected_.store(false);
                 ctrl_.reset();
+                cadence_external_.store(false);
                 {
-                    std::string old_trainer, old_hr;
+                    std::string old_trainer, old_hr, old_cadence;
                     {
                         std::lock_guard<std::mutex> lock(switch_m_);
                         old_trainer = std::move(active_trainer_id_);
                         old_hr = std::move(active_hr_id_);
+                        old_cadence = std::move(active_cadence_id_);
                     }
                     if (!old_trainer.empty()) mark_connected(old_trainer, DeviceKind::Trainer, false);
                     if (!old_hr.empty()) mark_connected(old_hr, DeviceKind::HeartRate, false);
+                    if (!old_cadence.empty()) mark_connected(old_cadence, DeviceKind::Cadence, false);
                 }
                 if (run_.load()) std::printf("[ble] trainer disconnected, rescanning\n");
 
@@ -614,6 +725,18 @@ private:
                 if (have_strap && strap.is_connected()) {
                     try {
                         strap.disconnect();
+                    } catch (const std::exception&) {
+                    }
+                }
+                if (!csc_chr.empty()) {
+                    try {
+                        cadence.unsubscribe(csc_svc, csc_chr);
+                    } catch (const std::exception&) {
+                    }
+                }
+                if (have_cadence && cadence.is_connected()) {
+                    try {
+                        cadence.disconnect();
                     } catch (const std::exception&) {
                     }
                 }
@@ -645,6 +768,7 @@ private:
     std::optional<Clock::time_point> last_speed_tp_;
 
     ble::CrankCadence crank_;
+    ble::CrankCadence cadence_crank_; // dedicated cadence sensor
     ble::ControlPoint ctrl_;
 
     bool ctl_write_request_ = false; // SimpleBLE write mode (request vs command)
@@ -655,10 +779,13 @@ private:
     std::mutex switch_m_;
     std::string trainer_override_;     // empty = auto-select
     std::string hr_override_;          // empty = auto-select
+    std::string cadence_override_;     // empty = auto-select
     bool reconnect_ = false;           // switch requested
     bool refresh_ = false;             // re-list devices requested
     std::string active_trainer_id_;    // guarded by switch_m_
     std::string active_hr_id_;         // guarded by switch_m_
+    std::string active_cadence_id_;    // guarded by switch_m_
+    std::atomic<bool> cadence_external_{false}; // dedicated cadence wins
 };
 
 #endif // HAVE_SIMPLEBLE

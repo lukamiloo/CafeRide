@@ -172,6 +172,36 @@ void test_parsers() {
         // Gap longer than ~4 s (>= 4096 ticks) is rejected.
         CHECK(!cadence.update(10, 1024 + 4096).has_value());
     }
+
+    // CSC Measurement: flags=0x02 (crank only), revs=100, time=5000.
+    {
+        const std::vector<uint8_t> bytes{0x02, 0x64, 0x00, 0x88, 0x13};
+        auto s = parse_csc(bytes);
+        CHECK(s.has_value());
+        if (s) {
+            CHECK(s->crank_revs.has_value());
+            CHECK(s->crank_time1024.has_value());
+            if (s->crank_revs) CHECK_EQ(*s->crank_revs, 100);
+            if (s->crank_time1024) CHECK_EQ(*s->crank_time1024, 5000);
+        }
+    }
+
+    // CSC Measurement with wheel first (0x03): skip 6 wheel bytes, then crank.
+    {
+        const std::vector<uint8_t> bytes{0x03, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                         0x0A, 0x00, 0x00, 0x02};
+        auto s = parse_csc(bytes);
+        CHECK(s.has_value());
+        if (s && s->crank_revs) CHECK_EQ(*s->crank_revs, 10);
+    }
+
+    // CSC Measurement with no crank flag -> no crank fields.
+    {
+        const std::vector<uint8_t> bytes{0x00};
+        auto s = parse_csc(bytes);
+        CHECK(s.has_value());
+        if (s) CHECK(!s->crank_revs.has_value());
+    }
 }
 
 } // namespace

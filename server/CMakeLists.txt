@@ -10,6 +10,7 @@ add_executable(caferide-backend
     src/ble_source.cpp
     src/ble_parsers.cpp
     src/ble_control.cpp
+    src/prefs.cpp
 )
 
 target_include_directories(caferide-backend PRIVATE

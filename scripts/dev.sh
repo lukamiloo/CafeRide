@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 #
-# CafeRide end-to-end runner: builds the C++ server, runs its unit tests,
-# typechecks the web client, builds + launches the Electron desktop app (main
-# window + pop-out HUD), and verifies the pipeline with the protocol smoke
-# test. Ctrl+C stops everything.
+# CafeRide full-launch runner.
+#
+# One command brings up the entire app end to end:
+#   1. install JS deps (npm workspaces) if needed
+#   2. build the C++ server + run its unit tests
+#   3. typecheck the web client
+#   4. build the desktop app (Electron main process + HUD renderer)
+#   5. start the backend and the web client
+#   6. launch the desktop app (dashboard window + pop-out HUD)
+#   7. run the protocol smoke test
+#   8. stay running until the app closes, then tear everything down
 #
 # Usage:
-#   ./scripts/dev.sh                          # real BLE backend + full verification
-#   BACKEND_ARGS="--mock" ./scripts/dev.sh    # demo data
+#   ./scripts/dev.sh                          # real BLE backend, full launch
+#   BACKEND_ARGS="--mock" ./scripts/dev.sh    # demo data (no trainer needed)
 #   SMOKE=0 ./scripts/dev.sh                  # skip the smoke test
-#   DESKTOP=0 ./scripts/dev.sh                # skip the desktop app
+#   DESKTOP=0 ./scripts/dev.sh                # server + web only (no Electron)
 #   BACKEND_PORT=9002 FRONTEND_PORT=5173 ./scripts/dev.sh
+#
+# Ctrl+C, or closing the desktop app's main window, stops everything.
 #
 # Note: the web client hardcodes the backend port (9002) in
 # clients/web/src/main.ts. If you change BACKEND_PORT, update WS_URL there too.
@@ -23,9 +32,20 @@ FRONTEND_PORT="${FRONTEND_PORT:-5173}"
 BACKEND_ARGS="${BACKEND_ARGS:-}"
 RUN_SMOKE="${SMOKE:-1}"
 RUN_DESKTOP="${DESKTOP:-1}"
+
 BACKEND_PID=""
 FRONTEND_PID=""
 DESKTOP_PID=""
+DESKTOP_LOG="${TMPDIR:-/tmp}/caferide-desktop.log"
+
+# Electron binary path differs by platform.
+electron_bin() {
+    if [[ -d "$ROOT/node_modules/electron/dist/Electron.app" ]]; then
+        echo "$ROOT/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+    else
+        echo "$ROOT/node_modules/electron/dist/electron"
+    fi
+}
 
 cleanup() {
     for pid in "$DESKTOP_PID" "$FRONTEND_PID" "$BACKEND_PID"; do
@@ -35,13 +55,18 @@ cleanup() {
         fi
     done
 
-    # npm can leave its vite child behind when the script is killed directly;
-    # make sure nothing is still holding the dev-server port.
+    # Kill the actual Electron app (npx may not propagate the signal) and any
+    # stray Vite child holding the dev-server port.
+    if [[ -n "$DESKTOP_PID" ]] && command -v pkill >/dev/null 2>&1; then
+        pkill -f "$ROOT/node_modules/electron/dist" 2>/dev/null || true
+    fi
     if command -v lsof >/dev/null 2>&1; then
         lsof -tiTCP:"$FRONTEND_PORT" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null || true
     fi
 }
 trap cleanup EXIT INT TERM HUP
+
+# ---- 0. Preflight ---------------------------------------------------------
 
 if [[ "$BACKEND_PORT" != "9002" ]]; then
     echo "warning: backend on :$BACKEND_PORT, but the web client connects to :9002" >&2
@@ -53,32 +78,43 @@ if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     exit 1
 fi
 
-# 0. Install JS dependencies (npm workspaces: web + desktop + shared core).
 if [[ ! -d "$ROOT/node_modules" ]]; then
     echo "==> Installing JS dependencies"
     (cd "$ROOT" && npm install --no-audit --no-fund)
 fi
 
-# 1. Build the C++ server.
+# npm 11 blocks postinstall scripts, so the Electron binary may be missing.
+if [[ "$RUN_DESKTOP" == "1" ]] && [[ ! -x "$(electron_bin)" ]]; then
+    echo "==> Installing Electron binary"
+    (cd "$ROOT" && node node_modules/electron/install.js)
+    if [[ -d "$ROOT/node_modules/electron/dist/Electron.app" ]]; then
+        xattr -dr com.apple.quarantine "$ROOT/node_modules/electron/dist/Electron.app" 2>/dev/null || true
+    fi
+fi
+
+# ---- 1. Server ------------------------------------------------------------
+
 echo "==> Building server"
 cmake -S "$ROOT" -B "$ROOT/build" >/dev/null
 cmake --build "$ROOT/build" -j
 
-# 1.5 Run the unit tests (protocol + BLE parsers) — no hardware needed.
 echo "==> Running unit tests"
 (cd "$ROOT/build" && ctest --output-on-failure)
 
-# 2. Typecheck the web client so TS errors surface before the server starts.
+# ---- 2. Web client --------------------------------------------------------
+
 echo "==> Typechecking web client"
 (cd "$ROOT/clients/web" && npx tsc --noEmit)
 
-# 3. Build the desktop app (Electron main process + HUD renderer).
+# ---- 3. Desktop app -------------------------------------------------------
+
 if [[ "$RUN_DESKTOP" == "1" ]]; then
     echo "==> Building desktop app"
     (cd "$ROOT/clients/desktop" && npm run build)
 fi
 
-# 4. Start the backend.
+# ---- 4. Backend -----------------------------------------------------------
+
 echo "==> Starting backend on :$BACKEND_PORT"
 if [[ "$BACKEND_ARGS" == *--mock* ]]; then
     echo "    sensor source: mock"
@@ -88,28 +124,26 @@ fi
 # Intentional word splitting: BACKEND_ARGS is a user-supplied argument list.
 # shellcheck disable=SC2206
 EXTRA_ARGS=( $BACKEND_ARGS )
-# The ${arr[@]+"${arr[@]}"} guard keeps bash 3.2 (macOS) happy under `set -u`:
-# an empty array otherwise expands as "unbound variable".
+# The ${arr[@]+"${arr[@]}"} guard keeps bash 3.2 (macOS) happy under `set -u`.
 "$ROOT/build/bin/caferide-backend" "$BACKEND_PORT" "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}" &
 BACKEND_PID=$!
 
-# Fail fast if the backend could not bind.
 sleep 0.5
 if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
     echo "error: backend failed to start" >&2
     exit 1
 fi
 
-# 5. Start the web client (the desktop main window loads it from :$FRONTEND_PORT).
-echo "==> Starting web client on :$FRONTEND_PORT"
-echo "    Open http://localhost:$FRONTEND_PORT  (Ctrl+C stops everything)"
+# ---- 5. Web dev server (the desktop dashboard window loads this) ----------
 
+echo "==> Starting web client on :$FRONTEND_PORT"
 cd "$ROOT/clients/web"
 npm run dev -- --port "$FRONTEND_PORT" --strictPort &
 FRONTEND_PID=$!
+cd "$ROOT"
 
-# Wait for the web dev server to actually listen before launching the desktop
-# app, otherwise the main window races it and shows ERR_CONNECTION_REFUSED.
+# Wait for Vite to listen before the desktop window points at it (avoids the
+# ERR_CONNECTION_REFUSED race on the dashboard).
 for _ in $(seq 1 50); do
     if lsof -nP -iTCP:"$FRONTEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
         break
@@ -117,23 +151,25 @@ for _ in $(seq 1 50); do
     sleep 0.2
 done
 
-# 6. Launch the desktop app (dashboard window + pop-out HUD).
+# ---- 6. Desktop app -------------------------------------------------------
+
 if [[ "$RUN_DESKTOP" == "1" ]]; then
-    if [[ -d "$ROOT/node_modules/electron/dist/Electron.app" ]] || [[ -x "$ROOT/node_modules/.bin/electron" ]]; then
+    if [[ -x "$(electron_bin)" ]]; then
         echo "==> Launching desktop app"
-        DESKTOP_LOG="${TMPDIR:-/tmp}/caferide-desktop.log"
-        cd "$ROOT/clients/desktop"
-        npx electron . >"$DESKTOP_LOG" 2>&1 &
+        (
+            cd "$ROOT/clients/desktop"
+            exec env CAFERIDE_DASHBOARD_URL="http://localhost:$FRONTEND_PORT" \
+                npx electron .
+        ) >"$DESKTOP_LOG" 2>&1 &
         DESKTOP_PID=$!
-        cd "$ROOT"
     else
-        echo "==> Skipping desktop app (electron binary missing)"
-        echo "    Fix: node node_modules/electron/install.js"
+        echo "==> Skipping desktop app (Electron binary missing)" >&2
+        echo "    Fix: node node_modules/electron/install.js" >&2
     fi
 fi
 
-# 7. Verify the full pipeline: wait for the backend to accept connections,
-#    then exercise every wire feature with the protocol smoke test.
+# ---- 7. Smoke test --------------------------------------------------------
+
 if [[ "$RUN_SMOKE" == "1" ]]; then
     echo "==> Running end-to-end protocol smoke test"
     for _ in $(seq 1 30); do
@@ -142,9 +178,6 @@ if [[ "$RUN_SMOKE" == "1" ]]; then
         fi
         sleep 0.2
     done
-    # A failing smoke test is reported but does not kill the servers, so you
-    # can still inspect the UI manually. (Against real BLE it exercises real
-    # ERG/switch if the trainer is awake.)
     if node "$ROOT/scripts/protocol_smoke.mjs" "ws://127.0.0.1:$BACKEND_PORT"; then
         echo "==> Smoke test passed"
     else
@@ -152,21 +185,23 @@ if [[ "$RUN_SMOKE" == "1" ]]; then
     fi
 fi
 
-# 8. Keep running until the desktop app closes (or the backend/web client
-#    exits); the EXIT trap then tears the rest down. Closing the desktop app's
-#    main window quits Electron, which this loop detects, shutting down the
-#    backend and web client too.
-echo "==> Running (close the desktop app or press Ctrl+C to stop)"
+# ---- 8. Stay up until the app closes --------------------------------------
+echo "==> CafeRide is running."
+echo "    Dashboard: http://localhost:$FRONTEND_PORT"
+echo "    Backend:   ws://localhost:$BACKEND_PORT"
+[[ -n "$DESKTOP_PID" ]] && echo "    Desktop log: $DESKTOP_LOG"
+echo "    Close the desktop app (or Ctrl+C) to stop everything."
+
 while true; do
     if [[ -n "$DESKTOP_PID" ]] && ! kill -0 "$DESKTOP_PID" 2>/dev/null; then
         echo "==> Desktop app closed; shutting down"
         break
     fi
-    if [[ -n "$BACKEND_PID" ]] && ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+    if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
         echo "==> Backend exited; shutting down"
         break
     fi
-    if [[ -n "$FRONTEND_PID" ]] && ! kill -0 "$FRONTEND_PID" 2>/dev/null; then
+    if ! kill -0 "$FRONTEND_PID" 2>/dev/null; then
         echo "==> Web client exited; shutting down"
         break
     fi

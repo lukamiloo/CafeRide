@@ -98,7 +98,9 @@ void Session::on_message(const uint8_t* data, size_t len) {
             const uint8_t id_len = data[4];
             if (payload_len < 2 + size_t(id_len)) return;
             const std::string id(reinterpret_cast<const char*>(data + 5), id_len);
-            const auto dkind = kind == 0 ? DeviceKind::Trainer : DeviceKind::HeartRate;
+            const DeviceKind dkind = kind == 0   ? DeviceKind::Trainer
+                                     : kind == 1 ? DeviceKind::HeartRate
+                                                 : DeviceKind::Cadence;
 
             auto* switcher = backend_.switcher();
             if (!switcher) {

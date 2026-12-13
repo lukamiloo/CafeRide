@@ -541,6 +541,12 @@ These caused the classic "client connects, then everything freezes" symptom:
   BLE parsing + FTMS control-point state extracted into unit-testable `ble_parsers` /
   `ble_control`. Added a CTest target (protocol + parser round-trips) and a canonical
   `docs/protocol.md`.
+
+  **UI shell + sensor categories ✅ (2026-12-12):** web client restructured into
+  Home → {Free Ride, Workouts (placeholder), Settings} screens; sensors grouped into
+  Trainer/Power Meter, Heart Rate, and Cadence. Cadence is now an independently
+  connectable sensor (third `DeviceKind`, CSC 0x2A5B parsing), and the last selection is
+  persisted (`~/.caferide/prefs`) and auto-reconnected on launch.
 - **Phase 3 — Cross-platform hardening:** use the same SimpleBLE source on Linux/Windows,
   verify BlueZ/WinRT behaviour, package binaries. (No separate transport code needed.)
 - **Phase 4 — Product features:** ride recording, multiple trainers, calibration,

@@ -16,6 +16,7 @@ void print_usage(const char* argv0) {
         "  --backend <name>  sensor backend: ble or mock (default auto)\n"
         "  --device <text>   trainer identifier/address substring\n"
         "  --hr <text>       heart-rate strap identifier/address substring\n"
+        "  --cadence <text>  cadence sensor identifier/address substring\n"
         "  --scan <seconds>  BLE scan duration (default 5)\n"
         "  -h, --help        this message\n",
         argv0);
@@ -47,6 +48,8 @@ CliOptions parse_cli(int argc, char** argv) {
             options.backend.ble.trainer_id = value("--device");
         } else if (arg == "--hr") {
             options.backend.ble.hr_id = value("--hr");
+        } else if (arg == "--cadence") {
+            options.backend.ble.cadence_id = value("--cadence");
         } else if (arg == "--scan") {
             const int s = std::atoi(value("--scan").c_str());
             if (s > 0) options.backend.ble.scan_ms = s * 1000;
