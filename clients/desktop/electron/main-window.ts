@@ -1,8 +1,9 @@
-// MainWindow — the primary dashboard window. Hosts the existing web dashboard
-// rather than duplicating it: in dev it loads the web Vite dev server, in a
-// packaged build the built dashboard.
-import { Window } from "./window";
+// MainWindow — the primary dashboard window. Loads the renderer dashboard:
+// the shared Vite dev server when CAFERIDE_DASHBOARD_URL is set (dev script),
+// or the built renderer page (packaged / file build).
+import { app } from "electron";
 import * as path from "path";
+import { Window } from "./window";
 
 export class MainWindow extends Window {
   constructor() {
@@ -14,7 +15,15 @@ export class MainWindow extends Window {
   }
 
   load(): void {
-    const url = process.env.CAFERIDE_DASHBOARD_URL ?? "http://localhost:5173";
-    void this.win.loadURL(url);
+    const url = process.env.CAFERIDE_DASHBOARD_URL;
+    if (url) {
+      void this.win.loadURL(url);
+      return;
+    }
+    if (app.isPackaged) {
+      void this.win.loadFile(path.join(__dirname, "../../renderer/dist/index.html"));
+    } else {
+      void this.win.loadURL("http://localhost:5173");
+    }
   }
 }

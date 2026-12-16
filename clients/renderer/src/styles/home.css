@@ -1,0 +1,49 @@
+.home-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  text-align: center;
+  margin: 2.6rem 0 2.4rem;
+}
+.home-head h1 { font-size: 2.5rem; font-weight: 800; letter-spacing: -0.03em; }
+.home-sub { color: var(--muted); font-size: 0.95rem; }
+.home-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14.375rem, 1fr));
+  gap: 1.1rem;
+  max-width: 53.75rem;
+  margin: 0 auto;
+}
+.home-card {
+  background: linear-gradient(160deg, var(--surface-grad-a) 0%, var(--surface-grad-b) 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  padding: 1.5rem 1.4rem;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  transition: border-color 0.15s, transform 0.12s, box-shadow 0.15s;
+}
+.home-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-3px);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
+}
+.home-card .card-icon {
+  width: 2.9rem;
+  height: 2.9rem;
+  display: grid;
+  place-items: center;
+  border-radius: 0.75rem;
+  font-size: 1.35rem;
+  margin-bottom: 0.45rem;
+}
+.home-card:nth-child(1) .card-icon { background: rgba(79, 209, 197, 0.16); color: var(--effort-steady); }
+.home-card:nth-child(2) .card-icon { background: rgba(246, 200, 95, 0.16); color: var(--effort-tempo); }
+.home-card:nth-child(3) .card-icon { background: rgba(96, 165, 250, 0.16); color: var(--effort-easy); }
+.home-card .card-title { font-size: 1.15rem; font-weight: 650; }
+.home-card .card-sub { font-size: 0.82rem; color: var(--muted); line-height: 1.4; }

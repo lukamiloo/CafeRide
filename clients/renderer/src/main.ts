@@ -1,0 +1,238 @@
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/home.css";
+import "./styles/ride.css";
+import "./styles/workouts.css";
+import "./styles/settings.css";
+
+import {
+  TelemetryClient,
+  WORKOUT_PAUSE_TRAINER,
+  WORKOUT_STATUS_FINISHED,
+  WORKOUT_STATUS_IDLE,
+  WORKOUT_STATUS_PAUSED,
+  WORKOUT_STATUS_RUNNING,
+  type ServerError,
+} from "@caferide/core";
+import { Router, type ScreenName } from "./app/router";
+import { AppStore } from "./app/store";
+import { createTelemetryClient } from "./app/telemetry";
+import { Modal } from "./components/modal";
+import { HomeScreen } from "./screens/home";
+import { RideScreen } from "./screens/ride";
+import { SettingsScreen } from "./screens/settings";
+import { WorkoutsScreen } from "./screens/workouts";
+
+const root = document.getElementById("app") as HTMLElement;
+const store = new AppStore();
+let client: TelemetryClient;
+let router: Router;
+let rideScreen: RideScreen;
+let workoutsScreen: WorkoutsScreen;
+
+// ---- Modals -----------------------------------------------------------------
+const endWorkoutModal = new Modal({
+  overlay: "end-workout-modal",
+  title: "end-workout-title",
+  body: "end-workout-body",
+});
+const sensorModal = new Modal({
+  overlay: "sensor-modal",
+  title: "sensor-modal-title",
+  note: "sensor-modal-status",
+});
+const SENSOR_MODAL_NOTE = "Your workout will resume automatically once the sensor is back.";
+const SENSOR_SCANNING_NOTE = "Scanning for sensors… keep your trainer awake.";
+
+// ---- Leaving a workout --------------------------------------------------------
+type PendingNavigation = { target: ScreenName; freeRide: boolean };
+let pendingNavigation: PendingNavigation | null = null;
+
+function hasActiveWorkout(): boolean {
+  const ws = store.state.workoutState;
+  return ws !== null && ws.status !== WORKOUT_STATUS_IDLE;
+}
+
+// Placeholder for persisting/exporting a ride. Saving will be implemented later.
+function saveRidePlaceholder(): void {
+  // TODO: save the current ride once ride recording exists.
+}
+
+function openEndWorkoutModal(next: PendingNavigation): void {
+  pendingNavigation = next;
+  const finished = store.state.workoutState?.status === WORKOUT_STATUS_FINISHED;
+  endWorkoutModal.open({
+    title: finished ? "Save your ride?" : "End workout?",
+    body: finished
+      ? "Your workout is complete. Do you want to save this ride before leaving?"
+      : "Do you want to end this workout and save your ride before leaving?",
+    note: "Saving your ride is a placeholder for now — nothing is written yet.",
+    buttons: [
+      { id: "end-workout-cancel", label: "Cancel", onClick: closeEndWorkoutModal },
+      {
+        id: "end-workout-discard",
+        label: "Exit without saving",
+        variant: "discard",
+        onClick: discardEndWorkout,
+      },
+      {
+        id: "end-workout-confirm",
+        label: finished ? "Save & exit" : "End & Save",
+        variant: "primary",
+        onClick: confirmEndWorkout,
+      },
+    ],
+    onDismiss: closeEndWorkoutModal,
+  });
+}
+
+function closeEndWorkoutModal(): void {
+  endWorkoutModal.close();
+  pendingNavigation = null;
+}
+
+function endWorkoutAndExit(save: boolean): void {
+  const next = pendingNavigation;
+  pendingNavigation = null;
+  endWorkoutModal.close();
+
+  // Ride-saving placeholder: replace with real persistence/export later.
+  // "Exit without saving" skips this.
+  if (save) saveRidePlaceholder();
+
+  // End the workout and clear local state optimistically so the destination
+  // screen never flashes the old workout panel while the server's Idle state
+  // is in flight.
+  client.stopWorkout();
+  store.update({ workoutState: null });
+  rideScreen.clearError();
+
+  if (next) router.show(next.target);
+}
+
+function confirmEndWorkout(): void {
+  endWorkoutAndExit(true);
+}
+
+function discardEndWorkout(): void {
+  endWorkoutAndExit(false);
+}
+
+function beforeNavigate(target: ScreenName, freeRide: boolean): boolean {
+  const leavingRide = router.current === "ride" && target !== "ride";
+  const needsEnd = (leavingRide || freeRide) && hasActiveWorkout();
+  if (needsEnd) {
+    openEndWorkoutModal({ target, freeRide });
+    return false;
+  }
+  if (target === "ride" && freeRide) {
+    // Free Ride always presents the free-ride view (ERG controls + metrics),
+    // never a workout panel.
+    store.update({ workoutState: null });
+  }
+  return true;
+}
+
+// ---- Sensor-disconnected popup (during an active workout) -------------------
+let sensorPopupDismissed = false;
+
+function updateSensorPopup(): void {
+  const state = store.state;
+  const ws = state.workoutState;
+  const inProgress =
+    ws !== null && (ws.status === WORKOUT_STATUS_RUNNING || ws.status === WORKOUT_STATUS_PAUSED);
+  const trainerPaused =
+    ws !== null && ws.status === WORKOUT_STATUS_PAUSED && ws.pauseReason === WORKOUT_PAUSE_TRAINER;
+  const disconnected = inProgress && (!state.sourceConnected || trainerPaused);
+
+  if (!disconnected) {
+    sensorPopupDismissed = false;
+    if (sensorModal.isOpen) sensorModal.close();
+    return;
+  }
+  if (sensorPopupDismissed) {
+    if (sensorModal.isOpen) sensorModal.close();
+    return;
+  }
+  if (!sensorModal.isOpen) {
+    sensorModal.open({
+      title: "Sensor disconnected",
+      body: "Your sensor disconnected, so the workout has been paused. Reconnect your trainer to continue.",
+      note: SENSOR_MODAL_NOTE,
+      buttons: [
+        { id: "sensor-dismiss", label: "Dismiss", onClick: dismissSensorPopup },
+        { id: "sensor-scan", label: "Scan", variant: "primary", onClick: scanForSensors },
+      ],
+      onDismiss: dismissSensorPopup,
+    });
+  }
+}
+
+function dismissSensorPopup(): void {
+  sensorPopupDismissed = true;
+  sensorModal.close();
+}
+
+function scanForSensors(): void {
+  client.sendScan();
+  sensorModal.setNote(SENSOR_SCANNING_NOTE);
+}
+
+// ---- Wire everything together -------------------------------------------------
+client = createTelemetryClient(store);
+
+const homeScreen = new HomeScreen(store);
+rideScreen = new RideScreen(store, client, {
+  onLeaveWorkoutHome: () => router.request("home"),
+});
+const settingsScreen = new SettingsScreen(store, {
+  onScan: () => client.sendScan(),
+  onSelectDevice: (kind, id) => client.sendSelectDevice(kind, id),
+});
+workoutsScreen = new WorkoutsScreen(store, {
+  onSave: (workout) => client.saveWorkout(workout),
+  onDelete: (id) => client.deleteWorkout(id),
+  onStart: (id) => {
+    rideScreen.clearError();
+    client.startWorkout(id);
+    router.request("ride");
+  },
+});
+
+root.append(homeScreen.el, rideScreen.el, workoutsScreen.el, settingsScreen.el);
+
+router = new Router(
+  {
+    home: homeScreen,
+    ride: rideScreen,
+    workouts: workoutsScreen,
+    settings: settingsScreen,
+  },
+  beforeNavigate,
+);
+
+store.subscribe((state, prev) => {
+  if (state.workoutState !== prev.workoutState) rideScreen.clearError();
+  updateSensorPopup();
+});
+updateSensorPopup();
+
+store.onError((error: ServerError) => {
+  console.error(`[caferide] server error ${error.code}: ${error.message}`);
+  if (router.current === "workouts") {
+    workoutsScreen.showError(error.message);
+  } else if (router.current === "ride") {
+    rideScreen.setError(error.message);
+  }
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  if (endWorkoutModal.isOpen) {
+    closeEndWorkoutModal();
+  } else if (sensorModal.isOpen) {
+    dismissSensorPopup();
+  }
+});
+
+client.start();
