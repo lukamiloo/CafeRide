@@ -83,14 +83,20 @@ CafeRide/
 │   ├── src/                   ← one .cpp per header above
 │   └── tests/
 │       └── unit_tests.cpp     ← protocol + parser unit tests (no hardware)
-├── clients/                 ← user interfaces (one or more)
-│   └── web/                 ← Vite + TypeScript dashboard
-│       ├── package.json
-│       ├── tsconfig.json
-│       ├── index.html
-│       └── src/
-│           ├── main.ts        ← WS client + render loop
-│           └── protocol.ts    ← DataView decoder (mirror of protocol.hpp)
+├── clients/
+│   ├── renderer/            ← Vite + TypeScript UI (dashboard + HUD)
+│   │   ├── index.html         ← dashboard entry (root div + src/main.ts)
+│   │   ├── hud.html           ← pop-out HUD entry (src/hud-main.ts)
+│   │   ├── vite.config.ts     ← multi-page build (index + hud)
+│   │   └── src/
+│   │       ├── main.ts, hud-main.ts ← bootstraps
+│   │       ├── app/           ← store, telemetry wiring, router, formatters
+│   │       ├── components/    ← modal, metric card, power profile
+│   │       ├── screens/       ← home, ride, workouts, settings, hud
+│   │       └── styles/        ← tokens (theme) + per-screen CSS
+│   └── desktop/             ← Electron shell (main process, preloads, windows)
+└── packages/
+    └── core/                ← @caferide/core (protocol, TelemetryClient, effort palette)
 ├── tools/
 │   └── spike/               ← Phase 2a throwaway SimpleBLE probe
 │       ├── ble_spike.cpp

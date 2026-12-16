@@ -1,0 +1,37 @@
+/* Design tokens — single place to re-theme the whole renderer. */
+:root {
+  --bg: #0b0e15;
+  --bg-glow: #182033;
+  --panel: #161b28;
+  --panel-2: #1e2434;
+  --panel-3: #272f42;
+  --panel-grad-a: #1b2132;
+  --panel-grad-b: #141a26;
+  --surface-grad-a: #1c2334;
+  --surface-grad-b: #151a27;
+
+  --accent: #4fd1c5;
+  --accent-ink: #0b1220;
+  --text: #e8ecf4;
+  --muted: #8a93a8;
+  --line: rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --danger: #fb7185;
+  --danger-soft: #fecdd3;
+  --amber: #f6c85f;
+  --blue: #60a5fa;
+
+  /* Effort palette (keep in sync with packages/core/src/effort.ts). */
+  --effort-easy: #60a5fa;
+  --effort-steady: #4fd1c5;
+  --effort-tempo: #f6c85f;
+  --effort-hard: #fb7185;
+  --effort: var(--accent);
+
+  --radius-sm: 0.5rem;
+  --radius: 0.625rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.125rem;
+  --radius-pill: 999px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}

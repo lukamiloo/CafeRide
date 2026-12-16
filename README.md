@@ -2,34 +2,38 @@
 
 OS-agnostic cycling-trainer dashboard. A C++ server reads BLE sensors (Saris
 smart trainers, heart-rate straps) via [SimpleBLE](https://simpleble.org) and
-streams live telemetry over a binary WebSocket protocol to one or more clients.
-The web dashboard is built with Vite + TypeScript.
+streams live telemetry over a binary WebSocket protocol. The desktop app is an
+Electron shell around a Vite + TypeScript renderer (dashboard + pop-out HUD).
 
 ```
-server/            C++ backend (SimpleBLE → WebSocket)
-clients/web/       Vite + TypeScript dashboard
-tools/spike/       throwaway SimpleBLE probe
-docs/              architecture + wire-protocol spec
-scripts/           dev runner + protocol smoke test
+server/              C++ backend (SimpleBLE → WebSocket)
+clients/
+  renderer/          Vite + TypeScript UI (dashboard + HUD pages, shared styles)
+  desktop/           Electron main process / preloads / windows
+packages/core/       @caferide/core — protocol + TelemetryClient + effort palette
+tools/spike/         throwaway SimpleBLE probe
+docs/                architecture + wire-protocol spec
+scripts/             dev runner + protocol smoke test
 ```
 
 ## Build & run
 
 ```sh
-./scripts/dev.sh                 # build, test, run server + web client, verify
+./scripts/dev.sh                 # build, test, launch the desktop app, verify
 ./scripts/dev.sh SMOKE=0         # skip the end-to-end smoke test
 BACKEND_ARGS="--mock" ./scripts/dev.sh   # demo data (no trainer needed)
+DESKTOP=0 ./scripts/dev.sh       # server + renderer dev server only (no Electron)
 ```
 
 The runner:
 
-1. builds the C++ server,
-2. runs the unit tests (`ctest` — protocol + BLE parsers, no hardware),
-3. typechecks the web client,
-4. starts the server (real BLE by default) and the Vite dev server,
-5. runs the end-to-end protocol smoke test.
-
-Then open http://localhost:5173. The server listens on :9002.
+1. builds the C++ server and runs the unit tests (`ctest`, no hardware),
+2. typechecks the renderer,
+3. builds the renderer (`index.html` dashboard + `hud.html`) and the Electron shell,
+4. starts the server (real BLE by default) and the renderer Vite dev server,
+5. launches the desktop app (dashboard window + pop-out HUD),
+6. runs the protocol smoke test against a throwaway mock backend (never touches
+   the live backend or your workout library).
 
 ### Manual
 
@@ -42,8 +46,12 @@ cmake -S . -B build && cmake --build build -j
 # unit tests
 ctest --test-dir build --output-on-failure
 
-# web client
-cd clients/web && npm install && npm run dev
+# renderer dev server (dashboard at http://localhost:5173, HUD at /hud.html)
+cd clients/renderer && npm install && npm run dev
+
+# desktop shell (after building renderer)
+cd clients/renderer && npm run build
+cd ../desktop && npm run build && CAFERIDE_DASHBOARD_URL=http://localhost:5173 npm start
 ```
 
 ## Layout

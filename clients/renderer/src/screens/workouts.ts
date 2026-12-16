@@ -1,8 +1,15 @@
 // Workouts screen: library list + inline editor. Pure presentation — all
 // persistence/validation authority lives in the backend; this mirrors the
 // checks for instant feedback and sends SAVE_WORKOUT / DELETE_WORKOUT.
-import type { Workout, WorkoutStep } from "@caferide/core";
-import { drawPowerProfile } from "./profile";
+import {
+  WORKOUT_STATUS_PAUSED,
+  WORKOUT_STATUS_RUNNING,
+  type Workout,
+  type WorkoutStep,
+} from "@caferide/core";
+import { formatClock } from "../app/format";
+import type { AppState, AppStore } from "../app/store";
+import { drawPowerProfile } from "../components/power-profile";
 
 export interface WorkoutCallbacks {
   onSave(workout: Workout): void;
@@ -26,15 +33,6 @@ function div(className: string): HTMLDivElement {
   return el;
 }
 
-function formatClock(totalSeconds: number): string {
-  const s = Math.max(0, Math.round(totalSeconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  const ss = String(sec).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
-}
-
 function totalDuration(steps: WorkoutStep[]): number {
   let total = 0;
   for (const s of steps) total += Math.max(0, s.durationS);
@@ -42,6 +40,8 @@ function totalDuration(steps: WorkoutStep[]): number {
 }
 
 export class WorkoutsScreen {
+  readonly el: HTMLElement;
+
   private readonly listEl: HTMLElement;
   private readonly emptyEl: HTMLElement;
   private readonly editorEl: HTMLElement;
@@ -58,34 +58,61 @@ export class WorkoutsScreen {
   private saveBtn: HTMLButtonElement | null = null;
   private stepsContainer: HTMLElement | null = null;
 
-  constructor(private readonly callbacks: WorkoutCallbacks) {
-    this.listEl = document.getElementById("workout-library") as HTMLElement;
-    this.emptyEl = document.getElementById("workout-empty") as HTMLElement;
-    this.editorEl = document.getElementById("workout-editor") as HTMLElement;
-    this.errorEl = document.getElementById("workouts-error") as HTMLElement;
-    this.newBtn = document.getElementById("new-workout-btn") as HTMLButtonElement;
+  constructor(
+    store: AppStore,
+    private readonly callbacks: WorkoutCallbacks,
+  ) {
+    this.el = document.createElement("section");
+    this.el.id = "screen-workouts";
+    this.el.className = "screen";
+    this.el.hidden = true;
+    this.el.innerHTML = `
+      <div class="bar">
+        <button class="back" type="button" data-screen="home">‹ Home</button>
+        <span class="spacer"></span>
+        <button id="new-workout-btn" class="primary" type="button">New workout</button>
+      </div>
+      <div class="error-banner" hidden></div>
+      <div class="workout-library"></div>
+      <div class="placeholder" hidden>
+        <h2>No workouts yet</h2>
+        <p>Create a structured ERG workout to get started.</p>
+        <button class="primary" type="button" data-new-workout>New workout</button>
+      </div>
+      <div class="workout-editor" hidden></div>
+    `;
+
+    this.listEl = this.el.querySelector(".workout-library") as HTMLElement;
+    this.emptyEl = this.el.querySelector(".placeholder") as HTMLElement;
+    this.editorEl = this.el.querySelector(".workout-editor") as HTMLElement;
+    this.errorEl = this.el.querySelector(".error-banner") as HTMLElement;
+    this.newBtn = this.el.querySelector("#new-workout-btn") as HTMLButtonElement;
 
     this.newBtn.addEventListener("click", () => this.openNew());
-    document.querySelector("[data-new-workout]")?.addEventListener("click", () => this.openNew());
+    this.el
+      .querySelector("[data-new-workout]")
+      ?.addEventListener("click", () => this.openNew());
 
-    this.renderLibrary();
+    store.subscribe((state, prev) => this.sync(state, prev));
+    this.sync(store.state);
   }
 
-  setConnected(connected: boolean): void {
-    this.connected = connected;
-    if (this.saveBtn) this.saveBtn.disabled = !connected || this.saving;
-    if (!this.draft) this.renderLibrary();
-  }
+  private sync(state: AppState, prev?: AppState): void {
+    this.connected = state.connected;
+    if (this.saveBtn) this.saveBtn.disabled = !state.connected || this.saving;
 
-  setWorkoutList(list: Workout[]): void {
-    this.workouts = list;
-    if (this.saving) this.closeEditor();
-    this.clearBanner();
-    if (!this.draft) this.renderLibrary();
-  }
+    if (state.workoutLibrary !== prev?.workoutLibrary) {
+      this.workouts = state.workoutLibrary;
+      if (this.saving) this.closeEditor();
+      this.clearBanner();
+    }
 
-  setActiveWorkoutId(id: string | null): void {
-    this.activeId = id;
+    const ws = state.workoutState;
+    this.activeId =
+      ws && (ws.status === WORKOUT_STATUS_RUNNING || ws.status === WORKOUT_STATUS_PAUSED)
+        ? ws.workoutId
+        : null;
+
     if (!this.draft) this.renderLibrary();
   }
 
@@ -237,7 +264,7 @@ export class WorkoutsScreen {
     nameInput.id = "wk-name";
     nameInput.placeholder = "Workout name";
     nameInput.maxLength = 48;
-    nameInput.style.width = "280px";
+    nameInput.style.width = "17.5rem";
     nameInput.value = draft.name;
     nameInput.addEventListener("input", () => {
       if (this.draft) this.draft.name = nameInput.value;

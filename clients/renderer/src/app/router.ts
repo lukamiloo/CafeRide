@@ -1,0 +1,54 @@
+// Single-page screen switcher for the dashboard window. Clicks on elements with
+// [data-screen] request navigation; `beforeNavigate` can intercept (e.g. to ask
+// about ending an active workout first).
+export type ScreenName = "home" | "ride" | "workouts" | "settings";
+
+export interface ScreenHandle {
+  readonly el: HTMLElement;
+  onShow?(): void;
+  onHide?(): void;
+}
+
+export type BeforeNavigate = (target: ScreenName, freeRide: boolean) => boolean;
+
+export class Router {
+  private currentName: ScreenName = "home";
+
+  constructor(
+    private readonly screens: Record<ScreenName, ScreenHandle>,
+    private readonly beforeNavigate: BeforeNavigate,
+  ) {
+    for (const key of Object.keys(screens) as ScreenName[]) {
+      screens[key].el.hidden = true;
+    }
+    document.addEventListener("click", (ev) => {
+      const target = (ev.target as HTMLElement).closest<HTMLElement>("[data-screen]");
+      if (!target?.dataset.screen) return;
+      const screen = target.dataset.screen as ScreenName;
+      if (!(screen in this.screens)) return;
+      const isHomeCard = target.classList.contains("home-card");
+      this.request(screen, { freeRide: isHomeCard && screen === "ride" });
+    });
+    this.show("home");
+  }
+
+  get current(): ScreenName {
+    return this.currentName;
+  }
+
+  request(target: ScreenName, options: { freeRide?: boolean } = {}): void {
+    const freeRide = options.freeRide ?? false;
+    if (!this.beforeNavigate(target, freeRide)) return;
+    this.show(target);
+  }
+
+  show(name: ScreenName): void {
+    const prev = this.screens[this.currentName];
+    for (const key of Object.keys(this.screens) as ScreenName[]) {
+      this.screens[key].el.hidden = key !== name;
+    }
+    if (prev !== this.screens[name]) prev?.onHide?.();
+    this.currentName = name;
+    this.screens[name].onShow?.();
+  }
+}

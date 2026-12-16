@@ -4,7 +4,7 @@ This is the canonical reference for the binary WebSocket protocol. Two
 hand-maintained mirrors implement it and must be kept in sync:
 
 - `server/include/protocol.hpp` — C++ frame builders
-- `clients/web/src/protocol.ts` — TypeScript decoder / encoders
+- `packages/core/src/protocol.ts` — TypeScript decoder / encoders
 
 The end-to-end smoke test (`scripts/protocol_smoke.mjs`) exercises the full
 protocol against a running backend, so wire-level drift fails loudly.
