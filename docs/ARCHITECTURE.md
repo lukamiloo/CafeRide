@@ -547,6 +547,15 @@ These caused the classic "client connects, then everything freezes" symptom:
   Trainer/Power Meter, Heart Rate, and Cadence. Cadence is now an independently
   connectable sensor (third `DeviceKind`, CSC 0x2A5B parsing), and the last selection is
   persisted (`~/.caferide/prefs`) and auto-reconnected on launch.
+
+  **Structured ERG workouts ✅ (2026-12-15):** server-owned workout library
+  (`~/.caferide/workouts`, seeded starter presets) + pure `WorkoutRunner` state machine
+  (flat and ramp steps, advisory cadence cues, user pause + auto-pause on trainer loss,
+  natural finish releases ERG). New protocol frames (`SAVE/DELETE/START/STOP_WORKOUT`,
+  `SET_WORKOUT_PAUSED`, `WORKOUT_LIST`, `WORKOUT_STATE`); Workouts screen with library,
+  power-profile strips and inline editor; Ride screen workout panel (countdown, targets,
+  live cadence comparison, pause/stop, complete card with Repeat / Back to Home); HUD
+  workout line.
 - **Phase 3 — Cross-platform hardening:** use the same SimpleBLE source on Linux/Windows,
   verify BlueZ/WinRT behaviour, package binaries. (No separate transport code needed.)
 - **Phase 4 — Product features:** ride recording, multiple trainers, calibration,

@@ -7,6 +7,7 @@ import {
   METRIC_UNITS,
   METRIC_SPEED,
   METRIC_DISTANCE,
+  METRIC_CADENCE,
   DEVICE_KIND_TRAINER,
   DEVICE_KIND_HR,
   DEVICE_KIND_CADENCE,
@@ -15,11 +16,24 @@ import {
   TRAINER_CONTROL_UNAVAILABLE,
   TRAINER_MODE_ERG,
   TRAINER_MODE_OFF,
+  WORKOUT_STATUS_IDLE,
+  WORKOUT_STATUS_RUNNING,
+  WORKOUT_STATUS_PAUSED,
+  WORKOUT_STATUS_FINISHED,
+  WORKOUT_PAUSE_USER,
+  WORKOUT_PAUSE_TRAINER,
+  effortColor,
+  workoutPeakPower,
+  powerRatio,
   type SensorSample,
   type TrainerState,
   type DeviceInfo,
   type ServerError,
+  type Workout,
+  type WorkoutState,
 } from "@caferide/core";
+import { WorkoutsScreen } from "./workouts";
+import { drawPowerProfile } from "./profile";
 
 declare global {
   interface Window {
@@ -51,6 +65,45 @@ const ergStatusEl = document.getElementById("erg-status") as HTMLSpanElement;
 
 const hudBtnEl = document.getElementById("hud-btn") as HTMLButtonElement;
 
+// Leave-workout confirmation modal.
+const endWorkoutModalEl = document.getElementById("end-workout-modal") as HTMLElement;
+const endWorkoutTitleEl = document.getElementById("end-workout-title") as HTMLElement;
+const endWorkoutBodyEl = document.getElementById("end-workout-body") as HTMLElement;
+const endWorkoutCancelBtnEl = document.getElementById("end-workout-cancel") as HTMLButtonElement;
+const endWorkoutDiscardBtnEl = document.getElementById("end-workout-discard") as HTMLButtonElement;
+const endWorkoutConfirmBtnEl = document.getElementById("end-workout-confirm") as HTMLButtonElement;
+
+// Sensor-disconnected modal (active workout: trainer dropped → auto-paused).
+const sensorModalEl = document.getElementById("sensor-modal") as HTMLElement;
+const sensorScanBtnEl = document.getElementById("sensor-scan") as HTMLButtonElement;
+const sensorDismissBtnEl = document.getElementById("sensor-dismiss") as HTMLButtonElement;
+const sensorModalStatusEl = document.getElementById("sensor-modal-status") as HTMLElement;
+const SENSOR_MODAL_NOTE = "Your workout will resume automatically once the sensor is back.";
+const SENSOR_SCANNING_NOTE = "Scanning for sensors… keep your trainer awake.";
+
+// Ride workout panel + error banner.
+const rideErrorEl = document.getElementById("ride-error") as HTMLElement;
+const workoutPanelEl = document.getElementById("workout-panel") as HTMLElement;
+const wpNameEl = document.getElementById("wp-name") as HTMLElement;
+const wpRunningEl = document.getElementById("wp-running") as HTMLElement;
+const wpCompleteEl = document.getElementById("wp-complete") as HTMLElement;
+const wpStepEl = document.getElementById("wp-step") as HTMLElement;
+const wpStepLabelEl = document.getElementById("wp-step-label") as HTMLElement;
+const wpProfileEl = document.getElementById("wp-profile") as HTMLCanvasElement;
+const wpNextEl = document.getElementById("wp-next") as HTMLElement;
+const wpBarFillEl = document.getElementById("wp-bar-fill") as HTMLElement;
+const wpRemainingEl = document.getElementById("wp-remaining") as HTMLElement;
+const wpElapsedEl = document.getElementById("wp-elapsed") as HTMLElement;
+const wpTotalRemainingEl = document.getElementById("wp-total-remaining") as HTMLElement;
+const wpTargetEl = document.getElementById("wp-target") as HTMLElement;
+const wpCadenceEl = document.getElementById("wp-cadence") as HTMLElement;
+const wpCadenceSubEl = document.getElementById("wp-cadence-sub") as HTMLElement;
+const wpPauseBtnEl = document.getElementById("wp-pause") as HTMLButtonElement;
+const wpStopBtnEl = document.getElementById("wp-stop") as HTMLButtonElement;
+const wpPauseReasonEl = document.getElementById("wp-pause-reason") as HTMLElement;
+const wpRepeatBtnEl = document.getElementById("wp-repeat") as HTMLButtonElement;
+const wpHomeBtnEl = document.getElementById("wp-home") as HTMLButtonElement;
+
 // ---- State ----------------------------------------------------------------
 interface MetricState {
   latest: SensorSample | null;
@@ -69,10 +122,14 @@ let sensorCount = 0;
 let uptimeS = 0;
 let devices: DeviceInfo[] = [];
 let trainerState: TrainerState | null = null;
+let workoutState: WorkoutState | null = null;
+let workoutLibrary: Workout[] = [];
+let latestCadence: number | null = null;
 let sliderDragging = false;
 let pendingTarget: number | null = null;
 let targetTimer: number | undefined;
 let currentScreen: ScreenName = "home";
+let client: TelemetryClient;
 
 // ---- Navigation -----------------------------------------------------------
 function showScreen(name: ScreenName): void {
@@ -86,8 +143,142 @@ function showScreen(name: ScreenName): void {
 
 document.addEventListener("click", (ev) => {
   const target = (ev.target as HTMLElement).closest<HTMLElement>("[data-screen]");
-  if (target?.dataset.screen) {
-    showScreen(target.dataset.screen as ScreenName);
+  if (!target?.dataset.screen) return;
+  const screen = target.dataset.screen as ScreenName;
+  const isHomeCard = target.classList.contains("home-card");
+  navigateTo(screen, { freeRide: isHomeCard && screen === "ride" });
+});
+
+// ---- Leaving a workout ----------------------------------------------------
+type PendingNavigation = { target: ScreenName; freeRide: boolean };
+let pendingNavigation: PendingNavigation | null = null;
+
+function hasActiveWorkout(): boolean {
+  return workoutState !== null && workoutState.status !== WORKOUT_STATUS_IDLE;
+}
+
+// Placeholder for persisting/exporting a ride. Saving will be implemented later.
+function saveRidePlaceholder(): void {
+  // TODO: save the current ride once ride recording exists.
+}
+
+function openEndWorkoutModal(next: PendingNavigation): void {
+  pendingNavigation = next;
+  const finished = workoutState?.status === WORKOUT_STATUS_FINISHED;
+  endWorkoutTitleEl.textContent = finished ? "Save your ride?" : "End workout?";
+  endWorkoutBodyEl.textContent = finished
+    ? "Your workout is complete. Do you want to save this ride before leaving?"
+    : "Do you want to end this workout and save your ride before leaving?";
+  endWorkoutConfirmBtnEl.textContent = finished ? "Save & exit" : "End & Save";
+  endWorkoutModalEl.hidden = false;
+  endWorkoutCancelBtnEl.focus();
+}
+
+function closeEndWorkoutModal(): void {
+  endWorkoutModalEl.hidden = true;
+  pendingNavigation = null;
+}
+
+function endWorkoutAndExit(save: boolean): void {
+  const next = pendingNavigation;
+  pendingNavigation = null;
+  endWorkoutModalEl.hidden = true;
+
+  // Ride-saving placeholder: replace with real persistence/export later.
+  // "Exit without saving" skips this.
+  if (save) saveRidePlaceholder();
+
+  // End the workout and clear local state optimistically so the destination
+  // screen never flashes the old workout panel while the server's Idle state
+  // is in flight.
+  client.stopWorkout();
+  workoutState = null;
+  workoutsScreen.setActiveWorkoutId(null);
+  clearRideError();
+  updateWorkoutPanel();
+  updateSensorPopup();
+
+  if (next) showScreen(next.target);
+}
+
+function confirmEndWorkout(): void {
+  endWorkoutAndExit(true);
+}
+
+function discardEndWorkout(): void {
+  endWorkoutAndExit(false);
+}
+
+function navigateTo(target: ScreenName, options: { freeRide?: boolean } = {}): void {
+  const freeRide = options.freeRide ?? false;
+  const leavingRide = currentScreen === "ride" && target !== "ride";
+  const needsEnd = (leavingRide || freeRide) && hasActiveWorkout();
+  if (needsEnd) {
+    openEndWorkoutModal({ target, freeRide });
+    return;
+  }
+  if (target === "ride" && freeRide) {
+    // Free Ride always presents the free-ride view (ERG controls + metrics),
+    // never a workout panel.
+    workoutState = null;
+    updateWorkoutPanel();
+  }
+  showScreen(target);
+}
+
+endWorkoutCancelBtnEl.addEventListener("click", () => closeEndWorkoutModal());
+endWorkoutDiscardBtnEl.addEventListener("click", () => discardEndWorkout());
+endWorkoutConfirmBtnEl.addEventListener("click", () => confirmEndWorkout());
+endWorkoutModalEl.addEventListener("click", (ev) => {
+  if (ev.target === endWorkoutModalEl) closeEndWorkoutModal();
+});
+
+// ---- Sensor-disconnected popup (during an active workout) -----------------
+let sensorPopupDismissed = false;
+
+function updateSensorPopup(): void {
+  const inProgress =
+    workoutState !== null &&
+    (workoutState.status === WORKOUT_STATUS_RUNNING ||
+      workoutState.status === WORKOUT_STATUS_PAUSED);
+  const trainerPaused =
+    workoutState !== null &&
+    workoutState.status === WORKOUT_STATUS_PAUSED &&
+    workoutState.pauseReason === WORKOUT_PAUSE_TRAINER;
+  const disconnected = inProgress && (!sourceConnected || trainerPaused);
+
+  if (!disconnected) {
+    sensorPopupDismissed = false;
+    sensorModalEl.hidden = true;
+    sensorModalStatusEl.textContent = SENSOR_MODAL_NOTE;
+    return;
+  }
+  if (sensorPopupDismissed) {
+    sensorModalEl.hidden = true;
+    return;
+  }
+  if (sensorModalEl.hidden) {
+    sensorModalStatusEl.textContent = SENSOR_MODAL_NOTE;
+    sensorModalEl.hidden = false;
+  }
+}
+
+sensorScanBtnEl.addEventListener("click", () => {
+  client.sendScan();
+  sensorModalStatusEl.textContent = SENSOR_SCANNING_NOTE;
+});
+sensorDismissBtnEl.addEventListener("click", () => {
+  sensorPopupDismissed = true;
+  sensorModalEl.hidden = true;
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  if (!endWorkoutModalEl.hidden) {
+    closeEndWorkoutModal();
+  } else if (!sensorModalEl.hidden) {
+    sensorPopupDismissed = true;
+    sensorModalEl.hidden = true;
   }
 });
 
@@ -379,25 +570,223 @@ function renderDevices(): void {
   }
 }
 
+// ---- Active workout UI ----------------------------------------------------
+function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const ss = String(sec).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+function setRideError(message: string): void {
+  rideErrorEl.textContent = message;
+  rideErrorEl.hidden = false;
+}
+
+function clearRideError(): void {
+  rideErrorEl.hidden = true;
+  rideErrorEl.textContent = "";
+}
+
+function updateCadenceCue(): void {
+  const st = workoutState;
+  if (!st || st.status === WORKOUT_STATUS_IDLE || st.status === WORKOUT_STATUS_FINISHED) return;
+  if (st.targetCadenceRpm <= 0) {
+    wpCadenceEl.textContent = "—";
+    wpCadenceSubEl.textContent = "no cue";
+    wpCadenceSubEl.classList.remove("on");
+    return;
+  }
+  wpCadenceEl.textContent = String(st.targetCadenceRpm);
+  if (latestCadence !== null) {
+    const diff = Math.abs(latestCadence - st.targetCadenceRpm);
+    const on = diff <= 5;
+    wpCadenceSubEl.textContent = `live ${Math.round(latestCadence)} · ${on ? "on target" : "off target"}`;
+    wpCadenceSubEl.classList.toggle("on", on);
+  } else {
+    wpCadenceSubEl.textContent = "live —";
+    wpCadenceSubEl.classList.remove("on");
+  }
+}
+
+function updateWorkoutPanel(): void {
+  const st = workoutState;
+  const known = st !== null && st.status !== WORKOUT_STATUS_IDLE;
+  workoutPanelEl.hidden = !known;
+  ergEl.hidden = known; // manual ERG controls only in free ride
+  if (!known || !st) {
+    workoutPanelEl.classList.remove("paused", "complete");
+    return;
+  }
+
+  wpNameEl.textContent = st.workoutName;
+
+  if (st.status === WORKOUT_STATUS_FINISHED) {
+    workoutPanelEl.classList.add("complete");
+    workoutPanelEl.classList.remove("paused");
+    wpRunningEl.hidden = true;
+    wpCompleteEl.hidden = false;
+    return;
+  }
+  workoutPanelEl.classList.remove("complete");
+  const paused = st.status === WORKOUT_STATUS_PAUSED;
+  workoutPanelEl.classList.toggle("paused", paused);
+  wpRunningEl.hidden = false;
+  wpCompleteEl.hidden = true;
+
+  wpStepEl.textContent = `Step ${st.stepIndex + 1} / ${st.stepCount}`;
+  wpStepLabelEl.textContent = st.stepLabel;
+  const frac =
+    st.stepDurationS > 0
+      ? Math.min(1, Math.max(0, 1 - st.stepRemainingS / st.stepDurationS))
+      : 0;
+  wpBarFillEl.style.width = `${(frac * 100).toFixed(1)}%`;
+  wpRemainingEl.textContent = formatClock(st.stepRemainingS);
+  wpElapsedEl.textContent = formatClock(st.totalElapsedS);
+  wpTotalRemainingEl.textContent = formatClock(st.workoutRemainingS);
+  wpTargetEl.textContent = String(st.targetPowerW);
+
+  // Effort colour for the active target, step chip and progress bar.
+  const steps = workoutLibrary.find((w) => w.id === st.workoutId)?.steps ?? [];
+  const peak = workoutPeakPower(steps);
+  const color = effortColor(powerRatio(st.targetPowerW, peak));
+  workoutPanelEl.style.setProperty("--effort", color);
+
+  // Whole-workout relative power profile with the live position, plus a
+  // next-up card so upcoming blocks are obvious.
+  if (steps.length > 0) {
+    drawPowerProfile(wpProfileEl, steps, {
+      stepIndex: Math.min(st.stepIndex, steps.length - 1),
+      progress: frac,
+    });
+    wpNextEl.hidden = false;
+    wpNextEl.innerHTML = "";
+    const nextIndex = st.stepIndex + 1;
+    if (nextIndex < steps.length) {
+      const next = steps[nextIndex];
+      const midPower = (next.startPowerW + next.endPowerW) / 2;
+      const badge = document.createElement("span");
+      badge.className = "next-badge";
+      badge.textContent = "NEXT";
+      const dot = document.createElement("span");
+      dot.className = "next-dot";
+      dot.style.background = effortColor(powerRatio(midPower, peak));
+      const inLabel = document.createElement("span");
+      inLabel.textContent = `in ${formatClock(st.stepRemainingS)}`;
+      const label = document.createElement("span");
+      label.className = "next-label";
+      label.textContent = next.label || `Step ${nextIndex + 1}`;
+      const dur = document.createElement("b");
+      dur.textContent = formatClock(next.durationS);
+      const power = document.createElement("b");
+      power.textContent =
+        next.startPowerW === next.endPowerW
+          ? `${next.startPowerW} W`
+          : `${next.startPowerW} → ${next.endPowerW} W`;
+      wpNextEl.append(
+        badge,
+        dot,
+        inLabel,
+        document.createTextNode("·"),
+        label,
+        document.createTextNode("·"),
+        dur,
+        document.createTextNode("·"),
+        power,
+      );
+      if (next.targetCadenceRpm > 0) {
+        const cad = document.createElement("b");
+        cad.textContent = `${next.targetCadenceRpm} rpm`;
+        wpNextEl.append(document.createTextNode("·"), cad);
+      }
+    } else {
+      const finalEl = document.createElement("span");
+      finalEl.className = "next-final";
+      finalEl.textContent = "Final step — finish strong";
+      wpNextEl.append(finalEl);
+    }
+  } else {
+    wpProfileEl.getContext("2d")?.clearRect(0, 0, wpProfileEl.width, wpProfileEl.height);
+    wpNextEl.hidden = true;
+    wpNextEl.innerHTML = "";
+  }
+
+  wpPauseBtnEl.textContent = paused ? "Resume" : "Pause";
+  if (paused) {
+    wpPauseReasonEl.textContent =
+      st.pauseReason === WORKOUT_PAUSE_USER
+        ? "Paused"
+        : st.pauseReason === WORKOUT_PAUSE_TRAINER
+          ? "Paused — trainer disconnected"
+          : "Paused";
+  } else {
+    wpPauseReasonEl.textContent = "";
+  }
+  updateCadenceCue();
+}
+
+function activeWorkoutId(): string | null {
+  if (!workoutState) return null;
+  return workoutState.status === WORKOUT_STATUS_RUNNING ||
+    workoutState.status === WORKOUT_STATUS_PAUSED
+    ? workoutState.workoutId
+    : null;
+}
+
+wpPauseBtnEl.addEventListener("click", () => {
+  if (!workoutState) return;
+  client.setWorkoutPaused(workoutState.status !== WORKOUT_STATUS_PAUSED);
+});
+wpStopBtnEl.addEventListener("click", () => client.stopWorkout());
+wpRepeatBtnEl.addEventListener("click", () => {
+  if (workoutState?.workoutId) client.startWorkout(workoutState.workoutId);
+});
+wpHomeBtnEl.addEventListener("click", () => {
+  // Leaving the completed workout asks the user to save the ride first.
+  navigateTo("home");
+});
+
 // ---- Telemetry wiring -----------------------------------------------------
-const client = new TelemetryClient(WS_URL, {
+const workoutsScreen = new WorkoutsScreen({
+  onSave: (workout) => client.saveWorkout(workout),
+  onDelete: (id) => client.deleteWorkout(id),
+  onStart: (id) => {
+    clearRideError();
+    client.startWorkout(id);
+    showScreen("ride");
+  },
+});
+
+client = new TelemetryClient(WS_URL, {
   onStatus(wsConnected, srcConnected) {
     connected = wsConnected;
     sourceConnected = srcConnected;
+    workoutsScreen.setConnected(wsConnected);
     if (!wsConnected) {
       metrics.clear();
       gridEl.innerHTML = "";
       sensorCount = 0;
       uptimeS = 0;
       trainerState = null;
+      workoutState = null;
+      workoutLibrary = [];
+      latestCadence = null;
+      updateWorkoutPanel();
     }
     updateStatus();
     updateErgUi();
     renderDevices();
+    updateSensorPopup();
   },
   onSamples(samples) {
+    for (const s of samples) {
+      if (s.metric === METRIC_CADENCE) latestCadence = s.value;
+    }
     ingest(samples);
     if (currentScreen === "ride") render();
+    updateCadenceCue();
   },
   onSensorList(sensors) {
     sensorCount = sensors.length;
@@ -411,9 +800,26 @@ const client = new TelemetryClient(WS_URL, {
     devices = list;
     renderDevices();
   },
+  onWorkoutList(list) {
+    workoutLibrary = list;
+    workoutsScreen.setWorkoutList(list);
+    updateWorkoutPanel();
+  },
+  onWorkoutState(state) {
+    workoutState = state;
+    clearRideError();
+    workoutsScreen.setActiveWorkoutId(activeWorkoutId());
+    updateWorkoutPanel();
+    updateSensorPopup();
+  },
   onError(error: ServerError) {
     console.error(`[caferide] server error ${error.code}: ${error.message}`);
     statusEl.textContent = `error: ${error.message}`;
+    if (currentScreen === "workouts") {
+      workoutsScreen.showError(error.message);
+    } else if (currentScreen === "ride") {
+      setRideError(error.message);
+    }
   },
   onHeartbeat(uptime) {
     uptimeS = uptime;
@@ -424,5 +830,7 @@ const client = new TelemetryClient(WS_URL, {
 showScreen("home");
 updateStatus();
 updateErgUi();
+updateWorkoutPanel();
 renderDevices();
+workoutsScreen.setConnected(false);
 client.start();

@@ -35,6 +35,13 @@ Every WebSocket message (binary opcode) is exactly one frame:
 | `0x07` | `07` | server → client | `DEVICE_LIST` |
 | `0x08` | `08` | client → server | `SCAN` |
 | `0x09` | `09` | client → server | `SELECT_DEVICE` |
+| `0x0A` | `0a` | client → server | `SAVE_WORKOUT` |
+| `0x0B` | `0b` | client → server | `DELETE_WORKOUT` |
+| `0x0C` | `0c` | client → server | `START_WORKOUT` |
+| `0x0D` | `0d` | client → server | `STOP_WORKOUT` |
+| `0x0E` | `0e` | client → server | `SET_WORKOUT_PAUSED` |
+| `0x0F` | `0f` | server → client | `WORKOUT_LIST` |
+| `0x10` | `10` | server → client | `WORKOUT_STATE` |
 
 ## Metric codes
 
@@ -91,6 +98,9 @@ Error codes:
 | `3` | BLE unavailable |
 | `4` | BLE connect failure |
 | `5` | trainer control unavailable |
+| `6` | invalid workout definition |
+| `7` | workout not found |
+| `8` | workout active (manual ERG blocked) |
 
 ## `SET_TARGET_POWER` payload (client → server)
 
@@ -148,3 +158,114 @@ id     : id_len bytes (UTF-8; a device id from DEVICE_LIST)
 Disconnects the current device (leaving ERG off) and reconnects to the chosen one.
 Selections are persisted server-side (`~/.caferide/prefs`) so they auto-reconnect
 on the next launch.
+
+## Workouts
+
+A workout is an ordered list of steps; each step has a duration, a target power
+range (`start_power_w` → `end_power_w`, equal for a flat step; the runner
+interpolates linearly for a ramp) and an optional advisory cadence cue. The
+workout library is owned by the server (`~/.caferide/workouts`, seeded once with
+starter presets) and broadcast to every client.
+
+Step encoding (used by `SAVE_WORKOUT` and `WORKOUT_LIST`):
+
+```
+duration_s        : u16
+start_power_w     : u16
+end_power_w       : u16
+target_cadence    : u8   (0 = no cue)
+label_len         : u8
+label             : bytes (UTF-8)
+```
+
+Strings in workout frames are length-prefixed UTF-8 (`len:u8, bytes`).
+
+### `SAVE_WORKOUT` payload (client → server)
+
+```
+id_len    : u8   (0 = create; non-empty = update an existing workout)
+id        : bytes
+name_len  : u8
+name      : bytes
+step_count: u8
+steps     : step_count × step encoding
+```
+
+Invalid definitions → `ERROR` code 6; unknown id → code 7. On success the server
+persists and broadcasts `WORKOUT_LIST`.
+
+### `DELETE_WORKOUT` payload (client → server)
+
+```
+id_len : u8
+id     : bytes
+```
+
+On success the server persists and broadcasts `WORKOUT_LIST`.
+
+### `START_WORKOUT` payload (client → server)
+
+```
+id_len : u8
+id     : bytes
+```
+
+Starts the saved workout (replacing any active one). Requires an ERG-capable
+trainer control point; otherwise `ERROR` code 5. Starting releases the manual
+ERG lock until the workout stops or finishes.
+
+### `STOP_WORKOUT` payload (client → server)
+
+Empty. Stops the active workout and releases resistance (ERG off).
+
+### `SET_WORKOUT_PAUSED` payload (client → server)
+
+```
+paused : u8  (0 = resume, 1 = pause)
+```
+
+Manual pause/resume. The workout also auto-pauses while the trainer is
+disconnected or ERG control is unavailable, and resumes when ready.
+
+While a workout is active (running or paused), `SET_TARGET_POWER` is rejected
+with `ERROR` code 8 — the workout owns the ERG target.
+
+### `WORKOUT_LIST` payload (server → client)
+
+```
+count : u8
+repeat count times:
+  id_len     : u8
+  id         : bytes
+  name_len   : u8
+  name       : bytes
+  step_count : u8
+  steps      : step_count × step encoding
+```
+
+Sent on connect and after any save/delete.
+
+### `WORKOUT_STATE` payload (server → client)
+
+```
+status             : u8  (0 idle, 1 running, 2 paused, 3 finished)
+pause_reason       : u8  (0 none, 1 user, 2 trainer)
+workout_id_len     : u8
+workout_id         : bytes
+workout_name_len   : u8
+workout_name       : bytes
+step_index         : u8  (0-based)
+step_count         : u8
+step_label_len     : u8
+step_label         : bytes
+step_duration_s    : u16
+step_remaining_s   : u16
+target_power_w     : u16 (current interpolated target)
+target_cadence_rpm : u8
+total_elapsed_s    : u32
+workout_remaining_s: u32
+```
+
+Sent on every state change, once per second while running, and to each client on
+connect. On natural completion the status becomes `3` (finished) and ERG is
+released; the next start or stop resets to `0` (idle).

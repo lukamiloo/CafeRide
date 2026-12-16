@@ -6,219 +6,446 @@
   <title>CafeRide</title>
   <style>
     :root {
-      --bg: #0f1117;
-      --panel: #1a1d27;
-      --panel-2: #222634;
+      --bg: #0b0e15;
+      --panel: #161b28;
+      --panel-2: #1e2434;
+      --panel-3: #272f42;
       --accent: #4fd1c5;
-      --text: #e2e8f0;
-      --muted: #8b93a7;
-      --line: rgba(255, 255, 255, 0.08);
+      --text: #e8ecf4;
+      --muted: #8a93a8;
+      --line: rgba(255, 255, 255, 0.075);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --danger: #fb7185;
+      --amber: #f6c85f;
+      --effort: var(--accent);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: var(--bg);
+      background: radial-gradient(1100px 520px at 50% -8%, #182033 0%, var(--bg) 58%) fixed;
       color: var(--text);
-      font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       min-height: 100vh;
-      padding: 2rem;
+      padding: 2rem 1.5rem 3rem;
+      -webkit-font-smoothing: antialiased;
     }
     .muted { color: var(--muted); }
-
+    [hidden] { display: none !important; }
+    .screen { max-width: 1040px; margin: 0 auto; }
     .screen[hidden] { display: none; }
+
+    /* ---- Shared pills / buttons ---- */
+    #status, #home-status {
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 0.32rem 0.8rem;
+      white-space: nowrap;
+    }
+    #status.connected, #home-status.connected {
+      color: var(--accent);
+      border-color: rgba(79, 209, 197, 0.35);
+    }
+    .primary {
+      background: var(--accent);
+      color: #0b1220;
+      border: none;
+      border-radius: 10px;
+      padding: 0.6rem 1.15rem;
+      font-weight: 700;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: filter 0.15s;
+    }
+    .primary:hover:not(:disabled) { filter: brightness(1.08); }
+    .primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    .workout-actions button, .step-row button, .editor-card button, .wp-controls button,
+    .device-list button, .scan {
+      background: rgba(255, 255, 255, 0.035);
+      color: var(--text);
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      padding: 0.36rem 0.72rem;
+      font-size: 0.78rem;
+      font-weight: 550;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .workout-actions button:hover:not(:disabled), .step-row button:hover:not(:disabled),
+    .editor-card button:hover:not(:disabled), .wp-controls button:hover:not(:disabled),
+    .device-list button:hover:not(:disabled), .scan:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: rgba(79, 209, 197, 0.08);
+    }
+    .workout-actions button.primary, .editor-card button.primary, .wp-controls button.primary {
+      background: var(--accent);
+      color: #0b1220;
+      border: none;
+      font-weight: 700;
+    }
+    .workout-actions button.primary:hover:not(:disabled), .editor-card button.primary:hover:not(:disabled),
+    .wp-controls button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
 
     /* ---- Home ---- */
     .home-head {
       display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      margin-bottom: 2rem;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.55rem;
+      text-align: center;
+      margin: 2.6rem 0 2.4rem;
     }
-    .home-head h1 { font-size: 1.6rem; font-weight: 700; }
+    .home-head h1 { font-size: 2.5rem; font-weight: 800; letter-spacing: -0.03em; }
+    .home-sub { color: var(--muted); font-size: 0.95rem; }
     .home-cards {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 1rem;
-      max-width: 960px;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 1.1rem;
+      max-width: 860px;
+      margin: 0 auto;
     }
     .home-card {
-      background: var(--panel);
+      background: linear-gradient(160deg, #1c2334 0%, #151a27 100%);
       border: 1px solid var(--line);
-      border-radius: 16px;
-      padding: 1.6rem 1.3rem;
+      border-radius: 18px;
+      padding: 1.5rem 1.4rem;
       text-align: left;
       color: var(--text);
       cursor: pointer;
       display: flex;
       flex-direction: column;
       gap: 0.35rem;
-      transition: border-color 0.15s, transform 0.1s;
+      transition: border-color 0.15s, transform 0.12s, box-shadow 0.15s;
     }
-    .home-card:hover { border-color: var(--accent); transform: translateY(-2px); }
-    .home-card .card-icon { font-size: 1.6rem; }
-    .home-card .card-title { font-size: 1.15rem; font-weight: 600; }
-    .home-card .card-sub { font-size: 0.82rem; color: var(--muted); }
+    .home-card:hover {
+      border-color: var(--accent);
+      transform: translateY(-3px);
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
+    }
+    .home-card .card-icon {
+      width: 2.9rem;
+      height: 2.9rem;
+      display: grid;
+      place-items: center;
+      border-radius: 12px;
+      font-size: 1.35rem;
+      margin-bottom: 0.45rem;
+    }
+    .home-card:nth-child(1) .card-icon { background: rgba(79, 209, 197, 0.16); color: #4fd1c5; }
+    .home-card:nth-child(2) .card-icon { background: rgba(246, 200, 95, 0.16); color: #f6c85f; }
+    .home-card:nth-child(3) .card-icon { background: rgba(96, 165, 250, 0.16); color: #60a5fa; }
+    .home-card .card-title { font-size: 1.15rem; font-weight: 650; }
+    .home-card .card-sub { font-size: 0.82rem; color: var(--muted); line-height: 1.4; }
 
     /* ---- Top bar ---- */
-    .bar {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-      margin-bottom: 1.25rem;
-    }
-    .bar .back {
-      background: transparent;
-      color: var(--accent);
-      border: 1px solid var(--accent);
-      border-radius: 8px;
-      padding: 0.35rem 0.8rem;
-      font-size: 0.82rem;
-      cursor: pointer;
-    }
+    .bar { display: flex; align-items: center; gap: 0.65rem; margin-bottom: 1.35rem; flex-wrap: wrap; }
     .bar .spacer { flex: 1; }
-    #status { font-size: 0.85rem; }
-    #status.connected { color: var(--accent); }
-    #hud-btn {
-      background: transparent;
+    .bar .back {
+      background: rgba(255, 255, 255, 0.035);
       color: var(--accent);
-      border: 1px solid var(--accent);
-      border-radius: 8px;
-      padding: 0.35rem 0.8rem;
+      border: 1px solid rgba(79, 209, 197, 0.35);
+      border-radius: 999px;
+      padding: 0.4rem 0.85rem;
       font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .bar .back:hover { background: rgba(79, 209, 197, 0.12); }
+    #hud-btn {
+      background: rgba(79, 209, 197, 0.12);
+      color: var(--accent);
+      border: 1px solid rgba(79, 209, 197, 0.4);
+      border-radius: 999px;
+      padding: 0.4rem 0.85rem;
+      font-size: 0.8rem;
+      font-weight: 600;
       cursor: pointer;
     }
-    #hud-btn:hover { background: rgba(79, 209, 197, 0.12); }
+    #hud-btn:hover { background: rgba(79, 209, 197, 0.2); }
 
     /* ---- Ride: ERG panel + metric cards ---- */
     .erg {
-      background: var(--panel);
-      border-radius: 12px;
-      padding: 1rem;
-      margin-bottom: 1rem;
+      background: linear-gradient(165deg, #1a2030 0%, #141925 100%);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 1.05rem 1.2rem;
+      margin-bottom: 1.1rem;
     }
     .erg.disabled { opacity: 0.55; }
-    .erg-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 0.75rem;
-    }
-    .erg .label {
-      font-size: 0.75rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-    }
+    .erg-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.8rem; }
+    .erg .label { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
     #erg-status { font-size: 0.8rem; color: var(--muted); }
     .erg-controls { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
     #erg-toggle {
       background: var(--accent);
       color: #0b1220;
       border: none;
-      border-radius: 8px;
-      padding: 0.55rem 1.1rem;
-      font-weight: 600;
+      border-radius: 10px;
+      padding: 0.6rem 1.15rem;
+      font-weight: 700;
       font-size: 0.9rem;
       cursor: pointer;
     }
-    #erg-toggle.active { background: #f56565; color: #fff; }
+    #erg-toggle.active { background: #fb7185; color: #fff; }
     #erg-toggle:disabled { cursor: not-allowed; }
     .erg-slider { display: flex; align-items: center; gap: 0.75rem; flex: 1; min-width: 220px; }
     #erg-slider { flex: 1; accent-color: var(--accent); }
-    #erg-target { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 64px; text-align: right; }
+    #erg-target { font-variant-numeric: tabular-nums; font-weight: 650; min-width: 64px; text-align: right; }
 
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 1rem;
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 1rem; }
+    .card {
+      background: linear-gradient(165deg, #1b2132 0%, #141a26 100%);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 1.05rem 1.15rem 0.9rem;
     }
-    .card { background: var(--panel); border-radius: 12px; padding: 1rem; }
-    .card .label {
-      font-size: 0.75rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-    }
-    .card .value { font-size: 2rem; font-weight: 700; margin: 0.25rem 0; font-variant-numeric: tabular-nums; }
-    .card .unit { font-size: 0.85rem; color: var(--muted); }
-    .card canvas { width: 100%; height: 48px; margin-top: 0.5rem; }
+    .card .label { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+    .card .value { font-size: 2.25rem; font-weight: 750; letter-spacing: -0.02em; margin: 0.25rem 0 0.1rem; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .card .unit { font-size: 0.82rem; color: var(--muted); }
+    .card canvas { width: 100%; height: 46px; margin-top: 0.55rem; display: block; }
 
-    /* ---- Placeholder (Workouts) ---- */
+    /* ---- Placeholder / empty state ---- */
     .placeholder {
       background: var(--panel);
-      border: 1px dashed var(--line);
-      border-radius: 16px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 18px;
       padding: 3rem 2rem;
       text-align: center;
       max-width: 560px;
+      margin: 1.5rem auto;
     }
-    .placeholder h2 { font-size: 1.2rem; margin-bottom: 0.5rem; }
-    .placeholder p { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.25rem; }
-    .primary {
-      background: var(--accent);
-      color: #0b1220;
-      border: none;
-      border-radius: 8px;
-      padding: 0.55rem 1.2rem;
-      font-weight: 600;
-      font-size: 0.9rem;
-      cursor: pointer;
-    }
+    .placeholder h2 { font-size: 1.25rem; margin-bottom: 0.45rem; }
+    .placeholder p { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.2rem; }
 
     /* ---- Settings: sensor groups ---- */
-    .sensors { display: flex; flex-direction: column; gap: 1rem; max-width: 760px; }
+    .sensors { display: flex; flex-direction: column; gap: 1rem; max-width: 780px; margin: 0 auto; }
     .sensor-group {
-      background: var(--panel);
-      border-radius: 12px;
-      padding: 1rem 1.1rem;
+      background: linear-gradient(165deg, #1b2132 0%, #141a26 100%);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 1.05rem 1.15rem;
     }
-    .sensor-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 0.75rem;
-    }
-    .sensor-head h3 { font-size: 0.95rem; font-weight: 600; }
-    .scan {
-      background: transparent;
-      color: var(--accent);
-      border: 1px solid var(--accent);
-      border-radius: 8px;
-      padding: 0.3rem 0.75rem;
-      font-size: 0.78rem;
-      cursor: pointer;
-    }
-    .scan:disabled { opacity: 0.5; cursor: not-allowed; }
-    .device-list { list-style: none; display: flex; flex-direction: column; gap: 0.4rem; }
+    .sensor-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; }
+    .sensor-head h3 { font-size: 0.95rem; font-weight: 650; }
+    .device-list { list-style: none; display: flex; flex-direction: column; gap: 0.35rem; }
     .device-list li {
       display: flex;
       align-items: center;
       gap: 0.6rem;
-      font-size: 0.85rem;
-      padding: 0.35rem 0;
+      font-size: 0.86rem;
+      padding: 0.45rem 0;
       border-top: 1px solid var(--line);
     }
     .device-list li:first-child { border-top: none; }
     .device-list .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .device-list .id { color: var(--muted); font-size: 0.72rem; }
     .badge {
-      font-size: 0.68rem;
-      padding: 0.1rem 0.5rem;
-      border-radius: 6px;
+      font-size: 0.66rem;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      padding: 0.12rem 0.5rem;
+      border-radius: 999px;
       background: var(--panel-2);
       color: var(--muted);
     }
     .badge.connected { background: var(--accent); color: #0b1220; }
-    .device-list button {
-      background: transparent;
-      color: var(--text);
-      border: 1px solid #3a4157;
-      border-radius: 6px;
-      padding: 0.2rem 0.6rem;
-      font-size: 0.78rem;
-      cursor: pointer;
+    .badge.preset { background: rgba(246, 200, 95, 0.12); color: #f6c85f; }
+    .sensor-group .empty { color: var(--muted); font-size: 0.82rem; padding-top: 0.2rem; }
+
+    .error-banner {
+      background: rgba(251, 113, 133, 0.12);
+      border: 1px solid rgba(251, 113, 133, 0.5);
+      color: #fecdd3;
+      border-radius: 10px;
+      padding: 0.55rem 0.8rem;
+      font-size: 0.82rem;
+      margin-bottom: 1rem;
     }
-    .device-list button:disabled { opacity: 0.4; cursor: not-allowed; }
-    .sensor-group .empty { color: var(--muted); font-size: 0.82rem; }
+
+    /* ---- Workouts: library ---- */
+    .workout-library { display: flex; flex-direction: column; gap: 0.8rem; max-width: 960px; margin: 0 auto; }
+    .workout-item {
+      background: linear-gradient(165deg, #1b2132 0%, #141a26 100%);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 1rem 1.15rem;
+      display: flex;
+      align-items: center;
+      gap: 1.15rem;
+      transition: border-color 0.15s;
+    }
+    .workout-item:hover { border-color: rgba(79, 209, 197, 0.35); }
+    .workout-info { flex: 1; min-width: 0; }
+    .workout-name { font-weight: 650; font-size: 1rem; display: flex; align-items: center; gap: 0.5rem; }
+    .workout-meta { font-size: 0.78rem; color: var(--muted); margin-top: 0.2rem; }
+    .workout-profile { width: 150px; height: 42px; flex-shrink: 0; }
+    .workout-actions { display: flex; gap: 0.45rem; flex-shrink: 0; }
+
+    /* ---- Workouts: inline editor ---- */
+    .workout-editor { max-width: 960px; margin: 0 auto; }
+    .editor-card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1.2rem 1.3rem; }
+    .editor-card h2 { font-size: 1.1rem; margin-bottom: 0.85rem; }
+    .editor-card label.field {
+      display: block;
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+    .editor-card input[type="text"], .editor-card input[type="number"] {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      padding: 0.38rem 0.5rem;
+      font-size: 0.84rem;
+      outline: none;
+    }
+    .editor-card input:focus { border-color: var(--accent); }
+    .step-rows { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.8rem 0; }
+    .step-row { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+    .step-row .step-label { width: 132px; }
+    .step-row .num { width: 58px; }
+    .step-row .step-power { width: 74px; }
+    .step-row .arrow { color: var(--muted); font-size: 0.8rem; }
+    .step-row .unit { color: var(--muted); font-size: 0.72rem; }
+    .step-row .ramp-toggle { display: flex; align-items: center; gap: 0.28rem; font-size: 0.75rem; color: var(--muted); cursor: pointer; }
+    .step-row .spacer { flex: 1; }
+    .editor-actions { display: flex; gap: 0.55rem; margin-top: 0.9rem; }
+    .editor-error { color: #fda4af; font-size: 0.8rem; margin-top: 0.5rem; min-height: 1em; }
+
+    /* ---- Ride: active workout panel ---- */
+    .workout-panel {
+      background: linear-gradient(165deg, #1a2030 0%, #131824 100%);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 1.15rem 1.3rem 1.1rem;
+      margin-bottom: 1.1rem;
+    }
+    .workout-panel.paused { border-color: rgba(246, 200, 95, 0.35); }
+    .workout-panel.complete .wp-head .wp-controls { display: none; }
+    .wp-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.9rem; }
+    .wp-title { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; }
+    .wp-eyebrow { font-size: 0.66rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+    #wp-name { font-size: 1.05rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wp-controls { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    .wp-hero { display: flex; gap: 0.9rem; align-items: stretch; flex-wrap: wrap; margin-bottom: 0.75rem; }
+    .wp-step-block { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 0.25rem; padding-right: 0.2rem; }
+    .wp-step-line { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+    .wp-chip {
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--effort, var(--accent));
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 0.2rem 0.55rem;
+      white-space: nowrap;
+    }
+    #wp-step-label { font-size: 1rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wp-countdown { font-size: 2.7rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+    .wp-totals { display: flex; gap: 1rem; flex-wrap: wrap; font-size: 0.78rem; color: var(--muted); }
+    .wp-totals b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+    #wp-pause-reason { color: var(--amber); font-weight: 650; }
+    .wp-bar { height: 8px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin-top: 0.45rem; }
+    #wp-bar-fill { height: 100%; width: 0%; background: var(--effort, var(--accent)); border-radius: 999px; transition: width 0.25s linear; }
+    .wp-target {
+      flex: 0 0 172px;
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 0.8rem 0.9rem 0.7rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 0.1rem;
+    }
+    .wp-target-label { font-size: 0.62rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+    .wp-target-value {
+      display: flex;
+      align-items: baseline;
+      justify-content: center;
+      gap: 0.25rem;
+      font-size: 3.7rem;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.035em;
+      color: var(--effort, var(--accent));
+      font-variant-numeric: tabular-nums;
+    }
+    .wp-target-unit { font-size: 0.9rem; font-weight: 650; color: var(--muted); letter-spacing: 0; }
+    .wp-target-sub { font-size: 0.72rem; color: var(--muted); min-height: 1em; font-variant-numeric: tabular-nums; }
+    .wp-target-sub.on { color: var(--accent); font-weight: 650; }
+    .wp-profile { display: block; width: 100%; height: 88px; margin: 0.1rem 0 0.75rem; }
+    .wp-next {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0.6rem 0.85rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .wp-next .next-badge { font-size: 0.62rem; font-weight: 800; letter-spacing: 0.12em; color: #0b1220; background: var(--accent); padding: 0.16rem 0.5rem; border-radius: 999px; }
+    .wp-next .next-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .wp-next .next-label { color: var(--text); font-weight: 650; }
+    .wp-next b { color: var(--text); font-weight: 650; }
+    .wp-next .next-final { color: var(--text); font-weight: 600; }
+    .wp-complete-title { font-size: 1.45rem; font-weight: 750; margin-bottom: 0.65rem; }
+
+    /* ---- Confirmation modal ---- */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: grid;
+      place-items: center;
+      background: rgba(4, 7, 12, 0.62);
+      backdrop-filter: blur(3px);
+      padding: 1.5rem;
+    }
+    .modal {
+      width: 100%;
+      max-width: 430px;
+      background: linear-gradient(165deg, #1c2334 0%, #151a27 100%);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 1.5rem 1.6rem 1.35rem;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    }
+    .modal h2 { font-size: 1.25rem; font-weight: 700; margin-bottom: 0.55rem; }
+    .modal p { font-size: 0.9rem; color: var(--text); line-height: 1.5; margin-bottom: 0.45rem; }
+    .modal .modal-note { font-size: 0.78rem; color: var(--muted); margin-bottom: 1.15rem; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 0.55rem; }
+    .modal-actions button {
+      background: rgba(255, 255, 255, 0.035);
+      color: var(--text);
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      padding: 0.52rem 1rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s, filter 0.15s;
+    }
+    .modal-actions button:hover { border-color: var(--accent); background: rgba(79, 209, 197, 0.08); }
+    .modal-actions button.primary { background: var(--accent); color: #0b1220; border: none; font-weight: 700; }
+    .modal-actions button.primary:hover { filter: brightness(1.08); background: var(--accent); }
+    .modal-actions button.discard { color: #fecdd3; }
+    .modal-actions button.discard:hover { border-color: var(--danger); background: rgba(251, 113, 133, 0.08); }
   </style>
 </head>
 <body>
@@ -226,7 +453,8 @@
   <section id="screen-home" class="screen">
     <div class="home-head">
       <h1>CafeRide</h1>
-      <span id="home-status" class="muted">connecting…</span>
+      <p class="home-sub">Indoor cycling trainer dashboard</p>
+      <span id="home-status">connecting…</span>
     </div>
     <div class="home-cards">
       <button class="home-card" type="button" data-screen="ride">
@@ -237,7 +465,7 @@
       <button class="home-card" type="button" data-screen="workouts">
         <span class="card-icon">☰</span>
         <span class="card-title">Workouts</span>
-        <span class="card-sub">Create or select a workout</span>
+        <span class="card-sub">Create or select a structured ERG workout</span>
       </button>
       <button class="home-card" type="button" data-screen="settings">
         <span class="card-icon">⚙</span>
@@ -255,6 +483,53 @@
       <span id="status">disconnected</span>
       <button id="hud-btn" type="button" hidden>Pop out HUD</button>
     </div>
+    <div id="ride-error" class="error-banner" hidden></div>
+    <section id="workout-panel" class="workout-panel" hidden>
+      <div class="wp-head">
+        <div class="wp-title">
+          <span class="wp-eyebrow">Workout</span>
+          <span id="wp-name"></span>
+        </div>
+        <div class="wp-controls">
+          <button id="wp-pause" type="button">Pause</button>
+          <button id="wp-stop" type="button">Stop</button>
+        </div>
+      </div>
+      <div id="wp-running">
+        <div class="wp-hero">
+          <div class="wp-step-block">
+            <div class="wp-step-line">
+              <span id="wp-step" class="wp-chip"></span>
+              <span id="wp-step-label"></span>
+            </div>
+            <div class="wp-countdown" id="wp-remaining">0:00</div>
+            <div class="wp-totals">
+              <span>Total <b id="wp-elapsed">0:00</b> / <b id="wp-total-remaining">0:00</b></span>
+              <span id="wp-pause-reason"></span>
+            </div>
+            <div class="wp-bar"><div id="wp-bar-fill"></div></div>
+          </div>
+          <div class="wp-target">
+            <div class="wp-target-label">Target power</div>
+            <div class="wp-target-value"><span id="wp-target">0</span><span class="wp-target-unit">W</span></div>
+          </div>
+          <div class="wp-target">
+            <div class="wp-target-label">Cadence</div>
+            <div class="wp-target-value"><span id="wp-cadence">—</span><span class="wp-target-unit">rpm</span></div>
+            <div class="wp-target-sub" id="wp-cadence-sub"></div>
+          </div>
+        </div>
+        <canvas id="wp-profile" class="wp-profile" width="960" height="88"></canvas>
+        <div id="wp-next" class="wp-next"></div>
+      </div>
+      <div id="wp-complete" hidden>
+        <div class="wp-complete-title">Workout complete</div>
+        <div class="wp-controls">
+          <button id="wp-repeat" class="primary" type="button">Repeat</button>
+          <button id="wp-home" type="button">Back to Home</button>
+        </div>
+      </div>
+    </section>
     <section id="erg" class="erg disabled">
       <div class="erg-head">
         <span class="label">ERG mode</span>
@@ -271,17 +546,21 @@
     <main class="grid" id="metrics"></main>
   </section>
 
-  <!-- ===== Workouts (placeholder) ===== -->
+  <!-- ===== Workouts ===== -->
   <section id="screen-workouts" class="screen" hidden>
     <div class="bar">
       <button class="back" type="button" data-screen="home">‹ Home</button>
+      <span class="spacer"></span>
+      <button id="new-workout-btn" class="primary" type="button">New workout</button>
     </div>
-    <div class="placeholder">
-      <h2>Workouts</h2>
-      <p>Structured workouts are coming soon. For now, start a Free Ride and control
-         resistance with ERG.</p>
-      <button class="primary" type="button" data-screen="ride">Start Free Ride</button>
+    <div id="workouts-error" class="error-banner" hidden></div>
+    <div id="workout-library" class="workout-library"></div>
+    <div id="workout-empty" class="placeholder" hidden>
+      <h2>No workouts yet</h2>
+      <p>Create a structured ERG workout to get started.</p>
+      <button class="primary" type="button" data-new-workout>New workout</button>
     </div>
+    <div id="workout-editor" class="workout-editor" hidden></div>
   </section>
 
   <!-- ===== Settings ===== -->
@@ -293,6 +572,35 @@
     </div>
     <div class="sensors" id="sensors"></div>
   </section>
+
+  <!-- ===== Confirmation modal ===== -->
+  <div id="end-workout-modal" class="modal-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="end-workout-title">
+      <h2 id="end-workout-title">End workout?</h2>
+      <p id="end-workout-body">Do you want to end this workout and save your ride?</p>
+      <p class="modal-note">Saving your ride is a placeholder for now — nothing is written yet.</p>
+      <div class="modal-actions">
+        <button id="end-workout-cancel" type="button">Cancel</button>
+        <button id="end-workout-discard" class="discard" type="button">Exit without saving</button>
+        <button id="end-workout-confirm" class="primary" type="button">End &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Sensor disconnected modal (active workout) ===== -->
+  <div id="sensor-modal" class="modal-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sensor-modal-title">
+      <h2 id="sensor-modal-title">Sensor disconnected</h2>
+      <p>Your sensor disconnected, so the workout has been paused. Reconnect your trainer to continue.</p>
+      <p class="modal-note" id="sensor-modal-status">
+        Your workout will resume automatically once the sensor is back.
+      </p>
+      <div class="modal-actions">
+        <button id="sensor-dismiss" type="button">Dismiss</button>
+        <button id="sensor-scan" class="primary" type="button">Scan</button>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

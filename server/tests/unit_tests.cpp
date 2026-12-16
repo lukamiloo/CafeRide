@@ -2,11 +2,15 @@
 // builders and the BLE parsers. Run via CTest (`ctest`) or directly.
 #include "ble_parsers.hpp"
 #include "protocol.hpp"
+#include "workout.hpp"
+#include "workout_store.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -204,11 +208,235 @@ void test_parsers() {
     }
 }
 
+void test_workout_runner() {
+    using Runner = caferide::WorkoutRunner;
+    using Clock = Runner::Clock;
+    using WStatus = caferide::WorkoutStatus;
+    using PReason = caferide::WorkoutPauseReason;
+
+    caferide::Workout w;
+    w.id = "w1";
+    w.name = "Test";
+    w.steps = {
+        {"Flat", 10, 100, 100, 0},
+        {"Ramp", 10, 100, 200, 90},
+    };
+
+    const auto t0 = Clock::now();
+    auto at = [&](double s) {
+        return t0 + std::chrono::duration_cast<Clock::duration>(
+                        std::chrono::duration<double>(s));
+    };
+    // Tick in 0.5 s increments (real ticks are 0.1 s; this also stays inside
+    // the per-tick advance cap).
+    auto advance = [&](Runner& r, double& cur, double to, bool ready = true) {
+        while (cur + 0.5 <= to + 1e-9) {
+            cur += 0.5;
+            r.tick(at(cur), ready);
+        }
+        if (cur < to - 1e-9) {
+            cur = to;
+            r.tick(at(cur), ready);
+        }
+    };
+
+    Runner r;
+    r.start(w, t0);
+    {
+        double cur = 0.0;
+        CHECK(r.active());
+        CHECK(r.status() == WStatus::Running);
+        CHECK_EQ(r.target_power_w(), 100);
+
+        auto s = r.snapshot();
+        CHECK_EQ(s.step_index, 0);
+        CHECK_EQ(s.step_count, 2);
+        CHECK_EQ(s.step_remaining_s, 10);
+        CHECK_EQ(s.workout_remaining_s, 20);
+        CHECK_EQ(s.total_elapsed_s, 0);
+        CHECK(s.step_label == "Flat");
+
+        // Halfway through the flat step.
+        advance(r, cur, 5.0);
+        s = r.snapshot();
+        CHECK(r.status() == WStatus::Running);
+        CHECK_EQ(r.target_power_w(), 100);
+        CHECK_EQ(s.step_index, 0);
+        CHECK_EQ(s.step_remaining_s, 5);
+        CHECK_EQ(s.workout_remaining_s, 15);
+        CHECK_EQ(s.total_elapsed_s, 5);
+
+        // Exactly at the boundary -> step 1, target starts at the ramp's start.
+        advance(r, cur, 10.0);
+        s = r.snapshot();
+        CHECK_EQ(s.step_index, 1);
+        CHECK_EQ(s.step_remaining_s, 10);
+        CHECK_EQ(s.total_elapsed_s, 10);
+        CHECK_EQ(r.target_power_w(), 100);
+        CHECK_EQ(s.target_cadence_rpm, 90);
+        CHECK(s.step_label == "Ramp");
+
+        // Mid-ramp: 100 -> 200 over 10 s at 5 s = 150 W.
+        advance(r, cur, 15.0);
+        s = r.snapshot();
+        CHECK_EQ(s.step_index, 1);
+        CHECK_EQ(r.target_power_w(), 150);
+        CHECK_EQ(s.target_power_w, 150);
+        CHECK_EQ(s.step_remaining_s, 5);
+        CHECK_EQ(s.total_elapsed_s, 15);
+
+        // Complete.
+        advance(r, cur, 20.0);
+        s = r.snapshot();
+        CHECK(r.status() == WStatus::Finished);
+        CHECK(!r.active());
+        CHECK_EQ(r.target_power_w(), 0);
+        CHECK_EQ(s.total_elapsed_s, 20);
+        CHECK_EQ(s.workout_remaining_s, 0);
+        CHECK(s.workout_id == "w1");
+    }
+
+    // Stop resets to Idle.
+    r.start(w, at(0.0));
+    {
+        double cur = 0.0;
+        advance(r, cur, 2.0);
+        r.stop();
+        CHECK(!r.active());
+        CHECK(r.status() == WStatus::Idle);
+        CHECK_EQ(r.target_power_w(), 0);
+        CHECK(r.snapshot().workout_id.empty());
+    }
+
+    // User pause freezes elapsed time; resume continues.
+    Runner r2;
+    r2.start(w, at(0.0));
+    {
+        double cur = 0.0;
+        advance(r2, cur, 3.0);
+        CHECK_EQ(r2.snapshot().total_elapsed_s, 3);
+        r2.set_user_paused(true, at(3.0));
+        CHECK(r2.status() == WStatus::Paused);
+        CHECK(r2.snapshot().pause_reason == PReason::User);
+        r2.tick(at(6.0), true); // 3 s pass while paused
+        CHECK_EQ(r2.snapshot().total_elapsed_s, 3);
+        r2.set_user_paused(false, at(6.0));
+        r2.tick(at(7.0), true);
+        CHECK(r2.status() == WStatus::Running);
+        CHECK_EQ(r2.snapshot().total_elapsed_s, 4);
+    }
+
+    // Auto-pause when the trainer isn't ready; resumes when it is.
+    Runner r3;
+    r3.start(w, at(0.0));
+    {
+        double cur = 0.0;
+        advance(r3, cur, 1.0);
+        CHECK_EQ(r3.snapshot().total_elapsed_s, 1);
+        r3.tick(at(2.0), false);
+        CHECK(r3.status() == WStatus::Paused);
+        CHECK(r3.snapshot().pause_reason == PReason::Trainer);
+        CHECK_EQ(r3.snapshot().total_elapsed_s, 1);
+        r3.tick(at(5.0), true); // trainer returns 3 s later; capped advance
+        CHECK(r3.status() == WStatus::Running);
+        CHECK_EQ(r3.snapshot().total_elapsed_s, 2);
+    }
+
+    // An event-loop stall (long gap between ticks) must not fast-forward the
+    // workout: a single tick advances at most 1 s.
+    Runner r4;
+    r4.start(w, at(0.0));
+    r4.tick(at(15.0), true);
+    CHECK(r4.status() == WStatus::Running);
+    CHECK_EQ(r4.snapshot().total_elapsed_s, 1);
+    CHECK_EQ(r4.snapshot().step_index, 0);
+
+    // Validation.
+    std::string err;
+    caferide::Workout good;
+    good.name = "Good";
+    good.steps = {{"", 60, 100, 100, 0}};
+    CHECK(caferide::validate_workout(good, err));
+    caferide::Workout bad = good;
+    bad.steps[0].duration_s = 0;
+    CHECK(!caferide::validate_workout(bad, err));
+    bad = good;
+    bad.steps.clear();
+    CHECK(!caferide::validate_workout(bad, err));
+    bad = good;
+    bad.name = "a|b";
+    CHECK(!caferide::validate_workout(bad, err));
+    bad = good;
+    bad.steps[0].target_cadence_rpm = 5;
+    CHECK(!caferide::validate_workout(bad, err));
+}
+
+void test_workout_store() {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir =
+        fs::temp_directory_path() / ("caferide-workouts-test-" + std::to_string(stamp));
+    const fs::path path = dir / "workouts";
+
+    // First load with no file seeds the starter presets.
+    caferide::WorkoutStore store(path.string());
+    store.load();
+    CHECK(store.all().size() >= 3);
+    CHECK(store.find("preset-warmup").has_value());
+    CHECK(fs::exists(path));
+
+    // Create assigns an id and persists.
+    std::vector<caferide::WorkoutStep> steps = {{"Warm", 60, 100, 150, 90}};
+    auto created = store.create("My Test", steps);
+    CHECK(!created.id.empty());
+    CHECK(store.find(created.id).has_value());
+    CHECK_EQ(store.all().size(), 4);
+
+    // Reload from disk: created workout and presets are there.
+    caferide::WorkoutStore store2(path.string());
+    store2.load();
+    auto found = store2.find(created.id);
+    CHECK(found.has_value());
+    if (found) {
+        CHECK(found->name == "My Test");
+        CHECK_EQ(found->steps.size(), 1);
+        CHECK_EQ(found->steps[0].start_power_w, 100);
+        CHECK_EQ(found->steps[0].end_power_w, 150);
+        CHECK_EQ(found->steps[0].target_cadence_rpm, 90);
+    }
+    CHECK(store2.find("preset-threshold").has_value());
+
+    // Update.
+    CHECK(store2.update(created.id, "Renamed", {{"Only", 30, 50, 50, 0}}));
+    caferide::WorkoutStore store3(path.string());
+    store3.load();
+    auto renamed = store3.find(created.id);
+    CHECK(renamed.has_value());
+    if (renamed) {
+        CHECK(renamed->name == "Renamed");
+        CHECK_EQ(renamed->steps.size(), 1);
+        CHECK_EQ(renamed->steps[0].duration_s, 30);
+    }
+
+    // Delete persists; deleting a preset doesn't re-seed it on reload.
+    CHECK(store3.remove(created.id));
+    CHECK(store3.remove("preset-warmup"));
+    caferide::WorkoutStore store4(path.string());
+    store4.load();
+    CHECK(!store4.find(created.id).has_value());
+    CHECK(!store4.find("preset-warmup").has_value());
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 } // namespace
 
 int main() {
     test_protocol();
     test_parsers();
+    test_workout_runner();
+    test_workout_store();
 
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

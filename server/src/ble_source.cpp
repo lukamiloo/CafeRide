@@ -561,6 +561,9 @@ private:
                     std::printf("[ble] trainer has no usable data characteristic\n");
                 }
 
+                // Companion sensors (HR, cadence) are optional: a failed connect
+                // or a later drop must never tear down the trainer connection.
+                bool strap_active = false;
                 if (have_strap) {
                     try {
                         std::printf("[ble] connecting to HR %s (%s)\n",
@@ -581,18 +584,20 @@ private:
                                 strap.notify(hr_svc, hr_chr,
                                              [this](ByteArray payload) { on_hr(payload); });
                                 std::printf("[ble] subscribed to Heart Rate Measurement\n");
+                                {
+                                    std::lock_guard<std::mutex> lock(switch_m_);
+                                    active_hr_id_ = strap.identifier();
+                                }
+                                mark_connected(active_hr_id_, DeviceKind::HeartRate, true);
+                                strap_active = true;
                             }
-                            {
-                                std::lock_guard<std::mutex> lock(switch_m_);
-                                active_hr_id_ = strap.identifier();
-                            }
-                            mark_connected(active_hr_id_, DeviceKind::HeartRate, true);
                         }
                     } catch (const std::exception& e) {
                         std::printf("[ble] HR connect failed: %s\n", e.what());
                     }
                 }
 
+                bool cadence_active = false;
                 if (have_cadence) {
                     try {
                         std::printf("[ble] connecting to cadence %s (%s)\n",
@@ -611,24 +616,32 @@ private:
                             if (!csc_chr.empty()) {
                                 cadence.notify(csc_svc, csc_chr,
                                                [this](ByteArray payload) { on_csc(payload); });
+                                {
+                                    std::lock_guard<std::mutex> lock(switch_m_);
+                                    active_cadence_id_ = cadence.identifier();
+                                }
+                                mark_connected(active_cadence_id_, DeviceKind::Cadence, true);
                                 cadence_external_.store(true);
+                                cadence_active = true;
                                 std::printf("[ble] subscribed to CSC Measurement\n");
                             }
-                            {
-                                std::lock_guard<std::mutex> lock(switch_m_);
-                                active_cadence_id_ = cadence.identifier();
-                            }
-                            mark_connected(active_cadence_id_, DeviceKind::Cadence, true);
                         }
                     } catch (const std::exception& e) {
                         std::printf("[ble] cadence connect failed: %s\n", e.what());
                     }
                 }
 
-                // Stay connected until the trainer drops, a switch/refresh is
-                // requested, or the app shuts down — applying the latest desired
-                // ERG target in the meantime.
-                while (run_.load() && trainer.is_connected()) {
+                // Stay connected until the trainer really drops, a switch/refresh
+                // is requested, or the app shuts down — applying the latest desired
+                // ERG target in the meantime. Debounce the trainer link check so a
+                // momentary is_connected() glitch doesn't tear the session down.
+                int trainer_miss = 0;
+                while (run_.load()) {
+                    if (!trainer.is_connected()) {
+                        if (++trainer_miss >= 3) break;
+                    } else {
+                        trainer_miss = 0;
+                    }
                     int watts = -1;
                     if (ctrl_.take_desired(watts)) {
                         const bool redundant = ctrl_.has_control() &&
@@ -674,14 +687,37 @@ private:
                             cur_cadence = active_cadence_id_;
                         }
                         if (!cur_trainer.empty()) mark_connected(cur_trainer, DeviceKind::Trainer, true);
-                        if (!cur_hr.empty()) mark_connected(cur_hr, DeviceKind::HeartRate, true);
-                        if (!cur_cadence.empty()) mark_connected(cur_cadence, DeviceKind::Cadence, true);
+                        if (strap_active && !cur_hr.empty())
+                            mark_connected(cur_hr, DeviceKind::HeartRate, true);
+                        if (cadence_active && !cur_cadence.empty())
+                            mark_connected(cur_cadence, DeviceKind::Cadence, true);
                     }
 
-                    // If a companion sensor drops, drop everything and rescan so
-                    // it can reconnect alongside the trainer.
-                    if (have_strap && !strap.is_connected()) break;
-                    if (have_cadence && !cadence.is_connected()) break;
+                    // A companion disconnect is non-fatal: keep the trainer (and
+                    // the other sensor) running, just mark the companion gone.
+                    if (strap_active && !strap.is_connected()) {
+                        strap_active = false;
+                        std::string old;
+                        {
+                            std::lock_guard<std::mutex> lock(switch_m_);
+                            old = std::move(active_hr_id_);
+                            active_hr_id_.clear();
+                        }
+                        if (!old.empty()) mark_connected(old, DeviceKind::HeartRate, false);
+                        std::printf("[ble] HR sensor disconnected\n");
+                    }
+                    if (cadence_active && !cadence.is_connected()) {
+                        cadence_active = false;
+                        cadence_external_.store(false);
+                        std::string old;
+                        {
+                            std::lock_guard<std::mutex> lock(switch_m_);
+                            old = std::move(active_cadence_id_);
+                            active_cadence_id_.clear();
+                        }
+                        if (!old.empty()) mark_connected(old, DeviceKind::Cadence, false);
+                        std::printf("[ble] cadence sensor disconnected\n");
+                    }
 
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
@@ -722,7 +758,7 @@ private:
                     } catch (const std::exception&) {
                     }
                 }
-                if (have_strap && strap.is_connected()) {
+                if (strap_active && strap.is_connected()) {
                     try {
                         strap.disconnect();
                     } catch (const std::exception&) {
@@ -734,7 +770,7 @@ private:
                     } catch (const std::exception&) {
                     }
                 }
-                if (have_cadence && cadence.is_connected()) {
+                if (cadence_active && cadence.is_connected()) {
                     try {
                         cadence.disconnect();
                     } catch (const std::exception&) {

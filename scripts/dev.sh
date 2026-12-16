@@ -36,6 +36,7 @@ RUN_DESKTOP="${DESKTOP:-1}"
 BACKEND_PID=""
 FRONTEND_PID=""
 DESKTOP_PID=""
+SMOKE_BACKEND_PID=""
 DESKTOP_LOG="${TMPDIR:-/tmp}/caferide-desktop.log"
 
 # Electron binary path differs by platform.
@@ -48,7 +49,7 @@ electron_bin() {
 }
 
 cleanup() {
-    for pid in "$DESKTOP_PID" "$FRONTEND_PID" "$BACKEND_PID"; do
+    for pid in "$SMOKE_BACKEND_PID" "$DESKTOP_PID" "$FRONTEND_PID" "$BACKEND_PID"; do
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
@@ -171,17 +172,44 @@ fi
 # ---- 7. Smoke test --------------------------------------------------------
 
 if [[ "$RUN_SMOKE" == "1" ]]; then
-    echo "==> Running end-to-end protocol smoke test"
-    for _ in $(seq 1 30); do
-        if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-            break
-        fi
-        sleep 0.2
-    done
-    if node "$ROOT/scripts/protocol_smoke.mjs" "ws://127.0.0.1:$BACKEND_PORT"; then
-        echo "==> Smoke test passed"
+    echo "==> Running end-to-end protocol smoke test (isolated mock backend)"
+    # The smoke test switches sensors, drives ERG and starts/removes a short
+    # test workout. Run it against a throwaway mock backend on its own port and
+    # temporary workout library so it never touches the live app backend / real
+    # trainer (no sensor reconnect, no ERG changes, no test workout appearing
+    # in the UI) and never mutates ~/.caferide/workouts.
+    SMOKE_PORT="${SMOKE_PORT:-}"
+    if [[ -z "$SMOKE_PORT" ]]; then
+        for p in $(seq 19002 19020); do
+            if ! lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; then
+                SMOKE_PORT="$p"
+                break
+            fi
+        done
+    fi
+    if [[ -z "$SMOKE_PORT" ]]; then
+        echo "==> Skipping smoke test (no free port found)" >&2
     else
-        echo "==> Smoke test reported failures (servers still running)" >&2
+        SMOKE_LIB="$(mktemp "${TMPDIR:-/tmp}/caferide-smoke-workouts.XXXXXX")"
+        rm -f "$SMOKE_LIB" # let the backend seed presets into a fresh file
+        CAFERIDE_WORKOUTS_FILE="$SMOKE_LIB" \
+            "$ROOT/build/bin/caferide-backend" "$SMOKE_PORT" --mock >/dev/null 2>&1 &
+        SMOKE_BACKEND_PID=$!
+        for _ in $(seq 1 30); do
+            if lsof -nP -iTCP:"$SMOKE_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+                break
+            fi
+            sleep 0.2
+        done
+        if node "$ROOT/scripts/protocol_smoke.mjs" "ws://127.0.0.1:$SMOKE_PORT"; then
+            echo "==> Smoke test passed"
+        else
+            echo "==> Smoke test reported failures" >&2
+        fi
+        kill "$SMOKE_BACKEND_PID" 2>/dev/null || true
+        wait "$SMOKE_BACKEND_PID" 2>/dev/null || true
+        SMOKE_BACKEND_PID=""
+        rm -f "$SMOKE_LIB"
     fi
 fi
 

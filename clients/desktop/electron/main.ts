@@ -27,6 +27,11 @@ function createWindows(): void {
 
 ipcMain.on("hud:show", () => hud?.show());
 ipcMain.on("hud:hide", () => hud?.hide());
+ipcMain.on("hud:height", (_event, height: unknown) => {
+  if (typeof height === "number" && Number.isFinite(height)) {
+    hud?.setContentHeight(height);
+  }
+});
 
 app.whenReady().then(() => {
   createWindows();

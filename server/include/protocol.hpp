@@ -6,12 +6,14 @@
 // All integers are little-endian (matches BLE FTMS byte order).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "device_switcher.hpp"
+#include "workout.hpp"
 
 namespace caferide {
 
@@ -35,6 +37,13 @@ enum : uint8_t {
     MSG_DEVICE_LIST      = 0x07, // server -> client: repeated device records
     MSG_SCAN             = 0x08, // client -> server: (no payload)
     MSG_SELECT_DEVICE    = 0x09, // client -> server: kind:u8, id_len:u8, id:bytes
+    MSG_SAVE_WORKOUT     = 0x0A, // client -> server: id, name, steps
+    MSG_DELETE_WORKOUT   = 0x0B, // client -> server: id
+    MSG_START_WORKOUT    = 0x0C, // client -> server: id
+    MSG_STOP_WORKOUT     = 0x0D, // client -> server: (no payload)
+    MSG_SET_WORKOUT_PAUSED = 0x0E, // client -> server: paused:u8
+    MSG_WORKOUT_LIST     = 0x0F, // server -> client: count + workouts
+    MSG_WORKOUT_STATE    = 0x10, // server -> client: progress snapshot
 };
 
 // ---- Trainer mode / control state ----------------------------------------
@@ -66,6 +75,9 @@ enum : uint16_t {
     ERR_BLE_UNAVAILABLE     = 3,
     ERR_BLE_CONNECT         = 4,
     ERR_TRAINER_CONTROL     = 5,
+    ERR_WORKOUT_INVALID     = 6,
+    ERR_WORKOUT_NOT_FOUND   = 7,
+    ERR_WORKOUT_ACTIVE      = 8,
 };
 
 // ---- Little-endian writers -------------------------------------------------
@@ -199,6 +211,77 @@ inline std::vector<uint8_t> build_device_list(const std::vector<DeviceInfo>& dev
         put_u8(out, static_cast<uint8_t>(name_len));
         out.insert(out.end(), d.name.data(), d.name.data() + name_len);
     }
+
+    finish_frame(out, payload_start);
+    return out;
+}
+
+// Build a complete WORKOUT_LIST message.
+// Payload: count:u8, then per workout: id_len:id, name_len:name,
+// step_count:u8, and per step: duration_s:u16, start_w:u16, end_w:u16,
+// cadence:u8, label_len:u8, label:bytes. (Short strings carry a length byte.)
+inline std::vector<uint8_t> build_workout_list(const std::vector<Workout>& workouts) {
+    std::vector<uint8_t> out;
+    out.reserve(3 + workouts.size() * 32);
+    put_u8(out, MSG_WORKOUT_LIST);
+    put_u16(out, 0); // placeholder payload length
+    const size_t payload_start = out.size();
+
+    auto put_str = [&](const std::string& s) {
+        const size_t len = std::min<size_t>(s.size(), 255);
+        put_u8(out, static_cast<uint8_t>(len));
+        out.insert(out.end(), s.data(), s.data() + len);
+    };
+
+    const size_t count = std::min<size_t>(workouts.size(), 255);
+    put_u8(out, static_cast<uint8_t>(count));
+    for (size_t i = 0; i < count; ++i) {
+        const auto& w = workouts[i];
+        put_str(w.id);
+        put_str(w.name);
+        const size_t steps = std::min<size_t>(w.steps.size(), 255);
+        put_u8(out, static_cast<uint8_t>(steps));
+        for (size_t j = 0; j < steps; ++j) {
+            const auto& st = w.steps[j];
+            put_u16(out, static_cast<uint16_t>(std::clamp(st.duration_s, 0, 65535)));
+            put_u16(out, static_cast<uint16_t>(std::clamp(st.start_power_w, 0, 65535)));
+            put_u16(out, static_cast<uint16_t>(std::clamp(st.end_power_w, 0, 65535)));
+            put_u8(out, static_cast<uint8_t>(std::clamp(st.target_cadence_rpm, 0, 255)));
+            put_str(st.label);
+        }
+    }
+
+    finish_frame(out, payload_start);
+    return out;
+}
+
+// Build a complete WORKOUT_STATE message (progress snapshot for clients).
+inline std::vector<uint8_t> build_workout_state(const WorkoutSnapshot& s) {
+    std::vector<uint8_t> out;
+    out.reserve(64);
+    put_u8(out, MSG_WORKOUT_STATE);
+    put_u16(out, 0);
+    const size_t payload_start = out.size();
+
+    auto put_str = [&](const std::string& v) {
+        const size_t len = std::min<size_t>(v.size(), 255);
+        put_u8(out, static_cast<uint8_t>(len));
+        out.insert(out.end(), v.data(), v.data() + len);
+    };
+
+    put_u8(out, static_cast<uint8_t>(s.status));
+    put_u8(out, static_cast<uint8_t>(s.pause_reason));
+    put_str(s.workout_id);
+    put_str(s.workout_name);
+    put_u8(out, s.step_index);
+    put_u8(out, s.step_count);
+    put_str(s.step_label);
+    put_u16(out, s.step_duration_s);
+    put_u16(out, s.step_remaining_s);
+    put_u16(out, s.target_power_w);
+    put_u8(out, s.target_cadence_rpm);
+    put_u32(out, s.total_elapsed_s);
+    put_u32(out, s.workout_remaining_s);
 
     finish_frame(out, payload_start);
     return out;

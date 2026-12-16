@@ -5,8 +5,8 @@ import { screen } from "electron";
 import * as path from "path";
 import { Window } from "./window";
 
-const WIDTH = 460;
-const HEIGHT = 150;
+const WIDTH = 580;
+const HEIGHT = 140;
 const MARGIN = 20;
 
 export class HudWindow extends Window {
@@ -19,6 +19,7 @@ export class HudWindow extends Window {
       alwaysOnTop: true,
       resizable: false,
       show: false, // popped out on demand via the dashboard button
+      preload: path.join(__dirname, "preload-hud.js"),
     });
 
     // Float over fullscreen video and follow the user across Spaces.
@@ -42,5 +43,11 @@ export class HudWindow extends Window {
 
   lockAboveVideo(): void {
     this.setAlwaysOnTop("screen-saver");
+  }
+
+  // Shrink-wrap the window height to the renderer content height.
+  setContentHeight(height: number): void {
+    const h = Math.max(84, Math.min(640, Math.round(height)));
+    this.win.setContentSize(WIDTH, h);
   }
 }
