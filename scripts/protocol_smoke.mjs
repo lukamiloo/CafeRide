@@ -25,6 +25,13 @@ const MSG_TRAINER_STATE = 0x06;
 const MSG_DEVICE_LIST = 0x07;
 const MSG_SCAN = 0x08;
 const MSG_SELECT_DEVICE = 0x09;
+const MSG_SAVE_WORKOUT = 0x0a;
+const MSG_DELETE_WORKOUT = 0x0b;
+const MSG_START_WORKOUT = 0x0c;
+const MSG_STOP_WORKOUT = 0x0d;
+const MSG_SET_WORKOUT_PAUSED = 0x0e;
+const MSG_WORKOUT_LIST = 0x0f;
+const MSG_WORKOUT_STATE = 0x10;
 
 const MODE_OFF = 0;
 const MODE_ERG = 1;
@@ -32,6 +39,12 @@ const CONTROL_ACQUIRED = 2;
 const KIND_TRAINER = 0;
 const KIND_HR = 1;
 const KIND_CADENCE = 2;
+
+const WS_IDLE = 0;
+const WS_RUNNING = 1;
+const WS_PAUSED = 2;
+const WS_FINISHED = 3;
+const ERR_WORKOUT_ACTIVE = 8;
 
 // ---- frame helpers --------------------------------------------------------
 function frame(type, payload = new Uint8Array(0)) {
@@ -67,6 +80,111 @@ function parseDeviceList(buf) {
   return out;
 }
 
+function pushStr(arr, s) {
+  const b = enc.encode(s);
+  const n = Math.min(b.length, 255);
+  arr.push(n);
+  for (let i = 0; i < n; i++) arr.push(b[i]);
+}
+
+function pushU16(arr, v) {
+  arr.push(v & 0xff, (v >> 8) & 0xff);
+}
+
+function saveWorkoutPayload(workout) {
+  const p = [];
+  pushStr(p, workout.id || "");
+  pushStr(p, workout.name);
+  const count = Math.min(workout.steps.length, 255);
+  p.push(count);
+  for (let i = 0; i < count; i++) {
+    const s = workout.steps[i];
+    pushU16(p, s.durationS);
+    pushU16(p, s.startPowerW);
+    pushU16(p, s.endPowerW);
+    p.push(s.targetCadenceRpm & 0xff);
+    pushStr(p, s.label);
+  }
+  return new Uint8Array(p);
+}
+
+function parseWorkoutList(buf) {
+  const count = buf[3];
+  let off = 4;
+  const readStr = () => {
+    const n = buf[off++];
+    const s = dec.decode(buf.subarray(off, off + n));
+    off += n;
+    return s;
+  };
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const id = readStr();
+    const name = readStr();
+    const stepCount = buf[off++];
+    const steps = [];
+    for (let j = 0; j < stepCount; j++) {
+      const durationS = buf[off] | (buf[off + 1] << 8);
+      off += 2;
+      const startPowerW = buf[off] | (buf[off + 1] << 8);
+      off += 2;
+      const endPowerW = buf[off] | (buf[off + 1] << 8);
+      off += 2;
+      const targetCadenceRpm = buf[off++];
+      const label = readStr();
+      steps.push({ durationS, startPowerW, endPowerW, targetCadenceRpm, label });
+    }
+    out.push({ id, name, steps });
+  }
+  return out;
+}
+
+function parseWorkoutState(buf) {
+  let off = 3;
+  const status = buf[off++];
+  const pauseReason = buf[off++];
+  const readStr = () => {
+    const n = buf[off++];
+    const s = dec.decode(buf.subarray(off, off + n));
+    off += n;
+    return s;
+  };
+  const workoutId = readStr();
+  const workoutName = readStr();
+  const stepIndex = buf[off++];
+  const stepCount = buf[off++];
+  const stepLabel = readStr();
+  const stepDurationS = buf[off] | (buf[off + 1] << 8);
+  off += 2;
+  const stepRemainingS = buf[off] | (buf[off + 1] << 8);
+  off += 2;
+  const targetPowerW = buf[off] | (buf[off + 1] << 8);
+  off += 2;
+  const targetCadenceRpm = buf[off++];
+  const rd32 = () => {
+    const v = (buf[off] | (buf[off + 1] << 8) | (buf[off + 2] << 16) | (buf[off + 3] << 24)) >>> 0;
+    off += 4;
+    return v;
+  };
+  const totalElapsedS = rd32();
+  const workoutRemainingS = rd32();
+  return {
+    status,
+    pauseReason,
+    workoutId,
+    workoutName,
+    stepIndex,
+    stepCount,
+    stepLabel,
+    stepDurationS,
+    stepRemainingS,
+    targetPowerW,
+    targetCadenceRpm,
+    totalElapsedS,
+    workoutRemainingS,
+  };
+}
+
 // ---- test harness ---------------------------------------------------------
 const checks = [];
 function check(name, ok, detail = "") {
@@ -89,6 +207,24 @@ let trainerStates = [];
 let deviceLists = [];
 let errors = [];
 let selected = null; // { kind, id } last select request
+
+// Workout flow observation.
+let workoutLists = [];
+let workoutStates = [];
+let createdName = "";
+let createdId = null;
+let savedCreated = null;
+let workoutStarted = false;
+let workoutRunningObserved = false;
+let pauseSent = false;
+let resumeSent = false;
+let pausedObserved = false;
+let manualErgSent = false;
+let finishedObserved = false;
+let deleteSent = false;
+let deletedConfirmed = false;
+let ergOffAfterRunning = false;
+let leftoverCleanupDone = false;
 
 const ws = new WebSocket(url);
 ws.binaryType = "arraybuffer";
@@ -146,8 +282,24 @@ ws.onopen = () => {
     ws.send(frame(MSG_SET_TARGET_POWER, payload));
   }, 5000));
 
-  // t=7.0s — finish and evaluate.
-  timers.push(setTimeout(() => evaluate(), 7000));
+  // t=6.0s — create a short two-step workout (flat + ramp). Once the server
+  // echoes it in WORKOUT_LIST we start it (see onmessage).
+  createdName = "Smoke " + Date.now();
+  timers.push(setTimeout(() => {
+    const workout = {
+      id: "",
+      name: createdName,
+      steps: [
+        { label: "Flat", durationS: 2, startPowerW: 100, endPowerW: 100, targetCadenceRpm: 90 },
+        { label: "Ramp", durationS: 2, startPowerW: 100, endPowerW: 200, targetCadenceRpm: 0 },
+      ],
+    };
+    console.log("→ SAVE_WORKOUT " + createdName);
+    ws.send(frame(MSG_SAVE_WORKOUT, saveWorkoutPayload(workout)));
+  }, 6000));
+
+  // t=14.0s — finish and evaluate.
+  timers.push(setTimeout(() => evaluate(), 14000));
 };
 
 ws.onmessage = (ev) => {
@@ -180,11 +332,86 @@ ws.onmessage = (ev) => {
       const target = buf[4] | (buf[5] << 8);
       const control = buf[6];
       trainerStates.push({ mode, target, control });
+      if (workoutRunningObserved && mode === MODE_OFF) ergOffAfterRunning = true;
       break;
     }
     case MSG_DEVICE_LIST:
       deviceLists.push(parseDeviceList(buf));
       break;
+    case MSG_WORKOUT_LIST: {
+      const list = parseWorkoutList(buf);
+      workoutLists.push(list);
+      // Remove leftovers from an earlier interrupted smoke run so the library
+      // doesn't accumulate test workouts (only our "Smoke ..." names).
+      if (!leftoverCleanupDone && createdName) {
+        leftoverCleanupDone = true;
+        for (const w of list) {
+          if (w.name.startsWith("Smoke ") && w.name !== createdName) {
+            const p = [];
+            pushStr(p, w.id);
+            ws.send(frame(MSG_DELETE_WORKOUT, new Uint8Array(p)));
+          }
+        }
+      }
+      if (!createdId) {
+        const found = list.find((w) => w.name === createdName);
+        if (found) {
+          createdId = found.id;
+          savedCreated = found;
+          setTimeout(() => {
+            if (workoutStarted) return;
+            workoutStarted = true;
+            const p = [];
+            pushStr(p, createdId);
+            console.log("→ START_WORKOUT " + createdId);
+            ws.send(frame(MSG_START_WORKOUT, new Uint8Array(p)));
+          }, 300);
+        }
+      }
+      if (deleteSent && createdId) {
+        deletedConfirmed = !list.some((w) => w.id === createdId);
+      }
+      break;
+    }
+    case MSG_WORKOUT_STATE: {
+      const st = parseWorkoutState(buf);
+      workoutStates.push(st);
+      if (st.status === WS_RUNNING) {
+        workoutRunningObserved = true;
+        if (!pauseSent) {
+          pauseSent = true;
+          console.log("→ SET_WORKOUT_PAUSED 1");
+          ws.send(frame(MSG_SET_WORKOUT_PAUSED, new Uint8Array([1])));
+        }
+        if (!manualErgSent) {
+          manualErgSent = true;
+          console.log("→ SET_TARGET_POWER 150 during workout (expect ERROR)");
+          ws.send(frame(MSG_SET_TARGET_POWER, new Uint8Array([MODE_ERG, ...i16(150)])));
+        }
+      }
+      if (st.status === WS_PAUSED) {
+        pausedObserved = true;
+        if (pauseSent && !resumeSent) {
+          resumeSent = true;
+          setTimeout(() => {
+            console.log("→ SET_WORKOUT_PAUSED 0 (resume)");
+            ws.send(frame(MSG_SET_WORKOUT_PAUSED, new Uint8Array([0])));
+          }, 400);
+        }
+      }
+      if (st.status === WS_FINISHED && !finishedObserved) {
+        finishedObserved = true;
+        setTimeout(() => {
+          if (deleteSent || !createdId) return;
+          deleteSent = true;
+          const p = [];
+          pushStr(p, createdId);
+          console.log("→ DELETE_WORKOUT " + createdId);
+          ws.send(frame(MSG_DELETE_WORKOUT, new Uint8Array(p)));
+        }, 400);
+      }
+      break;
+    }
     case MSG_ERROR: {
       const code = buf[3] | (buf[4] << 8);
       const msgLen = buf[5] | (buf[6] << 8);
@@ -248,6 +475,49 @@ function evaluate() {
 
   // 5. Error handling.
   check("ERROR frame received for unknown device", errors.length > 0, errors.map((e) => e.message).join("; "));
+
+  // 6. Workouts.
+  const initialList = workoutLists[0] || [];
+  check("WORKOUT_LIST received", workoutLists.length > 0);
+  check(
+    "WORKOUT_LIST includes starter presets",
+    initialList.some((w) => w.id.startsWith("preset-")),
+    `${initialList.length} workout(s)`
+  );
+  check("SAVE_WORKOUT created the workout", !!savedCreated && savedCreated.steps.length === 2);
+  if (savedCreated) {
+    const [a, b] = savedCreated.steps;
+    check(
+      "created workout round-tripped (flat + ramp)",
+      a.startPowerW === 100 && a.endPowerW === 100 && b.startPowerW === 100 &&
+        b.endPowerW === 200 && a.targetCadenceRpm === 90,
+      `${a.label}/${a.durationS}s/${a.startPowerW}-${a.endPowerW}W, ${b.label}/${b.startPowerW}-${b.endPowerW}W`
+    );
+  }
+  check("START_WORKOUT ran the workout", workoutRunningObserved);
+  check(
+    "WORKOUT_STATE reported running at step 0",
+    workoutStates.some((s) => s.status === WS_RUNNING && s.stepIndex === 0)
+  );
+  check("pause reported (user)", pausedObserved);
+  check(
+    "workout advanced to step 1",
+    workoutStates.some(
+      (s) => s.stepIndex === 1 && (s.status === WS_RUNNING || s.status === WS_PAUSED)
+    )
+  );
+  check(
+    "ramp target interpolated above 100 W",
+    workoutStates.some((s) => s.stepIndex === 1 && s.targetPowerW > 100 && s.targetPowerW <= 200)
+  );
+  check("workout reached finished", finishedObserved);
+  check(
+    "manual ERG blocked while workout active",
+    errors.some((e) => e.code === ERR_WORKOUT_ACTIVE),
+    errors.map((e) => `${e.code}:${e.message}`).join("; ")
+  );
+  check("ERG released after workout", ergOffAfterRunning);
+  check("DELETE_WORKOUT removed it from library", deletedConfirmed);
 
   // Summary + exit code.
   const failed = checks.filter((c) => !c.ok);

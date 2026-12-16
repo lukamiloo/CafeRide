@@ -11,6 +11,9 @@ export const ERR_UNKNOWN_METRIC = 2;
 export const ERR_BLE_UNAVAILABLE = 3;
 export const ERR_BLE_CONNECT = 4;
 export const ERR_TRAINER_CONTROL = 5;
+export const ERR_WORKOUT_INVALID = 6;
+export const ERR_WORKOUT_NOT_FOUND = 7;
+export const ERR_WORKOUT_ACTIVE = 8;
 
 export const MSG_SENSOR_DATA = 0x01;
 export const MSG_SENSOR_LIST = 0x02;
@@ -21,6 +24,22 @@ export const MSG_TRAINER_STATE = 0x06; // server -> client
 export const MSG_DEVICE_LIST = 0x07; // server -> client
 export const MSG_SCAN = 0x08; // client -> server
 export const MSG_SELECT_DEVICE = 0x09; // client -> server
+export const MSG_SAVE_WORKOUT = 0x0a; // client -> server
+export const MSG_DELETE_WORKOUT = 0x0b; // client -> server
+export const MSG_START_WORKOUT = 0x0c; // client -> server
+export const MSG_STOP_WORKOUT = 0x0d; // client -> server
+export const MSG_SET_WORKOUT_PAUSED = 0x0e; // client -> server
+export const MSG_WORKOUT_LIST = 0x0f; // server -> client
+export const MSG_WORKOUT_STATE = 0x10; // server -> client
+
+export const WORKOUT_STATUS_IDLE = 0;
+export const WORKOUT_STATUS_RUNNING = 1;
+export const WORKOUT_STATUS_PAUSED = 2;
+export const WORKOUT_STATUS_FINISHED = 3;
+
+export const WORKOUT_PAUSE_NONE = 0;
+export const WORKOUT_PAUSE_USER = 1;
+export const WORKOUT_PAUSE_TRAINER = 2;
 
 export const DEVICE_KIND_TRAINER = 0;
 export const DEVICE_KIND_HR = 1;
@@ -83,11 +102,41 @@ export interface TrainerState {
 }
 
 export interface DeviceInfo {
-  kind: number; // 0 = trainer, 1 = heart rate
+  kind: number; // 0 = trainer, 1 = heart rate, 2 = cadence
   rssi: number; // dBm; 0 when unknown
   connected: boolean;
   id: string;
   name: string;
+}
+
+export interface WorkoutStep {
+  label: string;
+  durationS: number;
+  startPowerW: number;
+  endPowerW: number;
+  targetCadenceRpm: number; // 0 = no cue
+}
+
+export interface Workout {
+  id: string;
+  name: string;
+  steps: WorkoutStep[];
+}
+
+export interface WorkoutState {
+  status: number; // WORKOUT_STATUS_*
+  pauseReason: number; // WORKOUT_PAUSE_*
+  workoutId: string;
+  workoutName: string;
+  stepIndex: number;
+  stepCount: number;
+  stepLabel: string;
+  stepDurationS: number;
+  stepRemainingS: number;
+  targetPowerW: number;
+  targetCadenceRpm: number;
+  totalElapsedS: number;
+  workoutRemainingS: number;
 }
 
 export interface DecodedMessage {
@@ -98,6 +147,8 @@ export interface DecodedMessage {
   trainerState: TrainerState | null;
   error: ServerError | null;
   devices: DeviceInfo[];
+  workouts: Workout[];
+  workoutState: WorkoutState | null;
 }
 
 const textDecoder = new TextDecoder();
@@ -121,8 +172,17 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
     trainerState: null,
     error: null,
     devices: [],
+    workouts: [],
+    workoutState: null,
   };
   const end = 3 + len;
+
+  const readStr = (off: number): [string, number] | null => {
+    if (off + 1 > end) return null;
+    const n = view.getUint8(off);
+    if (off + 1 + n > end) return null;
+    return [textDecoder.decode(new Uint8Array(bytes, off + 1, n)), off + 1 + n];
+  };
 
   switch (type) {
     case MSG_SENSOR_DATA: {
@@ -212,6 +272,100 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
       }
       break;
     }
+
+    case MSG_WORKOUT_LIST: {
+      // count:u8, then per workout: id_str, name_str, step_count:u8, steps.
+      if (len < 1) break;
+      const count = view.getUint8(3);
+      let off = 4;
+      for (let i = 0; i < count; ++i) {
+        const idR = readStr(off);
+        if (!idR) break;
+        off = idR[1];
+        const nameR = readStr(off);
+        if (!nameR) break;
+        off = nameR[1];
+        if (off + 1 > end) break;
+        const stepCount = view.getUint8(off++);
+        const steps: WorkoutStep[] = [];
+        let ok = true;
+        for (let j = 0; j < stepCount; ++j) {
+          if (off + 7 > end) {
+            ok = false;
+            break;
+          }
+          const durationS = view.getUint16(off, true);
+          off += 2;
+          const startPowerW = view.getUint16(off, true);
+          off += 2;
+          const endPowerW = view.getUint16(off, true);
+          off += 2;
+          const targetCadenceRpm = view.getUint8(off);
+          off += 1;
+          const labelR = readStr(off);
+          if (!labelR) {
+            ok = false;
+            break;
+          }
+          off = labelR[1];
+          steps.push({ label: labelR[0], durationS, startPowerW, endPowerW, targetCadenceRpm });
+        }
+        if (!ok) break;
+        msg.workouts.push({ id: idR[0], name: nameR[0], steps });
+      }
+      break;
+    }
+
+    case MSG_WORKOUT_STATE: {
+      let off = 3;
+      if (off + 2 > end) break;
+      const status = view.getUint8(off);
+      off += 1;
+      const pauseReason = view.getUint8(off);
+      off += 1;
+      const idR = readStr(off);
+      if (!idR) break;
+      off = idR[1];
+      const nameR = readStr(off);
+      if (!nameR) break;
+      off = nameR[1];
+      if (off + 2 > end) break;
+      const stepIndex = view.getUint8(off);
+      off += 1;
+      const stepCount = view.getUint8(off);
+      off += 1;
+      const labelR = readStr(off);
+      if (!labelR) break;
+      off = labelR[1];
+      if (off + 15 > end) break;
+      const stepDurationS = view.getUint16(off, true);
+      off += 2;
+      const stepRemainingS = view.getUint16(off, true);
+      off += 2;
+      const targetPowerW = view.getUint16(off, true);
+      off += 2;
+      const targetCadenceRpm = view.getUint8(off);
+      off += 1;
+      const totalElapsedS = view.getUint32(off, true);
+      off += 4;
+      const workoutRemainingS = view.getUint32(off, true);
+      msg.workoutState = {
+        status,
+        pauseReason,
+        workoutId: idR[0],
+        workoutName: nameR[0],
+        stepIndex,
+        stepCount,
+        stepLabel: labelR[0],
+        stepDurationS,
+        stepRemainingS,
+        targetPowerW,
+        targetCadenceRpm,
+        totalElapsedS,
+        workoutRemainingS,
+      };
+      break;
+    }
   }
 
   return msg;
@@ -246,4 +400,66 @@ export function encodeSelectDevice(kind: number, id: string): Uint8Array {
   out[4] = idBytes.length & 0xff;
   out.set(idBytes, 5);
   return out;
+}
+
+// ---- Workout frame encoders -------------------------------------------------
+
+const utf8Encoder = new TextEncoder();
+
+function pushStr(p: number[], s: string): void {
+  const b = utf8Encoder.encode(s);
+  const n = Math.min(b.length, 255);
+  p.push(n);
+  for (let i = 0; i < n; ++i) p.push(b[i]);
+}
+
+function pushU16(p: number[], v: number): void {
+  p.push(v & 0xff, (v >> 8) & 0xff);
+}
+
+function buildFrame(type: number, payload: number[]): Uint8Array {
+  const out = new Uint8Array(3 + payload.length);
+  out[0] = type;
+  out[1] = payload.length & 0xff;
+  out[2] = (payload.length >> 8) & 0xff;
+  out.set(payload, 3);
+  return out;
+}
+
+// SAVE_WORKOUT: id ("" = create), name, then steps.
+export function encodeSaveWorkout(workout: Workout): Uint8Array {
+  const p: number[] = [];
+  pushStr(p, workout.id);
+  pushStr(p, workout.name);
+  const count = Math.min(workout.steps.length, 255);
+  p.push(count);
+  for (let i = 0; i < count; ++i) {
+    const s = workout.steps[i];
+    pushU16(p, s.durationS);
+    pushU16(p, s.startPowerW);
+    pushU16(p, s.endPowerW);
+    p.push(s.targetCadenceRpm & 0xff);
+    pushStr(p, s.label);
+  }
+  return buildFrame(MSG_SAVE_WORKOUT, p);
+}
+
+export function encodeDeleteWorkout(id: string): Uint8Array {
+  const p: number[] = [];
+  pushStr(p, id);
+  return buildFrame(MSG_DELETE_WORKOUT, p);
+}
+
+export function encodeStartWorkout(id: string): Uint8Array {
+  const p: number[] = [];
+  pushStr(p, id);
+  return buildFrame(MSG_START_WORKOUT, p);
+}
+
+export function encodeStopWorkout(): Uint8Array {
+  return buildFrame(MSG_STOP_WORKOUT, []);
+}
+
+export function encodeSetWorkoutPaused(paused: boolean): Uint8Array {
+  return buildFrame(MSG_SET_WORKOUT_PAUSED, [paused ? 1 : 0]);
 }

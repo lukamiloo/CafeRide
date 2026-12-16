@@ -11,6 +11,8 @@ add_executable(caferide-backend
     src/ble_parsers.cpp
     src/ble_control.cpp
     src/prefs.cpp
+    src/workout.cpp
+    src/workout_store.cpp
 )
 
 target_include_directories(caferide-backend PRIVATE
@@ -52,10 +54,12 @@ else()
     target_compile_options(caferide-backend PRIVATE -Wall -Wextra)
 endif()
 
-# ---- Unit tests (protocol + BLE parsers; no hardware/SimpleBLE needed) -----
+# ---- Unit tests (protocol + parsers + workout runner/store; no hardware) ----
 add_executable(caferide-tests
     tests/unit_tests.cpp
     src/ble_parsers.cpp
+    src/workout.cpp
+    src/workout_store.cpp
 )
 target_include_directories(caferide-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include

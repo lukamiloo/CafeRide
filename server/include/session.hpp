@@ -1,13 +1,17 @@
 // Session: owns the resolved backend and orchestrates the poll + broadcast
-// loop. All public methods run on the WebSocket event-loop thread.
+// loop, including the active workout runner. All public methods run on the
+// WebSocket event-loop thread.
 #pragma once
 
 #include "backend.hpp"
 #include "protocol.hpp"
+#include "workout.hpp"
+#include "workout_store.hpp"
 #include "ws_server.hpp"
 
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace caferide {
@@ -31,10 +35,13 @@ public:
 private:
     std::vector<uint8_t> trainer_state();
     void broadcast_error(uint16_t code, const std::string& message);
+    void broadcast_workout_list();
 
     WebSocketServer& server_;
     Backend backend_;
     const std::vector<SensorInfo>& sensors_;
+    WorkoutStore workouts_;
+    WorkoutRunner runner_;
 
     const std::chrono::steady_clock::time_point started_;
     int ticks_ = 0;
@@ -42,6 +49,13 @@ private:
 
     std::vector<uint8_t> last_state_;
     std::vector<uint8_t> last_devices_;
+    std::vector<uint8_t> last_workout_state_;
+
+    // Workout -> trainer target application.
+    bool was_workout_active_ = false;
+    int last_target_sent_ = std::numeric_limits<int>::min();
+    std::chrono::steady_clock::time_point last_target_apply_{};
+    int last_step_applied_ = -1;
 };
 
 } // namespace caferide

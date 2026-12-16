@@ -9,12 +9,19 @@ import {
   encodeScan,
   encodeSelectDevice,
   encodeSetTargetPower,
+  encodeSaveWorkout,
+  encodeDeleteWorkout,
+  encodeStartWorkout,
+  encodeStopWorkout,
+  encodeSetWorkoutPaused,
   ERR_SENSOR_DISCONNECTED,
   MSG_SENSOR_DATA,
   MSG_SENSOR_LIST,
   MSG_HEARTBEAT,
   MSG_TRAINER_STATE,
   MSG_DEVICE_LIST,
+  MSG_WORKOUT_LIST,
+  MSG_WORKOUT_STATE,
   MSG_ERROR,
   type DecodedMessage,
   type SensorSample,
@@ -22,6 +29,8 @@ import {
   type TrainerState,
   type DeviceInfo,
   type ServerError,
+  type Workout,
+  type WorkoutState,
 } from "./protocol";
 
 export interface TelemetryHandlers {
@@ -34,6 +43,8 @@ export interface TelemetryHandlers {
   onDeviceList?(devices: DeviceInfo[]): void;
   onError?(error: ServerError): void;
   onHeartbeat?(uptimeS: number): void;
+  onWorkoutList?(workouts: Workout[]): void;
+  onWorkoutState?(state: WorkoutState): void;
 }
 
 export class TelemetryClient {
@@ -81,6 +92,26 @@ export class TelemetryClient {
 
   sendSelectDevice(kind: number, id: string): void {
     if (this.isOpen) this.socket!.send(encodeSelectDevice(kind, id));
+  }
+
+  saveWorkout(workout: Workout): void {
+    if (this.isOpen) this.socket!.send(encodeSaveWorkout(workout));
+  }
+
+  deleteWorkout(id: string): void {
+    if (this.isOpen) this.socket!.send(encodeDeleteWorkout(id));
+  }
+
+  startWorkout(id: string): void {
+    if (this.isOpen) this.socket!.send(encodeStartWorkout(id));
+  }
+
+  stopWorkout(): void {
+    if (this.isOpen) this.socket!.send(encodeStopWorkout());
+  }
+
+  setWorkoutPaused(paused: boolean): void {
+    if (this.isOpen) this.socket!.send(encodeSetWorkoutPaused(paused));
   }
 
   private setSourceConnected(value: boolean): void {
@@ -136,6 +167,12 @@ export class TelemetryClient {
         break;
       case MSG_DEVICE_LIST:
         this.handlers.onDeviceList?.(msg.devices);
+        break;
+      case MSG_WORKOUT_LIST:
+        this.handlers.onWorkoutList?.(msg.workouts);
+        break;
+      case MSG_WORKOUT_STATE:
+        if (msg.workoutState) this.handlers.onWorkoutState?.(msg.workoutState);
         break;
       case MSG_ERROR:
         if (msg.error) {
