@@ -1,0 +1,177 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html {
+  /* Fluid UI scale: 16px at the default 1280px window, growing/shrinking
+     proportionally with viewport width. Layout limits below are in rem, so
+     fullscreen expands smoothly while keeping the same relative margins. */
+  font-size: clamp(14px, 1.25vw, 32px);
+}
+body {
+  background: radial-gradient(68.75rem 32.5rem at 50% -8%, var(--bg-glow) 0%, var(--bg) 58%) fixed;
+  color: var(--text);
+  font-family: var(--font);
+  min-height: 100vh;
+  padding: 2rem 1.5rem 3rem;
+  -webkit-font-smoothing: antialiased;
+}
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
+.screen { max-width: 65rem; margin: 0 auto; }
+.screen[hidden] { display: none; }
+
+/* ---- Shared pills ---- */
+#status, #home-status {
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 0.32rem 0.8rem;
+  white-space: nowrap;
+}
+#status.connected, #home-status.connected {
+  color: var(--accent);
+  border-color: rgba(79, 209, 197, 0.35);
+}
+.badge {
+  font-size: 0.66rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.badge.connected { background: var(--accent); color: var(--accent-ink); }
+
+/* ---- Shared buttons ---- */
+.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: none;
+  border-radius: var(--radius);
+  padding: 0.6rem 1.15rem;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+.workout-actions button, .step-row button, .editor-card button, .wp-controls button,
+.device-list button, .scan {
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 0.5625rem;
+  padding: 0.36rem 0.72rem;
+  font-size: 0.78rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.workout-actions button:hover:not(:disabled), .step-row button:hover:not(:disabled),
+.editor-card button:hover:not(:disabled), .wp-controls button:hover:not(:disabled),
+.device-list button:hover:not(:disabled), .scan:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(79, 209, 197, 0.08);
+}
+.workout-actions button.primary, .editor-card button.primary, .wp-controls button.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: none;
+  font-weight: 700;
+}
+.workout-actions button.primary:hover:not(:disabled), .editor-card button.primary:hover:not(:disabled),
+.wp-controls button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ---- Top bar ---- */
+.bar { display: flex; align-items: center; gap: 0.65rem; margin-bottom: 1.35rem; flex-wrap: wrap; }
+.bar .spacer { flex: 1; }
+.bar .back {
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--accent);
+  border: 1px solid rgba(79, 209, 197, 0.35);
+  border-radius: var(--radius-pill);
+  padding: 0.4rem 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.bar .back:hover { background: rgba(79, 209, 197, 0.12); }
+#hud-btn {
+  background: rgba(79, 209, 197, 0.12);
+  color: var(--accent);
+  border: 1px solid rgba(79, 209, 197, 0.4);
+  border-radius: var(--radius-pill);
+  padding: 0.4rem 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+#hud-btn:hover { background: rgba(79, 209, 197, 0.2); }
+
+/* ---- Placeholder / empty state ---- */
+.placeholder {
+  background: var(--panel);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-xl);
+  padding: 3rem 2rem;
+  text-align: center;
+  max-width: 35rem;
+  margin: 1.5rem auto;
+}
+.placeholder h2 { font-size: 1.25rem; margin-bottom: 0.45rem; }
+.placeholder p { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.2rem; }
+
+.error-banner {
+  background: rgba(251, 113, 133, 0.12);
+  border: 1px solid rgba(251, 113, 133, 0.5);
+  color: var(--danger-soft);
+  border-radius: var(--radius);
+  padding: 0.55rem 0.8rem;
+  font-size: 0.82rem;
+  margin-bottom: 1rem;
+}
+
+/* ---- Modal dialogs ---- */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 7, 12, 0.62);
+  backdrop-filter: blur(3px);
+  padding: 1.5rem;
+}
+.modal {
+  width: 100%;
+  max-width: 26.875rem;
+  background: linear-gradient(165deg, var(--surface-grad-a) 0%, var(--surface-grad-b) 100%);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  padding: 1.5rem 1.6rem 1.35rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.modal h2 { font-size: 1.25rem; font-weight: 700; margin-bottom: 0.55rem; }
+.modal p { font-size: 0.9rem; color: var(--text); line-height: 1.5; margin-bottom: 0.45rem; }
+.modal .modal-note { font-size: 0.78rem; color: var(--muted); margin-bottom: 1.15rem; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 0.55rem; }
+.modal-actions button {
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 0.5625rem;
+  padding: 0.52rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, filter 0.15s;
+}
+.modal-actions button:hover { border-color: var(--accent); background: rgba(79, 209, 197, 0.08); }
+.modal-actions button.primary { background: var(--accent); color: var(--accent-ink); border: none; font-weight: 700; }
+.modal-actions button.primary:hover { filter: brightness(1.08); background: var(--accent); }
+.modal-actions button.discard { color: var(--danger-soft); }
+.modal-actions button.discard:hover { border-color: var(--danger); background: rgba(251, 113, 133, 0.08); }

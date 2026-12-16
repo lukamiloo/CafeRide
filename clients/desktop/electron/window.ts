@@ -6,11 +6,17 @@ import { BrowserWindow } from "electron";
 export interface WindowOptions {
   width?: number;
   height?: number;
+  minWidth?: number;
+  minHeight?: number;
   frameless?: boolean;
   transparent?: boolean;
   alwaysOnTop?: boolean;
   resizable?: boolean;
   show?: boolean;
+  fullscreenable?: boolean;
+  maximizable?: boolean;
+  // macOS window type (e.g. "panel" floats above fullscreen apps on all Spaces).
+  type?: string;
   preload?: string; // absolute path to a preload script
 }
 
@@ -21,11 +27,16 @@ export abstract class Window {
     this.win = new BrowserWindow({
       width: options.width ?? 800,
       height: options.height ?? 600,
+      minWidth: options.minWidth,
+      minHeight: options.minHeight,
       frame: !(options.frameless ?? false),
       transparent: options.transparent ?? false,
       alwaysOnTop: options.alwaysOnTop ?? false,
       resizable: options.resizable ?? true,
+      fullscreenable: options.fullscreenable ?? true,
+      maximizable: options.maximizable ?? true,
       show: options.show ?? true,
+      ...(options.type ? { type: options.type } : {}),
       hasShadow: !(options.transparent ?? false),
       backgroundColor: options.transparent ? "#00000000" : undefined,
       webPreferences: {
@@ -42,7 +53,17 @@ export abstract class Window {
 
   setAlwaysOnTop(level: "normal" | "floating" | "screen-saver"): void {
     this.win.setAlwaysOnTop(true, level);
-    this.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+
+  // Keep the window on every Space, optionally above fullscreen apps. Only
+  // needed on Linux: macOS uses `type: "panel"` to float over fullscreen
+  // without transforming the app's process type (which bounces Spaces/hides
+  // the Dock icon).
+  showOnAllWorkspaces(visibleOnFullScreen: boolean): void {
+    this.win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen,
+      skipTransformProcessType: true,
+    });
   }
 
   setTransparent(transparent: boolean): void {
@@ -61,6 +82,11 @@ export abstract class Window {
 
   show(): void {
     if (!this.win.isDestroyed()) this.win.show();
+  }
+
+  // Show without activating/focusing the window.
+  showInactive(): void {
+    if (!this.win.isDestroyed()) this.win.showInactive();
   }
 
   hide(): void {

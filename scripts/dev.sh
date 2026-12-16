@@ -5,9 +5,9 @@
 # One command brings up the entire app end to end:
 #   1. install JS deps (npm workspaces) if needed
 #   2. build the C++ server + run its unit tests
-#   3. typecheck the web client
-#   4. build the desktop app (Electron main process + HUD renderer)
-#   5. start the backend and the web client
+#   3. typecheck the renderer (dashboard + HUD)
+#   4. build the renderer and the desktop shell (Electron main process)
+#   5. start the backend and the renderer dev server
 #   6. launch the desktop app (dashboard window + pop-out HUD)
 #   7. run the protocol smoke test
 #   8. stay running until the app closes, then tear everything down
@@ -16,13 +16,14 @@
 #   ./scripts/dev.sh                          # real BLE backend, full launch
 #   BACKEND_ARGS="--mock" ./scripts/dev.sh    # demo data (no trainer needed)
 #   SMOKE=0 ./scripts/dev.sh                  # skip the smoke test
-#   DESKTOP=0 ./scripts/dev.sh                # server + web only (no Electron)
+#   DESKTOP=0 ./scripts/dev.sh                # server + renderer dev only
 #   BACKEND_PORT=9002 FRONTEND_PORT=5173 ./scripts/dev.sh
 #
 # Ctrl+C, or closing the desktop app's main window, stops everything.
 #
-# Note: the web client hardcodes the backend port (9002) in
-# clients/web/src/main.ts. If you change BACKEND_PORT, update WS_URL there too.
+# Note: the renderer hardcodes the backend port (9002) in
+# clients/renderer/src/app/telemetry.ts. If you change BACKEND_PORT, update
+# WS_URL there too.
 
 set -euo pipefail
 
@@ -70,8 +71,8 @@ trap cleanup EXIT INT TERM HUP
 # ---- 0. Preflight ---------------------------------------------------------
 
 if [[ "$BACKEND_PORT" != "9002" ]]; then
-    echo "warning: backend on :$BACKEND_PORT, but the web client connects to :9002" >&2
-    echo "         (update WS_URL in clients/web/src/main.ts to match)" >&2
+    echo "warning: backend on :$BACKEND_PORT, but the renderer connects to :9002" >&2
+    echo "         (update WS_URL in clients/renderer/src/app/telemetry.ts to match)" >&2
 fi
 
 if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -102,15 +103,17 @@ cmake --build "$ROOT/build" -j
 echo "==> Running unit tests"
 (cd "$ROOT/build" && ctest --output-on-failure)
 
-# ---- 2. Web client --------------------------------------------------------
+# ---- 2. Renderer ----------------------------------------------------------
 
-echo "==> Typechecking web client"
-(cd "$ROOT/clients/web" && npx tsc --noEmit)
+echo "==> Typechecking renderer"
+(cd "$ROOT/clients/renderer" && npx tsc --noEmit)
 
 # ---- 3. Desktop app -------------------------------------------------------
 
 if [[ "$RUN_DESKTOP" == "1" ]]; then
-    echo "==> Building desktop app"
+    echo "==> Building renderer"
+    (cd "$ROOT/clients/renderer" && npm run build)
+    echo "==> Building desktop shell"
     (cd "$ROOT/clients/desktop" && npm run build)
 fi
 
@@ -135,10 +138,10 @@ if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
     exit 1
 fi
 
-# ---- 5. Web dev server (the desktop dashboard window loads this) ----------
+# ---- 5. Renderer dev server (the desktop dashboard window loads this) -----
 
-echo "==> Starting web client on :$FRONTEND_PORT"
-cd "$ROOT/clients/web"
+echo "==> Starting renderer dev server on :$FRONTEND_PORT"
+cd "$ROOT/clients/renderer"
 npm run dev -- --port "$FRONTEND_PORT" --strictPort &
 FRONTEND_PID=$!
 cd "$ROOT"
