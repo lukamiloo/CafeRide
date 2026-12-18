@@ -265,15 +265,8 @@ export class RideScreen {
   // ---- State sync ----------------------------------------------------------
 
   private syncFromStore(): void {
-    const state = this.store.state;
-    if (!state.connected && this.cards.size > 0) {
-      this.cards.clear();
-      this.metricsGridEl.innerHTML = "";
-    }
-    if (!state.connected) {
-      this.latestCadence = null;
-      this.latestPower = null;
-    }
+    // Last known metric values stay visible across transient WebSocket
+    // reconnects (they refresh automatically as soon as samples resume).
     this.updateStatus();
     this.updateErgUi();
     this.updateWorkoutPanel();

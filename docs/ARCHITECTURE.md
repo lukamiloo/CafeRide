@@ -419,13 +419,18 @@ and no hardware.
 
 ### Device selection & switching
 
-- On startup, scan ~5 s; classify by advertised service: FTMS `0x1826` / CPS `0x1818` /
+- On startup, scan ~4–5 s; classify by advertised service: FTMS `0x1826` / CPS `0x1818` /
   CSC `0x1816` → **trainer**; `0x180D` → **heart rate**.
 - Auto-connect the first device of each kind (matches the "just works" default), unless
   `--device <name-or-id>` narrows the choice.
-- `SCAN` → refresh and publish `DEVICE_LIST`.
-- `SELECT_DEVICE` → disconnect the current device of that kind, connect the new one,
-  clear that source's cache, re-acquire ERG control if it was active.
+- Trainer, HR and cadence are **independent connection slots** with their own link health
+  debounce, reconnect retry and cache. Scanning is non-blocking and never disconnects or
+  reconnects an active slot; it only refreshes discovery and resolves *disconnected* slots.
+- `SCAN` → refresh and publish `DEVICE_LIST` without disturbing any connected sensor.
+- `SELECT_DEVICE` → disconnect/reconnect **only that kind's slot** (clear only its cache);
+  other connected sensors, including the trainer's ERG session, stay untouched.
+- A connected cadence sensor exclusively owns the cadence metric; the trainer's built-in
+  cadence is used only while no dedicated cadence sensor is connected.
 - Heart rate prefers the dedicated strap; if the trainer's FTMS Indoor Bike Data also
   reports HR and no strap is connected, use the trainer value.
 

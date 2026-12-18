@@ -95,6 +95,7 @@ void ControlPoint::apply_target(int watts) {
 
 void ControlPoint::reset() {
     std::lock_guard<std::mutex> lock(m_);
+    interrupted_ = false; // allow a restart after interrupt() on stop
     available_ = false;
     has_control_ = false;
     erg_active_ = false;
