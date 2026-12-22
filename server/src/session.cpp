@@ -144,8 +144,11 @@ void Session::on_message(const uint8_t* data, size_t len) {
                 broadcast_error(ERR_BLE_UNAVAILABLE, "device switching unavailable");
                 return;
             }
-            // Switching drops the connection, so leave ERG off regardless.
-            if (auto* control = backend_.control()) control->release_control();
+            // Only replacing the trainer drops ERG control. Switching HR or
+            // cadence leaves the trainer and any active ERG target untouched.
+            if (dkind == DeviceKind::Trainer) {
+                if (auto* control = backend_.control()) control->release_control();
+            }
             if (!switcher->select(id, dkind)) {
                 broadcast_error(ERR_BLE_CONNECT, "unknown device");
             }

@@ -1,21 +1,25 @@
 /* Design tokens — single place to re-theme the whole renderer. */
 :root {
-  --bg: #0b0e15;
-  --bg-glow: #182033;
-  --panel: #161b28;
-  --panel-2: #1e2434;
-  --panel-3: #272f42;
-  --panel-grad-a: #1b2132;
-  --panel-grad-b: #141a26;
-  --surface-grad-a: #1c2334;
-  --surface-grad-b: #151a27;
+  color-scheme: dark;
+
+  /* CafeRide arcade palette (mirrors the Pixel Trail game frame). */
+  --bg: #090c14;
+  --bg-glow: #1a2740;
+  --panel: #111827;
+  --panel-2: #182135;
+  --panel-3: #222e47;
+  --panel-grad-a: #19233a;
+  --panel-grad-b: #0e1422;
+  --surface-grad-a: #1c2740;
+  --surface-grad-b: #101625;
 
   --accent: #4fd1c5;
-  --accent-ink: #0b1220;
-  --text: #e8ecf4;
-  --muted: #8a93a8;
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.16);
+  --accent-ink: #061513;
+  --text: #eef1f8;
+  --muted: #8c96ad;
+  --cream: #f1e4cf;
+  --line: rgba(232, 236, 244, 0.11);
+  --line-strong: rgba(232, 236, 244, 0.22);
   --danger: #fb7185;
   --danger-soft: #fecdd3;
   --amber: #f6c85f;
@@ -28,10 +32,19 @@
   --effort-hard: #fb7185;
   --effort: var(--accent);
 
-  --radius-sm: 0.5rem;
-  --radius: 0.625rem;
-  --radius-lg: 1rem;
-  --radius-xl: 1.125rem;
+  /* Pixel/arcade chrome. */
+  --shadow-pixel-sm: 2px 2px 0 rgba(0, 0, 0, 0.42);
+  --shadow-pixel: 3px 3px 0 rgba(0, 0, 0, 0.45);
+  --shadow-pixel-lg: 5px 5px 0 rgba(0, 0, 0, 0.48);
+  --panel-border: rgba(232, 236, 244, 0.14);
+
+  --radius-sm: 0.3rem;
+  --radius: 0.42rem;
+  --radius-lg: 0.6rem;
+  --radius-xl: 0.72rem;
   --radius-pill: 999px;
+
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
 }

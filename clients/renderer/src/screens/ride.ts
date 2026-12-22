@@ -23,9 +23,10 @@ import type { AppStore } from "../app/store";
 import { cadenceGuidance, powerGuidance } from "../app/targets";
 import { MetricCard } from "../components/metric-card";
 import { drawPowerProfile } from "../components/power-profile";
+import { PixelTrail } from "../game/pixel-trail";
 
 export interface RideCallbacks {
-  onLeaveWorkoutHome(): void;
+  onHome(): void;
 }
 
 export class RideScreen {
@@ -67,6 +68,9 @@ export class RideScreen {
   private readonly ergStatusEl: HTMLElement;
   private readonly metricsGridEl: HTMLElement;
   private readonly hudBtnEl: HTMLButtonElement;
+  private readonly trailHudBtnEl: HTMLButtonElement;
+  private readonly pixelTrail: PixelTrail;
+  private screenVisible = false;
 
   private readonly cards = new Map<number, MetricCard>();
   private latestCadence: number | null = null;
@@ -195,10 +199,45 @@ export class RideScreen {
     this.metricsGridEl = this.q("#metrics");
     this.hudBtnEl = this.q("#hud-btn") as HTMLButtonElement;
 
+    this.pixelTrail = new PixelTrail(store);
+    this.el.insertBefore(this.pixelTrail.el, this.metricsGridEl);
+    // ERG controls live inside the game frame in Free Ride (and the slot can
+    // later host workout controls when workouts are rendered in-game).
+    this.pixelTrail.ergSlot.appendChild(this.ergEl);
+
+    // Pop-out HUD button inside the game frame's menu bar (Free Ride only;
+    // workouts keep the version in the top bar).
+    this.trailHudBtnEl = document.createElement("button");
+    this.trailHudBtnEl.type = "button";
+    this.trailHudBtnEl.id = "trail-hud-btn";
+    this.trailHudBtnEl.className = "trail-menu-btn trail-menu-hud";
+    this.trailHudBtnEl.textContent = "Pop out HUD";
+    this.trailHudBtnEl.setAttribute("aria-pressed", "false");
+    this.trailHudBtnEl.hidden = true;
+    this.pixelTrail.hudSlot.appendChild(this.trailHudBtnEl);
+    this.pixelTrail.homeBtn.addEventListener("click", () => this.callbacks.onHome());
+
     this.bindEvents();
     store.subscribe(() => this.syncFromStore());
     store.onSamples((samples) => this.onSamples(samples));
     this.syncFromStore();
+  }
+
+  onShow(): void {
+    this.screenVisible = true;
+    this.syncTrailVisibility();
+  }
+
+  onHide(): void {
+    this.screenVisible = false;
+    this.syncTrailVisibility();
+  }
+
+  private syncTrailVisibility(known?: boolean): void {
+    const st = this.store.state.workoutState;
+    const activeWorkout =
+      known ?? (st !== null && st.status !== WORKOUT_STATUS_IDLE);
+    this.pixelTrail.setActive(this.screenVisible && !activeWorkout);
   }
 
   private q(selector: string): HTMLElement {
@@ -248,18 +287,28 @@ export class RideScreen {
       const id = this.store.state.workoutState?.workoutId;
       if (id) this.client.startWorkout(id);
     });
-    this.wpHomeBtnEl.addEventListener("click", () => this.callbacks.onLeaveWorkoutHome());
+    this.wpHomeBtnEl.addEventListener("click", () => this.callbacks.onHome());
 
     // HUD pop-out button only exists inside the Electron shell.
     if (window.caferide) {
       this.hudBtnEl.hidden = false;
-      this.hudBtnEl.addEventListener("click", () => {
-        this.hudVisible = !this.hudVisible;
-        if (this.hudVisible) window.caferide!.showHud();
-        else window.caferide!.hideHud();
-        this.hudBtnEl.textContent = this.hudVisible ? "Hide HUD" : "Pop out HUD";
-      });
+      this.trailHudBtnEl.hidden = false;
+      const toggleHud = (): void => this.toggleHud();
+      this.hudBtnEl.addEventListener("click", toggleHud);
+      this.trailHudBtnEl.addEventListener("click", toggleHud);
     }
+  }
+
+  private toggleHud(): void {
+    if (!window.caferide) return;
+    this.hudVisible = !this.hudVisible;
+    if (this.hudVisible) window.caferide.showHud();
+    else window.caferide.hideHud();
+    const label = this.hudVisible ? "Hide HUD" : "Pop out HUD";
+    this.hudBtnEl.textContent = label;
+    this.trailHudBtnEl.textContent = label;
+    this.trailHudBtnEl.classList.toggle("on", this.hudVisible);
+    this.trailHudBtnEl.setAttribute("aria-pressed", String(this.hudVisible));
   }
 
   // ---- State sync ----------------------------------------------------------
@@ -396,6 +445,11 @@ export class RideScreen {
     const known = st !== null && st.status !== WORKOUT_STATUS_IDLE;
     this.workoutPanelEl.hidden = !known;
     this.ergEl.hidden = known; // manual ERG controls only in free ride
+    // Free Ride is a full game frame with in-world stats; workouts keep the
+    // detailed metric cards below their panel for now.
+    this.metricsGridEl.hidden = !known;
+    this.el.classList.toggle("free-ride", !known);
+    this.syncTrailVisibility(known);
     if (!known || !st) {
       this.workoutPanelEl.classList.remove("paused", "complete");
       return;

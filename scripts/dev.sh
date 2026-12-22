@@ -9,8 +9,9 @@
 #   4. build the renderer and the desktop shell (Electron main process)
 #   5. start the backend and the renderer dev server
 #   6. launch the desktop app (dashboard window + pop-out HUD)
-#   7. run the protocol smoke test
+#   7. run the protocol smoke test (isolated mock backend)
 #   8. stay running until the app closes, then tear everything down
+#      (exits non-zero if the smoke test reported failures)
 #
 # Usage:
 #   ./scripts/dev.sh                          # real BLE backend, full launch
@@ -33,6 +34,7 @@ FRONTEND_PORT="${FRONTEND_PORT:-5173}"
 BACKEND_ARGS="${BACKEND_ARGS:-}"
 RUN_SMOKE="${SMOKE:-1}"
 RUN_DESKTOP="${DESKTOP:-1}"
+SMOKE_FAILED=0
 
 BACKEND_PID=""
 FRONTEND_PID=""
@@ -176,11 +178,12 @@ fi
 
 if [[ "$RUN_SMOKE" == "1" ]]; then
     echo "==> Running end-to-end protocol smoke test (isolated mock backend)"
-    # The smoke test switches sensors, drives ERG and starts/removes a short
-    # test workout. Run it against a throwaway mock backend on its own port and
-    # temporary workout library so it never touches the live app backend / real
-    # trainer (no sensor reconnect, no ERG changes, no test workout appearing
-    # in the UI) and never mutates ~/.caferide/workouts.
+    # The smoke test switches sensors (trainer + companion independence),
+    # drives ERG and starts/removes a short test workout. Run it against a
+    # throwaway mock backend on its own port and temporary workout library so
+    # it never touches the live app backend / real trainer (no sensor
+    # reconnect, no ERG changes, no test workout appearing in the UI) and
+    # never mutates ~/.caferide/workouts.
     SMOKE_PORT="${SMOKE_PORT:-}"
     if [[ -z "$SMOKE_PORT" ]]; then
         for p in $(seq 19002 19020); do
@@ -208,6 +211,7 @@ if [[ "$RUN_SMOKE" == "1" ]]; then
             echo "==> Smoke test passed"
         else
             echo "==> Smoke test reported failures" >&2
+            SMOKE_FAILED=1
         fi
         kill "$SMOKE_BACKEND_PID" 2>/dev/null || true
         wait "$SMOKE_BACKEND_PID" 2>/dev/null || true
@@ -238,3 +242,8 @@ while true; do
     fi
     sleep 1
 done
+
+if [[ "$SMOKE_FAILED" == "1" ]]; then
+    echo "==> Smoke test failed" >&2
+    exit 1
+fi

@@ -2,8 +2,11 @@
 // Electron BrowserWindow and exposes a small, intent-revealing API so concrete
 // window types (MainWindow, HudWindow) declare only their differences.
 import { BrowserWindow } from "electron";
+import type { Rectangle } from "electron";
 
 export interface WindowOptions {
+  x?: number;
+  y?: number;
   width?: number;
   height?: number;
   minWidth?: number;
@@ -25,6 +28,8 @@ export abstract class Window {
 
   constructor(options: WindowOptions = {}) {
     this.win = new BrowserWindow({
+      x: options.x,
+      y: options.y,
       width: options.width ?? 800,
       height: options.height ?? 600,
       minWidth: options.minWidth,
@@ -78,6 +83,10 @@ export abstract class Window {
 
   move(x: number, y: number): void {
     this.win.setPosition(x, y);
+  }
+
+  getBounds(): Rectangle {
+    return this.win.getBounds();
   }
 
   show(): void {

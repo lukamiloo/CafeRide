@@ -155,9 +155,10 @@ id_len : u8
 id     : id_len bytes (UTF-8; a device id from DEVICE_LIST)
 ```
 
-Disconnects the current device (leaving ERG off) and reconnects to the chosen one.
-Selections are persisted server-side (`~/.caferide/prefs`) so they auto-reconnect
-on the next launch.
+Selecting a trainer disconnects it, leaving ERG off. Selecting HR or cadence
+reconnects only that companion slot; a connected trainer, its ERG target and
+the other companion stay untouched. Selections are persisted server-side
+(`~/.caferide/prefs`) so they auto-reconnect on the next launch.
 
 ## Workouts
 

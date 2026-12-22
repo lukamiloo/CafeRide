@@ -2,6 +2,7 @@
 // other apps (e.g. a fullscreen video). Read-only; dragging the whole surface
 // moves it.
 import { screen } from "electron";
+import type { Rectangle } from "electron";
 import * as path from "path";
 import { Window } from "./window";
 
@@ -12,11 +13,52 @@ const MIN_HEIGHT = 84;
 const MAX_HEIGHT = 640;
 const MARGIN = 20;
 
+export interface HudWindowOptions {
+  // Last position/size while hidden (recreated lazily on pop-out).
+  restoreBounds?: Rectangle | null;
+  // Anchor display to the dashboard's display for first pop-out.
+  anchorBounds?: Rectangle | null;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, n));
+}
+
+function initialBounds(options: HudWindowOptions): Rectangle {
+  const saved = options.restoreBounds;
+  if (saved) {
+    const width = Math.max(MIN_WIDTH, saved.width);
+    const height = clamp(saved.height, MIN_HEIGHT, MAX_HEIGHT);
+    const display = screen.getDisplayNearestPoint({
+      x: Math.round(saved.x + saved.width / 2),
+      y: Math.round(saved.y + saved.height / 2),
+    });
+    const area = display.workArea;
+    return {
+      x: clamp(saved.x, area.x, area.x + area.width - width),
+      y: clamp(saved.y, area.y, area.y + area.height - height),
+      width,
+      height,
+    };
+  }
+
+  const display = options.anchorBounds
+    ? screen.getDisplayMatching(options.anchorBounds)
+    : screen.getPrimaryDisplay();
+  const area = display.workArea;
+  return {
+    x: area.x + area.width - WIDTH - MARGIN,
+    y: area.y + MARGIN,
+    width: WIDTH,
+    height: HEIGHT,
+  };
+}
+
 export class HudWindow extends Window {
-  constructor() {
+  constructor(options: HudWindowOptions = {}) {
+    const bounds = initialBounds(options);
     super({
-      width: WIDTH,
-      height: HEIGHT,
+      ...bounds,
       minWidth: MIN_WIDTH,
       minHeight: MIN_HEIGHT,
       frameless: true,
@@ -34,10 +76,6 @@ export class HudWindow extends Window {
     });
 
     this.lockAboveVideo();
-
-    // Default to the top-right corner of the primary display.
-    const { width } = screen.getPrimaryDisplay().workAreaSize;
-    this.move(width - WIDTH - MARGIN, MARGIN);
   }
 
   load(): void {
@@ -59,7 +97,9 @@ export class HudWindow extends Window {
 
   private lockAboveVideo(): void {
     this.setAlwaysOnTop("screen-saver");
-    if (process.platform === "linux") {
+    if (process.platform === "linux" || process.platform === "darwin") {
+      // With skipTransformProcessType + a panel on macOS this explicitly joins
+      // all Spaces/fullscreen apps without flipping the app's process type.
       this.showOnAllWorkspaces(true);
     }
   }

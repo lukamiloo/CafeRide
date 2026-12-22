@@ -1,7 +1,8 @@
 // CafeRide end-to-end protocol smoke test.
 //
 // Exercises every wire feature in one pass: SENSOR_LIST, SENSOR_DATA,
-// HEARTBEAT, TRAINER_STATE + ERG control, DEVICE_LIST / SCAN / SELECT_DEVICE,
+// HEARTBEAT, TRAINER_STATE + ERG control, DEVICE_LIST / SCAN / SELECT_DEVICE
+// (including companion-vs-trainer switch independence), workout CRUD/runner
 // and ERROR frames. Works against both `--backend mock` (predictable) and the
 // real BLE source (device ids discovered at runtime).
 //
@@ -206,7 +207,11 @@ let sawHeartbeat = false;
 let trainerStates = [];
 let deviceLists = [];
 let errors = [];
-let selected = null; // { kind, id } last select request
+let selectedCadence = null; // { kind, id } last companion select request
+let selectedTrainer = null; // { kind, id } last trainer select request
+let lastTrainerState = null;
+let cadenceSwitch = null;   // snapshot after switching cadence (trainer/ERG must survive)
+let trainerSwitch = null;   // snapshot after switching trainer (cadence must survive)
 
 // Workout flow observation.
 let workoutLists = [];
@@ -246,6 +251,7 @@ ws.onopen = () => {
   }, 2000));
 
   // t=3.0s — switch the cadence sensor (exercises the new third kind).
+  // Companion switches must leave the connected trainer and ERG target alone.
   timers.push(setTimeout(() => {
     const list = deviceLists[deviceLists.length - 1];
     if (!list) return;
@@ -254,7 +260,7 @@ ws.onopen = () => {
       console.log("→ SELECT_DEVICE cadence skipped (no alternate cadence device)");
       return;
     }
-    selected = { kind: target.kind, id: target.id };
+    selectedCadence = { kind: target.kind, id: target.id };
     const id = enc.encode(target.id);
     const payload = new Uint8Array(2 + id.length);
     payload[0] = target.kind;
@@ -264,7 +270,49 @@ ws.onopen = () => {
     ws.send(frame(MSG_SELECT_DEVICE, payload));
   }, 3000));
 
-  // t=4.0s — select an unknown device (expect ERROR).
+  // t=3.7s — snapshot after the companion switch.
+  timers.push(setTimeout(() => {
+    cadenceSwitch = {
+      trainerState: lastTrainerState ? { ...lastTrainerState } : null,
+      devices: (deviceLists[deviceLists.length - 1] || []).map((d) => ({ ...d })),
+    };
+  }, 3700));
+
+  // t=4.0s — switch trainer: ERG should release, cadence should stay connected.
+  timers.push(setTimeout(() => {
+    const list = deviceLists[deviceLists.length - 1];
+    if (!list) return;
+    const target = list.find((d) => d.kind === KIND_TRAINER && !d.connected);
+    if (!target) {
+      console.log("→ SELECT_DEVICE trainer skipped (no alternate trainer device)");
+      return;
+    }
+    selectedTrainer = { kind: target.kind, id: target.id };
+    const id = enc.encode(target.id);
+    const payload = new Uint8Array(2 + id.length);
+    payload[0] = target.kind;
+    payload[1] = id.length;
+    payload.set(id, 2);
+    console.log(`→ SELECT_DEVICE trainer ${target.id}`);
+    ws.send(frame(MSG_SELECT_DEVICE, payload));
+  }, 4000));
+
+  // t=4.7s — snapshot after the trainer switch.
+  timers.push(setTimeout(() => {
+    trainerSwitch = {
+      trainerState: lastTrainerState ? { ...lastTrainerState } : null,
+      devices: (deviceLists[deviceLists.length - 1] || []).map((d) => ({ ...d })),
+    };
+  }, 4700));
+
+  // t=5.0s — ERG off (also already off after the trainer switch).
+  timers.push(setTimeout(() => {
+    const payload = new Uint8Array([MODE_OFF, ...i16(0)]);
+    console.log("→ SET_TARGET_POWER off");
+    ws.send(frame(MSG_SET_TARGET_POWER, payload));
+  }, 5000));
+
+  // t=5.2s — select an unknown device (expect ERROR).
   timers.push(setTimeout(() => {
     const id = enc.encode("does-not-exist");
     const payload = new Uint8Array(2 + id.length);
@@ -273,14 +321,7 @@ ws.onopen = () => {
     payload.set(id, 2);
     console.log("→ SELECT_DEVICE unknown (expect ERROR)");
     ws.send(frame(MSG_SELECT_DEVICE, payload));
-  }, 4000));
-
-  // t=5.0s — ERG off.
-  timers.push(setTimeout(() => {
-    const payload = new Uint8Array([MODE_OFF, ...i16(0)]);
-    console.log("→ SET_TARGET_POWER off");
-    ws.send(frame(MSG_SET_TARGET_POWER, payload));
-  }, 5000));
+  }, 5200));
 
   // t=6.0s — create a short two-step workout (flat + ramp). Once the server
   // echoes it in WORKOUT_LIST we start it (see onmessage).
@@ -331,7 +372,8 @@ ws.onmessage = (ev) => {
       const mode = buf[3];
       const target = buf[4] | (buf[5] << 8);
       const control = buf[6];
-      trainerStates.push({ mode, target, control });
+      lastTrainerState = { mode, target, control };
+      trainerStates.push(lastTrainerState);
       if (workoutRunningObserved && mode === MODE_OFF) ergOffAfterRunning = true;
       break;
     }
@@ -451,7 +493,7 @@ function evaluate() {
   }
   check("TRAINER_STATE returned to off", !!ergOff);
 
-  // 4. Device list + scan + switch.
+  // 4. Device list + scan + independent switching.
   check("DEVICE_LIST received", deviceLists.length > 0);
   if (deviceLists.length > 0) {
     const first = deviceLists[0];
@@ -461,16 +503,56 @@ function evaluate() {
       first.some((d) => d.connected)
     );
   }
-  if (selected) {
-    // Find the latest list that reflects the switch (last list received).
-    const latest = deviceLists[deviceLists.length - 1];
-    const target = latest.find((d) => d.id === selected.id);
-    check("switched device is now connected", !!target && target.connected);
-    if (selected.kind === KIND_CADENCE) {
-      check("cadence sensor selectable", !!target && target.connected);
-    }
-  } else {
-    check("device switching exercised", false, "no alternate device available");
+
+  check(
+    "companion switch exercised (alternate cadence)",
+    !!selectedCadence,
+    selectedCadence ? selectedCadence.id : "no alternate cadence device"
+  );
+  if (selectedCadence) {
+    const devices = cadenceSwitch?.devices || [];
+    const switched = devices.find(
+      (d) => d.id === selectedCadence.id && d.kind === selectedCadence.kind
+    );
+    check("cadence switch connected the chosen device", !!switched && switched.connected);
+    check(
+      "cadence switch kept the trainer connected",
+      devices.some((d) => d.kind === KIND_TRAINER && d.connected)
+    );
+    const st = cadenceSwitch?.trainerState;
+    check(
+      "cadence switch kept ERG on at 150 W",
+      !!st && st.mode === MODE_ERG && st.target === 150 && st.control === CONTROL_ACQUIRED,
+      st ? `mode=${st.mode} target=${st.target} control=${st.control}` : "no trainer state"
+    );
+  }
+
+  check(
+    "trainer switch exercised (alternate trainer)",
+    !!selectedTrainer,
+    selectedTrainer ? selectedTrainer.id : "no alternate trainer device"
+  );
+  if (selectedTrainer) {
+    const devices = trainerSwitch?.devices || [];
+    const switched = devices.find(
+      (d) => d.id === selectedTrainer.id && d.kind === selectedTrainer.kind
+    );
+    check("trainer switch connected the chosen trainer", !!switched && switched.connected);
+    const cadence =
+      (selectedCadence &&
+        devices.find((d) => d.id === selectedCadence.id && d.kind === selectedCadence.kind)) ||
+      devices.find((d) => d.kind === KIND_CADENCE && d.connected);
+    check(
+      "trainer switch kept the cadence sensor connected",
+      !!cadence && cadence.connected,
+      cadence ? cadence.id : "no cadence device in list"
+    );
+    const st = trainerSwitch?.trainerState;
+    check(
+      "trainer switch released ERG",
+      !!st && st.mode === MODE_OFF,
+      st ? `mode=${st.mode} target=${st.target}` : "no trainer state"
+    );
   }
 
   // 5. Error handling.
