@@ -17,9 +17,25 @@ import {
 import { formatClock, formatPowerRange } from "../app/format";
 import type { AppStore } from "../app/store";
 import { cadenceGuidance, powerGuidance } from "../app/targets";
+import {
+  drawHudCadeScene,
+  HUD_CADE_HEIGHT,
+  HUD_CADE_WIDTH,
+} from "../game/pixel-trail/hud-scene";
+import type { VisualState } from "../game/pixel-trail/types";
+import {
+  CHARACTER_NAME,
+  inclinePercentAt,
+  PEDAL_ANIM_FACTOR,
+  VISUAL_PX_PER_M,
+  WHEEL_SPIN_PER_MPS,
+  worldInfo,
+} from "../game/pixel-trail/world";
 
-// HUD — compact, always-on-top, read-only overlay. One narrow column of
-// content: workout hero (when active) + metrics row + idle status line.
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+
+// HUD — compact, always-on-top, read-only overlay. One column of content:
+// workout hero (when active) + Cade live cam & metrics grid + idle status line.
 export class HudScreen {
   readonly el: HTMLElement;
 
@@ -44,8 +60,30 @@ export class HudScreen {
   private readonly nextEl: HTMLElement;
 
   private readonly valueEls: Record<number, HTMLElement>;
+  private readonly cadeCanvas: HTMLCanvasElement;
+  private readonly cadeCtx: CanvasRenderingContext2D;
+  private readonly inclineValueEl: HTMLElement;
+  private readonly inclineTileEl: HTMLElement;
   private latestCadence: number | null = null;
   private latestPower: number | null = null;
+  private latestHeartRate: number | null = null;
+  private latestSpeedMps = 0;
+  private distanceBaseM: number | null = null;
+  private hudDistanceM = 0;
+
+  // Smoothed animation state for the Cade cam (same cadence/speed rules as the game).
+  private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  private reducedMotion = this.reducedQuery.matches;
+  private smoothPowerW = 0;
+  private smoothCadenceRpm = 0;
+  private smoothSpeedMps = 0;
+  private pedalAngle = 0;
+  private wheelAngle = 0;
+  private animTimeS = 0;
+  private lastFrame = 0;
+  private rafId = 0;
+  private lastAria = 0;
+  private lastInclineUi = Number.NaN;
 
   constructor(private readonly store: AppStore) {
     this.el = document.createElement("div");
@@ -77,12 +115,20 @@ export class HudScreen {
         </div>
         <div id="hud-next"></div>
       </div>
-      <div class="metrics">
-        <div class="metric"><div class="label">Power</div><div><span class="value" id="v-power">--</span><span class="unit">W</span></div></div>
-        <div class="metric"><div class="label">HR</div><div><span class="value" id="v-hr">--</span><span class="unit">bpm</span></div></div>
-        <div class="metric"><div class="label">Cadence</div><div><span class="value" id="v-cad">--</span><span class="unit">rpm</span></div></div>
-        <div class="metric"><div class="label">Speed</div><div><span class="value" id="v-spd">--</span><span class="unit">km/h</span></div></div>
-        <div class="metric"><div class="label">Dist</div><div><span class="value" id="v-dist">--</span><span class="unit">km</span></div></div>
+      <div class="hud-main">
+        <div class="hud-cade">
+          <canvas id="hud-cade-canvas" width="${HUD_CADE_WIDTH}" height="${HUD_CADE_HEIGHT}"
+            role="img" aria-label="${CHARACTER_NAME} live avatar"></canvas>
+          <span class="hud-cade-tag">${CHARACTER_NAME.toUpperCase()} LIVE</span>
+        </div>
+        <div class="metrics">
+          <div class="metric"><div class="label">Power</div><div><span class="value" id="v-power">--</span><span class="unit">W</span></div></div>
+          <div class="metric"><div class="label">HR</div><div><span class="value" id="v-hr">--</span><span class="unit">bpm</span></div></div>
+          <div class="metric"><div class="label">Cadence</div><div><span class="value" id="v-cad">--</span><span class="unit">rpm</span></div></div>
+          <div class="metric"><div class="label">Speed</div><div><span class="value" id="v-spd">--</span><span class="unit">km/h</span></div></div>
+          <div class="metric"><div class="label">Dist</div><div><span class="value" id="v-dist">--</span><span class="unit">km</span></div></div>
+          <div class="metric incline" id="v-incline-tile"><div class="label">Incline</div><div><span class="value" id="v-incline">0.0</span><span class="unit">%</span></div></div>
+        </div>
       </div>
       <div class="progress" id="hud-progress">
         <span id="status-dot"></span>
@@ -119,6 +165,21 @@ export class HudScreen {
       [METRIC_SPEED]: q("#v-spd"),
       [METRIC_DISTANCE]: q("#v-dist"),
     };
+    this.cadeCanvas = q("#hud-cade-canvas") as HTMLCanvasElement;
+    const cadeCtx = this.cadeCanvas.getContext("2d");
+    if (!cadeCtx) throw new Error("2d canvas context unavailable");
+    this.cadeCtx = cadeCtx;
+    this.cadeCtx.imageSmoothingEnabled = false;
+    this.inclineValueEl = q("#v-incline");
+    this.inclineTileEl = q("#v-incline-tile");
+
+    this.reducedQuery.addEventListener("change", (ev) => {
+      this.reducedMotion = ev.matches;
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.stopFrame();
+      else this.startFrame();
+    });
 
     store.subscribe(() => this.render());
     store.onSamples((samples) => this.onSamples(samples));
@@ -126,6 +187,95 @@ export class HudScreen {
     const resizeObserver = new ResizeObserver(() => this.syncHeight());
     resizeObserver.observe(this.el);
     this.render();
+    this.startFrame();
+  }
+
+  private startFrame(): void {
+    if (this.rafId !== 0) return;
+    this.lastFrame = performance.now();
+    this.rafId = requestAnimationFrame(this.frame);
+  }
+
+  private stopFrame(): void {
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  private frame = (now: number): void => {
+    const dt = Math.min(0.08, Math.max(0, (now - this.lastFrame) / 1000));
+    this.lastFrame = now;
+    const state = this.store.state;
+    const online = state.connected && state.sourceConnected;
+    const ease = (rate: number): number => 1 - Math.exp(-rate * dt);
+
+    if (online) {
+      const power = Math.max(0, this.latestPower ?? 0);
+      const cadence = Math.max(0, this.latestCadence ?? 0);
+      const speed = Math.max(0, this.latestSpeedMps);
+      this.smoothPowerW += (power - this.smoothPowerW) * ease(4.0);
+      this.smoothCadenceRpm += (cadence - this.smoothCadenceRpm) * ease(10.0);
+      this.smoothSpeedMps += (speed - this.smoothSpeedMps) * ease(4.6);
+      this.animTimeS += dt;
+      // Exact 1:1 cadence pedal sync (same rad/s clock as the main game:
+      // cadence/60 revolutions per second × 2π radians per revolution).
+      this.pedalAngle += dt * (this.smoothCadenceRpm / 60) * PEDAL_ANIM_FACTOR;
+      this.wheelAngle += dt * this.smoothSpeedMps * WHEEL_SPIN_PER_MPS;
+    } else {
+      const relax = Math.min(1, dt * 4);
+      this.smoothPowerW += (0 - this.smoothPowerW) * relax;
+      this.smoothCadenceRpm += (0 - this.smoothCadenceRpm) * relax;
+      this.smoothSpeedMps += (0 - this.smoothSpeedMps) * relax;
+    }
+
+    const inclinePct = inclinePercentAt(this.hudDistanceM);
+    this.updateInclineUi(inclinePct);
+
+    const visual: VisualState = {
+      powerW: this.smoothPowerW,
+      powerNorm: clamp01(this.smoothPowerW / 400),
+      cadenceRpm: this.smoothCadenceRpm,
+      cadenceNorm: clamp01(this.smoothCadenceRpm / 120),
+      speedMps: this.smoothSpeedMps,
+      speedNorm: clamp01(this.smoothSpeedMps / 15),
+      heartRateBpm: this.latestHeartRate,
+      heartRateNorm:
+        this.latestHeartRate === null ? 0 : clamp01((this.latestHeartRate - 60) / 120),
+      pedalAngle: this.pedalAngle,
+      wheelAngle: this.wheelAngle,
+      moving: online && (this.smoothSpeedMps > 0.12 || this.smoothCadenceRpm > 2),
+      reducedMotion: this.reducedMotion,
+      lookX: 0,
+    };
+    const biome = worldInfo(this.hudDistanceM).biome;
+    drawHudCadeScene(
+      this.cadeCtx,
+      biome,
+      visual,
+      inclinePct,
+      this.hudDistanceM * VISUAL_PX_PER_M,
+      this.animTimeS,
+    );
+
+    if (now - this.lastAria > 500) {
+      this.lastAria = now;
+      this.cadeCanvas.setAttribute(
+        "aria-label",
+        `${CHARACTER_NAME}: ${Math.round(this.smoothCadenceRpm)} rpm, ${(this.smoothSpeedMps * 3.6).toFixed(
+          1,
+        )} km/h, incline ${inclinePct >= 0 ? "+" : ""}${inclinePct.toFixed(1)}%`,
+      );
+    }
+    this.rafId = requestAnimationFrame(this.frame);
+  };
+
+  private updateInclineUi(pct: number): void {
+    if (Math.abs(pct - this.lastInclineUi) < 0.05) return;
+    this.lastInclineUi = pct;
+    this.inclineValueEl.textContent = `${pct >= 0 ? "+" : "-"}${Math.abs(pct).toFixed(1)}`;
+    this.inclineTileEl.classList.toggle("up", pct > 0.15);
+    this.inclineTileEl.classList.toggle("down", pct < -0.15);
   }
 
   private onSamples(samples: { metric: number; value: number }[]): void {
@@ -133,7 +283,14 @@ export class HudScreen {
       const valueEl = this.valueEls[s.metric];
       if (valueEl) valueEl.textContent = displayValue(s.metric, s.value).toFixed(1);
       if (s.metric === METRIC_POWER) this.latestPower = s.value;
-      if (s.metric === METRIC_CADENCE) this.latestCadence = s.value;
+      else if (s.metric === METRIC_HEART_RATE) this.latestHeartRate = s.value;
+      else if (s.metric === METRIC_CADENCE) this.latestCadence = s.value;
+      else if (s.metric === METRIC_SPEED) this.latestSpeedMps = s.value;
+      else if (s.metric === METRIC_DISTANCE) {
+        if (this.distanceBaseM === null) this.distanceBaseM = s.value;
+        else if (s.value < this.distanceBaseM) this.distanceBaseM = 0;
+        this.hudDistanceM = Math.max(0, s.value - this.distanceBaseM);
+      }
     }
     this.render();
   }

@@ -57,7 +57,9 @@ cd ../desktop && npm run build && CAFERIDE_DASHBOARD_URL=http://localhost:5173 n
 ## Layout
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and
-milestones, and [`docs/protocol.md`](docs/protocol.md) for the wire protocol.
+milestones, [`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) for the
+user workout flow/experience design, and [`docs/protocol.md`](docs/protocol.md)
+for the wire protocol.
 
 ## License
 
@@ -79,3 +81,6 @@ implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
   in mock-only mode.
 - A trainer already paired to Zwift/another app can't be connected simultaneously;
   disconnect it there first.
+- **macOS fullscreen** uses the standard native Electron fullscreen (green button,
+  `Ctrl+Cmd+F` / View → Toggle Full Screen, or `Esc` to exit). The menu bar and native
+  close/minimize/full-screen buttons slide in when the pointer reaches the top edge.

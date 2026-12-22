@@ -26,4 +26,14 @@ export class MainWindow extends Window {
       void this.win.loadURL("http://localhost:5173");
     }
   }
+
+  // Native fullscreen (green button, View menu, Escape) with the standard
+  // macOS Space, auto-revealed menu bar and native window controls.
+  toggleFullScreen(): void {
+    this.win.setFullScreen(!this.win.isFullScreen());
+  }
+
+  exitFullScreen(): void {
+    if (this.win.isFullScreen()) this.win.setFullScreen(false);
+  }
 }

@@ -183,7 +183,7 @@ client = createTelemetryClient(store);
 
 const homeScreen = new HomeScreen(store);
 rideScreen = new RideScreen(store, client, {
-  onLeaveWorkoutHome: () => router.request("home"),
+  onHome: () => router.request("home"),
 });
 const settingsScreen = new SettingsScreen(store, {
   onScan: () => client.sendScan(),
@@ -232,6 +232,9 @@ document.addEventListener("keydown", (ev) => {
     closeEndWorkoutModal();
   } else if (sensorModal.isOpen) {
     dismissSensorPopup();
+  } else {
+    // Escape leaves fullscreen when no modal consumed it.
+    window.caferide?.exitFullscreen();
   }
 });
 

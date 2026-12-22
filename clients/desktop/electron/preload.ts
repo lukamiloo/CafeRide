@@ -6,4 +6,6 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("caferide", {
   showHud: (): void => ipcRenderer.send("hud:show"),
   hideHud: (): void => ipcRenderer.send("hud:hide"),
+  toggleFullscreen: (): void => ipcRenderer.send("window:toggle-fullscreen"),
+  exitFullscreen: (): void => ipcRenderer.send("window:exit-fullscreen"),
 });
