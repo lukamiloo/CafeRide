@@ -9,6 +9,7 @@ let mainWindow: MainWindow | null = null;
 // always-on-top panel lingers on every Space/display.
 let hud: HudWindow | null = null;
 let hudBounds: Rectangle | null = null;
+let hudPreferencesJson: string | null = null;
 
 function createMainWindow(): MainWindow {
   const main = new MainWindow();
@@ -30,6 +31,7 @@ function showHud(): void {
     anchorBounds: mainWindow?.getBounds() ?? null,
   });
   created.load();
+  if (hudPreferencesJson !== null) created.sendPreferences(hudPreferencesJson);
   created.onClosed(() => {
     if (hud === created) hud = null;
   });
@@ -117,8 +119,19 @@ function buildApplicationMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-ipcMain.on("hud:show", () => showHud());
+ipcMain.on("hud:show", (_event, preferencesJson: unknown) => {
+  if (typeof preferencesJson === "string") {
+    hudPreferencesJson = preferencesJson;
+    hud?.sendPreferences(preferencesJson);
+  }
+  showHud();
+});
 ipcMain.on("hud:hide", () => hideHud());
+ipcMain.on("hud:preferences", (_event, preferencesJson: unknown) => {
+  if (typeof preferencesJson !== "string") return;
+  hudPreferencesJson = preferencesJson;
+  hud?.sendPreferences(preferencesJson);
+});
 ipcMain.on("hud:height", (_event, height: unknown) => {
   if (typeof height === "number" && Number.isFinite(height)) {
     hud?.setContentHeight(height);

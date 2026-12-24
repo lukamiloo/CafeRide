@@ -7,6 +7,16 @@ import {
   TRAINER_MODE_ERG,
   type SensorSample,
 } from "@caferide/core";
+import {
+  distanceUnitLabel,
+  formatDistanceValue,
+  formatSpeedValue,
+  loadPreferences,
+  onPreferencesChange,
+  speedUnitLabel,
+  updatePreferences,
+  type UserPreferences,
+} from "../../app/preferences";
 import { connectionStatusText } from "../../app/status";
 import type { AppStore } from "../../app/store";
 import { BIOMES, stampSvg } from "./biomes";
@@ -71,6 +81,8 @@ export class PixelTrail {
   private readonly statCadenceEl: HTMLElement;
   private readonly statSpeedEl: HTMLElement;
   private readonly statDistEl: HTMLElement;
+  private readonly statSpeedUnitEl: HTMLElement;
+  private readonly statDistUnitEl: HTMLElement;
   private readonly barPowerEl: HTMLElement;
   private readonly barHrEl: HTMLElement;
   private readonly barCadenceEl: HTMLElement;
@@ -87,6 +99,7 @@ export class PixelTrail {
   private camera: TrailCamera = "chase";
   private lookTargetX = 0;
   private lookX = 0;
+  private prefs: UserPreferences = loadPreferences();
 
   private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   private reducedMotion = this.reducedQuery.matches;
@@ -197,12 +210,12 @@ export class PixelTrail {
             </div>
             <div class="trail-stat speed">
               <span class="trail-stat-label">Speed</span>
-              <div class="trail-stat-read"><b id="trail-stat-speed">--</b><i>km/h</i></div>
+              <div class="trail-stat-read"><b id="trail-stat-speed">--</b><i id="trail-speed-unit">km/h</i></div>
               <div class="trail-stat-bar"><span id="trail-bar-speed"></span></div>
             </div>
             <div class="trail-stat dist">
               <span class="trail-stat-label">Distance</span>
-              <div class="trail-stat-read"><b id="trail-stat-dist">0.00</b><i>km</i></div>
+              <div class="trail-stat-read"><b id="trail-stat-dist">0.00</b><i id="trail-dist-unit">km</i></div>
               <div class="trail-stat-bar"><span id="trail-bar-dist"></span></div>
             </div>
           </div>
@@ -259,6 +272,8 @@ export class PixelTrail {
     this.statCadenceEl = q("#trail-stat-cadence");
     this.statSpeedEl = q("#trail-stat-speed");
     this.statDistEl = q("#trail-stat-dist");
+    this.statSpeedUnitEl = q("#trail-speed-unit");
+    this.statDistUnitEl = q("#trail-dist-unit");
     this.barPowerEl = q("#trail-bar-power");
     this.barHrEl = q("#trail-bar-hr");
     this.barCadenceEl = q("#trail-bar-cadence");
@@ -274,13 +289,10 @@ export class PixelTrail {
     this.homeBtn = q<HTMLButtonElement>("#trail-home-btn");
     this.hudSlot = q("#trail-hud-slot");
 
-    try {
-      const saved = window.localStorage.getItem("caferide.trail.camera");
-      if (saved === "side" || saved === "chase") this.camera = saved;
-    } catch {
-      // localStorage unavailable (privacy / file context) — keep default.
-    }
+    this.prefs = loadPreferences();
+    this.camera = this.prefs.camera;
     this.applyCameraLabel();
+    this.applyUnits();
 
     this.viewToggleEl.addEventListener("click", () => {
       this.setCamera(this.camera === "chase" ? "side" : "chase");
@@ -301,9 +313,20 @@ export class PixelTrail {
     document.addEventListener("visibilitychange", () => this.syncLoop());
     this.store.onSamples((samples) => this.onSamples(samples));
     this.store.subscribe(() => this.updateConnection());
+    onPreferencesChange((prefs) => {
+      this.prefs = prefs;
+      this.applyUnits();
+      if (this.camera !== prefs.camera) this.setCamera(prefs.camera, false);
+      this.updateHud(this.worldInfo());
+    });
 
     this.updateConnection();
     this.updateHud(this.worldInfo());
+  }
+
+  private applyUnits(): void {
+    this.statSpeedUnitEl.textContent = speedUnitLabel(this.prefs.units);
+    this.statDistUnitEl.textContent = distanceUnitLabel(this.prefs.units);
   }
 
   private updateConnection(): void {
@@ -314,15 +337,19 @@ export class PixelTrail {
     this.connDotEl.classList.toggle("offline", !online);
   }
 
-  private setCamera(camera: TrailCamera): void {
+  private setCamera(camera: TrailCamera, persist = true): void {
     this.camera = camera;
     this.lookTargetX = 0;
     this.lookX = 0;
     this.applyCameraLabel();
-    try {
-      window.localStorage.setItem("caferide.trail.camera", camera);
-    } catch {
-      // ignore persistence failure
+    if (persist) {
+      this.prefs = updatePreferences({ camera });
+    } else {
+      try {
+        window.localStorage.setItem("caferide.trail.camera", camera);
+      } catch {
+        // ignore persistence failure
+      }
     }
   }
 
@@ -499,10 +526,9 @@ export class PixelTrail {
     this.barHrEl.style.transform = `scaleX(${clamp01((hr === null ? 0 : (hr - 60) / 120)).toFixed(3)})`;
     this.statCadenceEl.textContent = String(Math.round(this.smoothCadenceRpm));
     this.barCadenceEl.style.transform = `scaleX(${clamp01(this.smoothCadenceRpm / 120).toFixed(3)})`;
-    const speedKmh = this.smoothSpeedMps * 3.6;
-    this.statSpeedEl.textContent = speedKmh.toFixed(1);
-    this.barSpeedEl.style.transform = `scaleX(${clamp01(speedKmh / 55).toFixed(3)})`;
-    this.statDistEl.textContent = (this.visualDistanceM / 1000).toFixed(2);
+    this.statSpeedEl.textContent = formatSpeedValue(this.smoothSpeedMps, this.prefs.units, 1);
+    this.barSpeedEl.style.transform = `scaleX(${clamp01(this.smoothSpeedMps / 15).toFixed(3)})`;
+    this.statDistEl.textContent = formatDistanceValue(this.visualDistanceM, this.prefs.units, 2);
     this.barDistEl.style.transform = `scaleX(${clamp01(1 - info.nextLandmarkM / LANDMARK_M).toFixed(3)})`;
 
     // ERG target tick on the power bar + on-target highlight.

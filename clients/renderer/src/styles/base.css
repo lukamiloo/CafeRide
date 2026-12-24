@@ -12,11 +12,10 @@ body {
   padding: 1.6rem 1.5rem 3rem;
   background-color: var(--bg);
   background-image:
-    radial-gradient(62rem 34rem at 50% -12%, rgba(79, 209, 197, 0.16), transparent 62%),
-    radial-gradient(44rem 28rem at 90% 6%, rgba(246, 200, 95, 0.08), transparent 62%),
-    linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
-  background-size: auto, auto, 2rem 2rem, 2rem 2rem;
+    radial-gradient(70rem 40rem at 50% -14%, rgba(79, 209, 197, 0.15), transparent 64%),
+    radial-gradient(52rem 34rem at 88% 4%, rgba(246, 200, 95, 0.1), transparent 64%),
+    radial-gradient(60rem 38rem at 8% 104%, rgba(242, 181, 107, 0.11), transparent 64%),
+    linear-gradient(180deg, #0f1626 0%, #0a0f1a 54%, #070a12 100%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }

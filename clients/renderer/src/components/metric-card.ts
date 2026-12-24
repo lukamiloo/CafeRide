@@ -5,16 +5,23 @@ import {
   METRIC_DISTANCE,
   type SensorSample,
 } from "@caferide/core";
+import {
+  displayedDistance,
+  displayedSpeed,
+  distanceUnitLabel,
+  speedUnitLabel,
+  type Units,
+} from "../app/preferences";
 
 const HISTORY_LEN = 120; // ~12s at 10 Hz
 
 // Wire values are SI; convert to the display units advertised in METRIC_UNITS.
-function displayValue(metric: number, value: number): number {
+function displayValue(metric: number, value: number, units: Units): number {
   switch (metric) {
     case METRIC_SPEED:
-      return value * 3.6; // m/s -> km/h
+      return displayedSpeed(value, units);
     case METRIC_DISTANCE:
-      return value / 1000; // m -> km
+      return displayedDistance(value, units);
     default:
       return value;
   }
@@ -28,21 +35,41 @@ export class MetricCard {
   private head = 0;
   private count = 0;
   private latest: number | null = null;
+  private units: Units;
   private readonly valueEl: HTMLElement;
+  private readonly unitEl: HTMLElement;
   private readonly spark: HTMLCanvasElement;
 
-  constructor(metric: number) {
+  constructor(metric: number, units: Units = "metric") {
     this.metric = metric;
+    this.units = units;
     this.el = document.createElement("div");
     this.el.className = "card";
     this.el.id = `card-${metric}`;
     this.el.innerHTML = `
       <div class="label">${METRIC_NAMES[metric] ?? `metric ${metric}`}</div>
-      <div><span class="value" data-role="value">--</span> <span class="unit">${METRIC_UNITS[metric] ?? ""}</span></div>
+      <div><span class="value" data-role="value">--</span> <span class="unit" data-role="unit"></span></div>
       <canvas data-role="spark" width="200" height="48"></canvas>
     `;
     this.valueEl = this.el.querySelector('[data-role="value"]') as HTMLElement;
+    this.unitEl = this.el.querySelector('[data-role="unit"]') as HTMLElement;
     this.spark = this.el.querySelector('[data-role="spark"]') as HTMLCanvasElement;
+    this.applyUnits();
+  }
+
+  private applyUnits(): void {
+    let label: string;
+    if (this.metric === METRIC_SPEED) label = speedUnitLabel(this.units);
+    else if (this.metric === METRIC_DISTANCE) label = distanceUnitLabel(this.units);
+    else label = METRIC_UNITS[this.metric] ?? "";
+    this.unitEl.textContent = label;
+  }
+
+  setUnits(units: Units): void {
+    if (this.units === units) return;
+    this.units = units;
+    this.applyUnits();
+    this.render();
   }
 
   ingest(sample: SensorSample): void {
@@ -54,7 +81,7 @@ export class MetricCard {
 
   render(): void {
     if (this.latest !== null) {
-      this.valueEl.textContent = displayValue(this.metric, this.latest).toFixed(1);
+      this.valueEl.textContent = displayValue(this.metric, this.latest, this.units).toFixed(1);
     }
     this.drawSparkline();
   }

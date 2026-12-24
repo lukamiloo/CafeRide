@@ -55,6 +55,8 @@ function initialBounds(options: HudWindowOptions): Rectangle {
 }
 
 export class HudWindow extends Window {
+  private preferencesJson: string | null = null;
+
   constructor(options: HudWindowOptions = {}) {
     const bounds = initialBounds(options);
     super({
@@ -76,6 +78,20 @@ export class HudWindow extends Window {
     });
 
     this.lockAboveVideo();
+    this.win.webContents.on("did-finish-load", () => {
+      if (this.preferencesJson !== null) {
+        this.win.webContents.send("hud:preferences", this.preferencesJson);
+      }
+    });
+  }
+
+  // Forward dashboard preferences to the HUD renderer; cached until the page
+  // finishes loading so the first showHud() with prefs always lands.
+  sendPreferences(preferencesJson: string): void {
+    this.preferencesJson = preferencesJson;
+    if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
+      this.win.webContents.send("hud:preferences", preferencesJson);
+    }
   }
 
   load(): void {
