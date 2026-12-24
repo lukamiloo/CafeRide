@@ -3,6 +3,16 @@ import {
   DEVICE_KIND_HR,
   DEVICE_KIND_TRAINER,
 } from "@caferide/core";
+import {
+  loadPreferences,
+  onPreferencesChange,
+  updatePreferences,
+  weightFromKg,
+  weightToKg,
+  weightUnitLabel,
+  type Units,
+  type UserPreferences,
+} from "../app/preferences";
 import type { AppStore } from "../app/store";
 
 export interface SettingsCallbacks {
@@ -17,15 +27,43 @@ interface SensorGroup {
   scanBtn: HTMLButtonElement;
 }
 
-const SENSOR_KINDS: { kind: number; title: string }[] = [
-  { kind: DEVICE_KIND_TRAINER, title: "Trainer / Power Meter" },
-  { kind: DEVICE_KIND_HR, title: "Heart Rate" },
-  { kind: DEVICE_KIND_CADENCE, title: "Cadence" },
+const SENSOR_KINDS: { kind: number; title: string; hint: string }[] = [
+  {
+    kind: DEVICE_KIND_TRAINER,
+    title: "Trainer / power",
+    hint: "Power, speed and ERG control",
+  },
+  {
+    kind: DEVICE_KIND_HR,
+    title: "Heart rate",
+    hint: "Heart-rate tile and pulse effects",
+  },
+  {
+    kind: DEVICE_KIND_CADENCE,
+    title: "Cadence",
+    hint: "Overrides trainer cadence while connected",
+  },
 ];
+
+type TabId = "rider" | "ride" | "sensors";
+const TAB_ORDER: TabId[] = ["rider", "ride", "sensors"];
 
 export class SettingsScreen {
   readonly el: HTMLElement;
   private readonly groups = new Map<number, SensorGroup>();
+  private readonly tabBtns: HTMLButtonElement[] = [];
+  private readonly panels: HTMLElement[] = [];
+
+  private readonly nameInput: HTMLInputElement;
+  private readonly unitsButtons: HTMLButtonElement[];
+  private readonly weightInput: HTMLInputElement;
+  private readonly weightUnitEl: HTMLElement;
+  private readonly ftpInput: HTMLInputElement;
+  private readonly cameraButtons: HTMLButtonElement[];
+  private readonly hudCadeInput: HTMLInputElement;
+
+  private prefs: UserPreferences = loadPreferences();
+  private activeTab: TabId = "rider";
 
   constructor(
     private readonly store: AppStore,
@@ -39,28 +77,289 @@ export class SettingsScreen {
       <div class="bar">
         <button class="back" type="button" data-screen="home">‹ Home</button>
         <span class="spacer"></span>
-        <span class="muted">Sensor connections</span>
+        <span class="muted">Settings</span>
       </div>
-      <div class="sensors"></div>
+      <div class="settings-shell">
+        <nav class="settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+          <button class="settings-tab" type="button" role="tab" id="settings-tab-rider"
+            aria-controls="settings-panel-rider" aria-selected="true" data-tab="rider">
+            <span class="settings-tab-title">Rider</span>
+            <small>Profile &amp; units</small>
+          </button>
+          <button class="settings-tab" type="button" role="tab" id="settings-tab-ride"
+            aria-controls="settings-panel-ride" aria-selected="false" data-tab="ride" tabindex="-1">
+            <span class="settings-tab-title">Ride</span>
+            <small>Camera &amp; HUD</small>
+          </button>
+          <button class="settings-tab" type="button" role="tab" id="settings-tab-sensors"
+            aria-controls="settings-panel-sensors" aria-selected="false" data-tab="sensors" tabindex="-1">
+            <span class="settings-tab-title">Sensors</span>
+            <small>Trainer, heart &amp; cadence</small>
+          </button>
+        </nav>
+
+        <div class="settings-panels">
+          <section class="settings-panel" id="settings-panel-rider" role="tabpanel"
+            aria-labelledby="settings-tab-rider" data-panel="rider">
+            <div class="settings-card">
+              <header class="settings-card-head">
+                <h2>Rider profile</h2>
+                <p>Your rider card and the units used across the app.</p>
+              </header>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-name">Name</label>
+                  <span>Shown as your rider name</span>
+                </div>
+                <input id="set-name" class="settings-text" type="text" maxlength="32"
+                  placeholder="Your name" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label>Units</label>
+                  <span>Speed, distance and weight</span>
+                </div>
+                <div class="segmented" id="set-units" role="group" aria-label="Units">
+                  <button type="button" data-units="metric">Metric</button>
+                  <button type="button" data-units="imperial">Imperial</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-weight">Weight</label>
+                  <span>Used for calorie estimates</span>
+                </div>
+                <div class="settings-input-unit">
+                  <input id="set-weight" type="number" inputmode="decimal" step="0.5" />
+                  <span id="set-weight-unit">kg</span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-ftp">FTP</label>
+                  <span>Functional threshold power</span>
+                </div>
+                <div class="settings-input-unit">
+                  <input id="set-ftp" type="number" inputmode="numeric" min="50" max="600" step="5" />
+                  <span>W</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-panel" id="settings-panel-ride" role="tabpanel"
+            aria-labelledby="settings-tab-ride" data-panel="ride" hidden>
+            <div class="settings-card">
+              <header class="settings-card-head">
+                <h2>Ride feel</h2>
+                <p>Your default view and what appears in the pop-out HUD.</p>
+              </header>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label>Ride view</label>
+                  <span>Default camera in Pixel Trail</span>
+                </div>
+                <div class="segmented" id="set-camera" role="group" aria-label="Default ride view">
+                  <button type="button" data-camera="chase">Chase</button>
+                  <button type="button" data-camera="side">Side</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-cade">Cade in the pop-out HUD</label>
+                  <span>Animated Cade cam beside the HUD stats</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-cade" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-panel" id="settings-panel-sensors" role="tabpanel"
+            aria-labelledby="settings-tab-sensors" data-panel="sensors" hidden>
+            <div class="settings-card">
+              <header class="settings-card-head">
+                <h2>Sensors</h2>
+                <p>Choose what feeds each stream. Scanning keeps your trainer awake.</p>
+              </header>
+              <div class="sensors"></div>
+            </div>
+          </section>
+
+          <p class="settings-footnote">Saved automatically on this computer</p>
+        </div>
+      </div>
     `;
-    this.buildGroups(this.el.querySelector(".sensors") as HTMLElement);
-    store.subscribe(() => this.render());
-    this.render();
+
+    const q = (sel: string): HTMLElement => this.el.querySelector(sel) as HTMLElement;
+    this.nameInput = q("#set-name") as HTMLInputElement;
+    this.unitsButtons = [...this.el.querySelectorAll<HTMLButtonElement>("[data-units]")];
+    this.weightInput = q("#set-weight") as HTMLInputElement;
+    this.weightUnitEl = q("#set-weight-unit");
+    this.ftpInput = q("#set-ftp") as HTMLInputElement;
+    this.cameraButtons = [...this.el.querySelectorAll<HTMLButtonElement>("[data-camera]")];
+    this.hudCadeInput = q("#set-hud-cade") as HTMLInputElement;
+
+    this.buildTabs();
+    this.buildGroups(q(".sensors"));
+    this.bindPreferences();
+
+    store.subscribe(() => this.renderSensors());
+    onPreferencesChange((prefs) => {
+      this.prefs = prefs;
+      this.syncFromPrefs();
+    });
+    this.syncFromPrefs(true);
+    this.renderSensors();
   }
 
+  // ---- Tabs -----------------------------------------------------------------
+
+  private buildTabs(): void {
+    for (const btn of this.el.querySelectorAll<HTMLButtonElement>(".settings-tab")) {
+      this.tabBtns.push(btn);
+      btn.addEventListener("click", () => this.setTab(btn.dataset.tab as TabId));
+    }
+    for (const tab of TAB_ORDER) {
+      this.panels.push(this.el.querySelector(`[data-panel="${tab}"]`) as HTMLElement);
+    }
+    const nav = this.el.querySelector(".settings-nav") as HTMLElement;
+    nav.addEventListener("keydown", (ev) => {
+      const idx = TAB_ORDER.indexOf(this.activeTab);
+      let next = idx;
+      if (ev.key === "ArrowDown" || ev.key === "ArrowRight") next = (idx + 1) % TAB_ORDER.length;
+      else if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
+        next = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+      } else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = TAB_ORDER.length - 1;
+      else return;
+      ev.preventDefault();
+      this.setTab(TAB_ORDER[next]);
+      this.tabBtns[next]?.focus();
+    });
+  }
+
+  private setTab(tab: TabId): void {
+    this.activeTab = tab;
+    for (const btn of this.tabBtns) {
+      const active = btn.dataset.tab === tab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
+    }
+    for (const panel of this.panels) {
+      panel.hidden = panel.dataset.panel !== tab;
+    }
+  }
+
+  // ---- Preferences ----------------------------------------------------------
+
+  private bindPreferences(): void {
+    this.nameInput.addEventListener("input", () => {
+      const name = this.nameInput.value.replace(/[\r\n]/g, " ").slice(0, 32);
+      this.prefs = updatePreferences({ riderName: name });
+    });
+
+    for (const btn of this.unitsButtons) {
+      btn.addEventListener("click", () => {
+        const units = btn.dataset.units as Units;
+        this.changeUnits(units);
+      });
+    }
+
+    this.weightInput.addEventListener("input", () => {
+      const typed = Number(this.weightInput.value);
+      if (!Number.isFinite(typed) || this.weightInput.value.trim() === "") return;
+      const kg = Math.max(30, Math.min(250, weightToKg(typed, this.prefs.units)));
+      this.prefs = updatePreferences({ weightKg: Math.round(kg * 10) / 10 });
+    });
+    this.weightInput.addEventListener("change", () => this.syncFromPrefs(true));
+
+    this.ftpInput.addEventListener("input", () => {
+      const typed = Number(this.ftpInput.value);
+      if (!Number.isFinite(typed) || this.ftpInput.value.trim() === "") return;
+      const ftp = Math.round(Math.max(50, Math.min(600, typed)));
+      this.prefs = updatePreferences({ ftpW: ftp });
+    });
+    this.ftpInput.addEventListener("change", () => this.syncFromPrefs(true));
+
+    for (const btn of this.cameraButtons) {
+      btn.addEventListener("click", () => {
+        const camera = btn.dataset.camera === "side" ? "side" : "chase";
+        this.prefs = updatePreferences({ camera });
+      });
+    }
+
+    this.hudCadeInput.addEventListener("change", () => {
+      this.prefs = updatePreferences({ hudCadeCam: this.hudCadeInput.checked });
+    });
+  }
+
+  private changeUnits(units: Units): void {
+    if (units === this.prefs.units) return;
+    let weightKg = this.prefs.weightKg;
+    const typed = Number(this.weightInput.value);
+    if (Number.isFinite(typed) && this.weightInput.value.trim() !== "") {
+      weightKg = weightToKg(typed, this.prefs.units);
+    }
+    this.prefs = updatePreferences({
+      units,
+      weightKg: Math.round(Math.max(30, Math.min(250, weightKg)) * 10) / 10,
+    });
+    this.syncFromPrefs(true);
+  }
+
+  private syncFromPrefs(forceWeight = false): void {
+    const prefs = this.prefs;
+    if (document.activeElement !== this.nameInput) this.nameInput.value = prefs.riderName;
+
+    for (const btn of this.unitsButtons) {
+      const active = btn.dataset.units === prefs.units;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    for (const btn of this.cameraButtons) {
+      const active = btn.dataset.camera === prefs.camera;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    this.hudCadeInput.checked = prefs.hudCadeCam;
+
+    const imperial = prefs.units === "imperial";
+    this.weightUnitEl.textContent = weightUnitLabel(prefs.units);
+    this.weightInput.min = imperial ? "66" : "30";
+    this.weightInput.max = imperial ? "551" : "250";
+    this.weightInput.step = imperial ? "1" : "0.5";
+    if (forceWeight || document.activeElement !== this.weightInput) {
+      const shown = Math.round(weightFromKg(prefs.weightKg, prefs.units) * 10) / 10;
+      this.weightInput.value = String(shown);
+    }
+    if (document.activeElement !== this.ftpInput) {
+      this.ftpInput.value = String(prefs.ftpW);
+    }
+  }
+
+  // ---- Sensors --------------------------------------------------------------
+
   private buildGroups(container: HTMLElement): void {
-    for (const { kind, title } of SENSOR_KINDS) {
+    for (const { kind, title, hint } of SENSOR_KINDS) {
       const section = document.createElement("section");
       section.className = "sensor-group";
       section.innerHTML = `
         <div class="sensor-head">
-          <h3></h3>
+          <div class="sensor-heading">
+            <h3></h3>
+            <p class="sensor-hint"></p>
+          </div>
           <button class="scan" type="button">Scan</button>
         </div>
         <ul class="device-list"></ul>
         <div class="empty">No devices found. Click Scan.</div>
       `;
       (section.querySelector("h3") as HTMLElement).textContent = title;
+      (section.querySelector(".sensor-hint") as HTMLElement).textContent = hint;
       container.appendChild(section);
 
       const scanBtn = section.querySelector(".scan") as HTMLButtonElement;
@@ -75,7 +374,7 @@ export class SettingsScreen {
     }
   }
 
-  private render(): void {
+  private renderSensors(): void {
     const { connected, devices } = this.store.state;
     for (const group of this.groups.values()) {
       group.scanBtn.disabled = !connected;

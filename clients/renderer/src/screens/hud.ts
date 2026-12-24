@@ -15,6 +15,17 @@ import {
   type WorkoutState,
 } from "@caferide/core";
 import { formatClock, formatPowerRange } from "../app/format";
+import {
+  displayedDistance,
+  displayedSpeed,
+  formatSpeedValue,
+  loadPreferences,
+  parsePreferencesJson,
+  speedUnitLabel,
+  distanceUnitLabel,
+  type Units,
+  type UserPreferences,
+} from "../app/preferences";
 import type { AppStore } from "../app/store";
 import { cadenceGuidance, powerGuidance } from "../app/targets";
 import {
@@ -64,6 +75,10 @@ export class HudScreen {
   private readonly cadeCtx: CanvasRenderingContext2D;
   private readonly inclineValueEl: HTMLElement;
   private readonly inclineTileEl: HTMLElement;
+  private readonly cadeEl: HTMLElement;
+  private readonly speedUnitEl: HTMLElement;
+  private readonly distUnitEl: HTMLElement;
+  private prefs: UserPreferences = loadPreferences();
   private latestCadence: number | null = null;
   private latestPower: number | null = null;
   private latestHeartRate: number | null = null;
@@ -125,8 +140,8 @@ export class HudScreen {
           <div class="metric"><div class="label">Power</div><div><span class="value" id="v-power">--</span><span class="unit">W</span></div></div>
           <div class="metric"><div class="label">HR</div><div><span class="value" id="v-hr">--</span><span class="unit">bpm</span></div></div>
           <div class="metric"><div class="label">Cadence</div><div><span class="value" id="v-cad">--</span><span class="unit">rpm</span></div></div>
-          <div class="metric"><div class="label">Speed</div><div><span class="value" id="v-spd">--</span><span class="unit">km/h</span></div></div>
-          <div class="metric"><div class="label">Dist</div><div><span class="value" id="v-dist">--</span><span class="unit">km</span></div></div>
+          <div class="metric"><div class="label">Speed</div><div><span class="value" id="v-spd">--</span><span class="unit" id="v-speed-unit">km/h</span></div></div>
+          <div class="metric"><div class="label">Dist</div><div><span class="value" id="v-dist">--</span><span class="unit" id="v-dist-unit">km</span></div></div>
           <div class="metric incline" id="v-incline-tile"><div class="label">Incline</div><div><span class="value" id="v-incline">0.0</span><span class="unit">%</span></div></div>
         </div>
       </div>
@@ -172,6 +187,14 @@ export class HudScreen {
     this.cadeCtx.imageSmoothingEnabled = false;
     this.inclineValueEl = q("#v-incline");
     this.inclineTileEl = q("#v-incline-tile");
+    this.cadeEl = q(".hud-cade");
+    this.speedUnitEl = q("#v-speed-unit");
+    this.distUnitEl = q("#v-dist-unit");
+    this.applyPreferences(this.prefs);
+    window.caferideHud?.onPreferences((json) => {
+      const next = parsePreferencesJson(json);
+      if (next) this.applyPreferences(next);
+    });
 
     this.reducedQuery.addEventListener("change", (ev) => {
       this.reducedMotion = ev.matches;
@@ -188,6 +211,19 @@ export class HudScreen {
     resizeObserver.observe(this.el);
     this.render();
     this.startFrame();
+  }
+
+  private applyPreferences(prefs: UserPreferences): void {
+    this.prefs = prefs;
+    this.speedUnitEl.textContent = speedUnitLabel(prefs.units);
+    this.distUnitEl.textContent = distanceUnitLabel(prefs.units);
+    this.cadeEl.hidden = !prefs.hudCadeCam;
+    // Refresh displayed speed/dist with the new units on the next samples;
+    // clear stale numbers now so the old unit never sits beside the new label.
+    const spd = this.valueEls[METRIC_SPEED];
+    const dist = this.valueEls[METRIC_DISTANCE];
+    if (spd) spd.textContent = "--";
+    if (dist) dist.textContent = "--";
   }
 
   private startFrame(): void {
@@ -248,23 +284,29 @@ export class HudScreen {
       reducedMotion: this.reducedMotion,
       lookX: 0,
     };
-    const biome = worldInfo(this.hudDistanceM).biome;
-    drawHudCadeScene(
-      this.cadeCtx,
-      biome,
-      visual,
-      inclinePct,
-      this.hudDistanceM * VISUAL_PX_PER_M,
-      this.animTimeS,
-    );
+    if (!this.cadeEl.hidden) {
+      const biome = worldInfo(this.hudDistanceM).biome;
+      drawHudCadeScene(
+        this.cadeCtx,
+        biome,
+        visual,
+        inclinePct,
+        this.hudDistanceM * VISUAL_PX_PER_M,
+        this.animTimeS,
+      );
+    }
 
     if (now - this.lastAria > 500) {
       this.lastAria = now;
       this.cadeCanvas.setAttribute(
         "aria-label",
-        `${CHARACTER_NAME}: ${Math.round(this.smoothCadenceRpm)} rpm, ${(this.smoothSpeedMps * 3.6).toFixed(
+        `${CHARACTER_NAME}: ${Math.round(this.smoothCadenceRpm)} rpm, ${formatSpeedValue(
+          this.smoothSpeedMps,
+          this.prefs.units,
           1,
-        )} km/h, incline ${inclinePct >= 0 ? "+" : ""}${inclinePct.toFixed(1)}%`,
+        )} ${speedUnitLabel(this.prefs.units)}, incline ${
+          inclinePct >= 0 ? "+" : ""
+        }${inclinePct.toFixed(1)}%`,
       );
     }
     this.rafId = requestAnimationFrame(this.frame);
@@ -281,7 +323,9 @@ export class HudScreen {
   private onSamples(samples: { metric: number; value: number }[]): void {
     for (const s of samples) {
       const valueEl = this.valueEls[s.metric];
-      if (valueEl) valueEl.textContent = displayValue(s.metric, s.value).toFixed(1);
+      if (valueEl) {
+        valueEl.textContent = displayValue(s.metric, s.value, this.prefs.units).toFixed(1);
+      }
       if (s.metric === METRIC_POWER) this.latestPower = s.value;
       else if (s.metric === METRIC_HEART_RATE) this.latestHeartRate = s.value;
       else if (s.metric === METRIC_CADENCE) this.latestCadence = s.value;
@@ -428,12 +472,12 @@ export class HudScreen {
   }
 }
 
-function displayValue(metric: number, value: number): number {
+function displayValue(metric: number, value: number, units: Units): number {
   switch (metric) {
     case METRIC_SPEED:
-      return value * 3.6; // m/s -> km/h
+      return displayedSpeed(value, units); // m/s -> km/h or mph
     case METRIC_DISTANCE:
-      return value / 1000; // m -> km
+      return displayedDistance(value, units); // m -> km or mi
     default:
       return value;
   }

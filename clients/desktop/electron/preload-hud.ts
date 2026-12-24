@@ -6,4 +6,9 @@ contextBridge.exposeInMainWorld("caferideHud", {
   setHeight: (height: number): void => {
     ipcRenderer.send("hud:height", height);
   },
+  onPreferences: (callback: (preferencesJson: string) => void): void => {
+    ipcRenderer.on("hud:preferences", (_event, preferencesJson: unknown) => {
+      if (typeof preferencesJson === "string") callback(preferencesJson);
+    });
+  },
 });

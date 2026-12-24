@@ -4,8 +4,11 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("caferide", {
-  showHud: (): void => ipcRenderer.send("hud:show"),
+  showHud: (preferencesJson?: string): void =>
+    ipcRenderer.send("hud:show", preferencesJson),
   hideHud: (): void => ipcRenderer.send("hud:hide"),
+  syncHudPreferences: (preferencesJson: string): void =>
+    ipcRenderer.send("hud:preferences", preferencesJson),
   toggleFullscreen: (): void => ipcRenderer.send("window:toggle-fullscreen"),
   exitFullscreen: (): void => ipcRenderer.send("window:exit-fullscreen"),
 });

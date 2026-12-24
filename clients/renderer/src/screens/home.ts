@@ -1,28 +1,98 @@
-import { connectionStatusText } from "../app/status";
+import { loadPreferences, onPreferencesChange } from "../app/preferences";
 import type { AppStore } from "../app/store";
+import {
+  drawHomeBackdrop,
+  HOME_BG_HEIGHT,
+  HOME_BG_WIDTH,
+} from "./home-backdrop";
 
-const ICON_CUP = `
+// Cade — the coffee-cup mascot — as a 24×24 pixel-art head. Used as the app logo.
+const CADE_HEAD = `
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <!-- steam -->
+    <rect x="7" y="1" width="1" height="2" fill="#f1e4cf" opacity=".5"/>
+    <rect x="6" y="3" width="1" height="1" fill="#f1e4cf" opacity=".34"/>
+    <rect x="11" y="0" width="1" height="1" fill="#f1e4cf" opacity=".36"/>
+    <rect x="12" y="1" width="1" height="2" fill="#f1e4cf" opacity=".46"/>
+    <rect x="11" y="3" width="1" height="1" fill="#f1e4cf" opacity=".3"/>
+    <rect x="15" y="1" width="1" height="2" fill="#f1e4cf" opacity=".44"/>
+    <rect x="16" y="3" width="1" height="1" fill="#f1e4cf" opacity=".3"/>
+    <!-- lid -->
+    <rect x="11" y="3" width="3" height="2" fill="#101624"/>
+    <rect x="12" y="3" width="1" height="2" fill="#6b452d"/>
+    <rect x="11" y="3" width="1" height="2" fill="#f6c85f"/>
+    <rect x="4" y="5" width="16" height="1" fill="#101624"/>
+    <rect x="5" y="5" width="14" height="1" fill="#6b452d"/>
+    <rect x="6" y="5" width="5" height="1" fill="#a16a45"/>
+    <rect x="3" y="6" width="18" height="1" fill="#101624"/>
+    <rect x="4" y="6" width="16" height="1" fill="#6b452d"/>
+    <rect x="5" y="6" width="7" height="1" fill="#a16a45"/>
+    <!-- cup face -->
+    <rect x="4" y="7" width="16" height="5" fill="#101624"/>
+    <rect x="5" y="7" width="14" height="5" fill="#f1e4cf"/>
+    <rect x="17" y="7" width="2" height="5" fill="#cbb89d"/>
+    <rect x="8" y="9" width="2" height="2" fill="#101624"/>
+    <rect x="8" y="9" width="1" height="1" fill="#ffffff"/>
+    <rect x="14" y="9" width="2" height="2" fill="#101624"/>
+    <rect x="14" y="9" width="1" height="1" fill="#ffffff"/>
+    <rect x="10" y="11" width="1" height="1" fill="#101624"/>
+    <rect x="11" y="11" width="2" height="1" fill="#101624"/>
+    <rect x="13" y="11" width="1" height="1" fill="#101624"/>
+    <!-- sleeve band -->
+    <rect x="4" y="12" width="16" height="1" fill="#101624"/>
+    <rect x="5" y="12" width="14" height="1" fill="#4fd1c5"/>
+    <rect x="4" y="13" width="16" height="3" fill="#101624"/>
+    <rect x="5" y="13" width="14" height="3" fill="#fb7185"/>
+    <rect x="17" y="13" width="2" height="3" fill="#d95769"/>
+    <rect x="11" y="13" width="3" height="3" fill="#f6c85f"/>
+    <rect x="12" y="13" width="1" height="3" fill="#6b452d"/>
+    <rect x="7" y="14" width="2" height="1" fill="#4fd1c5"/>
+    <rect x="15" y="14" width="1" height="1" fill="#4fd1c5"/>
+    <rect x="4" y="16" width="16" height="1" fill="#101624"/>
+    <rect x="5" y="16" width="14" height="1" fill="#d95769"/>
+    <!-- tapered base -->
+    <rect x="5" y="17" width="14" height="2" fill="#101624"/>
+    <rect x="6" y="17" width="12" height="2" fill="#f1e4cf"/>
+    <rect x="16" y="17" width="2" height="2" fill="#cbb89d"/>
+    <rect x="6" y="19" width="12" height="1" fill="#101624"/>
+    <rect x="7" y="19" width="10" height="1" fill="#f1e4cf"/>
+    <rect x="15" y="19" width="2" height="1" fill="#cbb89d"/>
+    <rect x="7" y="20" width="10" height="1" fill="#101624"/>
+    <!-- handle -->
+    <rect x="20" y="9" width="3" height="1" fill="#101624"/>
+    <rect x="22" y="9" width="1" height="8" fill="#101624"/>
+    <rect x="20" y="16" width="3" height="1" fill="#101624"/>
+    <rect x="20" y="10" width="2" height="1" fill="#f1e4cf"/>
+    <rect x="21" y="10" width="1" height="6" fill="#f1e4cf"/>
+    <rect x="20" y="15" width="2" height="1" fill="#f1e4cf"/>
+    <rect x="21" y="12" width="1" height="3" fill="#cbb89d"/>
+  </svg>`;
+
+const ICON_BIKE = `
   <svg viewBox="0 0 16 16" aria-hidden="true">
-    <rect x="2" y="2" width="1" height="2" fill="currentColor" opacity=".45"/>
-    <rect x="5" y="1" width="1" height="2" fill="currentColor" opacity=".3"/>
-    <rect x="2" y="5" width="9" height="8" fill="#f1e4cf"/>
-    <rect x="3" y="8" width="7" height="3" fill="#fb7185"/>
-    <rect x="4" y="9" width="2" height="1" fill="#f6c85f"/>
-    <rect x="7" y="9" width="1" height="1" fill="#6b452d"/>
-    <rect x="3" y="6" width="7" height="1" fill="#6b452d"/>
-    <rect x="11" y="7" width="2" height="1" fill="#f1e4cf"/>
-    <rect x="12" y="7" width="1" height="4" fill="#f1e4cf"/>
-    <rect x="11" y="10" width="2" height="1" fill="#f1e4cf"/>
-    <rect x="2" y="13" width="9" height="1" fill="#101624"/>
+    <rect x="1" y="9" width="6" height="1" fill="currentColor"/>
+    <rect x="1" y="12" width="6" height="1" fill="currentColor"/>
+    <rect x="1" y="10" width="1" height="2" fill="currentColor" opacity=".65"/>
+    <rect x="6" y="10" width="1" height="2" fill="currentColor" opacity=".65"/>
+    <rect x="9" y="9" width="6" height="1" fill="currentColor"/>
+    <rect x="9" y="12" width="6" height="1" fill="currentColor"/>
+    <rect x="9" y="10" width="1" height="2" fill="currentColor" opacity=".65"/>
+    <rect x="14" y="10" width="1" height="2" fill="currentColor" opacity=".65"/>
+    <rect x="4" y="7" width="1" height="2" fill="#fb7185"/>
+    <rect x="5" y="6" width="5" height="1" fill="#fb7185"/>
+    <rect x="7" y="7" width="1" height="3" fill="#f6c85f"/>
+    <rect x="9" y="7" width="1" height="2" fill="#f6c85f"/>
+    <rect x="10" y="6" width="3" height="1" fill="#4fd1c5"/>
+    <rect x="12" y="7" width="1" height="2" fill="#4fd1c5"/>
+    <rect x="6" y="4" width="3" height="1" fill="#f6c85f"/>
   </svg>`;
 const ICON_BARS = `
   <svg viewBox="0 0 16 16" aria-hidden="true">
-    <rect x="1" y="12" width="2" height="2" fill="#4fd1c5"/>
-    <rect x="4" y="8" width="2" height="6" fill="#f6c85f"/>
-    <rect x="7" y="4" width="2" height="10" fill="#fb7185"/>
-    <rect x="10" y="9" width="2" height="5" fill="#f6c85f"/>
-    <rect x="13" y="11" width="2" height="3" fill="#4fd1c5"/>
-    <rect x="1" y="14" width="14" height="1" fill="rgba(255,255,255,.28)"/>
+    <rect x="2" y="11" width="2" height="3" fill="#60a5fa"/>
+    <rect x="5" y="8" width="2" height="6" fill="#4fd1c5"/>
+    <rect x="8" y="4" width="2" height="10" fill="#f6c85f"/>
+    <rect x="11" y="9" width="2" height="5" fill="#fb7185"/>
+    <rect x="1" y="14" width="14" height="1" fill="rgba(255,255,255,.22)"/>
   </svg>`;
 const ICON_GEAR = `
   <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -38,59 +108,138 @@ const ICON_GEAR = `
 export class HomeScreen {
   readonly el: HTMLElement;
   private readonly statusEl: HTMLElement;
+  private readonly greetingEl: HTMLElement;
+
+  // Animated pixel-art backdrop.
+  private readonly bgCanvas: HTMLCanvasElement;
+  private readonly bgCtx: CanvasRenderingContext2D;
+  private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  private reducedMotion = this.reducedQuery.matches;
+  private bgRaf = 0;
+  private bgLast = 0;
+  private bgLastDraw = 0;
+  private bgT = 0;
 
   constructor(private readonly store: AppStore) {
     this.el = document.createElement("section");
     this.el.id = "screen-home";
     this.el.className = "screen screen-home";
     this.el.innerHTML = `
+      <canvas class="home-bg" id="home-bg" width="${HOME_BG_WIDTH}" height="${HOME_BG_HEIGHT}"
+        aria-hidden="true"></canvas>
+      <div class="home-scrim" aria-hidden="true"></div>
       <div class="home-head">
-        <div class="home-kicker"><span class="home-kicker-dot"></span> Pixel café ride</div>
-        <div class="home-logo">
-          <span class="home-mascot" aria-hidden="true">${ICON_CUP}</span>
+        <div class="home-greeting" id="home-greeting" hidden></div>
+        <div class="home-lockup">
+          <span class="home-cade" aria-hidden="true">${CADE_HEAD}</span>
           <h1>Cafe<span>Ride</span></h1>
         </div>
-        <p class="home-sub">Pick a trail, hop on the trainer and ride alongside Cade on the pixel café coast</p>
-        <span id="home-status">connecting…</span>
+        <p class="home-tagline">Coffee first, miles second.</p>
       </div>
       <div class="home-cards">
         <button class="home-card" type="button" data-screen="ride">
-          <span class="card-top">
-            <span class="card-icon">${ICON_CUP}</span>
-            <span class="card-tag">Endless</span>
+          <span class="card-icon">${ICON_BIKE}</span>
+          <span class="card-copy">
+            <span class="card-title">Free Ride</span>
+            <span class="card-sub">Endless trail with Cade</span>
           </span>
-          <span class="card-title">Free Ride</span>
-          <span class="card-sub">Jump straight onto the trainer and cruise Pixel Trail with Cade — live stats, postcards and endless biomes.</span>
-          <span class="card-cta">Ride now <b>→</b></span>
+          <span class="card-arrow" aria-hidden="true">→</span>
         </button>
         <button class="home-card" type="button" data-screen="workouts">
-          <span class="card-top">
-            <span class="card-icon">${ICON_BARS}</span>
-            <span class="card-tag">Structured</span>
+          <span class="card-icon">${ICON_BARS}</span>
+          <span class="card-copy">
+            <span class="card-title">Workouts</span>
+            <span class="card-sub">Structured sessions</span>
           </span>
-          <span class="card-title">Workouts</span>
-          <span class="card-sub">Build your own intervals or pick a preset — ERG holds the target while you focus on the effort.</span>
-          <span class="card-cta">Open library <b>→</b></span>
+          <span class="card-arrow" aria-hidden="true">→</span>
         </button>
         <button class="home-card" type="button" data-screen="settings">
-          <span class="card-top">
-            <span class="card-icon">${ICON_GEAR}</span>
-            <span class="card-tag">Sensors</span>
+          <span class="card-icon">${ICON_GEAR}</span>
+          <span class="card-copy">
+            <span class="card-title">Settings</span>
+            <span class="card-sub">Rider, ride &amp; sensors</span>
           </span>
-          <span class="card-title">Settings</span>
-          <span class="card-sub">Pair your trainer, heart-rate strap and cadence sensor so every ride gets live telemetry.</span>
-          <span class="card-cta">Connect gear <b>→</b></span>
+          <span class="card-arrow" aria-hidden="true">→</span>
         </button>
+      </div>
+      <div class="home-foot">
+        <span id="home-status">connecting…</span>
       </div>
     `;
     this.statusEl = this.el.querySelector("#home-status") as HTMLElement;
+    this.greetingEl = this.el.querySelector("#home-greeting") as HTMLElement;
+    this.bgCanvas = this.el.querySelector("#home-bg") as HTMLCanvasElement;
+    const bgCtx = this.bgCanvas.getContext("2d");
+    if (!bgCtx) throw new Error("2d canvas context unavailable");
+    this.bgCtx = bgCtx;
+    this.bgCtx.imageSmoothingEnabled = false;
+    this.renderBackdrop();
+    this.reducedQuery.addEventListener("change", (ev) => {
+      this.reducedMotion = ev.matches;
+      this.renderBackdrop();
+    });
+
     store.subscribe(() => this.update());
+    onPreferencesChange(() => this.updateGreeting());
+    this.updateGreeting();
     this.update();
+  }
+
+  onShow(): void {
+    this.startBackdrop();
+  }
+
+  onHide(): void {
+    this.stopBackdrop();
+  }
+
+  private renderBackdrop(): void {
+    drawHomeBackdrop(this.bgCtx, this.bgT, this.reducedMotion, this.bgT * 18);
+  }
+
+  private startBackdrop(): void {
+    if (this.bgRaf !== 0) return;
+    this.bgLast = performance.now();
+    this.renderBackdrop();
+    this.bgRaf = requestAnimationFrame(this.backdropFrame);
+  }
+
+  private stopBackdrop(): void {
+    if (this.bgRaf !== 0) {
+      cancelAnimationFrame(this.bgRaf);
+      this.bgRaf = 0;
+    }
+  }
+
+  private backdropFrame = (now: number): void => {
+    this.bgRaf = requestAnimationFrame(this.backdropFrame);
+    const dt = Math.min(0.1, Math.max(0, (now - this.bgLast) / 1000));
+    this.bgLast = now;
+    if (this.reducedMotion || document.hidden) return;
+    this.bgT += dt;
+    if (now - this.bgLastDraw < 32) return;
+    this.bgLastDraw = now;
+    this.renderBackdrop();
+  };
+
+  private updateGreeting(): void {
+    const name = loadPreferences().riderName.trim();
+    this.greetingEl.hidden = name === "";
+    this.greetingEl.textContent = name ? `Welcome back, ${name}` : "";
   }
 
   private update(): void {
     const state = this.store.state;
-    this.statusEl.textContent = connectionStatusText(state);
-    this.statusEl.classList.toggle("connected", state.connected);
+    let label = "Connecting…";
+    if (state.connected) {
+      if (!state.sourceConnected) {
+        label = "Waiting for sensors";
+      } else {
+        const n = state.sensorCount;
+        label = n > 0 ? `Ready · ${n} sensor${n === 1 ? "" : "s"}` : "Ready";
+      }
+    }
+    this.statusEl.textContent = label;
+    this.statusEl.classList.toggle("connected", state.connected && state.sourceConnected);
   }
 }

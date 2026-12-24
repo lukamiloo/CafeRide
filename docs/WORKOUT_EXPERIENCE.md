@@ -36,7 +36,22 @@ Use explicit labels while this is still being designed:
 
 ## 2. Current experience (baseline)
 
-- **Home** → Free Ride, Workouts, Settings cards.
+- **Home** — cozy title screen over an animated pixel-art **Brew Bay backdrop** (480×270
+  canvas cover-scaled to the window: sunrise sky bands, sun + sea shimmer, drifting
+  clouds, lighthouse headland, sailboat, boardwalk with palms and the striped beach
+  café). Pixel-art **Cade head logo** (coffee-cup mascot with steam, face, bean sleeve,
+  handle), `CafeRide` wordmark, short tagline, optional "Welcome back, <name>" greeting
+  from the rider profile, three large game-menu tiles (Free Ride / Workouts / Settings —
+  icon, title, one-line subtitle, arrow) and a small connection status pill. Animation
+  pauses when Home is hidden and freezes under `prefers-reduced-motion`.
+- **Settings** — organized into three sections in a sidebar tab layout:
+  - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
+    the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
+  - **Ride:** default Pixel Trail camera (Chase / Side) and a toggle for Cade in the
+    pop-out HUD.
+  - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
+  Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
+  to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
 - **Workouts library** — preset and custom workouts with metadata, colored power-profile
   strips, Start / Edit / Delete.
 - **Inline workout editor** — name plus a vertical list of step rows (label, duration,
@@ -318,7 +333,15 @@ clear, beautiful 2D progress stage that is easy to maintain inside the renderer.
 
 **Status update (2026-12-21):** wired into the renderer's Free Ride view.
 
-- **Module:** `clients/renderer/src/game/pixel-trail/` (self-contained game section):
+- **User preferences module [new]:** `clients/renderer/src/app/preferences.ts` owns the
+  typed profile/preferences (`riderName`, `units`, `weightKg`, `ftpW`, `camera`,
+  `hudCadeCam`), validation/normalization, unit conversion helpers, change events and
+  HUD sync. Settings edits apply live: the in-game telemetry HUD, workout metric cards
+  and pop-out HUD switch to mph/mi when Imperial is chosen; changing the default camera
+  updates an open game; toggling Cade in the HUD hides/shows the live cam (HUD shrinks
+  to just the metrics grid). The legacy `caferide.trail.camera` key still mirrors the
+  camera preference.
+- **Pixel Trail module:** `clients/renderer/src/game/pixel-trail/` (self-contained game section):
   - `pixel-trail.ts` — DOM/HUD controller, telemetry bridge, session lifecycle, RAF
   - `world.ts` — pacing/XP tunables, `worldInfo()`, reward/milestone helpers
   - `renderer.ts` — canvas scene orchestration, sky/ground/beans/landmark/rider
@@ -964,4 +987,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-21 | Faster speed-driven world scroll (34 px/m, ~2.8× original pace), 1:1 pedal cadence sync, wheel spin ~ road speed, effort-based speed fallback when trainer speed is missing, faster speed/cadence easing and scroll-driven wind streaks | Implemented (`world.ts` + controller/renderers) |
 | 2026-12-21 | Rider character named **Cade**; harder cadence lock (fast 10/s easing, pedals/wheels always animate even in reduced motion, chase view gains chainring + crank arms + pedals). App title stays CafeRide for now | Implemented; future rename to "Cade" open |
 | 2026-12-21 | Pop-out HUD gains a **Cade live cam** (reused side-view sprite: 1:1 cadence pedaling, speed wheel/ground/wind motion, incline slope + rider tilt) and an **Incline** metric tile | Implemented (`hud-scene.ts`, `screens/hud.ts`, `hud.css`); incline uses placeholder rolling curve until rules are decided |
+| 2026-12-24 | Settings reorganized into Rider / Ride / Sensors tabs; added user preferences (rider name, metric/imperial units, weight, FTP, default camera, Cade-in-HUD toggle) stored locally and synced to pop-out HUD via IPC | Implemented (`app/preferences.ts`, `screens/settings.ts`, `settings.css`, Electron IPC) |
+| 2026-12-24 | Cozy, lower-text Home screen with a new pixel-art Cade head logo, short card subtitles, optional rider greeting and quiet status pill | Implemented (`screens/home.ts`, `home.css`) |
+| 2026-12-24 | Home background replaced with animated pixel-art Brew Bay café-coast backdrop (cover-scaled 480×270 canvas) and menu selections enlarged into three big game-menu tiles | Implemented (`screens/home-backdrop.ts`, `home.css`) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |

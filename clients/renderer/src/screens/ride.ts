@@ -18,6 +18,12 @@ import {
   type SensorSample,
 } from "@caferide/core";
 import { formatClock, formatPowerRange } from "../app/format";
+import {
+  loadPreferences,
+  onPreferencesChange,
+  preferencesJson,
+  type UserPreferences,
+} from "../app/preferences";
 import { connectionStatusText } from "../app/status";
 import type { AppStore } from "../app/store";
 import { cadenceGuidance, powerGuidance } from "../app/targets";
@@ -73,6 +79,7 @@ export class RideScreen {
   private screenVisible = false;
 
   private readonly cards = new Map<number, MetricCard>();
+  private prefs: UserPreferences = loadPreferences();
   private latestCadence: number | null = null;
   private latestPower: number | null = null;
 
@@ -220,6 +227,10 @@ export class RideScreen {
     this.bindEvents();
     store.subscribe(() => this.syncFromStore());
     store.onSamples((samples) => this.onSamples(samples));
+    onPreferencesChange((prefs) => {
+      this.prefs = prefs;
+      for (const card of this.cards.values()) card.setUnits(prefs.units);
+    });
     this.syncFromStore();
   }
 
@@ -302,7 +313,7 @@ export class RideScreen {
   private toggleHud(): void {
     if (!window.caferide) return;
     this.hudVisible = !this.hudVisible;
-    if (this.hudVisible) window.caferide.showHud();
+    if (this.hudVisible) window.caferide.showHud(preferencesJson());
     else window.caferide.hideHud();
     const label = this.hudVisible ? "Hide HUD" : "Pop out HUD";
     this.hudBtnEl.textContent = label;
@@ -407,7 +418,7 @@ export class RideScreen {
   private ensureCard(metric: number): MetricCard {
     let card = this.cards.get(metric);
     if (!card) {
-      card = new MetricCard(metric);
+      card = new MetricCard(metric, this.prefs.units);
       this.cards.set(metric, card);
       this.metricsGridEl.appendChild(card.el);
     }
