@@ -38,8 +38,12 @@ handcrafted routes.
 - **Trainer-true physics** — speed and progress are modelled from your power against
   rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
   route grade, while ERG workout targets keep priority.
-- **Everything else you need to train** — structured workouts, live metrics and a
-  pop-out HUD that mirrors the real trail grade and selected biome.
+- **Workouts your way** — build intervals in a precise **Data entry** table or a
+  **Drag & drop map** with ready-made blocks, mixing ERG watt targets with SIM gradient
+  ramps in the same workout.
+- **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
+  classic workout display or **Game mode** to ride the workout inside any map you choose,
+  with targets, timers, workout map and controls overlaid on the world.
 
 ## Quick start
 
@@ -81,6 +85,14 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-25
 
+- **Universal workout creator** — build sessions in a **Data entry** table or a
+  **Drag & drop map** with interval templates, reorderable blocks and a live workout
+  profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,
+  and the trainer switches between ERG and gradient simulation automatically.
+- **Workouts in the world** — every Start now asks **No-nonsense mode** (classic workout
+  panel) or **Game mode**: choose any of the 17 maps and ride your workout inside it
+  with the interval map, countdown, ERG/SIM target guidance, pause/stop and live metrics
+  overlaid on the game.
 - **London, and a world that moves** — the golden-hour city routes are now
   **London Trail** (8 km) and **London** (20 km) across the Thames, Tower Bridge,
   Westminster, Hyde Park and Buckingham, with a LONDON gateway sign, red

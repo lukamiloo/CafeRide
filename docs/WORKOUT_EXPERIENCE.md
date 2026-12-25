@@ -50,10 +50,18 @@ Use explicit labels while this is still being designed:
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
-- **Workouts library** — preset and custom workouts with metadata, colored power-profile
-  strips, Start / Edit / Delete.
-- **Inline workout editor** — name plus a vertical list of step rows (label, duration,
-  start/end power, ramp toggle, cadence), validation and Save/Cancel.
+- **Workouts library** — preset and custom workouts with metadata, colored mixed
+  ERG/SIM profile strips, summary badges (e.g. `ERG + SIM`, ramp ranges), Start / Edit /
+  Delete.
+- **Universal workout creator [implemented]** — `New workout` / `Edit` opens a full-width
+  creator with two synced authoring tabs over the same draft: **Data entry** (editable
+  table of intervals: label, `mm:ss` duration, ERG power / SIM grade mode, start→end
+  targets, optional cadence, duplicate/delete/reorder, live totals and inline
+  validation) and **Drag & drop map** (proportional-width interval blocks with mode
+  badges, drag-to-reorder blocks with gap drop targets, and a palette of draggable /
+  insertable templates — Warm-up, Endurance, Tempo, Recovery, Sprint, Grade Climb,
+  Grade Descent — with accessible button fallbacks). A live preview renders ERG power
+  bars and SIM grade ramps as separate lanes; Save/Cancel unchanged.
 - **Ride screen** — Free Ride starts with a full-viewport **trail picker** ("Choose a
   trail") showing a pixel-art preview, difficulty/time, distance/climb/max grade and the
   full elevation profile for each finite route. After choosing, the **full-frame 16:9
@@ -62,11 +70,15 @@ Use explicit labels while this is still being designed:
   integrated into the stage** (bottom-left), and a **route elevation panel** (profile,
   current position, grade, next section) sits above it. A finish line ends the route
   with a TRAIL COMPLETE summary (Ride again / Choose trail / Home). The external metric
-  cards are hidden in Free Ride. Active workouts hide the picker/game stage and use the
-  workout panel: step/countdown, live power/cadence with target guidance (±5 tolerance),
-  progress bar, colored profile with per-set labels + power/cadence/time, Next card,
-  Pause/Stop, with the live metric cards shown below. The stage's control slot is
-  structured to host workout controls when workouts move into the game frame.
+  cards are hidden in Free Ride. Pressing **Start** on a workout opens a **"No-nonsense
+  or game mode?"** launch dialog: **No-nonsense mode** keeps the classic full-screen
+  workout panel (step/countdown, live power/cadence with target guidance ±5 W, progress
+  bar, colored mixed-mode profile with per-set labels + power/grade/cadence/time, Next
+  card, Pause/Stop, live metric cards below). **Game mode** additionally asks the rider
+  to pick any map from the 17-route catalog and runs the workout inside that full-frame
+  Pixel Trail world with the workout details overlaid (see 5.6); the last mode/map is
+  remembered. Escape/Cancel starts nothing; the backend runner owns ERG/SIM targets in
+  both modes.
 - **Completion card** — Repeat / Back to Home.
 - **Leave guard** — Cancel / Exit without saving / End & Save (currently calls a
   `saveRidePlaceholder()` no-op).
@@ -75,33 +87,38 @@ Use explicit labels while this is still being designed:
   wheel/ground motion, active trail biome + incline slope/rider tilt), a six-tile
   metrics grid (Power, HR, Cadence, Speed, Dist, Incline — real route grade when riding)
   and idle status/free-ride line.
-- **Windowed dashboard** — content scales fluidly with viewport; Free Ride takes the
-  full frame with the Pixel Trail game (16:9 stage, in-world stats, integrated ERG);
-  active workout mode has no progress companion yet.
+- **Windowed dashboard** — content scales fluidly with viewport; Free Ride and
+  game-mode workouts take the full frame with the Pixel Trail stage (16:9 in-world stats
+  and controls), while No-nonsense workouts keep the classic panel + metric cards.
 - **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; dedicated
   cadence owns the cadence metric while connected, otherwise trainer cadence is used.
 
 ### Current gaps this doc addresses
 
-- Workout editor is form-only; no visual manipulation or richer authoring tools.
+- Builder extras beyond v1 (drag-edge duration resize, undo/redo, repeat groups,
+  generators/import) are still planned.
 - Completed workouts are not recorded; "End & Save" is a placeholder.
 - Pixel Trail progression is session-only; no ride history, progress totals, streaks,
   goals, or personal records persisted yet.
-- Workouts / fullscreen focus still lack a companion progress view (Pixel Trail is Free
-  Ride + windowed/all-window v1; visual tuning pending).
+- Re-entering the Ride screen mid-workout restarts the game-mode map scenery from the
+  start (backend workout progress is unaffected); map elevation is cosmetic in game
+  mode while the workout runner owns the ERG/SIM targets.
 - Storage is JSON files (`~/.caferide/workouts`, prefs) with no accounts/sync.
 
 ---
 
 ## 3. End-to-end user flows
 
-### 3.1 Create / edit a workout
+### 3.1 Create / edit a workout [implemented]
 
 ```
 Home → Workouts → New workout (or Edit on an existing workout)
-      → Workout builder [Proposed: interactive timeline + inspector]
+      → Workout creator [Data entry table ⇄ Drag & drop map, shared draft]
       → Validate → Save
-      → Library (new/updated card) → Start workout
+      → Library (new/updated card) → Start
+      → "No-nonsense or game mode?" dialog
+            ├─ No-nonsense mode → classic workout panel
+            └─ Game mode → choose any map → full-frame Pixel Trail + workout overlay
 ```
 
 **Rules**
@@ -115,9 +132,11 @@ Home → Workouts → New workout (or Edit on an existing workout)
 
 | Field | Current limit |
 |---|---|
-| Steps per workout | `u8` count (≤255) |
-| Step duration | `u16` seconds (1–65535) |
-| Power | `u16` watts (`start`/`end`; flat when equal) |
+| Steps per workout | `u8` count (≤255; backend caps at 100) |
+| Step duration | `u16` seconds (1–3600 validated) |
+| Target mode | `ERG` power or `SIM` grade (`workoutStepModes`) |
+| Power | `u16` watts (`start`/`end`; flat when equal; 0–2000) |
+| Grade | `i16` centi-percent (`start`/`end`; flat when equal; ±2000 = ±20.00%) |
 | Cadence target | `u8` rpm (`0` = no cue) |
 | Name / label | length-prefixed UTF-8 strings |
 
@@ -177,6 +196,13 @@ overwrite an unfinished session.
 ---
 
 ## 4. Interactive workout builder
+
+**Status (2026-12-25):** the first two authoring modes are now implemented as the
+**universal workout creator** (`workouts.ts` + `workouts/workout-draft.ts`): a synced
+**Data entry** table and **Drag & drop map** (blocks, gap drops, template palette),
+mixed **ERG power / SIM gradient** interval targets with ramps, a live dual-lane
+profile preview, validation, Save/Cancel, and backend persistence. Edge-drag duration
+resize, undo/redo, repeat groups and generators remain proposed below.
 
 ### 4.1 Goals
 
@@ -819,14 +845,25 @@ with caption strip underneath. The **ERG pod sits
 inside the stage** (bottom-left) and the **in-world telemetry bar** sits bottom-center;
 the external metric cards are hidden in Free Ride. It works windowed and fullscreen and
 adapts to narrow windows (below 760px the ERG pod + telemetry share one bottom row; below
-500px they stack). Active/finished workouts keep their existing workout panel + metric
-cards with the game hidden for now; the shared control slot and the plan below cover
-moving presets and user-made workouts into the same frame.
+500px they stack). No-nonsense workouts keep the classic workout panel + metric cards; game-mode workouts
+use the full-frame Pixel Trail stage with the workout overlay described below.
 
-#### Bringing workouts (including user-made workouts) into the game stage [Planned]
+#### Game-mode workouts in the game stage [implemented]
 
-Captures how the full-frame game extends to presets and rider-authored workouts without
-a separate code path:
+Implemented flow: Start opens the accessible **No-nonsense or game mode?** dialog
+(`workout-launch-dialog.ts`); choosing Game mode reveals a scrollable map picker with
+live previews of all 17 routes, remembers the last mode/map in localStorage-safe prefs,
+and routes the launch choice through `main.ts` → `RideScreen.setWorkoutLaunch`.
+`workout-game-view.ts` takes over the full-viewport game frame (hiding the classic
+panel/picker/metric cards/ERG pod) and renders the chosen map with the real
+`drawScene`/`loopedWorldInfo` world while the backend runner owns ERG/SIM targets. The
+overlay shows the workout name, step n/N and label, interval countdown + total
+remaining, ERG watts or SIM grade target/ramp with live guidance, a mixed-mode workout
+map/profile with progress marker, next-interval preview, Pause/Resume + Stop controls,
+and live Power/HR/Cadence/Speed/Grade/Distance. The world freezes when paused/finished/
+offline, loops the map seamlessly for long workouts, honours reduced motion, and keeps
+the pop-out HUD slot working. No-nonsense mode remains the existing `WorkoutRideView`
+unchanged.
 
 - **Same model for presets and user-made workouts.** Workouts are edited in the Workouts
   screen and stored through the backend (`Workout` / `WorkoutStep`: label, durationS,
@@ -862,10 +899,10 @@ a separate code path:
   with `Repeat` / `Back to Home`. Postcards/XP earned during workouts carry the workout
   name into their hover details (5.7). As with Free Ride, progress stays session-only
   until the progress-storage layer exists.
-- **Delivery slices.** (1) Game stage live during workouts with workout HUD + control
-  slot; (2) time-driven route, checkpoint signs, finish line; (3) custom-workout biome
-  mapping + optional theme picker in builder. Keep the existing workout panel as fallback
-  until slice 1 is verified with BLE + mock runners and user-made workouts.
+- **Delivery status.** Slice 1 (game stage live during workouts with workout HUD +
+  controls, optional per-launch map choice) is implemented as Game mode alongside the
+  preserved No-nonsense panel. Time-driven workout routes/checkpoint signs and a
+  per-workout biome in the builder remain optional future extensions.
 
 **HUD overlays on the pixel stage [current]**
 
@@ -1385,6 +1422,8 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | City-name gateway signs (TORONTO / VANCOUVER / MONTREAL) moved out of the repeating prop rotation into `placement: "start"` one-shot elements placed once just past the start line per lap | Implemented (`types.ts`, `biomes/kit.ts`, `scene-planner.ts`, `renderer.ts`, city `elements.ts`) |
 | 2026-12-25 | **The Flatlands of Bore**: 17th trail and 10th active biome `flatlands` — a 100 km, 0 m-climb, 0.0%-grade-everywhere prairie route (Moderate, ~250 min, no street grid) for calm steady ERG mileage. Flat profile (`climbM: 0`, empty `waves`) parses to exact zero elevation/grade/gain with six flat zones (Bore Flats → The Longest Straight) and neutral `ZONE AHEAD` signs; new biome folder with 12 rural elements, patchwork-field/windbreak/grain-elevator/water-tower/wind-turbine backdrop, 4 verge variants, `propSpacing: 220` and `PROP_SCALE_BY_BIOME` 1.45 | Implemented (`trails.json`, `biomes/flatlands/`, `biomes/index.ts`, `types.ts`, `scene-planner.ts`, tests, docs) |
 | 2026-12-25 | **London retheme + animated worlds**: the `city` biome is now **London** (`London Trail` 8 km, **London** 20 km, stable ids `city-trail`/`city-grand-tour`, internal biome id `city`) with Thames/Westminster/Hyde Park/Buckingham zones, London street grids and a `london-sign` gateway; backdrop rethemed to St Paul's, rotating London Eye, ticking Big Ben, Tower Bridge, embankment double-deckers + black cabs; London adds double-decker bus, black cab, Underground roundel, red K6 phone box, King's Guard, pigeons, Thames swan + sailing barge, bus-stop flag, street musician; every active biome gains 4–6 non-building/living elements (animals, boats, vehicles, skiers, farm machinery, weather) with ≥1 time-animated each and flatlands turbines/cow/tumbleweed now animate. New `ElementAnim` context + `anim?` 5th draw arg + `drawFar(t, reducedMotion)` args threaded through `renderer.ts`/`kit.ts`, deterministic and frozen to the rest pose under reduced motion and static previews; docs + tests updated | Implemented (`types.ts`, `biomes/kit.ts`, `renderer.ts`, all active `biomes/*/elements.ts` + `city-trail/backdrop.ts`, `trails.json`, `trail-template.ts`, tests, docs, README) |
+| 2026-12-25 | **Universal workout creator (protocol v2)**: mixed ERG power (W start→end) and SIM gradient (% start→end, centi-percent ±20%) workout steps with backend ERG↔SIM switching on step boundaries; data-entry table + drag-and-drop workout map (block reorder, gap drops, template palette) over one draft; dual-lane ERG/SIM profile charts and ride/HUD target labels; fixed WebSocket frame-length mask bug (`0x3F`→`0x7F`) | Implemented (`screens/workouts.ts`, `screens/workouts/workout-draft.ts`, `components/power-profile.ts`, `screens/ride/workout-ride-view.ts`, `screens/hud.ts`, `packages/core/src/*`, `protocol/spec.json`, generated protocol, `server/src/{workout,workout_store,session,ws_server,ble_worker}.cpp`, tests, `docs/protocol.md`) |
+| 2026-12-25 | **Game-mode workouts**: Start now asks No-nonsense mode (classic panel) vs Game mode on a map of your choosing (all 17 routes with live previews, remembered choice); full-frame in-world workout view (`workout-game-view.ts`) overlays workout name/step/countdown, ERG/SIM target+ramp guidance, mixed profile/progress, next interval, Pause/Stop and live metrics while the map loops and the backend runner owns trainer targets | Implemented (`app/workout-launch.ts`, `screens/ride/workout-launch-dialog.ts`, `screens/ride/workout-game-view.ts`, `styles/workout-game.css`, `screens/ride.ts`, `screens/ride/hud-launcher.ts`, `main.ts`, tests) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*/`, `pixel-trail.ts`) |
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |
