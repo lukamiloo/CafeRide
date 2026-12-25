@@ -81,6 +81,18 @@ export interface SceneProp {
   zone: number;
 }
 
+// One-shot gateway scenery (city-name sign) placed near the start of each lap.
+export interface SceneStartProp {
+  x: number;
+  baseY: number;
+  scale: number;
+  id: string;
+  variant: number;
+}
+
+// Distance from the start line (metres) for start-only biome elements.
+export const START_PROP_M = 9;
+
 export interface SceneBean {
   x: number;
   baseY: number;
@@ -141,6 +153,7 @@ export interface SceneLayout {
   streetSigns: SceneStreetSign[];
   gates: SceneGate[];
   props: SceneProp[];
+  startProps: SceneStartProp[];
   beans: SceneBean[];
   roadDashes: SceneRoadDash[];
   verges: SceneVerge[];
@@ -201,6 +214,39 @@ function planProps(
     // never floats above the smooth road line.
     const baseY = terrainY(x, slope) + Math.abs(slope) * 24 * scale;
     props.push({ x, baseY, scale, index: k, zone });
+  }
+  return props;
+}
+
+// City-name gateway signs and other start-only elements: planned once at a
+// fixed spot just ahead of the start line (never in the repeating scatter
+// rotation), so the city's name only appears at the start of each lap.
+function planStartProps(
+  info: WorldInfo,
+  scrollPx: number,
+  viewWidth: number,
+  slope: number,
+): SceneStartProp[] {
+  const b = info.biome;
+  const starts = b.elements.filter((el) => el.placement === "start");
+  if (starts.length === 0) return [];
+  const curM = scrollPx / VISUAL_PX_PER_M;
+  const pxPerM = VISUAL_PX_PER_M * VIEW_SCALE;
+  const baseScale = PROP_SCALE_BY_BIOME[b.id] ?? 1.4;
+  const scale = baseScale;
+  const props: SceneStartProp[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    const wantedM = START_PROP_M + i * 8;
+    const m = Math.max(0.5, Math.min(info.trail.distanceM - 0.5, wantedM));
+    const x = BIKE_X + (m - curM) * pxPerM;
+    if (x < -110 || x > viewWidth + 110) continue;
+    props.push({
+      x,
+      baseY: terrainY(x, slope) + Math.abs(slope) * 24 * scale,
+      scale,
+      id: starts[i].id,
+      variant: 0,
+    });
   }
   return props;
 }
@@ -440,6 +486,7 @@ export function planScene(
     streetSigns: planStreetSigns(info, scrollPx, viewWidth, slope),
     gates: planGates(info, scrollPx, viewWidth),
     props: planProps(info, scrollPx, viewWidth, slope),
+    startProps: planStartProps(info, scrollPx, viewWidth, slope),
     beans: planBeans(info, scrollPx, viewWidth, slope),
     roadDashes,
     verges,

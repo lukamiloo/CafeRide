@@ -21,6 +21,9 @@ export interface BiomeElement {
   // Relative selection weight per route zone (section). A zone index past
   // the end wraps, so every zone always has a valid mix.
   weights: readonly number[];
+  // "scatter" (default) repeats in the roadside rotation; "start" elements
+  // (city-name gateway signs) are placed once near the route start per lap.
+  placement?: "scatter" | "start";
   // Paint the element relative to its terrain contact point (0, 0): negative
   // y rises above the road, variant is a stable 0..3 style/pose seed.
   draw(ctx: Ctx, x: number, base: number, variant: number): void;

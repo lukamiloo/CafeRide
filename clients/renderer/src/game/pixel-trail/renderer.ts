@@ -1,6 +1,6 @@
 import { hash, line, pixelCircle, px } from "./pixel";
 import { drawHeartbeatVignette } from "./feedback";
-import { drawBiomeProp } from "./biomes/kit";
+import { drawBiomeElement, drawBiomeProp } from "./biomes/kit";
 import {
   BEAN_SCALE,
   BIKE_X,
@@ -16,6 +16,7 @@ import {
   type SceneLandmark,
   type SceneLayout,
   type SceneProp,
+  type SceneStartProp,
   type SceneStreetSign,
   type SceneZoneSign,
 } from "./scene-planner";
@@ -136,6 +137,18 @@ function drawProps(ctx: Ctx, b: Biome, props: SceneProp[]): void {
     ctx.translate(prop.x, prop.baseY);
     ctx.scale(prop.scale, prop.scale);
     drawBiomeProp(ctx, b, prop.index, prop.zone);
+    ctx.restore();
+  }
+}
+
+// Start-only gateway signs (e.g. the city-name board) drawn with the scenery
+// layer, so they sit behind the road/verge and obey the same grounding.
+function drawStartProps(ctx: Ctx, b: Biome, props: SceneStartProp[]): void {
+  for (const prop of props) {
+    ctx.save();
+    ctx.translate(prop.x, prop.baseY);
+    ctx.scale(prop.scale, prop.scale);
+    drawBiomeElement(ctx, b, prop.id, 0, 0, prop.variant);
     ctx.restore();
   }
 }
@@ -868,6 +881,7 @@ export function drawScene(
   ctx.restore();
   px(ctx, 0, layout.farBase, viewWidth, viewHeight - layout.farBase, b.far2);
   drawProps(ctx, b, layout.props);
+  drawStartProps(ctx, b, layout.startProps);
   drawLandmarkSign(ctx, b, layout.landmark, t, visual.reducedMotion);
   drawGround(ctx, b, layout, layout.slope);
   drawZoneSigns(ctx, b, layout.zoneSigns, layout.slope);

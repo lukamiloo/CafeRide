@@ -9,33 +9,50 @@ export interface PickedElement {
   variant: number;
 }
 
+// Elements that repeat in the roadside rotation. Start-only elements (city
+// gateway signs) are excluded here and placed once near the route start.
+export function scatterElements(
+  elements: readonly BiomeElement[],
+): readonly BiomeElement[] {
+  return elements.filter((el) => (el.placement ?? "scatter") === "scatter");
+}
+
+// Elements placed once at the route start each lap.
+export function startElements(
+  elements: readonly BiomeElement[],
+): readonly BiomeElement[] {
+  return elements.filter((el) => el.placement === "start");
+}
+
 // Deterministic weighted element pick per scenery slot and route zone. Zone
-// indexes past an element's weight list wrap around.
+// indexes past an element's weight list wrap around. Only scatter elements
+// participate; start-only elements never appear in the repeating rotation.
 export function pickBiomeElement(
   elements: readonly BiomeElement[],
   zone: number,
   index: number,
 ): PickedElement | null {
-  if (elements.length === 0) return null;
+  const scatter = scatterElements(elements);
+  if (scatter.length === 0) return null;
   const r = hash(index * 37.13 + zone * 17.71 + 0.5);
   const variantSeed = Math.floor(hash(index * 13.37 + zone * 5.19 + 0.77) * 4);
   const variant = wrapMod(variantSeed, 4);
   let total = 0;
-  const weights = elements.map((el) => {
+  const weights = scatter.map((el) => {
     if (el.weights.length === 0) return 0;
     const w = el.weights[wrapMod(zone, el.weights.length)] ?? 0;
     return Number.isFinite(w) ? Math.max(0, w) : 0;
   });
   for (const w of weights) total += w;
-  if (total <= 0) return { element: elements[0], variant };
+  if (total <= 0) return { element: scatter[0], variant };
   let target = r * total;
   let fallback = 0;
-  for (let i = 0; i < elements.length; i++) {
+  for (let i = 0; i < scatter.length; i++) {
     if (weights[i] > 0) fallback = i;
-    if (target < weights[i]) return { element: elements[i], variant };
+    if (target < weights[i]) return { element: scatter[i], variant };
     target -= weights[i];
   }
-  return { element: elements[fallback], variant };
+  return { element: scatter[fallback], variant };
 }
 
 export function drawBiomeProp(
@@ -50,7 +67,8 @@ export function drawBiomeProp(
 }
 
 // Draw a named element from a biome catalog (used by curated scenes like the
-// home-screen backdrop). Falls back to the catalog index if the id is absent.
+// home-screen backdrop and start-only gateway signs). Falls back to the
+// catalog index if the id is absent.
 export function drawBiomeElement(
   ctx: Ctx,
   biome: Biome,

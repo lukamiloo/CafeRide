@@ -8,6 +8,8 @@ import { PINEWOOD_PUMP } from "./pinewood-pump";
 import { TORONTO_BIOME } from "./toronto";
 import { VANCOUVER_BIOME } from "./vancouver";
 import type { Biome } from "../types";
+// Neon Espresso is parked (neon theme pass comes later) but still lives in its
+// own folder so it stays compiled and covered by its contract test.
 
 // Active trail biomes. Neon Espresso is parked (neon theme pass comes later).
 export const BIOMES: readonly Biome[] = [

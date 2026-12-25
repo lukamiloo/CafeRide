@@ -92,7 +92,8 @@ CafeRide/
 │   │   ├── index.html         ← dashboard entry (root div + src/main.ts)
 │   │   ├── hud.html           ← pop-out HUD entry (src/hud-main.ts)
 │   │   ├── vite.config.ts     ← multi-page build (index + hud)
-│   │   └── src/
+│   │   ├── tests/             ← Vitest specs mirroring src/ (app/, game/pixel-trail/, biomes/)
+│   │   └── src/               ← source modules (no test files)
 │   │       ├── main.ts, hud-main.ts ← bootstraps
 │   │       ├── app/           ← store, telemetry wiring, router, formatters
 │   │       ├── components/    ← modal, metric card, power profile

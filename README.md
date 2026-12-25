@@ -18,8 +18,9 @@ handcrafted routes.
   Port, through towering redwood groves and up snow-capped alpine switchbacks.
 - **Every grade counts** — from 0.3% rail trails to 13.7% summit walls, including
   the 100 km Lake Ontario Century and the 60 km Redwood Rail Trail.
-- **A trail that talks back** — real street-name blades, `KM n` postcard markers and
-  CLIMB / DOWN / ZONE AHEAD billboards before every named zone.
+- **A trail that talks back** — real street-name blades, a city gateway sign at the
+  start, `KM n` postcard markers and CLIMB / DOWN / ZONE AHEAD billboards before every
+  named zone.
 - **Never stop riding** — loop any route endlessly with distance, time, postcards,
   coffee beans, XP and Trail Pass levels carrying across laps.
 - **Rewards that reward effort** — grade-aware brown coffee-bean pickups (+25 XP
@@ -77,7 +78,8 @@ See [`LICENSE`](LICENSE) for license details.
 - **Gradient variety** — flat lakefront and rail-trail cruisers, rolling routes with
   descending finishes, and steep summit climbs across the catalog.
 - **Signs of the ride** — real street-name blades at street-grid intervals, 1 km
-  `KM n` markers and CLIMB / DOWN / ZONE AHEAD zone warnings.
+  `KM n` markers, CLIMB / DOWN / ZONE AHEAD zone warnings and a city gateway sign
+  right at the start.
 - **Infinite looping** — flip `LOOP: ON` or pick **Loop forever** at the finish to
   keep rolling lap after lap with cumulative rewards.
 - **Coffee-bean XP** — brown roasted-bean pickups (+25 XP) are rare on flats and
