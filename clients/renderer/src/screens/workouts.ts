@@ -57,6 +57,8 @@ export class WorkoutsScreen {
   private editorErrorEl: HTMLElement | null = null;
   private saveBtn: HTMLButtonElement | null = null;
   private stepsContainer: HTMLElement | null = null;
+  private readonly disposers: Array<() => void> = [];
+  private disposed = false;
 
   constructor(
     store: AppStore,
@@ -88,32 +90,54 @@ export class WorkoutsScreen {
     this.errorEl = this.el.querySelector(".error-banner") as HTMLElement;
     this.newBtn = this.el.querySelector("#new-workout-btn") as HTMLButtonElement;
 
-    this.newBtn.addEventListener("click", () => this.openNew());
-    this.el
-      .querySelector("[data-new-workout]")
-      ?.addEventListener("click", () => this.openNew());
-
-    store.subscribe((state, prev) => this.sync(state, prev));
+    const onNew = (): void => this.openNew();
+    const emptyNewBtn = this.el.querySelector("[data-new-workout]");
+    this.newBtn.addEventListener("click", onNew);
+    emptyNewBtn?.addEventListener("click", onNew);
+    this.disposers.push(
+      () => this.newBtn.removeEventListener("click", onNew),
+      () => emptyNewBtn?.removeEventListener("click", onNew),
+      store.watch(
+        ["connected", "workoutLibrary", "workoutState"],
+        (state, prev) => this.sync(state, prev),
+      ),
+    );
     this.sync(store.state);
   }
 
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const dispose of this.disposers) dispose();
+    this.disposers.length = 0;
+  }
+
   private sync(state: AppState, prev?: AppState): void {
+    const connectedChanged = this.connected !== state.connected;
     this.connected = state.connected;
     if (this.saveBtn) this.saveBtn.disabled = !state.connected || this.saving;
 
-    if (state.workoutLibrary !== prev?.workoutLibrary) {
+    const libraryChanged = state.workoutLibrary !== prev?.workoutLibrary;
+    if (libraryChanged) {
       this.workouts = state.workoutLibrary;
       if (this.saving) this.closeEditor();
       this.clearBanner();
     }
 
     const ws = state.workoutState;
-    this.activeId =
+    const activeId =
       ws && (ws.status === WORKOUT_STATUS_RUNNING || ws.status === WORKOUT_STATUS_PAUSED)
         ? ws.workoutId
         : null;
+    const activeChanged = activeId !== this.activeId;
+    this.activeId = activeId;
 
-    if (!this.draft) this.renderLibrary();
+    if (
+      !this.draft &&
+      (prev === undefined || libraryChanged || activeChanged || connectedChanged)
+    ) {
+      this.renderLibrary();
+    }
   }
 
   showError(message: string): void {

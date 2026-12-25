@@ -28,23 +28,52 @@ function fitLabel(
 }
 
 const trackedDraws = new WeakMap<HTMLCanvasElement, () => void>();
-const observedCanvases = new WeakSet<HTMLCanvasElement>();
+const observedCanvases = new Set<HTMLCanvasElement>();
 let resizeObserver: ResizeObserver | null = null;
+let pruneScheduled = false;
+
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+  resizeObserver?.unobserve(canvas);
+  observedCanvases.delete(canvas);
+  trackedDraws.delete(canvas);
+}
+
+function pruneDisconnectedCanvases(): void {
+  for (const canvas of observedCanvases) {
+    if (!canvas.isConnected) releaseCanvas(canvas);
+  }
+}
+
+// Prune asynchronously so a canvas drawn before insertion (list items are
+// built detached, then appended) stays observed through its first layout.
+function schedulePrune(): void {
+  if (pruneScheduled) return;
+  pruneScheduled = true;
+  queueMicrotask(() => {
+    pruneScheduled = false;
+    pruneDisconnectedCanvases();
+  });
+}
 
 // Redraw a canvas whenever its laid-out size changes (fluid fullscreen scaling).
 function trackResize(canvas: HTMLCanvasElement, redraw: () => void): void {
   trackedDraws.set(canvas, redraw);
-  if (observedCanvases.has(canvas) || typeof ResizeObserver === "undefined") return;
-  observedCanvases.add(canvas);
+  if (typeof ResizeObserver === "undefined") return;
   if (!resizeObserver) {
     resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const el = entry.target as HTMLCanvasElement;
         if (el.isConnected) trackedDraws.get(el)?.();
+        else releaseCanvas(el);
       }
+      schedulePrune();
     });
   }
-  resizeObserver.observe(canvas);
+  if (!observedCanvases.has(canvas)) {
+    observedCanvases.add(canvas);
+    resizeObserver.observe(canvas);
+  }
+  schedulePrune();
 }
 
 export function drawPowerProfile(

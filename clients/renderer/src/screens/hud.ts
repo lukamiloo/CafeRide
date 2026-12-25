@@ -13,6 +13,7 @@ import {
   effortColor,
   workoutPeakPower,
   powerRatio,
+  type SensorSample,
   type Workout,
   type WorkoutState,
 } from "@caferide/core";
@@ -39,17 +40,30 @@ import {
   HUD_CADE_HEIGHT,
   HUD_CADE_WIDTH,
 } from "../game/pixel-trail/hud-scene";
+import { RiderTelemetry } from "../game/pixel-trail/rider-telemetry";
 import { TRAILS, getTrail } from "../game/pixel-trail/trails";
-import type { VisualState } from "../game/pixel-trail/types";
 import {
   CHARACTER_NAME,
   inclinePercentAt,
-  PEDAL_ANIM_FACTOR,
   VISUAL_PX_PER_M,
-  WHEEL_SPIN_PER_MPS,
 } from "../game/pixel-trail/world";
 
-const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+// HUD distance is measured from the first sample (and rebased if the trainer
+// counter restarts), mirroring the original inline baseline logic.
+class HudDistanceTracker {
+  private baseM: number | null = null;
+  private travelledM = 0;
+
+  ingest(valueM: number): void {
+    if (this.baseM === null) this.baseM = valueM;
+    else if (valueM < this.baseM) this.baseM = 0;
+    this.travelledM = Math.max(0, valueM - this.baseM);
+  }
+
+  get distanceM(): number {
+    return this.travelledM;
+  }
+}
 
 // HUD — compact, always-on-top, read-only overlay. One column of content:
 // workout hero (when active) + Cade live cam & metrics grid + idle status line.
@@ -92,24 +106,20 @@ export class HudScreen {
   private routeInclinePct: number | null = null;
   private routeTrailId: string | null = null;
   private routeRide: HudRideState | null = null;
-  private latestCadence: number | null = null;
-  private latestPower: number | null = null;
-  private latestHeartRate: number | null = null;
-  private latestSpeedMps = 0;
-  private distanceBaseM: number | null = null;
-  private hudDistanceM = 0;
+  private readonly telemetry = new RiderTelemetry({ speedSource: "sensor" });
+  private readonly distance = new HudDistanceTracker();
 
-  // Smoothed animation state for the Cade cam (same cadence/speed rules as the game).
+  // Animation state for the Cade cam. Telemetry smoothing/phases live in the
+  // shared RiderTelemetry model (sensor-speed mode for the HUD).
   private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   private reducedMotion = this.reducedQuery.matches;
-  private smoothPowerW = 0;
-  private smoothCadenceRpm = 0;
-  private smoothSpeedMps = 0;
-  private pedalAngle = 0;
-  private wheelAngle = 0;
   private animTimeS = 0;
   private lastFrame = 0;
   private rafId = 0;
+  private heightRaf = 0;
+  private resizeObserver: ResizeObserver | null = null;
+  private readonly disposers: Array<() => void> = [];
+  private disposed = false;
   private lastAria = 0;
   private lastInclineUi = Number.NaN;
 
@@ -213,34 +223,71 @@ export class HudScreen {
     this.endedTitleEl = q("#hud-ended-title");
     this.endedMetaEl = q("#hud-ended-meta");
     this.applyPreferences(this.prefs);
-    window.caferideHud?.onPreferences((json) => {
+    const offPreferences = window.caferideHud?.onPreferences((json) => {
       const next = parsePreferencesJson(json);
       if (next) this.applyPreferences(next);
     });
-    window.caferideHud?.onIncline((pct, trailId) => {
+    if (offPreferences) this.disposers.push(offPreferences);
+    const offIncline = window.caferideHud?.onIncline((pct, trailId) => {
       this.routeInclinePct = pct;
       this.routeTrailId = trailId;
     });
-    window.caferideHud?.onRideState((json) => {
+    if (offIncline) this.disposers.push(offIncline);
+    const offRideState = window.caferideHud?.onRideState((json) => {
       this.routeRide = parseHudRideState(json);
       this.render();
     });
+    if (offRideState) this.disposers.push(offRideState);
 
-    this.reducedQuery.addEventListener("change", (ev) => {
+    const onReducedMotionChange = (ev: MediaQueryListEvent): void => {
       this.reducedMotion = ev.matches;
-    });
-    document.addEventListener("visibilitychange", () => {
+    };
+    this.reducedQuery.addEventListener("change", onReducedMotionChange);
+    this.disposers.push(() =>
+      this.reducedQuery.removeEventListener("change", onReducedMotionChange),
+    );
+    const onVisibilityChange = (): void => {
       if (document.hidden) this.stopFrame();
       else this.startFrame();
-    });
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    this.disposers.push(() =>
+      document.removeEventListener("visibilitychange", onVisibilityChange),
+    );
 
-    store.subscribe(() => this.render());
-    store.onSamples((samples) => this.onSamples(samples));
+    this.disposers.push(
+      store.watch(
+        [
+          "connected",
+          "sourceConnected",
+          "uptimeS",
+          "workoutState",
+          "workoutLibrary",
+          "trainerState",
+        ],
+        () => this.render(),
+      ),
+      store.onSamples((samples) => this.onSamples(samples)),
+    );
 
-    const resizeObserver = new ResizeObserver(() => this.syncHeight());
-    resizeObserver.observe(this.el);
+    this.resizeObserver = new ResizeObserver(() => this.syncHeight());
+    this.resizeObserver.observe(this.el);
     this.render();
     this.startFrame();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopFrame();
+    if (this.heightRaf !== 0) {
+      cancelAnimationFrame(this.heightRaf);
+      this.heightRaf = 0;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    for (const dispose of this.disposers) dispose();
+    this.disposers.length = 0;
   }
 
   private applyPreferences(prefs: UserPreferences): void {
@@ -271,49 +318,28 @@ export class HudScreen {
   }
 
   private frame = (now: number): void => {
+    if (this.disposed) return;
     const dt = Math.min(0.08, Math.max(0, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     const state = this.store.state;
     const online = state.connected && state.sourceConnected;
-    const ease = (rate: number): number => 1 - Math.exp(-rate * dt);
 
     if (online) {
-      const power = Math.max(0, this.latestPower ?? 0);
-      const cadence = Math.max(0, this.latestCadence ?? 0);
-      const speed = Math.max(0, this.latestSpeedMps);
-      this.smoothPowerW += (power - this.smoothPowerW) * ease(4.0);
-      this.smoothCadenceRpm += (cadence - this.smoothCadenceRpm) * ease(10.0);
-      this.smoothSpeedMps += (speed - this.smoothSpeedMps) * ease(4.6);
+      // Sensor-speed mode ignores grade/weight; power/cadence/speed easing,
+      // offline relax and crank/wheel phases all come from RiderTelemetry.
+      this.telemetry.updateOnline(dt, 0, 0);
       this.animTimeS += dt;
-      // Exact 1:1 cadence pedal sync (same rad/s clock as the main game:
-      // cadence/60 revolutions per second × 2π radians per revolution).
-      this.pedalAngle += dt * (this.smoothCadenceRpm / 60) * PEDAL_ANIM_FACTOR;
-      this.wheelAngle += dt * this.smoothSpeedMps * WHEEL_SPIN_PER_MPS;
     } else {
-      const relax = Math.min(1, dt * 4);
-      this.smoothPowerW += (0 - this.smoothPowerW) * relax;
-      this.smoothCadenceRpm += (0 - this.smoothCadenceRpm) * relax;
-      this.smoothSpeedMps += (0 - this.smoothSpeedMps) * relax;
+      this.telemetry.updateOffline(dt);
     }
 
-    const inclinePct = this.routeInclinePct ?? inclinePercentAt(this.hudDistanceM);
+    const distanceM = this.distance.distanceM;
+    const inclinePct = this.routeInclinePct ?? inclinePercentAt(distanceM);
     this.updateInclineUi(inclinePct);
 
-    const visual: VisualState = {
-      powerW: this.smoothPowerW,
-      powerNorm: clamp01(this.smoothPowerW / 400),
-      cadenceRpm: this.smoothCadenceRpm,
-      cadenceNorm: clamp01(this.smoothCadenceRpm / 120),
-      speedMps: this.smoothSpeedMps,
-      speedNorm: clamp01(this.smoothSpeedMps / 15),
-      heartRateBpm: this.latestHeartRate,
-      heartRateNorm:
-        this.latestHeartRate === null ? 0 : clamp01((this.latestHeartRate - 60) / 120),
-      pedalAngle: this.pedalAngle,
-      wheelAngle: this.wheelAngle,
-      moving: online && (this.smoothSpeedMps > 0.12 || this.smoothCadenceRpm > 2),
-      reducedMotion: this.reducedMotion,
-    };
+    // The HUD cam pulses off the raw latest HR reading (not the game's
+    // smoothed HR), matching its pre-shared-model visual behaviour.
+    const visual = this.telemetry.visualState(online, this.reducedMotion, true);
     if (!this.cadeEl.hidden) {
       const biome = (this.routeTrailId ? getTrail(this.routeTrailId)?.biome : null) ?? TRAILS[0].biome;
       drawHudCadeScene(
@@ -321,7 +347,7 @@ export class HudScreen {
         biome,
         visual,
         inclinePct,
-        this.hudDistanceM * VISUAL_PX_PER_M,
+        distanceM * VISUAL_PX_PER_M,
         this.animTimeS,
       );
     }
@@ -330,8 +356,8 @@ export class HudScreen {
       this.lastAria = now;
       this.cadeCanvas.setAttribute(
         "aria-label",
-        `${CHARACTER_NAME}: ${Math.round(this.smoothCadenceRpm)} rpm, ${formatSpeedValue(
-          this.smoothSpeedMps,
+        `${CHARACTER_NAME}: ${Math.round(this.telemetry.smoothCadenceRpm)} rpm, ${formatSpeedValue(
+          this.telemetry.smoothSpeedMps,
           this.prefs.units,
           1,
         )} ${speedUnitLabel(this.prefs.units)}, incline ${
@@ -350,28 +376,31 @@ export class HudScreen {
     this.inclineTileEl.classList.toggle("down", pct < -0.15);
   }
 
-  private onSamples(samples: { metric: number; value: number }[]): void {
+  private onSamples(samples: SensorSample[]): void {
+    this.telemetry.onSamples(samples);
     for (const s of samples) {
       const valueEl = this.valueEls[s.metric];
       if (valueEl) {
         valueEl.textContent = displayValue(s.metric, s.value, this.prefs.units).toFixed(1);
       }
-      if (s.metric === METRIC_POWER) this.latestPower = s.value;
-      else if (s.metric === METRIC_HEART_RATE) this.latestHeartRate = s.value;
-      else if (s.metric === METRIC_CADENCE) this.latestCadence = s.value;
-      else if (s.metric === METRIC_SPEED) this.latestSpeedMps = s.value;
-      else if (s.metric === METRIC_DISTANCE) {
-        if (this.distanceBaseM === null) this.distanceBaseM = s.value;
-        else if (s.value < this.distanceBaseM) this.distanceBaseM = 0;
-        this.hudDistanceM = Math.max(0, s.value - this.distanceBaseM);
-      }
+      if (s.metric === METRIC_DISTANCE) this.distance.ingest(s.value);
     }
     this.render();
   }
 
   private render(): void {
     this.paint();
-    requestAnimationFrame(() => this.syncHeight());
+    this.scheduleHeightSync();
+  }
+
+  // Coalesce height syncs to at most one per animation frame (sample streams
+  // and state bursts can call render several times in one frame).
+  private scheduleHeightSync(): void {
+    if (this.heightRaf !== 0) return;
+    this.heightRaf = requestAnimationFrame(() => {
+      this.heightRaf = 0;
+      this.syncHeight();
+    });
   }
 
   private paint(): void {
@@ -452,11 +481,13 @@ export class HudScreen {
     this.pausedEl.hidden = !paused;
     this.totalEl.textContent = `Total ${formatClock(st.totalElapsedS)}`;
     this.remainingEl.textContent = formatClock(st.stepRemainingS);
+    const latestPower = this.telemetry.powerWOrNull;
+    const latestCadence = this.telemetry.cadenceRpmOrNull;
     // Live power + guidance (small target underneath).
     this.livePowerEl.textContent =
-      this.latestPower !== null ? String(Math.round(this.latestPower)) : "--";
+      latestPower !== null ? String(Math.round(latestPower)) : "--";
     this.targetEl.textContent = String(st.targetPowerW);
-    const power = powerGuidance(this.latestPower, st.targetPowerW);
+    const power = powerGuidance(latestPower, st.targetPowerW);
     this.powerCardEl.classList.toggle("off", power.off);
     this.powerGuideEl.textContent = power.guide;
     this.powerGuideEl.classList.toggle("off", power.off);
@@ -464,10 +495,10 @@ export class HudScreen {
 
     // Live cadence + guidance (no target cue when targetCadenceRpm is 0).
     this.liveCadenceEl.textContent =
-      this.latestCadence !== null ? String(Math.round(this.latestCadence)) : "--";
+      latestCadence !== null ? String(Math.round(latestCadence)) : "--";
     this.cadenceEl.textContent = st.targetCadenceRpm > 0 ? String(st.targetCadenceRpm) : "—";
     const cadenceTarget = st.targetCadenceRpm > 0 ? st.targetCadenceRpm : null;
-    const cadence = cadenceGuidance(this.latestCadence, cadenceTarget);
+    const cadence = cadenceGuidance(latestCadence, cadenceTarget);
     this.cadenceCardEl.classList.toggle("off", cadence.off);
     this.cadenceGuideEl.textContent = cadence.guide;
     this.cadenceGuideEl.classList.toggle("off", cadence.off);

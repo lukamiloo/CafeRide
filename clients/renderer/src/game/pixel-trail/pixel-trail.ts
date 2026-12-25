@@ -15,6 +15,13 @@ import { TRAILS } from "./trails";
 import type { Ctx, Trail, WorldInfo } from "./types";
 import { LANDMARK_M, VISUAL_PX_PER_M } from "./world";
 
+export interface PixelTrailOptions {
+  // Shared telemetry instance fed by its owner (e.g. RideScreen feeds one for
+  // both the game and workout live guidance). When omitted PixelTrail creates
+  // and feeds its own instance from the store sample stream.
+  telemetry?: RiderTelemetry;
+}
+
 // Free Ride pixel trail module: lifecycle/controller glue. Route state lives in
 // RideSession, sensor smoothing/physics in RiderTelemetry, DOM presentation in
 // TrailHudView and world layout in scene-planner/renderer (biomes paint art).
@@ -25,6 +32,8 @@ export class PixelTrail {
   private readonly session: RideSession;
   private readonly telemetry: RiderTelemetry;
   private resizeObserver: ResizeObserver | null = null;
+  private readonly disposers: Array<() => void> = [];
+  private disposed = false;
 
   private lastHudIncline: number | null = null;
   private lastHudTrailId: string | null = null;
@@ -70,10 +79,23 @@ export class PixelTrail {
     return this.hud.hudSlot;
   }
 
-  constructor(private readonly store: AppStore) {
+  private readonly onVisibilityChange = (): void => {
+    this.syncLoop();
+  };
+
+  private readonly onReducedMotionChange = (ev: MediaQueryListEvent): void => {
+    this.reducedMotion = ev.matches;
+  };
+
+  private readonly onWindowResize = (): void => {
+    this.resizeCanvas();
+  };
+
+  constructor(private readonly store: AppStore, options: PixelTrailOptions = {}) {
     this.hud = new TrailHudView();
     this.session = new RideSession(TRAILS[0]);
-    this.telemetry = new RiderTelemetry();
+    const sharedTelemetry = options.telemetry;
+    this.telemetry = sharedTelemetry ?? new RiderTelemetry();
     this.canvas = this.hud.canvas;
     const context = this.canvas.getContext("2d");
     if (!context) throw new Error("2d canvas context unavailable");
@@ -84,7 +106,8 @@ export class PixelTrail {
       this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
       this.resizeObserver.observe(this.canvas);
     } else {
-      window.addEventListener("resize", () => this.resizeCanvas());
+      window.addEventListener("resize", this.onWindowResize);
+      this.disposers.push(() => window.removeEventListener("resize", this.onWindowResize));
     }
 
     this.hud.onRideAgain(() => this.startTrail(this.session.trail));
@@ -92,20 +115,46 @@ export class PixelTrail {
     this.prefs = loadPreferences();
     this.hud.applyUnits(this.prefs);
 
-    this.reducedQuery.addEventListener("change", (ev) => {
-      this.reducedMotion = ev.matches;
-    });
-    document.addEventListener("visibilitychange", () => this.syncLoop());
-    this.store.onSamples((samples) => this.telemetry.onSamples(samples));
-    this.store.subscribe(() => this.updateConnection());
-    onPreferencesChange((prefs) => {
-      this.prefs = prefs;
-      this.hud.applyUnits(prefs);
-      this.updateHud(this.session.info);
-    });
+    this.reducedQuery.addEventListener("change", this.onReducedMotionChange);
+    this.disposers.push(() =>
+      this.reducedQuery.removeEventListener("change", this.onReducedMotionChange),
+    );
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    this.disposers.push(() =>
+      document.removeEventListener("visibilitychange", this.onVisibilityChange),
+    );
+    if (!sharedTelemetry) {
+      this.disposers.push(
+        this.store.onSamples((samples) => this.telemetry.onSamples(samples)),
+      );
+    }
+    this.disposers.push(
+      this.store.watch(
+        ["connected", "sourceConnected", "sensorCount", "uptimeS"],
+        () => this.updateConnection(),
+      ),
+    );
+    this.disposers.push(
+      onPreferencesChange((prefs) => {
+        this.prefs = prefs;
+        this.hud.applyUnits(prefs);
+        this.updateHud(this.session.info);
+      }),
+    );
 
     this.updateConnection();
     this.updateHud(this.session.info);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopLoop();
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    for (const dispose of this.disposers) dispose();
+    this.disposers.length = 0;
+    this.hud.dispose();
   }
 
   // Render into a backing store sized to the displayed canvas so pixel art

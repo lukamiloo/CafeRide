@@ -14,9 +14,9 @@ declare global {
     };
     caferideHud?: {
       setHeight(height: number): void;
-      onPreferences(callback: (preferencesJson: string) => void): void;
-      onIncline(callback: (pct: number | null, trailId: string | null) => void): void;
-      onRideState(callback: (stateJson: string | null) => void): void;
+      onPreferences(callback: (preferencesJson: string) => void): () => void;
+      onIncline(callback: (pct: number | null, trailId: string | null) => void): () => void;
+      onRideState(callback: (stateJson: string | null) => void): () => void;
     };
   }
 }

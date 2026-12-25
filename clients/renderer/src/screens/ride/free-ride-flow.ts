@@ -3,6 +3,7 @@
 // RideScreen drives root-level layout (free-ride class / workout vs Free Ride)
 // and hooks picker opening to release ERG and clear pop-out HUD state.
 import type { AppStore } from "../../app/store";
+import type { RiderTelemetry } from "../../game/pixel-trail/rider-telemetry";
 import { PixelTrail } from "../../game/pixel-trail/pixel-trail";
 import type { Trail } from "../../game/pixel-trail/types";
 import { TrailPicker } from "../trail-picker";
@@ -27,8 +28,9 @@ export class FreeRideFlow {
     private readonly root: HTMLElement,
     store: AppStore,
     private readonly callbacks: FreeRideCallbacks,
+    telemetry?: RiderTelemetry,
   ) {
-    this.pixelTrail = new PixelTrail(store);
+    this.pixelTrail = new PixelTrail(store, telemetry ? { telemetry } : undefined);
     this.trailPicker = new TrailPicker({
       onHome: () => this.callbacks.onHome(),
       onSelect: (trail) => this.startTrail(trail),
@@ -117,5 +119,7 @@ export class FreeRideFlow {
     this.pixelTrail.trailsBtn.removeEventListener("click", this.onPickerClick);
     this.pixelTrail.finishTrailsBtn.removeEventListener("click", this.onPickerClick);
     this.pixelTrail.finishHomeBtn.removeEventListener("click", this.onHomeClick);
+    this.pixelTrail.dispose();
+    this.trailPicker.dispose();
   }
 }

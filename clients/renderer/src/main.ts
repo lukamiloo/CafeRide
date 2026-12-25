@@ -212,22 +212,24 @@ router = new Router(
   beforeNavigate,
 );
 
-store.subscribe((state, prev) => {
-  if (state.workoutState !== prev.workoutState) rideScreen.clearError();
-  updateSensorPopup();
-});
+const mainDisposers: Array<() => void> = [];
+mainDisposers.push(
+  store.watch(["workoutState", "sourceConnected"], (state, prev) => {
+    if (state.workoutState !== prev.workoutState) rideScreen.clearError();
+    updateSensorPopup();
+  }),
+  store.onError((error: ServerError) => {
+    console.error(`[caferide] server error ${error.code}: ${error.message}`);
+    if (router.current === "workouts") {
+      workoutsScreen.showError(error.message);
+    } else if (router.current === "ride") {
+      rideScreen.setError(error.message);
+    }
+  }),
+);
 updateSensorPopup();
 
-store.onError((error: ServerError) => {
-  console.error(`[caferide] server error ${error.code}: ${error.message}`);
-  if (router.current === "workouts") {
-    workoutsScreen.showError(error.message);
-  } else if (router.current === "ride") {
-    rideScreen.setError(error.message);
-  }
-});
-
-document.addEventListener("keydown", (ev) => {
+const onKeydown = (ev: KeyboardEvent): void => {
   if (ev.key !== "Escape") return;
   if (endWorkoutModal.isOpen) {
     closeEndWorkoutModal();
@@ -237,6 +239,23 @@ document.addEventListener("keydown", (ev) => {
     // Escape leaves fullscreen when no modal consumed it.
     window.caferide?.exitFullscreen();
   }
-});
+};
+document.addEventListener("keydown", onKeydown);
+mainDisposers.push(() => document.removeEventListener("keydown", onKeydown));
+
+let appDisposed = false;
+
+export function disposeApp(): void {
+  if (appDisposed) return;
+  appDisposed = true;
+  window.removeEventListener("beforeunload", disposeApp);
+  for (const dispose of mainDisposers) dispose();
+  mainDisposers.length = 0;
+  client.stop();
+  router.dispose();
+  store.dispose();
+}
+
+window.addEventListener("beforeunload", disposeApp);
 
 client.start();

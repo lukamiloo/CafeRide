@@ -5,8 +5,6 @@
 // main.ts/router stays constructor(store, client, callbacks), el, onShow,
 // onHide, setError and clearError.
 import {
-  METRIC_POWER,
-  METRIC_CADENCE,
   TRAINER_MODE_ERG,
   WORKOUT_STATUS_IDLE,
   type SensorSample,
@@ -21,6 +19,7 @@ import { connectionStatusText } from "../app/status";
 import type { AppStore } from "../app/store";
 import { TrainerClient } from "../app/trainer-client";
 import { MetricCard } from "../components/metric-card";
+import { RiderTelemetry } from "../game/pixel-trail/rider-telemetry";
 import { ErgPodView } from "./ride/erg-pod-view";
 import { FreeRideFlow } from "./ride/free-ride-flow";
 import { HudLauncher } from "./ride/hud-launcher";
@@ -45,9 +44,11 @@ export class RideScreen {
 
   private readonly cards = new Map<number, MetricCard>();
   private readonly disposers: Array<() => void> = [];
+  // Shared with PixelTrail so workout live cards/guidance read the same
+  // latest power/cadence as the game, fed once from the sample stream.
+  private readonly telemetry = new RiderTelemetry();
   private prefs: UserPreferences = loadPreferences();
-  private latestCadence: number | null = null;
-  private latestPower: number | null = null;
+  private disposed = false;
 
   constructor(
     private readonly store: AppStore,
@@ -75,15 +76,25 @@ export class RideScreen {
 
     this.trainerClient = new TrainerClient(client);
     this.ergPod = new ErgPodView(this.trainerClient);
-    this.workoutView = new WorkoutRideView(store, client, {
-      onHome: () => this.callbacks.onHome(),
-    });
+    this.workoutView = new WorkoutRideView(
+      store,
+      client,
+      {
+        onHome: () => this.callbacks.onHome(),
+      },
+      this.telemetry,
+    );
     this.el.insertBefore(this.workoutView.el, this.metricsGridEl);
 
-    this.freeRide = new FreeRideFlow(this.el, store, {
-      onHome: () => this.callbacks.onHome(),
-      onOpenPicker: () => this.handlePickerOpen(),
-    });
+    this.freeRide = new FreeRideFlow(
+      this.el,
+      store,
+      {
+        onHome: () => this.callbacks.onHome(),
+        onOpenPicker: () => this.handlePickerOpen(),
+      },
+      this.telemetry,
+    );
     this.freeRide.mount(this.metricsGridEl);
     // ERG controls live inside the game frame in Free Ride (and the slot can
     // later host workout controls when workouts are rendered in-game).
@@ -91,7 +102,14 @@ export class RideScreen {
     this.hud = new HudLauncher(store, barEl, this.freeRide.hudSlot);
 
     this.disposers.push(
-      store.subscribe(() => this.syncFromStore()),
+      // Heartbeat (uptimeS) only refreshes the status text.
+      store.watch(["connected", "sourceConnected", "sensorCount", "uptimeS"], () =>
+        this.updateStatus(),
+      ),
+      store.watch(["connected", "sourceConnected", "trainerState"], () =>
+        this.syncTrainer(),
+      ),
+      store.watch(["workoutState", "workoutLibrary"], () => this.syncWorkout()),
       store.onSamples((samples) => this.onSamples(samples)),
       onPreferencesChange((prefs) => {
         this.prefs = prefs;
@@ -131,6 +149,8 @@ export class RideScreen {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     for (const dispose of this.disposers) dispose();
     this.disposers.length = 0;
     this.trainerClient.release(this.isErgActive(), !this.isWorkoutActive());
@@ -158,18 +178,29 @@ export class RideScreen {
   }
 
   private syncFromStore(): void {
-    // Last known metric values stay visible across transient WebSocket
-    // reconnects (they refresh automatically as soon as samples resume).
     this.updateStatus();
-    const activeWorkout = this.isWorkoutActive();
-    if (activeWorkout) {
+    this.syncTrainer();
+    this.syncWorkout();
+  }
+
+  private syncTrainer(): void {
+    if (this.isWorkoutActive()) {
       // Starting (or running) a workout takes over trainer control; cancel any
       // stale manual ERG target without sending an OFF frame the backend rejects.
       this.trainerClient.release(this.isErgActive(), false);
     }
     this.ergPod.update(this.store.state);
+  }
+
+  private syncWorkout(): void {
+    // Last known metric values stay visible across transient WebSocket
+    // reconnects (they refresh automatically as soon as samples resume).
+    const activeWorkout = this.isWorkoutActive();
+    if (activeWorkout) {
+      this.trainerClient.release(this.isErgActive(), false);
+    }
     this.applyLayout(activeWorkout);
-    this.workoutView.update(this.latestPower, this.latestCadence);
+    this.workoutView.update();
     this.hud.syncLifecycle();
   }
 
@@ -192,13 +223,12 @@ export class RideScreen {
   // ---- Metrics --------------------------------------------------------------
 
   private onSamples(samples: SensorSample[]): void {
+    this.telemetry.onSamples(samples);
     for (const s of samples) {
-      if (s.metric === METRIC_POWER) this.latestPower = s.value;
-      if (s.metric === METRIC_CADENCE) this.latestCadence = s.value;
       this.ensureCard(s.metric).ingest(s);
     }
     for (const card of this.cards.values()) card.render();
-    this.workoutView.updateLive(this.latestPower, this.latestCadence);
+    this.workoutView.updateLive();
   }
 
   private ensureCard(metric: number): MetricCard {

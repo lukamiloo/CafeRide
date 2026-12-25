@@ -112,6 +112,7 @@ export class TrailHudView {
   private lastSectionKey = "";
   private lastMilestoneCount = 0;
   private toastTimer: number | undefined;
+  private rideAgainHandler: (() => void) | null = null;
 
   constructor() {
     this.el = document.createElement("section");
@@ -186,7 +187,19 @@ export class TrailHudView {
   }
 
   onRideAgain(handler: () => void): void {
+    if (this.rideAgainHandler) {
+      this.finishAgainBtn.removeEventListener("click", this.rideAgainHandler);
+    }
+    this.rideAgainHandler = handler;
     this.finishAgainBtn.addEventListener("click", handler);
+  }
+
+  dispose(): void {
+    this.hideToast();
+    if (this.rideAgainHandler) {
+      this.finishAgainBtn.removeEventListener("click", this.rideAgainHandler);
+      this.rideAgainHandler = null;
+    }
   }
 
   applyUnits(prefs: UserPreferences): void {

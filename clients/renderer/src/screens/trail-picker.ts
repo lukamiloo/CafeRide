@@ -23,6 +23,7 @@ export class TrailPicker {
   readonly el: HTMLElement;
   private readonly gridEl: HTMLElement;
   private readonly homeBtn: HTMLButtonElement;
+  private readonly homeHandler = (): void => this.callbacks.onHome();
 
   constructor(private readonly callbacks: TrailPickerCallbacks) {
     this.el = document.createElement("section");
@@ -44,7 +45,11 @@ export class TrailPicker {
     `;
     this.gridEl = this.el.querySelector("#trail-picker-grid") as HTMLElement;
     this.homeBtn = this.el.querySelector("#trail-picker-home") as HTMLButtonElement;
-    this.homeBtn.addEventListener("click", () => this.callbacks.onHome());
+    this.homeBtn.addEventListener("click", this.homeHandler);
+  }
+
+  dispose(): void {
+    this.homeBtn.removeEventListener("click", this.homeHandler);
   }
 
   show(): void {

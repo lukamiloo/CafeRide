@@ -63,6 +63,8 @@ export class SettingsScreen {
 
   private prefs: UserPreferences = loadPreferences();
   private activeTab: TabId = "rider";
+  private readonly disposers: Array<() => void> = [];
+  private disposed = false;
 
   constructor(
     private readonly store: AppStore,
@@ -194,13 +196,22 @@ export class SettingsScreen {
     this.buildGroups(q(".sensors"));
     this.bindPreferences();
 
-    store.subscribe(() => this.renderSensors());
-    onPreferencesChange((prefs) => {
-      this.prefs = prefs;
-      this.syncFromPrefs();
-    });
+    this.disposers.push(
+      store.watch(["connected", "devices"], () => this.renderSensors()),
+      onPreferencesChange((prefs) => {
+        this.prefs = prefs;
+        this.syncFromPrefs();
+      }),
+    );
     this.syncFromPrefs(true);
     this.renderSensors();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const dispose of this.disposers) dispose();
+    this.disposers.length = 0;
   }
 
   // ---- Tabs -----------------------------------------------------------------
@@ -208,13 +219,15 @@ export class SettingsScreen {
   private buildTabs(): void {
     for (const btn of this.el.querySelectorAll<HTMLButtonElement>(".settings-tab")) {
       this.tabBtns.push(btn);
-      btn.addEventListener("click", () => this.setTab(btn.dataset.tab as TabId));
+      const onTabClick = (): void => this.setTab(btn.dataset.tab as TabId);
+      btn.addEventListener("click", onTabClick);
+      this.disposers.push(() => btn.removeEventListener("click", onTabClick));
     }
     for (const tab of TAB_ORDER) {
       this.panels.push(this.el.querySelector(`[data-panel="${tab}"]`) as HTMLElement);
     }
     const nav = this.el.querySelector(".settings-nav") as HTMLElement;
-    nav.addEventListener("keydown", (ev) => {
+    const onNavKeydown = (ev: KeyboardEvent): void => {
       const idx = TAB_ORDER.indexOf(this.activeTab);
       let next = idx;
       if (ev.key === "ArrowDown" || ev.key === "ArrowRight") next = (idx + 1) % TAB_ORDER.length;
@@ -226,7 +239,9 @@ export class SettingsScreen {
       ev.preventDefault();
       this.setTab(TAB_ORDER[next]);
       this.tabBtns[next]?.focus();
-    });
+    };
+    nav.addEventListener("keydown", onNavKeydown);
+    this.disposers.push(() => nav.removeEventListener("keydown", onNavKeydown));
   }
 
   private setTab(tab: TabId): void {
@@ -245,37 +260,57 @@ export class SettingsScreen {
   // ---- Preferences ----------------------------------------------------------
 
   private bindPreferences(): void {
-    this.nameInput.addEventListener("input", () => {
+    const onNameInput = (): void => {
       const name = this.nameInput.value.replace(/[\r\n]/g, " ").slice(0, 32);
       this.prefs = updatePreferences({ riderName: name });
-    });
+    };
+    this.nameInput.addEventListener("input", onNameInput);
+    this.disposers.push(() => this.nameInput.removeEventListener("input", onNameInput));
 
     for (const btn of this.unitsButtons) {
-      btn.addEventListener("click", () => {
+      const onUnitsClick = (): void => {
         const units = btn.dataset.units as Units;
         this.changeUnits(units);
-      });
+      };
+      btn.addEventListener("click", onUnitsClick);
+      this.disposers.push(() => btn.removeEventListener("click", onUnitsClick));
     }
 
-    this.weightInput.addEventListener("input", () => {
+    const onWeightInput = (): void => {
       const typed = Number(this.weightInput.value);
       if (!Number.isFinite(typed) || this.weightInput.value.trim() === "") return;
       const kg = Math.max(30, Math.min(250, weightToKg(typed, this.prefs.units)));
       this.prefs = updatePreferences({ weightKg: Math.round(kg * 10) / 10 });
+    };
+    const onWeightChange = (): void => this.syncFromPrefs(true);
+    this.weightInput.addEventListener("input", onWeightInput);
+    this.weightInput.addEventListener("change", onWeightChange);
+    this.disposers.push(() => {
+      this.weightInput.removeEventListener("input", onWeightInput);
+      this.weightInput.removeEventListener("change", onWeightChange);
     });
-    this.weightInput.addEventListener("change", () => this.syncFromPrefs(true));
 
-    this.ftpInput.addEventListener("input", () => {
+    const onFtpInput = (): void => {
       const typed = Number(this.ftpInput.value);
       if (!Number.isFinite(typed) || this.ftpInput.value.trim() === "") return;
       const ftp = Math.round(Math.max(50, Math.min(600, typed)));
       this.prefs = updatePreferences({ ftpW: ftp });
+    };
+    const onFtpChange = (): void => this.syncFromPrefs(true);
+    this.ftpInput.addEventListener("input", onFtpInput);
+    this.ftpInput.addEventListener("change", onFtpChange);
+    this.disposers.push(() => {
+      this.ftpInput.removeEventListener("input", onFtpInput);
+      this.ftpInput.removeEventListener("change", onFtpChange);
     });
-    this.ftpInput.addEventListener("change", () => this.syncFromPrefs(true));
 
-    this.hudCadeInput.addEventListener("change", () => {
+    const onHudCadeChange = (): void => {
       this.prefs = updatePreferences({ hudCadeCam: this.hudCadeInput.checked });
-    });
+    };
+    this.hudCadeInput.addEventListener("change", onHudCadeChange);
+    this.disposers.push(() =>
+      this.hudCadeInput.removeEventListener("change", onHudCadeChange),
+    );
   }
 
   private changeUnits(units: Units): void {
@@ -339,7 +374,9 @@ export class SettingsScreen {
       container.appendChild(section);
 
       const scanBtn = section.querySelector(".scan") as HTMLButtonElement;
-      scanBtn.addEventListener("click", () => this.callbacks.onScan());
+      const onScanClick = (): void => this.callbacks.onScan();
+      scanBtn.addEventListener("click", onScanClick);
+      this.disposers.push(() => scanBtn.removeEventListener("click", onScanClick));
 
       this.groups.set(kind, {
         kind,

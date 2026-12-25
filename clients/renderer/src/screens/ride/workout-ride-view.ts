@@ -17,6 +17,7 @@ import { formatClock, formatPowerRange } from "../../app/format";
 import type { AppStore } from "../../app/store";
 import { cadenceGuidance, powerGuidance } from "../../app/targets";
 import { drawPowerProfile } from "../../components/power-profile";
+import type { RiderTelemetry } from "../../game/pixel-trail/rider-telemetry";
 
 export interface WorkoutRideCallbacks {
   onHome(): void;
@@ -50,9 +51,6 @@ export class WorkoutRideView {
   private readonly repeatBtnEl: HTMLButtonElement;
   private readonly homeBtnEl: HTMLButtonElement;
 
-  private latestPower: number | null = null;
-  private latestCadence: number | null = null;
-
   private readonly onPauseClick = (): void => {
     const st = this.store.state.workoutState;
     if (!st) return;
@@ -76,6 +74,7 @@ export class WorkoutRideView {
     private readonly store: AppStore,
     private readonly client: TelemetryClient,
     private readonly callbacks: WorkoutRideCallbacks,
+    private readonly telemetry: RiderTelemetry,
   ) {
     this.el = document.createElement("section");
     this.el.id = "workout-panel";
@@ -168,17 +167,14 @@ export class WorkoutRideView {
     this.el.hidden = !visible;
   }
 
-  // Re-render the workout panel for store changes and the latest telemetry.
-  update(latestPower: number | null, latestCadence: number | null): void {
-    this.latestPower = latestPower;
-    this.latestCadence = latestCadence;
+  // Re-render the workout panel for store changes (latest telemetry is read
+  // straight from the shared RiderTelemetry instance).
+  update(): void {
     this.renderPanel();
   }
 
   // Update only the live power/cadence readouts + guidance (sample stream).
-  updateLive(latestPower: number | null, latestCadence: number | null): void {
-    this.latestPower = latestPower;
-    this.latestCadence = latestCadence;
+  updateLive(): void {
     this.renderLive();
   }
 
@@ -299,10 +295,13 @@ export class WorkoutRideView {
     const st = this.store.state.workoutState;
     if (!st || st.status === WORKOUT_STATUS_IDLE || st.status === WORKOUT_STATUS_FINISHED) return;
 
+    const latestPower = this.telemetry.powerWOrNull;
+    const latestCadence = this.telemetry.cadenceRpmOrNull;
+
     // Live power + guidance.
     this.livePowerEl.textContent =
-      this.latestPower !== null ? String(Math.round(this.latestPower)) : "--";
-    const power = powerGuidance(this.latestPower, st.targetPowerW);
+      latestPower !== null ? String(Math.round(latestPower)) : "--";
+    const power = powerGuidance(latestPower, st.targetPowerW);
     this.powerCardEl.classList.toggle("off", power.off);
     this.powerGuideEl.textContent = power.guide;
     this.powerGuideEl.classList.toggle("off", power.off);
@@ -310,9 +309,9 @@ export class WorkoutRideView {
 
     // Live cadence + guidance (no target cue when targetCadenceRpm is 0).
     this.liveCadenceEl.textContent =
-      this.latestCadence !== null ? String(Math.round(this.latestCadence)) : "--";
+      latestCadence !== null ? String(Math.round(latestCadence)) : "--";
     const cadenceTarget = st.targetCadenceRpm > 0 ? st.targetCadenceRpm : null;
-    const cadence = cadenceGuidance(this.latestCadence, cadenceTarget);
+    const cadence = cadenceGuidance(latestCadence, cadenceTarget);
     this.cadenceCardEl.classList.toggle("off", cadence.off);
     this.cadenceGuideEl.textContent = cadence.guide;
     this.cadenceGuideEl.classList.toggle("off", cadence.off);

@@ -1,12 +1,13 @@
-// Pure rider telemetry model for the Free Ride game. Ingests raw sensor
-// samples, owns the smoothed telemetry values and crank/wheel phases, and
-// integrates modelled ride speed (including the cadence-only fallback when no
-// power signal is present). No DOM/canvas dependencies so RideScreen/HUD can
-// share it later.
+// Pure rider telemetry model for the Free Ride game and pop-out HUD. Ingests
+// raw sensor samples, owns the smoothed telemetry values and crank/wheel
+// phases, and integrates speed either from modelled ride physics (game) or
+// from the sensor-reported speed stream (HUD). No DOM/canvas dependencies so
+// RideScreen/PixelTrail/HUD can share it.
 import {
   METRIC_CADENCE,
   METRIC_HEART_RATE,
   METRIC_POWER,
+  METRIC_SPEED,
   type SensorSample,
 } from "@caferide/core";
 import type { VisualState } from "./types";
@@ -19,11 +20,22 @@ import {
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
+export type RiderSpeedSource = "physics" | "sensor";
+
+export interface RiderTelemetryOptions {
+  // "physics" (default): model speed from watts/grade/weight like the game.
+  // "sensor": ease toward the reported SPEED sample (used by the pop-out HUD).
+  speedSource?: RiderSpeedSource;
+}
+
 export class RiderTelemetry {
   private latestPowerW = 0;
   private latestCadenceRpm = 0;
   private latestHeartRateBpm: number | null = null;
+  private latestSpeedMps = 0;
   private powerSignalPresent = false;
+  private cadenceSignalPresent = false;
+  private readonly speedSource: RiderSpeedSource;
 
   // Smoothed simulation values: telemetry arrives in steps, but motion, the
   // telemetry HUD and metric-driven visuals are all driven from these so the
@@ -34,6 +46,10 @@ export class RiderTelemetry {
   private smoothedHrBpm: number | null = null;
   private pedalAngleRad = 0;
   private wheelAngleRad = 0;
+
+  constructor(options: RiderTelemetryOptions = {}) {
+    this.speedSource = options.speedSource ?? "physics";
+  }
 
   get powerW(): number {
     return this.latestPowerW;
@@ -49,6 +65,19 @@ export class RiderTelemetry {
 
   get hasPowerSignal(): boolean {
     return this.powerSignalPresent;
+  }
+
+  get hasCadenceSignal(): boolean {
+    return this.cadenceSignalPresent;
+  }
+
+  // Latest readings distinguishing "not received yet" (null) from a real 0.
+  get powerWOrNull(): number | null {
+    return this.powerSignalPresent ? this.latestPowerW : null;
+  }
+
+  get cadenceRpmOrNull(): number | null {
+    return this.cadenceSignalPresent ? this.latestCadenceRpm : null;
   }
 
   get smoothPowerW(): number {
@@ -84,9 +113,13 @@ export class RiderTelemetry {
           break;
         case METRIC_CADENCE:
           this.latestCadenceRpm = s.value;
+          this.cadenceSignalPresent = true;
           break;
         case METRIC_HEART_RATE:
           this.latestHeartRateBpm = s.value;
+          break;
+        case METRIC_SPEED:
+          this.latestSpeedMps = s.value;
           break;
         default:
           break;
@@ -116,7 +149,11 @@ export class RiderTelemetry {
     // Cadence follows almost immediately so the crank/legs never lag the
     // number shown in the HUD.
     this.smoothedCadenceRpm += (targetCadence - this.smoothedCadenceRpm) * ease(10.0);
-    if (this.hasPowerSignal) {
+    if (this.speedSource === "sensor") {
+      // HUD mode: ease toward the sensor-reported speed (no route physics).
+      const targetSpeed = Math.max(0, this.latestSpeedMps);
+      this.smoothedSpeedMps += (targetSpeed - this.smoothedSpeedMps) * ease(4.6);
+    } else if (this.hasPowerSignal) {
       // Route physics: watts must overcome rolling + aero drag + gravity from
       // the live trail grade. Climbs slow the rider, descents accelerate even
       // when freewheeling, and more power always produces more speed.
@@ -154,11 +191,13 @@ export class RiderTelemetry {
     this.smoothedSpeedMps += (0 - this.smoothedSpeedMps) * relax;
   }
 
-  visualState(online: boolean, reducedMotion: boolean): VisualState {
+  // `rawHeartRate` uses the latest raw HR sample instead of the smoothed HR
+  // (the pop-out HUD cam has always pulsed off the raw reading).
+  visualState(online: boolean, reducedMotion: boolean, rawHeartRate = false): VisualState {
     const powerW = this.smoothedPowerW;
     const cadenceRpm = this.smoothedCadenceRpm;
     const speedMps = this.smoothedSpeedMps;
-    const hr = this.smoothedHrBpm;
+    const hr = rawHeartRate ? this.latestHeartRateBpm : this.smoothedHrBpm;
     return {
       powerW,
       powerNorm: clamp01(powerW / 400),
