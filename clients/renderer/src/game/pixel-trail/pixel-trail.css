@@ -779,6 +779,22 @@
 .trail-legend-dot.teal { background: var(--accent); }
 .trail-legend-dot.coral { background: var(--danger); }
 .trail-legend-spacer { flex: 1; }
+.trail-loop-toggle {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0.25rem;
+  padding: 0.18rem 0.42rem;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.5rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.trail-loop-toggle:hover { border-color: rgba(246, 200, 95, 0.65); color: var(--cream); }
+.trail-loop-toggle.on { background: var(--amber); color: #14101d; border-color: #0b0e15; box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.45); }
 .trail-biome-progress { display: flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
 .trail-biome-bar {
   width: 6.5rem;
@@ -826,6 +842,7 @@
   .trail-stamps-label { font-size: 0.44rem; margin-bottom: 0.12rem; }
   .trail-stamp { width: 0.9rem; height: 0.9rem; }
   .trail-legend-item { display: none; }
+  .trail-loop-toggle { font-size: 0.43rem; padding: 0.14rem 0.3rem; }
   .trail-next-chip,
   .trail-stamps-chip { display: none; }
   .trail-erg-slot { flex: 0 1 auto; }

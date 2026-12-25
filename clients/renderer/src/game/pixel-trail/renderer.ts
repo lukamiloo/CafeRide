@@ -1,9 +1,9 @@
-import { hash, line, pixelCircle, px, wrapMod } from "./pixel";
+import { hash, line, pixelCircle, px } from "./pixel";
 import { drawHeartbeatVignette } from "./feedback";
+import { drawBiomeElement, drawBiomeProp } from "./biomes/kit";
 import {
   BEAN_SCALE,
   BIKE_X,
-  LANDMARK_SCALE,
   planScene,
   RIDER_SCALE,
   ROAD_Y,
@@ -16,6 +16,9 @@ import {
   type SceneLandmark,
   type SceneLayout,
   type SceneProp,
+  type SceneStartProp,
+  type SceneStreetSign,
+  type SceneZoneSign,
 } from "./scene-planner";
 import type { Biome, Ctx, VisualState, WorldInfo } from "./types";
 import { effortColorForPower } from "./world";
@@ -85,24 +88,46 @@ export function drawSky(
     }
   }
 
-  const cloudMode = b.id === "neon" ? "none" : b.id === "aurora" ? "thin" : "puff";
+  const cloudMode =
+    b.id === "neon" ? "none" : b.id === "aurora" || b.id === "forest" ? "thin" : "puff";
   if (cloudMode !== "none") {
-    const drift = reduced ? 0 : 1.5;
-    const off = wrapMod(scrollPx * 0.08 + t * drift, 190);
-    for (let k = 0; k < 6; k++) {
-      const cx = Math.floor(k * 190 + 40 - off);
-      const cy = 32 + (k % 3) * 28;
-      if (cx < -60 || cx > TRAIL_WIDTH + 60) continue;
-      const col = b.cloudTint;
-      if (cloudMode === "thin") {
+    // World-indexed cloud slots: each slot keeps its own y/identity while it
+    // scrolls across, so the layer never jumps or flashes when a loop wraps.
+    const drift = reduced ? 0 : 1.2;
+    const col = b.cloudTint;
+    const drawCloud = (cx: number, cy: number, kind: "puff" | "thin" | "wisp"): void => {
+      if (kind === "thin") {
         px(ctx, cx, cy, 26, 2, col);
         px(ctx, cx + 6, cy - 2, 15, 2, col);
+      } else if (kind === "wisp") {
+        px(ctx, cx, cy, 16, 1, col);
+        px(ctx, cx + 4, cy - 1, 9, 1, col);
       } else {
         px(ctx, cx, cy, 25, 4, col);
         px(ctx, cx + 5, cy - 3, 14, 4, col);
         px(ctx, cx + 12, cy + 4, 11, 2, col);
       }
-    }
+    };
+    const drawLayer = (
+      spacing: number,
+      shift: number,
+      baseY: number,
+      spread: number,
+      kind: "puff" | "thin" | "wisp",
+    ): void => {
+      const kMin = Math.floor((shift - 70) / spacing) - 1;
+      const kMax = Math.ceil((shift + TRAIL_WIDTH + 70) / spacing) + 1;
+      for (let k = kMin; k <= kMax; k++) {
+        const cx = Math.floor(k * spacing + 24 - shift);
+        if (cx < -70 || cx > TRAIL_WIDTH + 70) continue;
+        const cy = Math.round(baseY + hash(k * 7.13 + baseY) * spread);
+        drawCloud(cx, cy, kind);
+      }
+    };
+    // Nearer puffs (existing look, stable slots) + a slower, higher wispy row
+    // for depth across the sky.
+    drawLayer(190, scrollPx * 0.08 + t * drift, 28, 58, cloudMode === "thin" ? "thin" : "puff");
+    drawLayer(260, scrollPx * 0.035 + t * drift * 0.6, 14, 22, "wisp");
   }
 }
 
@@ -111,10 +136,24 @@ function drawProps(ctx: Ctx, b: Biome, props: SceneProp[]): void {
     ctx.save();
     ctx.translate(prop.x, prop.baseY);
     ctx.scale(prop.scale, prop.scale);
-    b.drawProp(ctx, 0, 0, prop.index, prop.zone);
+    drawBiomeProp(ctx, b, prop.index, prop.zone);
     ctx.restore();
   }
 }
+
+// Start-only gateway signs (e.g. the city-name board) drawn with the scenery
+// layer, so they sit behind the road/verge and obey the same grounding.
+function drawStartProps(ctx: Ctx, b: Biome, props: SceneStartProp[]): void {
+  for (const prop of props) {
+    ctx.save();
+    ctx.translate(prop.x, prop.baseY);
+    ctx.scale(prop.scale, prop.scale);
+    drawBiomeElement(ctx, b, prop.id, 0, 0, prop.variant);
+    ctx.restore();
+  }
+}
+
+const LANDMARK_KM_FONT = '800 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
 
 function drawLandmarkSign(
   ctx: Ctx,
@@ -124,20 +163,38 @@ function drawLandmarkSign(
   reduced: boolean,
 ): void {
   if (!landmark) return;
-  const post = b.id === "aurora" ? "#cfe5f7" : b.id === "neon" ? "#40306f" : "#6b4a2f";
+  const post =
+    b.id === "aurora" || b.id === "alpine"
+      ? "#cfe5f7"
+      : b.id === "neon"
+        ? "#40306f"
+        : "#6b4a2f";
+  const label = `KM ${landmark.km}`;
   ctx.save();
   ctx.translate(landmark.x, landmark.baseY);
-  ctx.scale(LANDMARK_SCALE, LANDMARK_SCALE);
-  px(ctx, 0, -24, 3, 24, post);
-  px(ctx, -10, -35, 23, 12, "#1a2236");
-  px(ctx, -10, -35, 23, 2, b.accent);
-  px(ctx, -10, -25, 23, 2, b.accent);
-  // Pixel "postcard" stamp motif.
-  px(ctx, -5, -31, 4, 3, b.warm);
-  px(ctx, 1, -31, 6, 3, b.accent);
-  px(ctx, -1, -33, 6, 1, "rgba(255,244,194,0.7)");
+  ctx.font = LANDMARK_KM_FONT;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const labelW = ctx.measureText(label).width;
+  const bw = Math.max(30, Math.ceil(labelW) + 15);
+  const left = -Math.round(bw / 2);
+  const top = -38;
+  // Post anchored on the terrain line.
+  px(ctx, -1, -26, 3, 26, post);
+  px(ctx, -1, -26, 1, 26, "rgba(255,255,255,0.18)");
+  px(ctx, -3, -2, 7, 2, "rgba(10,14,22,0.35)");
+  // Board with postcard stamp motif and readable kilometre text.
+  px(ctx, left - 1, top - 1, bw + 2, 14, "#0a0e16");
+  px(ctx, left, top, bw, 12, "#1a2236");
+  px(ctx, left, top, bw, 2, b.accent);
+  px(ctx, left, top + 10, bw, 2, b.accent);
+  px(ctx, left + 3, top + 4, 5, 5, "#f1e4cf");
+  px(ctx, left + 4, top + 5, 3, 3, b.warm);
+  px(ctx, left + 4, top + 6, 1, 1, b.accent);
+  ctx.fillStyle = "#f1e4cf";
+  ctx.fillText(label, left + 10, top + 6.5);
   const glow = reduced ? 0.45 : 0.35 + 0.25 * Math.sin(t * 5);
-  px(ctx, -12, -37, 27, 1, `rgba(246,200,95,${glow.toFixed(2)})`);
+  px(ctx, left, top - 2, bw, 1, `rgba(246,200,95,${glow.toFixed(2)})`);
   ctx.restore();
 }
 
@@ -230,13 +287,186 @@ function drawGate(
   }
 }
 
+const SIGN_TITLE_FONT = '800 7px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const SIGN_SMALL_TITLE_FONT = '800 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const SIGN_DETAIL_FONT = '700 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
+
+function drawZoneSigns(
+  ctx: Ctx,
+  b: Biome,
+  signs: SceneZoneSign[],
+  slope: number,
+): void {
+  if (signs.length === 0) return;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const sign of signs) {
+    const title = sign.title.toUpperCase();
+    const detail = sign.detail.toUpperCase();
+    let font = SIGN_TITLE_FONT;
+    ctx.font = font;
+    let titleW = ctx.measureText(title).width;
+    if (titleW > 82) {
+      font = SIGN_SMALL_TITLE_FONT;
+      ctx.font = font;
+      titleW = ctx.measureText(title).width;
+    }
+    ctx.font = SIGN_DETAIL_FONT;
+    const detailW = ctx.measureText(detail).width;
+    const bw = Math.ceil(Math.max(titleW, detailW) + 14);
+    const bh = 25;
+    const leftX = sign.x - bw / 2;
+    const rightX = sign.x + bw / 2;
+    const baseL = terrainY(leftX + 5, slope);
+    const baseR = terrainY(rightX - 5, slope);
+    const boardBottom = Math.min(baseL, baseR) - 15;
+    const boardTop = boardBottom - bh;
+    const edge = sign.style === "climb" ? "#f6c85f" : sign.style === "descent" ? "#4fd1c5" : b.accent;
+    const bg = sign.style === "climb" ? "#2a1c12" : sign.style === "descent" ? "#102634" : "#141c2b";
+    const detailColor = sign.style === "climb" ? "#ffe7a3" : sign.style === "descent" ? "#8be8de" : "#cbd5e6";
+
+    // Two wooden posts reaching down to the sloped ground (slightly embedded
+    // so neither edge floats on a climb/descent).
+    px(ctx, leftX + 5, boardBottom - 1, 2, baseL - boardBottom + 2, "#101624");
+    px(ctx, rightX - 7, boardBottom - 1, 2, baseR - boardBottom + 2, "#101624");
+    px(ctx, leftX + 5, boardBottom - 1, 1, baseL - boardBottom + 1, "#7a5436");
+    px(ctx, rightX - 7, boardBottom - 1, 1, baseR - boardBottom + 1, "#7a5436");
+
+    // Board with outline, header accent and a small pixel warning triangle.
+    px(ctx, leftX - 1, boardTop - 1, bw + 2, bh + 2, "#0a0e16");
+    px(ctx, leftX, boardTop, bw, bh, bg);
+    px(ctx, leftX, boardTop, bw, 2, edge);
+    px(ctx, leftX, boardBottom - 1, bw, 1, edge);
+    px(ctx, leftX, boardTop, 1, bh, "rgba(255,255,255,0.12)");
+    // Warning/zone glyph on the left edge.
+    if (sign.style === "climb") {
+      px(ctx, leftX + 3, boardTop + 8, 1, 1, edge);
+      px(ctx, leftX + 2, boardTop + 9, 3, 1, edge);
+      px(ctx, leftX + 1, boardTop + 10, 5, 1, edge);
+      px(ctx, leftX + 1, boardTop + 11, 1, 1, edge);
+      px(ctx, leftX + 5, boardTop + 11, 1, 1, edge);
+    } else if (sign.style === "descent") {
+      px(ctx, leftX + 1, boardTop + 9, 5, 1, edge);
+      px(ctx, leftX + 2, boardTop + 10, 3, 1, edge);
+      px(ctx, leftX + 3, boardTop + 11, 1, 1, edge);
+    } else {
+      px(ctx, leftX + 2, boardTop + 9, 3, 3, edge);
+      px(ctx, leftX + 3, boardTop + 10, 1, 1, bg);
+    }
+    ctx.font = font;
+    ctx.fillStyle = "#f1e4cf";
+    ctx.fillText(title, sign.x + 3, boardTop + 9);
+    ctx.font = SIGN_DETAIL_FONT;
+    ctx.fillStyle = detailColor;
+    ctx.fillText(detail, sign.x + 3, boardTop + 19);
+  }
+  ctx.restore();
+}
+
+const STREET_SIGN_FONT = '800 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const STREET_SIGN_MICRO_FONT = '800 5px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const STREET_SIGN_FALLBACK = {
+  board: "#1c6b4a",
+  edge: "#f4f8f2",
+  text: "#f7faf5",
+  post: "#202b36",
+};
+
+// City street-name blades at real-world street intervals. Drawn on a slim
+// pole anchored to the terrain, green/blue city blade palette per biome.
+function drawStreetSigns(
+  ctx: Ctx,
+  b: Biome,
+  signs: SceneStreetSign[],
+  slope: number,
+): void {
+  if (signs.length === 0) return;
+  const style = b.streetSign ?? STREET_SIGN_FALLBACK;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const sign of signs) {
+    const label = sign.name.toUpperCase();
+    let font = STREET_SIGN_FONT;
+    ctx.font = font;
+    let tw = ctx.measureText(label).width;
+    if (tw > 95) {
+      font = STREET_SIGN_MICRO_FONT;
+      ctx.font = font;
+      tw = ctx.measureText(label).width;
+    }
+    const bw = Math.min(112, Math.ceil(tw) + 10);
+    const bh = 11;
+    const groundY = terrainY(sign.x, slope);
+    ctx.save();
+    ctx.translate(sign.x, groundY);
+    // Slim post embedded into the terrain and a small base plate.
+    px(ctx, -2, -24, 4, 25, "#0a0e16");
+    px(ctx, -1, -23, 2, 24, style.post);
+    px(ctx, -1, -23, 1, 24, "rgba(255,255,255,0.16)");
+    px(ctx, -3, -2, 6, 2, "#0a0e16");
+    // Blade board with white border and readable street name.
+    const left = -Math.round(bw / 2);
+    const top = -23 - bh;
+    px(ctx, left - 1, top - 1, bw + 2, bh + 2, "#0a0e16");
+    px(ctx, left, top, bw, bh, style.board);
+    px(ctx, left, top, bw, 1, style.edge);
+    px(ctx, left, top + bh - 1, bw, 1, style.edge);
+    px(ctx, left, top, 1, bh, style.edge);
+    px(ctx, left + bw - 1, top, 1, bh, style.edge);
+    // Small cross-street notch at the top.
+    px(ctx, -3, top - 3, 6, 3, "#0a0e16");
+    px(ctx, -2, top - 2, 4, 2, style.board);
+    ctx.font = font;
+    ctx.fillStyle = style.text;
+    ctx.fillText(label, 0, top + bh / 2 + 0.5);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawRouteGates(
   ctx: Ctx,
   b: Biome,
   gates: SceneGate[],
   slope: number,
 ): void {
-  for (const gate of gates) drawGate(ctx, b, gate.x, slope, gate.style);
+  for (const gate of gates) {
+    // Draw gate art on integer pixels but translate by the fractional part so
+    // the arch glides smoothly as it scrolls past.
+    const baseX = Math.round(gate.x);
+    const fractionalX = gate.x - baseX;
+    ctx.save();
+    if (fractionalX !== 0) ctx.translate(fractionalX, 0);
+    drawGate(ctx, b, baseX, slope, gate.style);
+    ctx.restore();
+  }
+}
+
+// Fill a band that follows the terrain slope between two x positions. Using
+// canvas paths keeps the road edge a continuous anti-aliased line instead of a
+// 2px staircase; the renderer's backing store is device-resolution, so these
+// edges stay crisp and glide smoothly as the grade changes.
+function fillTerrainBand(
+  ctx: Ctx,
+  x0: number,
+  x1: number,
+  slope: number,
+  topOffset: number,
+  height: number,
+  color: string,
+): void {
+  const y0 = terrainY(x0, slope) + topOffset;
+  const y1 = terrainY(x1, slope) + topOffset;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.lineTo(x1, y1 + height);
+  ctx.lineTo(x0, y0 + height);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
 }
 
 function drawGround(
@@ -247,27 +477,98 @@ function drawGround(
 ): void {
   const viewWidth = layout.viewport.width;
   const viewHeight = layout.viewport.height;
-  // Pixel-stepped sloped road: 2px columns keep the surface edge crisp (no
-  // anti-aliased diagonal) while following terrainY().
-  const colW = 2;
-  for (let x = 0; x < viewWidth; x += colW) {
-    const y = Math.round(terrainY(x + colW / 2, slope));
-    px(ctx, x, y, colW, viewHeight - y, b.groundBody);
-    px(ctx, x, y, colW, 2, b.groundTop);
-    px(ctx, x, y + 2, colW, 2, b.groundEdge);
-    px(ctx, x, y + 4, colW, 2, b.verge);
-  }
 
-  // Road markings scroll at the zoomed-out camera speed (scrollPx * VIEW_SCALE).
+  // Smooth sloped ground plane: fill from the continuous terrain line down to
+  // the bottom edge, then lay the surface strips along the same smooth line.
+  const leftY = terrainY(0, slope);
+  const rightY = terrainY(viewWidth, slope);
+  ctx.beginPath();
+  ctx.moveTo(0, leftY);
+  ctx.lineTo(viewWidth, rightY);
+  ctx.lineTo(viewWidth, viewHeight);
+  ctx.lineTo(0, viewHeight);
+  ctx.closePath();
+  ctx.fillStyle = b.groundBody;
+  ctx.fill();
+
+  fillTerrainBand(ctx, 0, viewWidth, slope, 0, 2, b.groundTop);
+  fillTerrainBand(ctx, 0, viewWidth, slope, 2, 2, b.groundEdge);
+  fillTerrainBand(ctx, 0, viewWidth, slope, 4, 2, b.verge);
+
+  // Road markings follow the same smooth terrain line (and scroll with
+  // subpixel positions from the planner).
+  const terrainOffset = (y: number, x: number, width: number): number =>
+    y - terrainY(x + width / 2, slope);
   for (const dash of layout.roadDashes) {
-    for (const lane of dash.lanes) px(ctx, lane.x, lane.y, lane.width, 2, b.pathDot);
-    px(ctx, dash.sheen.x, dash.sheen.y, dash.sheen.width, 1, "rgba(255,255,255,0.12)");
-    px(ctx, dash.shadow.x, dash.shadow.y, dash.shadow.width, 1, "rgba(0,0,0,0.2)");
+    if (dash.lanes.length > 0) {
+      const first = dash.lanes[0];
+      const last = dash.lanes[dash.lanes.length - 1];
+      const dashX0 = first.x;
+      const dashX1 = last.x + last.width;
+      const offset = terrainOffset(first.y, first.x, first.width);
+      fillTerrainBand(ctx, dashX0, dashX1, slope, offset, 2, b.pathDot);
+    }
+    fillTerrainBand(
+      ctx,
+      dash.sheen.x,
+      dash.sheen.x + dash.sheen.width,
+      slope,
+      terrainOffset(dash.sheen.y, dash.sheen.x, dash.sheen.width),
+      1,
+      "rgba(255,255,255,0.12)",
+    );
+    fillTerrainBand(
+      ctx,
+      dash.shadow.x,
+      dash.shadow.x + dash.shadow.width,
+      slope,
+      terrainOffset(dash.shadow.y, dash.shadow.x, dash.shadow.width),
+      1,
+      "rgba(0,0,0,0.2)",
+    );
   }
 
+  // Verge tufts keep integer local pixels but ride on fractional terrain
+  // anchors so they glide with the smooth road line.
   for (const verge of layout.verges) {
-    b.drawVerge(ctx, verge.x, verge.topY, verge.variant);
+    ctx.save();
+    ctx.translate(verge.x, verge.topY);
+    b.drawVerge(ctx, 0, 0, verge.variant);
+    ctx.restore();
   }
+}
+
+// Roasted coffee bean pickup: a plump, clearly brown oval with a thick dark
+// outline and a curved centre crease. Drawn per pixel so the crease and
+// shading stay crisp at the logical canvas resolution.
+function drawCoffeeBean(ctx: Ctx, centerY: number): void {
+  const outline = "#2e1a0e";
+  const crease = "#3a1f10";
+  const shade = "#6b3f1d";
+  const body = "#9a5b2a";
+  const light = "#b9773a";
+  const glint = "#e2a55e";
+  const hw = 6.4;
+  const hh = 8.4;
+  const cy0 = Math.round(centerY);
+  for (let dy = -9; dy <= 8; dy++) {
+    for (let dx = -7; dx <= 6; dx++) {
+      const cx = dx + 0.5;
+      const cy = dy + 0.5;
+      const e = (cx / hw) ** 2 + (cy / hh) ** 2;
+      if (e > 1) continue;
+      const creaseX = Math.sin(cy * 0.4 + 0.3) * 2.1;
+      let col = body;
+      if (e > 0.68) col = outline;
+      else if (Math.abs(cx - creaseX) < 0.8 && e < 0.9) col = crease;
+      else if (cx + cy * 0.55 > 2.3) col = shade;
+      else if (cx < -1 && cy < -0.5 && cx * 0.5 + cy < -3) col = light;
+      px(ctx, dx, cy0 + dy, 1, 1, col);
+    }
+  }
+  // Small warm highlight on the upper-left shoulder.
+  px(ctx, -3, cy0 - 5, 2, 1, glint);
+  px(ctx, -4, cy0 - 4, 1, 1, glint);
 }
 
 function drawBeans(
@@ -281,18 +582,11 @@ function drawBeans(
     ctx.save();
     ctx.translate(bean.x, bean.baseY);
     ctx.scale(BEAN_SCALE, BEAN_SCALE);
-    const y = -20 + bob;
-    // Coffee bean pickups (golden-roast beans with center crease).
-    px(ctx, -1, y, 3, 1, "#fff4c2");
-    px(ctx, -3, y + 1, 7, 1, "#f6c85f");
-    px(ctx, -2, y + 2, 5, 1, "#f6c85f");
-    px(ctx, -2, y + 3, 5, 2, "#d89b2a");
-    px(ctx, -2, y + 5, 5, 1, "#b77a20");
-    px(ctx, 1, y + 2, 1, 1, "#6f4520");
-    px(ctx, 0, y + 3, 1, 2, "#6f4520");
-    px(ctx, 1, y + 5, 1, 1, "#6f4520");
-    px(ctx, -1, y + 2, 1, 2, "#fff4c2");
-    if (!reduced && Math.sin(t * 6 + bean.index) > 0.78) px(ctx, 4, y - 2, 1, 1, "#fff4c2");
+    // Soft shadow on the road keeps the pickup visually grounded.
+    ctx.globalAlpha = 0.22;
+    px(ctx, -5, -2, 10, 2, "#0a0e16");
+    ctx.globalAlpha = 1;
+    drawCoffeeBean(ctx, -22 + bob);
     ctx.restore();
   }
 }
@@ -587,8 +881,11 @@ export function drawScene(
   ctx.restore();
   px(ctx, 0, layout.farBase, viewWidth, viewHeight - layout.farBase, b.far2);
   drawProps(ctx, b, layout.props);
+  drawStartProps(ctx, b, layout.startProps);
   drawLandmarkSign(ctx, b, layout.landmark, t, visual.reducedMotion);
   drawGround(ctx, b, layout, layout.slope);
+  drawZoneSigns(ctx, b, layout.zoneSigns, layout.slope);
+  drawStreetSigns(ctx, b, layout.streetSigns, layout.slope);
   drawRouteGates(ctx, b, layout.gates, layout.slope);
   drawBeans(ctx, layout.beans, t, visual.reducedMotion);
   drawCadeRider(ctx, b, visual, t, BIKE_X, ROAD_Y, layout.slope, RIDER_SCALE);

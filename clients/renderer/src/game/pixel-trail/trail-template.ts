@@ -26,7 +26,7 @@ export function trailTemplate(): string {
             <div>
               <div class="trail-chip-kicker" id="trail-biome-kicker">CADE RIDES · MODERATE</div>
               <div class="trail-chip-title" id="trail-biome-name">CITY TRAIL</div>
-              <div class="trail-chip-sub">GOLDEN BEANS <span class="trail-bean-count" id="trail-bean-count">0</span></div>
+              <div class="trail-chip-sub">COFFEE BEANS <span class="trail-bean-count" id="trail-bean-count">0</span></div>
             </div>
           </div>
           <div class="trail-chip trail-pass-chip">
@@ -114,10 +114,12 @@ export function trailTemplate(): string {
         </div>
       </div>
       <div class="trail-caption">
-        <div class="trail-legend-item"><span class="trail-legend-dot amber"></span>Golden bean +25 XP</div>
+        <div class="trail-legend-item"><span class="trail-legend-dot amber"></span>Coffee bean +25 XP</div>
         <div class="trail-legend-item"><span class="trail-legend-dot teal"></span>1 km landmark → postcard</div>
         <div class="trail-legend-item"><span class="trail-legend-dot coral"></span><span id="trail-finish-chip">FINISH AT 8.0 KM</span></div>
         <span class="trail-legend-spacer"></span>
+        <button class="trail-loop-toggle" id="trail-loop-toggle" type="button"
+          aria-pressed="false" title="Loop this trail endlessly">LOOP: OFF</button>
         <div class="trail-biome-progress">
           <span>TRAIL</span>
           <div class="trail-biome-bar"><div id="trail-biome-fill"></div></div>
@@ -136,6 +138,7 @@ export function trailTemplate(): string {
             <div><span>Postcards</span><b id="trail-finish-postcards">0</b></div>
           </div>
           <div class="trail-finish-actions">
+            <button class="trail-finish-btn" id="trail-finish-loop" type="button">Loop forever</button>
             <button class="trail-finish-btn primary" id="trail-finish-again" type="button">Ride again</button>
             <button class="trail-finish-btn" id="trail-finish-trails" type="button">Choose trail</button>
             <button class="trail-finish-btn" id="trail-finish-home" type="button">Home</button>

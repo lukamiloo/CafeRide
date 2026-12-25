@@ -13,7 +13,7 @@ import { RiderTelemetry } from "./rider-telemetry";
 import { TrailHudView } from "./trail-hud-view";
 import { TRAILS } from "./trails";
 import type { Ctx, Trail, WorldInfo } from "./types";
-import { LANDMARK_M, VISUAL_PX_PER_M } from "./world";
+import { VISUAL_PX_PER_M } from "./world";
 
 export type PixelTrailRideStatus = "idle" | "riding" | "finished";
 
@@ -133,6 +133,9 @@ export class PixelTrail {
     }
 
     this.hud.onRideAgain(() => this.startTrail(this.session.trail));
+    this.hud.onLoopToggle(() => this.toggleLoop());
+    this.hud.onFinishLoop(() => this.continueLoopFromFinish());
+    this.hud.setLoop(false);
 
     this.prefs = loadPreferences();
     this.hud.applyUnits(this.prefs);
@@ -256,6 +259,30 @@ export class PixelTrail {
     });
   }
 
+  private toggleLoop(): void {
+    if (this.session.finished) {
+      this.continueLoopFromFinish();
+      return;
+    }
+    this.session.setLoopEnabled(!this.session.loop);
+    this.hud.setLoop(this.session.loop);
+  }
+
+  // Completion overlay "Loop forever": keep the elapsed ride and totals, wrap
+  // to the start of the map and continue riding with looping enabled.
+  private continueLoopFromFinish(): void {
+    if (!this.session.continueLoopingFromFinish()) return;
+    this.hud.hideFinish();
+    this.hud.setLoop(true);
+    this.sessionActive = true;
+    this.lastHud = 0;
+    this.lastNow = performance.now();
+    this.rideState = "riding";
+    this.pushHudRideState("riding");
+    this.updateHud(this.session.info);
+    this.syncLoop();
+  }
+
   private resetSession(): void {
     this.session.reset();
     this.animTimeS = 0;
@@ -263,6 +290,7 @@ export class PixelTrail {
     this.lastHud = 0;
     this.hud.hideFinish();
     this.hud.resetRideState();
+    this.hud.setLoop(false);
     this.rideState = "riding";
     this.pushHudRideState("riding");
     // updateHud emits the riding signal with the fresh starting grade.
@@ -279,7 +307,7 @@ export class PixelTrail {
       totalDistanceM: trail.distanceM,
       climbM: trail.elevationGainM,
       elapsedS: this.session.elapsedS,
-      postcards: Math.floor(d / LANDMARK_M),
+      postcards: this.session.info.postcardCount,
     };
     window.caferide?.setHudRideState(serializeHudRideState(state));
   }
@@ -315,7 +343,12 @@ export class PixelTrail {
   }
 
   private updateHud(info: WorldInfo): void {
-    this.hud.updateRoute(info, this.session.distanceM, this.prefs);
+    this.hud.updateRoute(
+      info,
+      this.session.distanceM,
+      this.prefs,
+      this.session.lap,
+    );
     // Push the real trail grade to the pop-out HUD (falls back gracefully in browser).
     this.pushHudIncline(info);
     const trainer = this.store.state.trainerState;
@@ -323,7 +356,7 @@ export class PixelTrail {
       trainer && trainer.mode === TRAINER_MODE_ERG && trainer.targetW > 0 ? trainer.targetW : null;
     this.hud.updateTelemetry(
       info,
-      this.session.distanceM,
+      this.session.totalDistanceM,
       this.prefs,
       {
         powerW: this.telemetry.smoothPowerW,

@@ -1,0 +1,339 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_PREFERENCES,
+  PREFERENCES_EVENT,
+  PREFERENCES_STORAGE_KEY,
+  distanceUnitLabel,
+  displayedDistance,
+  displayedSpeed,
+  elevationUnitLabel,
+  formatDistanceValue,
+  formatElevation,
+  formatElevationValue,
+  formatSpeedValue,
+  loadPreferences,
+  normalizePreferences,
+  onPreferencesChange,
+  parsePreferencesJson,
+  preferencesJson,
+  savePreferences,
+  speedUnitLabel,
+  updatePreferences,
+  weightFromKg,
+  weightToKg,
+  weightUnitLabel,
+  type UserPreferences,
+} from "../../src/app/preferences";
+
+class FakeStorage {
+  readonly data = new Map<string, string>();
+  failGet = false;
+  failSet = false;
+
+  getItem(key: string): string | null {
+    if (this.failGet) throw new Error("storage unavailable");
+    return this.data.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    if (this.failSet) throw new Error("quota exceeded");
+    this.data.set(key, String(value));
+  }
+
+  removeItem(key: string): void {
+    this.data.delete(key);
+  }
+}
+
+function installWindow(options: { bridge?: boolean } = {}) {
+  const storage = new FakeStorage();
+  const events = new EventTarget();
+  const syncHudPreferences = vi.fn();
+  const win = {
+    localStorage: storage,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: (event: Event) => events.dispatchEvent(event),
+    ...(options.bridge === false ? {} : { caferide: { syncHudPreferences } }),
+  };
+  vi.stubGlobal("window", win);
+  return { storage, events, syncHudPreferences, win };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("preference defaults", () => {
+  it("exposes stable storage/event keys and defaults", () => {
+    expect(PREFERENCES_STORAGE_KEY).toBe("caferide.preferences.v1");
+    expect(PREFERENCES_EVENT).toBe("caferide:preferences");
+    expect(DEFAULT_PREFERENCES).toEqual({
+      riderName: "",
+      units: "metric",
+      weightKg: 75,
+      ftpW: 200,
+      hudCadeCam: true,
+    });
+  });
+});
+
+describe("normalizePreferences", () => {
+  it("falls back to defaults for non-object input", () => {
+    for (const raw of [null, undefined, 42, "text", true]) {
+      expect(normalizePreferences(raw)).toEqual(DEFAULT_PREFERENCES);
+    }
+  });
+
+  it("sanitises rider name: newlines to spaces, trimmed length cap of 32", () => {
+    expect(normalizePreferences({ riderName: "Ada\nLovelace" }).riderName).toBe("Ada Lovelace");
+    expect(normalizePreferences({ riderName: "a\r\nb" }).riderName).toBe("a  b");
+    expect(normalizePreferences({ riderName: "x".repeat(40) }).riderName).toBe("x".repeat(32));
+    expect(normalizePreferences({ riderName: 123 }).riderName).toBe("");
+    // Whitespace is preserved, only newlines are rewritten.
+    expect(normalizePreferences({ riderName: "  Ada  " }).riderName).toBe("  Ada  ");
+  });
+
+  it("accepts only the imperial/metric units values", () => {
+    expect(normalizePreferences({ units: "imperial" }).units).toBe("imperial");
+    expect(normalizePreferences({ units: "metric" }).units).toBe("metric");
+    expect(normalizePreferences({ units: "stones" }).units).toBe("metric");
+    expect(normalizePreferences({ units: null }).units).toBe("metric");
+  });
+
+  it("clamps weight to 30..250 kg rounded to one decimal", () => {
+    expect(normalizePreferences({ weightKg: 75.26 }).weightKg).toBe(75.3);
+    expect(normalizePreferences({ weightKg: 29.99 }).weightKg).toBe(30);
+    expect(normalizePreferences({ weightKg: -10 }).weightKg).toBe(30);
+    expect(normalizePreferences({ weightKg: 999 }).weightKg).toBe(250);
+    expect(normalizePreferences({ weightKg: 250 }).weightKg).toBe(250);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, "80", null]) {
+      expect(normalizePreferences({ weightKg: bad }).weightKg).toBe(75);
+    }
+  });
+
+  it("clamps and rounds FTP to an integer 50..600 W", () => {
+    expect(normalizePreferences({ ftpW: 150.6 }).ftpW).toBe(151);
+    expect(normalizePreferences({ ftpW: 49 }).ftpW).toBe(50);
+    expect(normalizePreferences({ ftpW: -100 }).ftpW).toBe(50);
+    expect(normalizePreferences({ ftpW: 600.4 }).ftpW).toBe(600);
+    expect(normalizePreferences({ ftpW: 9999 }).ftpW).toBe(600);
+    for (const bad of [Number.NaN, Number.NEGATIVE_INFINITY, "250", undefined]) {
+      expect(normalizePreferences({ ftpW: bad }).ftpW).toBe(200);
+    }
+  });
+
+  it("defaults hudCadeCam to true unless explicitly false", () => {
+    expect(normalizePreferences({ hudCadeCam: false }).hudCadeCam).toBe(false);
+    expect(normalizePreferences({ hudCadeCam: true }).hudCadeCam).toBe(true);
+    expect(normalizePreferences({ hudCadeCam: undefined }).hudCadeCam).toBe(true);
+    expect(normalizePreferences({ hudCadeCam: 0 }).hudCadeCam).toBe(true);
+    expect(normalizePreferences({ hudCadeCam: "false" }).hudCadeCam).toBe(true);
+  });
+
+  it("keeps only known fields", () => {
+    const normalized = normalizePreferences({ riderName: "Ada", extra: "drop me" });
+    expect(Object.keys(normalized).sort()).toEqual([
+      "ftpW",
+      "hudCadeCam",
+      "riderName",
+      "units",
+      "weightKg",
+    ]);
+  });
+});
+
+describe("loadPreferences / savePreferences / updatePreferences", () => {
+  it("loads defaults when storage is empty, corrupt, or throws", () => {
+    const { storage } = installWindow();
+    expect(loadPreferences()).toEqual(DEFAULT_PREFERENCES);
+
+    storage.data.set(PREFERENCES_STORAGE_KEY, "not json {");
+    expect(loadPreferences()).toEqual(DEFAULT_PREFERENCES);
+
+    storage.data.set(PREFERENCES_STORAGE_KEY, "42");
+    expect(loadPreferences()).toEqual(DEFAULT_PREFERENCES);
+
+    storage.data.set(PREFERENCES_STORAGE_KEY, JSON.stringify({ weightKg: 82, units: "imperial" }));
+    expect(loadPreferences()).toEqual({
+      ...DEFAULT_PREFERENCES,
+      weightKg: 82,
+      units: "imperial",
+    });
+
+    storage.failGet = true;
+    expect(loadPreferences()).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it("normalises, persists, dispatches, and mirrors to the HUD bridge on save", () => {
+    const { storage, syncHudPreferences, win } = installWindow();
+    const eventListener = vi.fn();
+    win.addEventListener(PREFERENCES_EVENT, eventListener as EventListener);
+
+    const saved = savePreferences({
+      riderName: "Ada\nL",
+      units: "imperial",
+      weightKg: 300,
+      ftpW: 10,
+      hudCadeCam: false,
+    });
+
+    expect(saved).toEqual({
+      riderName: "Ada L",
+      units: "imperial",
+      weightKg: 250,
+      ftpW: 50,
+      hudCadeCam: false,
+    });
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(saved);
+    expect(syncHudPreferences).toHaveBeenCalledTimes(1);
+    expect(syncHudPreferences).toHaveBeenCalledWith(JSON.stringify(saved));
+    expect(eventListener).toHaveBeenCalledTimes(1);
+    const event = eventListener.mock.calls[0][0] as CustomEvent<UserPreferences>;
+    expect(event.type).toBe(PREFERENCES_EVENT);
+    expect(event.detail).toEqual(saved);
+  });
+
+  it("still applies and broadcasts when storage or the bridge is unavailable", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    storage.failSet = true;
+    const saved = savePreferences({ ...DEFAULT_PREFERENCES, riderName: "Ada" });
+    expect(saved.riderName).toBe("Ada");
+    expect(storage.data.has(PREFERENCES_STORAGE_KEY)).toBe(false);
+    expect(syncHudPreferences).toHaveBeenCalledWith(JSON.stringify(saved));
+
+    // Plain browser / HUD preview: no window.caferide bridge is fine.
+    installWindow({ bridge: false });
+    expect(savePreferences(DEFAULT_PREFERENCES)).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it("merges a patch over loaded preferences and normalises the result", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    storage.data.set(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ riderName: "Ada", weightKg: 68, units: "imperial" }),
+    );
+
+    const updated = updatePreferences({ ftpW: 5000, riderName: "Grace\nHopper" });
+
+    expect(updated).toEqual({
+      riderName: "Grace Hopper",
+      units: "imperial",
+      weightKg: 68,
+      ftpW: 600,
+      hudCadeCam: true,
+    });
+    expect(loadPreferences()).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenCalledWith(JSON.stringify(updated));
+  });
+});
+
+describe("onPreferencesChange", () => {
+  it("delivers saved preference details and can unsubscribe", () => {
+    installWindow();
+    const seen: UserPreferences[] = [];
+    const off = onPreferencesChange((prefs) => seen.push(prefs));
+
+    const saved = savePreferences({ ...DEFAULT_PREFERENCES, riderName: "Ada" });
+    expect(seen).toEqual([saved]);
+
+    off();
+    savePreferences({ ...DEFAULT_PREFERENCES, riderName: "Grace" });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("falls back to loading storage when an event carries no detail", () => {
+    const { events, storage } = installWindow();
+    storage.data.set(PREFERENCES_STORAGE_KEY, JSON.stringify({ riderName: "Stored" }));
+    const seen: UserPreferences[] = [];
+    const off = onPreferencesChange((prefs) => seen.push(prefs));
+
+    events.dispatchEvent(new Event(PREFERENCES_EVENT));
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.riderName).toBe("Stored");
+    off();
+  });
+});
+
+describe("preferences JSON helpers", () => {
+  it("parsePreferencesJson accepts only strings with valid JSON", () => {
+    for (const bad of [null, undefined, 42, true, {}, []]) {
+      expect(parsePreferencesJson(bad)).toBeNull();
+    }
+    expect(parsePreferencesJson("{oops")).toBeNull();
+    expect(parsePreferencesJson("")).toBeNull();
+
+    expect(parsePreferencesJson(JSON.stringify({ riderName: "Ada", ftpW: 9999 }))).toEqual({
+      ...DEFAULT_PREFERENCES,
+      riderName: "Ada",
+      ftpW: 600,
+    });
+    // Valid JSON primitives normalise to defaults rather than failing to parse.
+    expect(parsePreferencesJson("null")).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it("preferencesJson serialises the normalised stored preferences", () => {
+    const { storage } = installWindow();
+    storage.data.set(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ riderName: "x".repeat(40), weightKg: 10, units: "weird" }),
+    );
+    const json = preferencesJson();
+    expect(JSON.parse(json)).toEqual(
+      normalizePreferences({ riderName: "x".repeat(40), weightKg: 10, units: "weird" }),
+    );
+    expect(JSON.parse(json).weightKg).toBe(30);
+    expect(JSON.parse(json).riderName).toHaveLength(32);
+  });
+});
+
+describe("unit conversions and formatting", () => {
+  it("converts displayed speed and distance", () => {
+    expect(displayedSpeed(10, "metric")).toBeCloseTo(36, 10);
+    expect(displayedSpeed(10, "imperial")).toBeCloseTo(22.369362920544, 10);
+    expect(displayedDistance(1609.344, "metric")).toBeCloseTo(1.609344, 10);
+    expect(displayedDistance(1609.344, "imperial")).toBeCloseTo(1, 10);
+    expect(displayedDistance(0, "metric")).toBe(0);
+  });
+
+  it("labels units per system", () => {
+    expect(speedUnitLabel("metric")).toBe("km/h");
+    expect(speedUnitLabel("imperial")).toBe("mph");
+    expect(distanceUnitLabel("metric")).toBe("km");
+    expect(distanceUnitLabel("imperial")).toBe("mi");
+    expect(elevationUnitLabel("metric")).toBe("m");
+    expect(elevationUnitLabel("imperial")).toBe("ft");
+    expect(weightUnitLabel("metric")).toBe("kg");
+    expect(weightUnitLabel("imperial")).toBe("lb");
+  });
+
+  it("formats speed and distance values with clamping and digit control", () => {
+    expect(formatSpeedValue(10, "metric")).toBe("36.0");
+    expect(formatSpeedValue(10, "metric", 0)).toBe("36");
+    expect(formatSpeedValue(10, "imperial")).toBe("22.4");
+    expect(formatSpeedValue(-5, "metric")).toBe("0.0");
+
+    expect(formatDistanceValue(1500, "metric")).toBe("1.50");
+    expect(formatDistanceValue(1500, "metric", 1)).toBe("1.5");
+    expect(formatDistanceValue(1609.344, "imperial")).toBe("1.00");
+    expect(formatDistanceValue(-100, "imperial")).toBe("0.00");
+  });
+
+  it("formats elevation with metres or feet", () => {
+    expect(formatElevationValue(100, "metric")).toBe("100");
+    expect(formatElevationValue(100, "imperial")).toBe("328");
+    expect(formatElevationValue(100, "imperial", 1)).toBe("328.1");
+    expect(formatElevation(100, "metric")).toBe("100 m");
+    expect(formatElevation(100, "imperial")).toBe("328 ft");
+    expect(formatElevation(0, "imperial")).toBe("0 ft");
+  });
+
+  it("converts weight between kg and lb", () => {
+    expect(weightFromKg(75, "metric")).toBe(75);
+    expect(weightFromKg(100, "imperial")).toBeCloseTo(220.462262, 5);
+    expect(weightToKg(100, "metric")).toBe(100);
+    expect(weightToKg(weightFromKg(82.5, "imperial"), "imperial")).toBeCloseTo(82.5, 10);
+  });
+});

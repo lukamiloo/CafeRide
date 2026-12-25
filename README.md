@@ -1,92 +1,88 @@
 # CafeRide
 
-OS-agnostic cycling-trainer dashboard. A C++ server reads BLE sensors (Saris
-smart trainers, heart-rate straps) via [SimpleBLE](https://simpleble.org) and
-streams live telemetry over a binary WebSocket protocol. The desktop app is an
-Electron shell around a Vite + TypeScript renderer (dashboard + pop-out HUD).
+**Ride real routes. Chase coffee beans. Make the climb.**
 
-```
-server/              C++ backend (SimpleBLE → WebSocket)
-clients/
-  renderer/          Vite + TypeScript UI (dashboard + HUD pages, shared styles)
-  desktop/           Electron main process / preloads / windows
-packages/core/       @caferide/core — protocol + TelemetryClient + effort palette
-tools/spike/         throwaway SimpleBLE probe
-docs/                architecture + wire-protocol spec
-scripts/             dev runner + protocol smoke test
-```
+CafeRide is an indoor-cycling desktop app that turns your trainer into a pixel-art
+adventure. A C++ server talks to your smart trainer and heart-rate strap over
+Bluetooth and streams live telemetry to the desktop app, where structured workouts,
+real-time metrics and a pop-out HUD meet **Free Ride: Pixel Trail** — an
+elevation-aware, side-scrolling ride across real grades, real landmarks and 16
+handcrafted routes.
 
-## Build & run
+## Highlights
+
+- **Free Ride: Pixel Trail** — 16 routes across 9 biome themes, from flat lakefront
+  cruisers to rolling forests and the Extreme **Mount Neverest**.
+- **Real places, pixel-perfect** — ride past Toronto's CN Tower and TTC streetcar,
+  Vancouver's Lions Gate Bridge and Stanley Park, Montreal's Mount Royal and Old
+  Port, through towering redwood groves and up snow-capped alpine switchbacks.
+- **Every grade counts** — from 0.3% rail trails to 13.7% summit walls, including
+  the 100 km Lake Ontario Century and the 60 km Redwood Rail Trail.
+- **A trail that talks back** — real street-name blades, a city gateway sign at the
+  start, `KM n` postcard markers and CLIMB / DOWN / ZONE AHEAD billboards before every
+  named zone.
+- **Never stop riding** — loop any route endlessly with distance, time, postcards,
+  coffee beans, XP and Trail Pass levels carrying across laps.
+- **Rewards that reward effort** — grade-aware brown coffee-bean pickups (+25 XP
+  each) cluster on steep climbs; Trail Pass levels unlock cosmetics like the mint
+  helmet, pixel bell, sunset jersey, golden tires and trail flag.
+- **Trainer-true physics** — speed and progress are modelled from your power against
+  rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
+  route grade, while ERG workout targets keep priority.
+- **Everything else you need to train** — structured workouts, live metrics and a
+  pop-out HUD that mirrors the real trail grade and selected biome.
+
+## Quick start
+
+You'll need CMake and Node.js. Build and launch the whole app with one command:
 
 ```sh
-./scripts/dev.sh                 # build, test, launch the desktop app, verify
-./scripts/dev.sh SMOKE=0         # skip the end-to-end smoke test
-BACKEND_ARGS="--mock" ./scripts/dev.sh   # demo data (no trainer needed)
-DESKTOP=0 ./scripts/dev.sh       # server + renderer dev server only (no Electron)
+./scripts/dev.sh
 ```
 
-The runner:
+- **macOS:** grant Bluetooth access on first launch.
+- A trainer paired to another app can't connect at the same time — disconnect it
+  there first.
+- **Docs:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ·
+  [`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) (see §5.6 for Pixel Trail) ·
+  [`docs/protocol.md`](docs/protocol.md)
 
-1. builds the C++ server and runs the unit tests (`ctest`, no hardware),
-2. typechecks the renderer,
-3. builds the renderer (`index.html` dashboard + `hud.html`) and the Electron shell,
-4. starts the server (real BLE by default) and the renderer Vite dev server,
-5. launches the desktop app (dashboard window + pop-out HUD),
-6. runs the protocol smoke test against a throwaway mock backend (never touches
-   the live backend or your workout library).
+## Project layout
 
-### Manual
-
-```sh
-# server
-cmake -S . -B build && cmake --build build -j
-./build/bin/caferide-backend --mock          # mock data, port 9002
-./build/bin/caferide-backend --device Hammer --hr Polar --scan 8   # real BLE
-
-# unit tests (C++ server, then renderer/shared TS modules via Vitest)
-ctest --test-dir build --output-on-failure
-npm test
-
-# renderer dev server (dashboard at http://localhost:5173, HUD at /hud.html)
-cd clients/renderer && npm install && npm run dev
-
-# desktop shell (after building renderer)
-cd clients/renderer && npm run build
-cd ../desktop && npm run build && CAFERIDE_DASHBOARD_URL=http://localhost:5173 npm start
+```
+server/              C++ backend (BLE → WebSocket)
+clients/renderer/    Vite + TypeScript UI (dashboard, pop-out HUD, Pixel Trail)
+clients/desktop/     Electron shell (windows, preloads)
+packages/core/       @caferide/core — protocol, telemetry client, effort palette
+docs/                architecture, wire protocol, workout experience
+scripts/             launch runner and protocol tools
 ```
 
-## Layout
-
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and
-milestones, [`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) for the
-user workout flow/experience design, and [`docs/protocol.md`](docs/protocol.md)
-for the wire protocol.
-
-Free Ride trails are data-driven: `clients/renderer/src/game/pixel-trail/trails.json`
-defines each route's finite distance, elevation profile, sections and difficulty so a
-future sandbox trail builder can edit or re-author the catalog. See
-[`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) for the trail/elevation design.
+Trails are data-driven: [`clients/renderer/src/game/pixel-trail/trails.json`](clients/renderer/src/game/pixel-trail/trails.json)
+defines each route's distance, elevation profile, named zones, street grid and
+difficulty.
 
 ## License
 
-CafeRide is free software: you can redistribute it and/or modify it under the
-terms of the GNU General Public License as published by the Free Software
-Foundation, version 3 of the License (GPL-3.0-only).
-
 Copyright (C) 2026 Luka Milosevic.
 
-See [`LICENSE`](LICENSE) for the full license text. This program is distributed
-in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
-implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See [`LICENSE`](LICENSE) for license details.
 
-## Notes
+## Latest updates
 
-- **macOS**: the server embeds an `Info.plist` so the Bluetooth permission
-  prompt works; grant Bluetooth access in System Settings on first run.
-- **SimpleBLE** is optional at build time — without it the server still builds
-  in mock-only mode.
-- A trainer already paired to Zwift/another app can't be connected simultaneously;
-  disconnect it there first.
-- **macOS fullscreen** uses the standard native Electron fullscreen (green button,
-  `Ctrl+Cmd+F` / View → Toggle Full Screen, or `Esc` to exit). The menu bar and native
-  close/minimize/full-screen buttons slide in when the pointer reaches the top edge.
+### 2026-12-25
+
+- **New worlds to ride** — Toronto, Vancouver and Montreal city routes, Redwood
+  Forest and High Alpine, plus the Extreme **Mount Neverest** (20 km, +1,218 m,
+  13.7% max).
+- **Gradient variety** — flat lakefront and rail-trail cruisers, rolling routes with
+  descending finishes, and steep summit climbs across the catalog.
+- **Signs of the ride** — real street-name blades at street-grid intervals, 1 km
+  `KM n` markers, CLIMB / DOWN / ZONE AHEAD zone warnings and a city gateway sign
+  right at the start.
+- **Infinite looping** — flip `LOOP: ON` or pick **Loop forever** at the finish to
+  keep rolling lap after lap with cumulative rewards.
+- **Coffee-bean XP** — brown roasted-bean pickups (+25 XP) are rare on flats and
+  descents and dense on steep climbs.
+- **A smoother, richer world** — continuous sloped terrain, grounded props, calmer
+  scrolling and more scenery variety in every biome.

@@ -1,8 +1,15 @@
+import { ALPINE_BIOME } from "./alpine";
 import { AURORA_ASCENT } from "./aurora-ascent";
 import { BREW_BAY } from "./brew-bay";
 import { CITY_TRAIL } from "./city-trail";
+import { FOREST_BIOME } from "./forest";
+import { MONTREAL_BIOME } from "./montreal";
 import { PINEWOOD_PUMP } from "./pinewood-pump";
+import { TORONTO_BIOME } from "./toronto";
+import { VANCOUVER_BIOME } from "./vancouver";
 import type { Biome } from "../types";
+// Neon Espresso is parked (neon theme pass comes later) but still lives in its
+// own folder so it stays compiled and covered by its contract test.
 
 // Active trail biomes. Neon Espresso is parked (neon theme pass comes later).
 export const BIOMES: readonly Biome[] = [
@@ -10,6 +17,11 @@ export const BIOMES: readonly Biome[] = [
   PINEWOOD_PUMP,
   CITY_TRAIL,
   AURORA_ASCENT,
+  TORONTO_BIOME,
+  VANCOUVER_BIOME,
+  MONTREAL_BIOME,
+  FOREST_BIOME,
+  ALPINE_BIOME,
 ];
 
 export function stampSvg(biome: Biome): string {

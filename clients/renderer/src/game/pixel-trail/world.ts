@@ -1,19 +1,20 @@
+import { BEAN_BONUS_XP, beansBefore, beansPerLap } from "./beans";
 import { sectionAt, nextSectionAfter } from "./trails";
 import type { Trail, WorldInfo } from "./types";
+
+export { BEAN_BONUS_XP } from "./beans";
 
 // ---- Tunables (one place for pacing / reward tuning) -----------------------
 export const LANDMARK_M = 1000; // postcard every ~2.5 min
 export const XP_PER_M = 0.1; // 1 km = 100 XP
 export const XP_PER_LEVEL = 250;
-export const BEAN_BONUS_XP = 25;
-export const BEANS_EVERY_M = 165;
 export const STAMP_SLOTS = 5;
 
-// Visual scroll scales directly with the rider's actual speed: 34 px per
-// meter in the 480px canvas. At 30 km/h the world rushes ~283 px/s (about 3×
-// the original test pace), at 15 km/h ~142 px/s and at 45 km/h ~425 px/s, so
-// every km/h change visibly changes how fast the road, props and pickups fly.
-export const VISUAL_PX_PER_M = 34;
+// Visual scroll scales directly with the rider's actual speed: 28 px per
+// meter in the 480px canvas. At 30 km/h the world glides ~233 px/s, at 15 km/h
+// ~117 px/s and at 45 km/h ~350 px/s: every km/h change still visibly changes
+// pace, while the slightly calmer scroll keeps the scene readable and relaxed.
+export const VISUAL_PX_PER_M = 28;
 
 // Rider animation factors. pedalAngle is in radians: 2π per crank revolution,
 // synced 1:1 with real cadence (one full crank revolution per pedal
@@ -126,7 +127,7 @@ export function worldInfo(trail: Trail, distanceM: number): WorldInfo {
       ? 0
       : Math.min((Math.floor(d / LANDMARK_M) + 1) * LANDMARK_M - d, remainingM);
   const postcardCount = Math.floor(d / LANDMARK_M);
-  const beans = Math.floor(d / BEANS_EVERY_M);
+  const beans = beansBefore(trail, d);
   const xp = Math.floor(d * XP_PER_M) + beans * BEAN_BONUS_XP;
   const level = Math.floor(xp / XP_PER_LEVEL) + 1;
   const xpInLevel = xp % XP_PER_LEVEL;
@@ -144,6 +145,48 @@ export function worldInfo(trail: Trail, distanceM: number): WorldInfo {
     gradePct: trail.gradePctAt(d),
     section: sectionAt(trail, d),
     nextSection: nextSectionAfter(trail, d),
+  };
+}
+
+// World info for an endless/lapped ride: route-position fields (p, elevation,
+// grade, section, nextSection, remainingM) describe the current lap, while
+// reward/postcard progress accumulates across every kilometre travelled.
+// Routes are whole-kilometre lengths, so lap boundaries align with postcards.
+export function loopedWorldInfo(
+  trail: Trail,
+  lapDistanceM: number,
+  totalDistanceM: number,
+): WorldInfo {
+  const base = worldInfo(trail, lapDistanceM);
+  const total = Math.max(lapDistanceM, totalDistanceM);
+  if (total <= lapDistanceM + 1e-9) return base;
+  const postcardCount = Math.floor(total / LANDMARK_M);
+  const completedLaps =
+    trail.distanceM > 0
+      ? Math.max(0, Math.floor((total - lapDistanceM) / trail.distanceM + 1e-6))
+      : 0;
+  const beans =
+    completedLaps * beansPerLap(trail) + beansBefore(trail, lapDistanceM);
+  const xp = Math.floor(total * XP_PER_M) + beans * BEAN_BONUS_XP;
+  const level = Math.floor(xp / XP_PER_LEVEL) + 1;
+  const xpInLevel = xp % XP_PER_LEVEL;
+  const nextLandmarkM =
+    base.remainingM <= 0.001
+      ? 0
+      : Math.max(
+          0,
+          Math.min(
+            (Math.floor(total / LANDMARK_M) + 1) * LANDMARK_M - total,
+            base.remainingM,
+          ),
+        );
+  return {
+    ...base,
+    nextLandmarkM,
+    postcardCount,
+    beans,
+    xpInLevel,
+    level,
   };
 }
 
