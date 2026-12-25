@@ -4,6 +4,7 @@
 // control stays with the backend workout runner — this view only sends the
 // same pause/resume/stop/repeat intent calls as the classic workout panel.
 import {
+  SIM_GRADE_COLOR,
   WORKOUT_PAUSE_TRAINER,
   WORKOUT_PAUSE_USER,
   WORKOUT_STATUS_FINISHED,
@@ -11,13 +12,14 @@ import {
   WORKOUT_STATUS_PAUSED,
   WORKOUT_STATUS_RUNNING,
   effortColor,
+  isSimStep,
   powerRatio,
   workoutPeakPower,
   type TelemetryClient,
   type WorkoutState,
   type WorkoutStep,
 } from "@caferide/core";
-import { formatClock } from "../../app/format";
+import { formatClock, formatGradePct, formatStepTargetWithMode } from "../../app/format";
 import {
   distanceUnitLabel,
   formatDistanceValue,
@@ -33,11 +35,9 @@ import { cadenceGuidance, powerGuidance } from "../../app/targets";
 import {
   advanceWorkoutWorldDistance,
   describeWorkoutStepTarget,
-  formatGradeCentiPct,
   lapPosition,
   totalWorkoutDurationS,
   workoutProgress,
-  workoutStepTarget,
   type LiveWorkoutTargetFields,
   type WorkoutTargetDisplay,
 } from "../../app/workout-launch";
@@ -74,28 +74,19 @@ function bold(text: string): HTMLElement {
   return el;
 }
 
-// Effort colour for a SIM grade target in centi-percent units: recovery
-// descents/flats blue, gentle climbs teal, tempo climbs amber, steep walls coral.
-function gradeAccent(centiPct: number): string {
-  const pct = centiPct / 100;
-  if (pct > 4) return "#fb7185";
-  if (pct > 1.5) return "#f6c85f";
-  if (pct > 0) return "#4fd1c5";
-  return "#60a5fa";
-}
-
-function stepAccent(step: WorkoutStep, peakPowerW: number): string {
-  const target = workoutStepTarget(step);
-  if (target.mode === "sim") {
-    return gradeAccent((target.startGradeCentiPct + target.endGradeCentiPct) / 2);
-  }
-  return effortColor(powerRatio((target.startPowerW + target.endPowerW) / 2, peakPowerW));
-}
-
-function displayAccent(display: WorkoutTargetDisplay, peakPowerW: number): string {
+// Same effort colour language as the classic workout panel: ERG targets use
+// the workout-relative effort palette, SIM steps always use the SIM grade
+// accent so a grade target never reads as an ERG colour.
+function targetAccent(display: WorkoutTargetDisplay, peakPowerW: number): string {
   return display.mode === "sim"
-    ? gradeAccent(display.value)
+    ? SIM_GRADE_COLOR
     : effortColor(powerRatio(display.value, peakPowerW));
+}
+
+function nextStepAccent(step: WorkoutStep, peakPowerW: number): string {
+  if (isSimStep(step)) return SIM_GRADE_COLOR;
+  const midPower = (step.startPowerW + step.endPowerW) / 2;
+  return effortColor(powerRatio(midPower, peakPowerW));
 }
 
 export class WorkoutGameView {
@@ -104,6 +95,7 @@ export class WorkoutGameView {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: Ctx;
   private readonly telemetryEl: HTMLElement;
+  private readonly hudSlotEl: HTMLElement;
   private readonly connDotEl: HTMLElement;
   private readonly connTextEl: HTMLElement;
   private readonly mapNameEl: HTMLElement;
@@ -170,6 +162,7 @@ export class WorkoutGameView {
   private lastWorkoutId: string | null = null;
   private guideTargetW: number | null = null;
   private guideCadenceRpm: number | null = null;
+  private guideSim = false;
 
   private prefs: UserPreferences = loadPreferences();
   private resizeObserver: ResizeObserver | null = null;
@@ -238,6 +231,7 @@ export class WorkoutGameView {
           </span>
           <span class="trail-menu-spacer"></span>
           <span class="wg-mode-badge">Game mode</span>
+          <span class="trail-hud-slot wg-hud-slot" id="wg-hud-slot"></span>
         </div>
 
         <div class="wg-hud-top">
@@ -364,6 +358,7 @@ export class WorkoutGameView {
     this.ctx.imageSmoothingEnabled = false;
 
     this.telemetryEl = q("#wg-telemetry");
+    this.hudSlotEl = q("#wg-hud-slot");
     this.connDotEl = q("#wg-conn-dot");
     this.connTextEl = q("#wg-conn-text");
     this.mapNameEl = q("#wg-map-name");
@@ -474,6 +469,12 @@ export class WorkoutGameView {
 
   get currentTrail(): Trail {
     return this.trail;
+  }
+
+  // In-frame menu slot that hosts the pop-out HUD button while the game
+  // workout stage owns the full-viewport frame (moved in by RideScreen).
+  get hudSlot(): HTMLElement {
+    return this.hudSlotEl;
   }
 
   get distanceM(): number {
@@ -738,6 +739,7 @@ export class WorkoutGameView {
     if (!active || !st) {
       this.guideTargetW = null;
       this.guideCadenceRpm = null;
+      this.guideSim = false;
       this.nameEl.textContent = "No active workout";
       this.stepChipEl.textContent = "";
       this.stepChipEl.hidden = true;
@@ -764,12 +766,6 @@ export class WorkoutGameView {
 
     const workout = state.workoutLibrary.find((w) => w.id === st.workoutId);
     const steps = workout?.steps ?? [];
-    // Mixed ERG/SIM runner state: targetMode/targetGradeCentiPct are optional
-    // so older pure-ERG servers/states (or test fixtures) still work.
-    const runner = st as WorkoutState & {
-      targetMode?: number;
-      targetGradeCentiPct?: number;
-    };
     const totalDurationS = totalWorkoutDurationS(steps);
     const progress = workoutProgress({
       stepDurationS: st.stepDurationS,
@@ -781,9 +777,9 @@ export class WorkoutGameView {
     const step = steps[st.stepIndex];
     const next = steps[st.stepIndex + 1];
     const liveTarget: LiveWorkoutTargetFields = {
-      targetMode: runner.targetMode,
+      targetMode: st.targetMode,
       targetPowerW: st.targetPowerW,
-      targetGradeCentiPct: runner.targetGradeCentiPct,
+      targetGradeCentiPct: st.targetGradeCentiPct,
     };
     const display = describeWorkoutStepTarget(
       step,
@@ -791,8 +787,7 @@ export class WorkoutGameView {
       liveTarget,
     );
     const peakPowerW = workoutPeakPower(steps);
-    const accent = displayAccent(display, peakPowerW);
-    this.el.style.setProperty("--wg-effort", accent);
+    this.el.style.setProperty("--wg-effort", targetAccent(display, peakPowerW));
 
     const name = st.workoutName || workout?.name || "Workout";
     this.nameEl.textContent = name;
@@ -817,6 +812,7 @@ export class WorkoutGameView {
     this.targetRangeEl.textContent = display.isRamp ? display.rangeText : "";
     this.targetRangeEl.hidden = !display.isRamp;
 
+    this.guideSim = display.mode === "sim";
     this.guideTargetW = display.mode === "erg" ? Math.max(0, display.value) : null;
     this.guideCadenceRpm = st.targetCadenceRpm > 0 ? st.targetCadenceRpm : null;
 
@@ -837,9 +833,8 @@ export class WorkoutGameView {
 
     this.nextEl.innerHTML = "";
     if (next) {
-      const nextTarget = describeWorkoutStepTarget(next, 0);
       const dot = span("wg-next-dot", "");
-      dot.style.background = stepAccent(next, peakPowerW);
+      dot.style.background = nextStepAccent(next, peakPowerW);
       this.nextEl.append(
         span("wg-next-badge", "Next"),
         dot,
@@ -849,11 +844,7 @@ export class WorkoutGameView {
         separator(),
         bold(formatClock(next.durationS)),
         separator(),
-        bold(
-          nextTarget.mode === "sim"
-            ? `SIM ${nextTarget.rangeText}`
-            : nextTarget.rangeText,
-        ),
+        bold(formatStepTargetWithMode(next)),
       );
       if (next.targetCadenceRpm > 0) {
         this.nextEl.append(separator(), bold(`${next.targetCadenceRpm} rpm`));
@@ -885,6 +876,7 @@ export class WorkoutGameView {
     if (finished) {
       this.guideTargetW = null;
       this.guideCadenceRpm = null;
+      this.guideSim = false;
       this.completeTitleEl.textContent = name;
       this.completeTimeEl.textContent = formatClock(progress.totalElapsedS);
       this.completeStepsEl.textContent = `${st.stepCount} / ${st.stepCount}`;
@@ -910,15 +902,25 @@ export class WorkoutGameView {
     const powerValue = power ?? 0;
     this.livePowerEl.textContent = power !== null ? String(Math.round(power)) : "--";
     const powerTarget = active ? this.guideTargetW : null;
-    const powerGuide = powerGuidance(power, powerTarget);
-    this.powerStatEl.classList.toggle("off", active && powerGuide.off);
-    this.powerStatEl.classList.toggle(
-      "on-target",
-      active && powerGuide.active && !powerGuide.off,
-    );
-    this.powerGuideEl.textContent = active ? powerGuide.guide : "";
-    this.powerGuideEl.classList.toggle("on", active && powerGuide.active && !powerGuide.off);
-    this.powerGuideEl.classList.toggle("off", active && powerGuide.off);
+    const simGuide = active && this.guideSim;
+    if (simGuide) {
+      // SIM steps target grade: power is free, so never show off-target watts.
+      this.powerStatEl.classList.remove("off", "on-target");
+      this.powerStatEl.classList.add("sim");
+      this.powerGuideEl.textContent = "Grade sim · power free";
+      this.powerGuideEl.classList.remove("off", "on");
+    } else {
+      this.powerStatEl.classList.remove("sim");
+      const powerGuide = powerGuidance(power, powerTarget);
+      this.powerStatEl.classList.toggle("off", active && powerGuide.off);
+      this.powerStatEl.classList.toggle(
+        "on-target",
+        active && powerGuide.active && !powerGuide.off,
+      );
+      this.powerGuideEl.textContent = active ? powerGuide.guide : "";
+      this.powerGuideEl.classList.toggle("on", active && powerGuide.active && !powerGuide.off);
+      this.powerGuideEl.classList.toggle("off", active && powerGuide.off);
+    }
     this.powerBarEl.style.transform = `scaleX(${clamp01(powerValue / 400).toFixed(3)})`;
     if (powerTarget !== null) {
       this.powerMarkerEl.hidden = false;
@@ -967,7 +969,7 @@ export class WorkoutGameView {
     const pos = lapPosition(this.worldDistanceM, this.trail.distanceM);
     const gradePct = this.trail.gradePctAt(pos.lapDistanceM);
     const centeredGrade = Math.abs(gradePct) < 0.05 ? 0 : gradePct;
-    this.liveGradeEl.textContent = formatGradeCentiPct(Math.round(centeredGrade * 100));
+    this.liveGradeEl.textContent = formatGradePct(Math.round(centeredGrade * 100));
     this.gradeStatEl.classList.toggle("up", centeredGrade > 0.35);
     this.gradeStatEl.classList.toggle("down", centeredGrade < -0.35);
     this.gradeBarEl.style.transform = `scaleX(${clamp01(

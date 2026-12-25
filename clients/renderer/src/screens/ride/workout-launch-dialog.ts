@@ -13,36 +13,15 @@ import {
   loadWorkoutLaunchPrefs,
   rememberWorkoutLaunchChoice,
   resolveWorkoutTrailId,
-  totalWorkoutDurationS,
   type StorageLike,
   type WorkoutLaunchChoice,
+  type WorkoutLaunchSummary,
   type WorkoutRideMode,
 } from "../../app/workout-launch";
 import { renderTrailPreview } from "../../game/pixel-trail/trail-preview";
 import { TRAILS } from "../../game/pixel-trail/trails";
 import type { Trail } from "../../game/pixel-trail/types";
 import "../../styles/workout-game.css";
-
-// Compact description of the workout being launched, shown in the dialog.
-export interface WorkoutLaunchSummary {
-  id: string;
-  name: string;
-  stepCount: number;
-  durationS: number;
-}
-
-export function summarizeWorkoutForLaunch(workout: {
-  id: string;
-  name: string;
-  steps: readonly { durationS?: number }[];
-}): WorkoutLaunchSummary {
-  return {
-    id: workout.id,
-    name: workout.name,
-    stepCount: workout.steps.length,
-    durationS: totalWorkoutDurationS(workout.steps),
-  };
-}
 
 export interface WorkoutLaunchDialogCallbacks {
   onStart(choice: WorkoutLaunchChoice): void;
@@ -117,6 +96,16 @@ export class WorkoutLaunchDialog {
 
   private readonly onOverlayClick = (ev: MouseEvent): void => {
     if (ev.target === this.el) this.cancel();
+  };
+
+  // Clicking dialog chrome (headings, map preview text, padding) must not
+  // blur focus to <body>, otherwise Tab could leave the modal and reach the
+  // screen behind it. Controls keep their native focus behaviour.
+  private readonly onOverlayMouseDown = (ev: MouseEvent): void => {
+    if (!this.isOpen) return;
+    const target = ev.target instanceof Element ? ev.target : null;
+    if (target?.closest("input, button, label")) return;
+    ev.preventDefault();
   };
 
   private readonly onFormSubmit = (ev: SubmitEvent): void => {
@@ -214,6 +203,7 @@ export class WorkoutLaunchDialog {
     }
 
     this.el.addEventListener("click", this.onOverlayClick);
+    this.el.addEventListener("mousedown", this.onOverlayMouseDown);
     this.formEl.addEventListener("submit", this.onFormSubmit);
     this.el.addEventListener("change", this.onChange);
     this.el.addEventListener("keydown", this.onKeydown);
@@ -280,6 +270,7 @@ export class WorkoutLaunchDialog {
     this.el.hidden = true;
     this.activeCallbacks = null;
     this.el.removeEventListener("click", this.onOverlayClick);
+    this.el.removeEventListener("mousedown", this.onOverlayMouseDown);
     this.formEl.removeEventListener("submit", this.onFormSubmit);
     this.el.removeEventListener("change", this.onChange);
     this.el.removeEventListener("keydown", this.onKeydown);
@@ -407,6 +398,13 @@ export class WorkoutLaunchDialog {
     const first = items[0];
     const last = items[items.length - 1];
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (active === this.dialogEl) {
+      // Focus on the dialog container itself (e.g. after clicking chrome):
+      // step explicitly to the first/last control inside the trap.
+      ev.preventDefault();
+      (ev.shiftKey ? last : first).focus({ preventScroll: true });
+      return;
+    }
     const inside = active !== null && this.dialogEl.contains(active);
     if (ev.shiftKey) {
       if (!inside || active === first) {

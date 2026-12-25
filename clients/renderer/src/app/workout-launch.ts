@@ -1,6 +1,13 @@
 // Pure launch-choice, last-map persistence, workout-game world and target math.
 // No DOM or canvas dependencies so the launch dialog, the in-game workout
 // view, RideScreen routing and unit tests can all share the same rules.
+import {
+  WORKOUT_STEP_MODE_SIM,
+  clampGradeCentiPct,
+  isSimStep,
+  type WorkoutStepLike,
+} from "@caferide/core";
+import { formatGradePct, formatGradeRange, formatPowerRange } from "./format";
 
 // ---- Launch choice ----------------------------------------------------------
 
@@ -24,6 +31,27 @@ export interface WorkoutLaunchChoice {
 
 export interface TrailRef {
   readonly id: string;
+}
+
+// Compact description of the workout being launched, shown in the dialog.
+export interface WorkoutLaunchSummary {
+  id: string;
+  name: string;
+  stepCount: number;
+  durationS: number;
+}
+
+export function summarizeWorkoutForLaunch(workout: {
+  id: string;
+  name: string;
+  steps: readonly { durationS?: number }[];
+}): WorkoutLaunchSummary {
+  return {
+    id: workout.id,
+    name: workout.name,
+    stepCount: workout.steps.length,
+    durationS: totalWorkoutDurationS(workout.steps),
+  };
 }
 
 export function isWorkoutRideMode(value: unknown): value is WorkoutRideMode {
@@ -200,6 +228,19 @@ export function isGameWorkoutLaunch(
   );
 }
 
+// Decide whether the active workout renders in the Pixel Trail game stage and,
+// if so, on which map. A launch choice only applies to the exact workout id it
+// was made for; without an active workout, or when the chosen map is no longer
+// in the catalog, the ride uses the classic workout panel (null).
+export function resolveGameWorkoutTrailId(
+  launch: ActiveWorkoutLaunch | null,
+  activeWorkoutId: string | undefined,
+  hasTrail: (trailId: string) => boolean,
+): string | null {
+  if (!activeWorkoutId || !isGameWorkoutLaunch(launch, activeWorkoutId)) return null;
+  return hasTrail(launch.trailId) ? launch.trailId : null;
+}
+
 // ---- Workout-game world scroll / lap math ------------------------------------
 
 export interface LapPosition {
@@ -346,9 +387,6 @@ export interface WorkoutTargetDisplay {
   ariaLabel: string;
 }
 
-export const MIN_GRADE_CENTI_PCT = -2000;
-export const MAX_GRADE_CENTI_PCT = 2000;
-
 export function ergTarget(startPowerW: number, endPowerW?: number): WorkoutTarget {
   const start = Math.max(0, Math.round(finiteNumber(startPowerW)));
   const end = Math.max(0, Math.round(finiteNumber(endPowerW, start)));
@@ -359,16 +397,8 @@ export function simTarget(
   startGradeCentiPct: number,
   endGradeCentiPct?: number,
 ): WorkoutTarget {
-  const start = clampNum(
-    Math.round(finiteNumber(startGradeCentiPct)),
-    MIN_GRADE_CENTI_PCT,
-    MAX_GRADE_CENTI_PCT,
-  );
-  const end = clampNum(
-    Math.round(finiteNumber(endGradeCentiPct, start)),
-    MIN_GRADE_CENTI_PCT,
-    MAX_GRADE_CENTI_PCT,
-  );
+  const start = clampGradeCentiPct(finiteNumber(startGradeCentiPct));
+  const end = clampGradeCentiPct(finiteNumber(endGradeCentiPct, start));
   return {
     mode: "sim",
     startGradeCentiPct: start,
@@ -377,37 +407,20 @@ export function simTarget(
   };
 }
 
-// Workout steps carry an optional `mode` (0 = ERG watts, 1 = SIM grade) and,
-// for SIM steps, a start/end grade ramp in centi-percent units. Older pure-ERG
-// steps omit `mode` and grade fields, so everything defaults to ERG and this
-// structural shape stays compatible with both protocol versions.
-export const STEP_MODE_ERG = 0;
-export const STEP_MODE_SIM = 1;
-
-export interface WorkoutStepTargetSource {
-  mode?: number;
-  startPowerW?: number;
-  endPowerW?: number;
-  startGradeCentiPct?: number;
-  endGradeCentiPct?: number;
-}
-
-export function isSimWorkoutStep(step: { mode?: number }): boolean {
-  return step.mode === STEP_MODE_SIM;
-}
-
-export function workoutStepTarget(step: WorkoutStepTargetSource): WorkoutTarget {
-  if (isSimWorkoutStep(step)) {
-    const start = finiteNumber(step.startGradeCentiPct);
-    const end = finiteNumber(step.endGradeCentiPct, start);
+// Mixed ERG/SIM steps (protocol WorkoutStep) carry an optional `mode`; missing
+// mode/grade fields default to ERG so older pure-ERG workouts stay valid.
+export function workoutStepTarget(step: WorkoutStepLike): WorkoutTarget {
+  if (isSimStep(step)) {
+    const start = step.startGradeCentiPct ?? 0;
+    const end = step.endGradeCentiPct ?? start;
     return simTarget(start, end);
   }
-  return ergTarget(finiteNumber(step.startPowerW), finiteNumber(step.endPowerW));
+  return ergTarget(step.startPowerW, step.endPowerW);
 }
 
-// Live runner state for the current target. Older pure-ERG servers omit
-// targetMode/targetGradeCentiPct, so both are optional and only trusted when
-// they agree with the step's mode.
+// Live runner fields for the current target. WorkoutState carries all three;
+// older pure-ERG states/tests may omit targetMode/targetGradeCentiPct, so the
+// live override only applies when the fields agree with the step's mode.
 export interface LiveWorkoutTargetFields {
   targetMode?: number;
   targetPowerW?: number;
@@ -419,54 +432,27 @@ export function interpolateWorkoutTarget(target: WorkoutTarget, progress: number
   if (target.mode === "erg") {
     return Math.max(
       0,
-      Math.round(
-        target.startPowerW + (target.endPowerW - target.startPowerW) * frac,
-      ),
+      Math.round(target.startPowerW + (target.endPowerW - target.startPowerW) * frac),
     );
   }
-  return clampNum(
+  return clampGradeCentiPct(
     Math.round(
       target.startGradeCentiPct +
         (target.endGradeCentiPct - target.startGradeCentiPct) * frac,
     ),
-    MIN_GRADE_CENTI_PCT,
-    MAX_GRADE_CENTI_PCT,
   );
 }
 
-// Grade percentages from centi-percent units with just enough precision:
-// 350 -> "+3.5%", 425 -> "+4.25%", -250 -> "-2.5%", 0 -> "0.0%".
-export function formatGradeCentiPct(centiPct: number): string {
-  const rounded = Math.round(finiteNumber(centiPct));
-  const abs = Math.abs(rounded);
-  const whole = Math.floor(abs / 100);
-  const frac2 = abs % 100;
-  const frac =
-    frac2 === 0
-      ? "0"
-      : frac2 % 10 === 0
-        ? String(frac2 / 10)
-        : String(frac2).padStart(2, "0");
-  const sign = rounded > 0 ? "+" : rounded < 0 ? "-" : "";
-  return `${sign}${whole}.${frac}%`;
-}
-
 export function formatWorkoutTargetValue(mode: WorkoutTargetMode, value: number): string {
-  if (mode === "sim") return formatGradeCentiPct(finiteNumber(value));
+  if (mode === "sim") return formatGradePct(finiteNumber(value));
   return `${Math.max(0, Math.round(finiteNumber(value)))} W`;
 }
 
 export function formatWorkoutTargetRange(target: WorkoutTarget): string {
   if (target.mode === "sim") {
-    if (target.startGradeCentiPct === target.endGradeCentiPct) {
-      return formatGradeCentiPct(target.startGradeCentiPct);
-    }
-    return `${formatGradeCentiPct(target.startGradeCentiPct)} → ${formatGradeCentiPct(
-      target.endGradeCentiPct,
-    )}`;
+    return formatGradeRange(target.startGradeCentiPct, target.endGradeCentiPct);
   }
-  if (target.startPowerW === target.endPowerW) return `${target.startPowerW} W`;
-  return `${target.startPowerW} → ${target.endPowerW} W`;
+  return formatPowerRange(target.startPowerW, target.endPowerW);
 }
 
 export function describeWorkoutTarget(
@@ -506,14 +492,14 @@ export function describeWorkoutTarget(
 // Full target description for one step at a given step progress, preferring
 // the live interpolated value the backend runner is actually driving.
 export function describeWorkoutStepTarget(
-  step: WorkoutStepTargetSource | null | undefined,
+  step: WorkoutStepLike | null | undefined,
   progress = 0,
   live?: LiveWorkoutTargetFields,
 ): WorkoutTargetDisplay {
   let target: WorkoutTarget;
   if (step) {
     target = workoutStepTarget(step);
-  } else if (live?.targetMode === STEP_MODE_SIM) {
+  } else if (live?.targetMode === WORKOUT_STEP_MODE_SIM) {
     target = simTarget(
       finiteNumber(live.targetGradeCentiPct),
       finiteNumber(live.targetGradeCentiPct),
@@ -528,12 +514,12 @@ export function describeWorkoutStepTarget(
   let value = interpolateWorkoutTarget(target, progress);
   if (target.mode === "erg") {
     const livePower = finiteNumber(live?.targetPowerW);
-    if (live && live.targetMode !== STEP_MODE_SIM && livePower > 0) {
+    if (live && live.targetMode !== WORKOUT_STEP_MODE_SIM && livePower > 0) {
       value = livePower;
     }
   } else if (
     live &&
-    live.targetMode === STEP_MODE_SIM &&
+    live.targetMode === WORKOUT_STEP_MODE_SIM &&
     typeof live.targetGradeCentiPct === "number" &&
     Number.isFinite(live.targetGradeCentiPct)
   ) {

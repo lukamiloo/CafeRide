@@ -18,9 +18,14 @@ import {
 import { Router, type ScreenName } from "./app/router";
 import { AppStore } from "./app/store";
 import { createTelemetryClient } from "./app/telemetry";
+import {
+  summarizeWorkoutForLaunch,
+  type ActiveWorkoutLaunch,
+} from "./app/workout-launch";
 import { Modal } from "./components/modal";
 import { HomeScreen } from "./screens/home";
 import { RideScreen } from "./screens/ride";
+import { WorkoutLaunchDialog } from "./screens/ride/workout-launch-dialog";
 import { SettingsScreen } from "./screens/settings";
 import { WorkoutsScreen } from "./screens/workouts";
 
@@ -42,6 +47,7 @@ const sensorModal = new Modal({
   title: "sensor-modal-title",
   note: "sensor-modal-status",
 });
+const workoutLaunchDialog = new WorkoutLaunchDialog();
 const SENSOR_MODAL_NOTE = "Your workout will resume automatically once the sensor is back.";
 const SENSOR_SCANNING_NOTE = "Scanning for sensors… keep your trainer awake.";
 
@@ -179,6 +185,34 @@ function scanForSensors(): void {
   sensorModal.setNote(SENSOR_SCANNING_NOTE);
 }
 
+// ---- Starting a workout from the library --------------------------------------
+// Ask No-nonsense vs Game mode (and the map for game mode) before starting the
+// backend workout, then hand the launch choice to RideScreen for stage layout.
+function requestWorkoutStart(id: string): void {
+  const workout = store.state.workoutLibrary.find((w) => w.id === id);
+  if (!workout) {
+    // Entry vanished between render and click: fall back to the direct start
+    // path so the server reports the real error.
+    rideScreen.setWorkoutLaunch(null);
+    rideScreen.clearError();
+    client.startWorkout(id);
+    router.request("ride");
+    return;
+  }
+  workoutLaunchDialog.open(summarizeWorkoutForLaunch(workout), {
+    onStart: (choice) => {
+      const launch: ActiveWorkoutLaunch = { workoutId: id, ...choice };
+      rideScreen.setWorkoutLaunch(launch);
+      rideScreen.clearError();
+      client.startWorkout(id);
+      router.request("ride");
+    },
+    onCancel: () => {
+      // Cancelled: nothing starts; any active workout keeps running untouched.
+    },
+  });
+}
+
 // ---- Wire everything together -------------------------------------------------
 client = createTelemetryClient(store);
 
@@ -193,11 +227,7 @@ const settingsScreen = new SettingsScreen(store, {
 workoutsScreen = new WorkoutsScreen(store, {
   onSave: (workout) => client.saveWorkout(workout),
   onDelete: (id) => client.deleteWorkout(id),
-  onStart: (id) => {
-    rideScreen.clearError();
-    client.startWorkout(id);
-    router.request("ride");
-  },
+  onStart: (id) => requestWorkoutStart(id),
 });
 
 root.append(homeScreen.el, rideScreen.el, workoutsScreen.el, settingsScreen.el);
@@ -231,7 +261,11 @@ updateSensorPopup();
 
 const onKeydown = (ev: KeyboardEvent): void => {
   if (ev.key !== "Escape") return;
-  if (endWorkoutModal.isOpen) {
+  if (workoutLaunchDialog.isOpen) {
+    // The dialog itself handles Escape first; this is the safety net if the
+    // event reaches document (e.g. focus left the dialog).
+    workoutLaunchDialog.cancel();
+  } else if (endWorkoutModal.isOpen) {
     closeEndWorkoutModal();
   } else if (sensorModal.isOpen) {
     dismissSensorPopup();
@@ -251,6 +285,7 @@ export function disposeApp(): void {
   window.removeEventListener("beforeunload", disposeApp);
   for (const dispose of mainDisposers) dispose();
   mainDisposers.length = 0;
+  workoutLaunchDialog.dispose();
   client.stop();
   router.dispose();
   store.dispose();

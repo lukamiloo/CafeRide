@@ -53,6 +53,12 @@ export class HudLauncher {
     }
   }
 
+  // The in-frame button element so RideScreen can move it between the Free
+  // Ride frame and the game-mode workout frame (whichever is visible).
+  get trailBtnElement(): HTMLButtonElement {
+    return this.trailBtn;
+  }
+
   // Open/close the pop-out HUD. Opening snapshots the current context; later
   // store updates keep it fresh via syncLifecycle().
   show(visible: boolean): void {

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  WORKOUT_STEP_MODE_ERG,
+  WORKOUT_STEP_MODE_SIM,
+  type WorkoutStep,
+} from "@caferide/core";
+import {
   DEFAULT_WORKOUT_RIDE_MODE,
-  STEP_MODE_ERG,
-  STEP_MODE_SIM,
   LAST_WORKOUT_MODE_KEY,
   LAST_WORKOUT_TRAIL_KEY,
   WORKOUT_RIDE_MODE_LABELS,
@@ -17,6 +20,7 @@ import {
   interpolateWorkoutTarget,
   isGameWorkoutLaunch,
   isKnownTrailId,
+  resolveGameWorkoutTrailId,
   isWorkoutRideMode,
   lapPosition,
   loadLastWorkoutMode,
@@ -27,13 +31,13 @@ import {
   saveLastWorkoutMode,
   saveLastWorkoutTrailId,
   simTarget,
+  summarizeWorkoutForLaunch,
   totalWorkoutDurationS,
   workoutProgress,
   workoutStepTarget,
   type StorageLike,
   type TrailRef,
   type WorkoutRideMode,
-  type WorkoutStepTargetSource,
 } from "../../src/app/workout-launch";
 
 const TRAILS: readonly TrailRef[] = [
@@ -58,17 +62,9 @@ class FakeStorage implements StorageLike {
   }
 }
 
-// Mirrors the protocol WorkoutStep fields this module reads: `mode` and the
-// grade fields are optional so pure-ERG steps (old workouts) stay valid.
-interface StepFixture extends WorkoutStepTargetSource {
-  label: string;
-  durationS: number;
-  startPowerW: number;
-  endPowerW: number;
-  targetCadenceRpm: number;
-}
-
-function ergStep(overrides: Partial<StepFixture> = {}): StepFixture {
+// Protocol WorkoutStep: `mode` and the grade fields are optional so pure-ERG
+// steps (older saved workouts) stay valid.
+function ergStep(overrides: Partial<WorkoutStep> = {}): WorkoutStep {
   return {
     label: "Spin",
     durationS: 300,
@@ -82,12 +78,12 @@ function ergStep(overrides: Partial<StepFixture> = {}): StepFixture {
 function simStep(
   startGradeCentiPct: number,
   endGradeCentiPct: number,
-  overrides: Partial<StepFixture> = {},
-): StepFixture {
+  overrides: Partial<WorkoutStep> = {},
+): WorkoutStep {
   return {
     label: "Climb",
     durationS: 180,
-    mode: STEP_MODE_SIM,
+    mode: WORKOUT_STEP_MODE_SIM,
     startPowerW: 0,
     endPowerW: 0,
     startGradeCentiPct,
@@ -159,6 +155,71 @@ describe("workout launch mode + trail validation", () => {
     );
     expect(isGameWorkoutLaunch(null, "preset-1")).toBe(false);
     expect(isGameWorkoutLaunch(launch, undefined)).toBe(false);
+  });
+});
+
+describe("game-mode stage routing for RideScreen", () => {
+  const known = (trailId: string): boolean => TRAILS.some((t) => t.id === trailId);
+
+  it("routes a game launch to its map only for the matching active workout", () => {
+    const launch = { workoutId: "preset-1", mode: "game" as const, trailId: "city-trail" };
+    expect(resolveGameWorkoutTrailId(launch, "preset-1", known)).toBe("city-trail");
+    expect(resolveGameWorkoutTrailId(launch, "flatlands-of-bore", known)).toBeNull();
+  });
+
+  it("keeps the classic panel for standard launches and idle/no-workout states", () => {
+    expect(
+      resolveGameWorkoutTrailId({ workoutId: "preset-1", mode: "standard" }, "preset-1", known),
+    ).toBeNull();
+    // A pending choice made before start must not open the game stage early.
+    const launch = { workoutId: "preset-1", mode: "game" as const, trailId: "city-trail" };
+    expect(resolveGameWorkoutTrailId(launch, undefined, known)).toBeNull();
+    expect(resolveGameWorkoutTrailId(null, "preset-1", known)).toBeNull();
+  });
+
+  it("falls back to the classic panel when the chosen map is missing", () => {
+    const launch = {
+      workoutId: "preset-1",
+      mode: "game" as const,
+      trailId: "retired-map",
+    };
+    expect(resolveGameWorkoutTrailId(launch, "preset-1", known)).toBeNull();
+    // The trail lookup is only consulted for a matching game launch.
+    let lookups = 0;
+    resolveGameWorkoutTrailId(launch, "preset-2", (id) => {
+      lookups += 1;
+      return known(id);
+    });
+    resolveGameWorkoutTrailId({ workoutId: "preset-1", mode: "standard" }, "preset-1", () => {
+      lookups += 1;
+      return true;
+    });
+    expect(lookups).toBe(0);
+  });
+});
+
+describe("launch summary for the start dialog", () => {
+  it("summarizes name, step count and total duration", () => {
+    const summary = summarizeWorkoutForLaunch({
+      id: "preset-1",
+      name: "Sweet Spot 3x",
+      steps: [ergStep({ durationS: 300 }), ergStep({ durationS: 600 }), ergStep({ durationS: 260 })],
+    });
+    expect(summary).toEqual({
+      id: "preset-1",
+      name: "Sweet Spot 3x",
+      stepCount: 3,
+      durationS: 1160,
+    });
+  });
+
+  it("handles an empty workout without NaN durations", () => {
+    expect(summarizeWorkoutForLaunch({ id: "x", name: "Empty", steps: [] })).toEqual({
+      id: "x",
+      name: "Empty",
+      stepCount: 0,
+      durationS: 0,
+    });
   });
 });
 
@@ -489,7 +550,7 @@ describe("ERG / SIM target display", () => {
       endPowerW: 180,
       isRamp: true,
     });
-    const explicitErg = ergStep({ mode: STEP_MODE_ERG, startPowerW: 150, endPowerW: 180, startGradeCentiPct: 900 });
+    const explicitErg = ergStep({ mode: WORKOUT_STEP_MODE_ERG, startPowerW: 150, endPowerW: 180, startGradeCentiPct: 900 });
     expect(workoutStepTarget(explicitErg).mode).toBe("erg");
 
     expect(workoutStepTarget(simStep(200, 500))).toEqual({
@@ -536,7 +597,7 @@ describe("ERG / SIM target display", () => {
 
     // The runner's live interpolated ERG target wins over local interpolation.
     const live = describeWorkoutStepTarget(ramp, 0.5, {
-      targetMode: STEP_MODE_ERG,
+      targetMode: WORKOUT_STEP_MODE_ERG,
       targetPowerW: 172,
     });
     expect(live.value).toBe(172);
@@ -567,7 +628,7 @@ describe("ERG / SIM target display", () => {
     expect(dHalf.ariaLabel).toContain("now +3.5%");
 
     const live = describeWorkoutStepTarget(climb, 0.5, {
-      targetMode: STEP_MODE_SIM,
+      targetMode: WORKOUT_STEP_MODE_SIM,
       targetPowerW: 0,
       targetGradeCentiPct: 420,
     });
@@ -584,7 +645,7 @@ describe("ERG / SIM target display", () => {
     });
     // ERG live watts must not override a SIM step's grade display.
     const mixedLive = describeWorkoutStepTarget(simStep(100, 100), 0, {
-      targetMode: STEP_MODE_ERG,
+      targetMode: WORKOUT_STEP_MODE_ERG,
       targetPowerW: 240,
       targetGradeCentiPct: 400,
     });
@@ -594,7 +655,7 @@ describe("ERG / SIM target display", () => {
 
   it("falls back to live runner fields when the workout library entry is missing", () => {
     const erg = describeWorkoutStepTarget(undefined, 0, {
-      targetMode: STEP_MODE_ERG,
+      targetMode: WORKOUT_STEP_MODE_ERG,
       targetPowerW: 120,
     });
     expect(erg.mode).toBe("erg");
@@ -602,7 +663,7 @@ describe("ERG / SIM target display", () => {
     expect(erg.rangeText).toBe("120 W");
 
     const sim = describeWorkoutStepTarget(undefined, 0, {
-      targetMode: STEP_MODE_SIM,
+      targetMode: WORKOUT_STEP_MODE_SIM,
       targetGradeCentiPct: 375,
     });
     expect(sim.mode).toBe("sim");
