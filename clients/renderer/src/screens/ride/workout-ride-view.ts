@@ -8,12 +8,20 @@ import {
   WORKOUT_STATUS_FINISHED,
   WORKOUT_PAUSE_USER,
   WORKOUT_PAUSE_TRAINER,
+  WORKOUT_STEP_MODE_SIM,
+  SIM_GRADE_COLOR,
   effortColor,
+  isSimStep,
+  stepIsRamp,
   workoutPeakPower,
   powerRatio,
   type TelemetryClient,
 } from "@caferide/core";
-import { formatClock, formatPowerRange } from "../../app/format";
+import {
+  formatClock,
+  formatGradePct,
+  formatStepTargetWithMode,
+} from "../../app/format";
 import type { AppStore } from "../../app/store";
 import { cadenceGuidance, powerGuidance } from "../../app/targets";
 import { drawPowerProfile } from "../../components/power-profile";
@@ -37,7 +45,11 @@ export class WorkoutRideView {
   private readonly remainingEl: HTMLElement;
   private readonly elapsedEl: HTMLElement;
   private readonly totalRemainingEl: HTMLElement;
+  private readonly modeBadgeEl: HTMLElement;
+  private readonly targetPrefixEl: HTMLElement;
   private readonly targetEl: HTMLElement;
+  private readonly targetUnitEl: HTMLElement;
+  private readonly targetEndEl: HTMLElement;
   private readonly cadenceEl: HTMLElement;
   private readonly powerCardEl: HTMLElement;
   private readonly cadenceCardEl: HTMLElement;
@@ -96,6 +108,7 @@ export class WorkoutRideView {
           <div class="wp-step-block">
             <div class="wp-step-line">
               <span id="wp-step" class="wp-chip"></span>
+              <span id="wp-mode" class="wp-mode-badge" hidden></span>
               <span id="wp-step-label"></span>
             </div>
             <div class="wp-countdown" id="wp-remaining">0:00</div>
@@ -108,7 +121,10 @@ export class WorkoutRideView {
           <div class="wp-live" id="wp-power-card">
             <div class="wp-live-label">Power</div>
             <div class="wp-live-value"><span id="wp-live-power">--</span><span class="wp-live-unit">W</span></div>
-            <div class="wp-live-target">Target <b id="wp-target">0</b> W</div>
+            <div class="wp-live-target" id="wp-target-line">
+              <span id="wp-target-prefix">Target</span>
+              <b id="wp-target">0</b><span id="wp-target-unit"> W</span><span id="wp-target-end"></span>
+            </div>
             <div class="wp-live-guide" id="wp-power-guide"></div>
           </div>
           <div class="wp-live" id="wp-cadence-card">
@@ -143,7 +159,11 @@ export class WorkoutRideView {
     this.remainingEl = q("#wp-remaining");
     this.elapsedEl = q("#wp-elapsed");
     this.totalRemainingEl = q("#wp-total-remaining");
+    this.modeBadgeEl = q("#wp-mode");
+    this.targetPrefixEl = q("#wp-target-prefix");
     this.targetEl = q("#wp-target");
+    this.targetUnitEl = q("#wp-target-unit");
+    this.targetEndEl = q("#wp-target-end");
     this.cadenceEl = q("#wp-cadence");
     this.powerCardEl = q("#wp-power-card");
     this.cadenceCardEl = q("#wp-cadence-card");
@@ -210,13 +230,40 @@ export class WorkoutRideView {
     this.remainingEl.textContent = formatClock(st.stepRemainingS);
     this.elapsedEl.textContent = formatClock(st.totalElapsedS);
     this.totalRemainingEl.textContent = formatClock(st.workoutRemainingS);
-    this.targetEl.textContent = String(st.targetPowerW);
+
+    // Mode-aware target line: ERG power vs SIM grade, including ramp end target.
+    const sim = st.targetMode === WORKOUT_STEP_MODE_SIM;
+    this.el.dataset.mode = sim ? "SIM" : "ERG";
+    this.modeBadgeEl.hidden = false;
+    this.modeBadgeEl.textContent = sim ? "SIM" : "ERG";
+    this.modeBadgeEl.classList.toggle("sim", sim);
+    this.modeBadgeEl.classList.toggle("erg", !sim);
+    const steps = workoutLibrary.find((w) => w.id === st.workoutId)?.steps ?? [];
+    const curStep = steps[st.stepIndex];
+    if (sim) {
+      this.targetPrefixEl.textContent = "SIM grade";
+      this.targetEl.textContent = formatGradePct(st.targetGradeCentiPct);
+      this.targetUnitEl.textContent = "";
+      const curSim = curStep && isSimStep(curStep) ? curStep : null;
+      this.targetEndEl.textContent =
+        curSim && stepIsRamp(curSim)
+          ? ` → ${formatGradePct(curSim.endGradeCentiPct ?? 0)}`
+          : "";
+    } else {
+      this.targetPrefixEl.textContent = "Target";
+      this.targetEl.textContent = String(st.targetPowerW);
+      this.targetUnitEl.textContent = " W";
+      const curErg = curStep && !isSimStep(curStep) ? curStep : null;
+      this.targetEndEl.textContent =
+        curErg && stepIsRamp(curErg) ? ` → ${curErg.endPowerW} W` : "";
+    }
+    this.powerCardEl.classList.toggle("sim", sim);
     this.cadenceEl.textContent = st.targetCadenceRpm > 0 ? String(st.targetCadenceRpm) : "—";
 
-    // Effort colour for the active target, step chip and progress bar.
-    const steps = workoutLibrary.find((w) => w.id === st.workoutId)?.steps ?? [];
+    // Effort colour for the active target, step chip and progress bar. SIM
+    // steps use the grade accent so they never read as an ERG colour.
     const peak = workoutPeakPower(steps);
-    const color = effortColor(powerRatio(st.targetPowerW, peak));
+    const color = sim ? SIM_GRADE_COLOR : effortColor(powerRatio(st.targetPowerW, peak));
     this.el.style.setProperty("--effort", color);
 
     // Whole-workout relative power profile with the live position, plus a
@@ -231,13 +278,16 @@ export class WorkoutRideView {
       const nextIndex = st.stepIndex + 1;
       if (nextIndex < steps.length) {
         const next = steps[nextIndex];
+        const nextSim = isSimStep(next);
         const midPower = (next.startPowerW + next.endPowerW) / 2;
         const badge = document.createElement("span");
         badge.className = "next-badge";
         badge.textContent = "NEXT";
         const dot = document.createElement("span");
         dot.className = "next-dot";
-        dot.style.background = effortColor(powerRatio(midPower, peak));
+        dot.style.background = nextSim
+          ? SIM_GRADE_COLOR
+          : effortColor(powerRatio(midPower, peak));
         const inLabel = document.createElement("span");
         inLabel.textContent = `in ${formatClock(st.stepRemainingS)}`;
         const label = document.createElement("span");
@@ -245,8 +295,8 @@ export class WorkoutRideView {
         label.textContent = next.label || `Step ${nextIndex + 1}`;
         const dur = document.createElement("b");
         dur.textContent = formatClock(next.durationS);
-        const power = document.createElement("b");
-        power.textContent = formatPowerRange(next.startPowerW, next.endPowerW);
+        const target = document.createElement("b");
+        target.textContent = formatStepTargetWithMode(next);
         this.nextEl.append(
           badge,
           dot,
@@ -256,7 +306,7 @@ export class WorkoutRideView {
           document.createTextNode("·"),
           dur,
           document.createTextNode("·"),
-          power,
+          target,
         );
         if (next.targetCadenceRpm > 0) {
           const cad = document.createElement("b");
@@ -298,14 +348,24 @@ export class WorkoutRideView {
     const latestPower = this.telemetry.powerWOrNull;
     const latestCadence = this.telemetry.cadenceRpmOrNull;
 
-    // Live power + guidance.
+    // Live power + guidance. ERG steps compare power to the target; SIM steps
+    // target grade, so power is advisory only and must not read as off-target.
+    const sim = st.targetMode === WORKOUT_STEP_MODE_SIM;
     this.livePowerEl.textContent =
       latestPower !== null ? String(Math.round(latestPower)) : "--";
-    const power = powerGuidance(latestPower, st.targetPowerW);
-    this.powerCardEl.classList.toggle("off", power.off);
-    this.powerGuideEl.textContent = power.guide;
-    this.powerGuideEl.classList.toggle("off", power.off);
-    this.powerGuideEl.classList.toggle("on", power.active && !power.off);
+    if (sim) {
+      this.powerCardEl.classList.remove("off");
+      this.powerCardEl.classList.add("sim");
+      this.powerGuideEl.textContent = "Grade sim · power free";
+      this.powerGuideEl.classList.remove("off", "on");
+    } else {
+      this.powerCardEl.classList.remove("sim");
+      const power = powerGuidance(latestPower, st.targetPowerW);
+      this.powerCardEl.classList.toggle("off", power.off);
+      this.powerGuideEl.textContent = power.guide;
+      this.powerGuideEl.classList.toggle("off", power.off);
+      this.powerGuideEl.classList.toggle("on", power.active && !power.off);
+    }
 
     // Live cadence + guidance (no target cue when targetCadenceRpm is 0).
     this.liveCadenceEl.textContent =

@@ -1,3 +1,5 @@
+import { WORKOUT_STEP_MODE_SIM } from "./protocol.generated";
+
 // Effort colours shared by the workout profile graph, target readouts, and
 // next-step cues. The ratio is relative intensity (power / workout peak), so
 // easy spin is blue, steady teal, tempo amber and threshold+ coral.
@@ -8,9 +10,17 @@ export function effortColor(ratio: number): string {
   return "#fb7185"; // hard / threshold+ — coral
 }
 
-export function workoutPeakPower(steps: { startPowerW: number; endPowerW: number }[]): number {
+export function workoutPeakPower(steps: {
+  startPowerW: number;
+  endPowerW: number;
+  mode?: number;
+}[]): number {
   let peak = 1;
-  for (const s of steps) peak = Math.max(peak, s.startPowerW, s.endPowerW);
+  for (const s of steps) {
+    // SIM steps have no ERG power target and must not skew the power scale.
+    if (s.mode === WORKOUT_STEP_MODE_SIM) continue;
+    peak = Math.max(peak, s.startPowerW, s.endPowerW);
+  }
   return peak;
 }
 

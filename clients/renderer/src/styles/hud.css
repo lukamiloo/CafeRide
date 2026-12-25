@@ -73,6 +73,20 @@ body {
   border-radius: 0.2rem;
   padding: 0.15rem 0.42rem;
 }
+.hw-mode {
+  font-family: var(--font-display);
+  font-size: 0.5rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.2rem;
+  padding: 0.13rem 0.36rem;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.hw-mode.erg { color: var(--amber); border-color: rgba(246, 200, 95, 0.45); background: rgba(246, 200, 95, 0.1); }
+.hw-mode.sim { color: var(--accent); border-color: rgba(79, 209, 197, 0.45); background: rgba(79, 209, 197, 0.12); }
 .hw-targets { display: flex; gap: 8px; align-items: stretch; margin-bottom: 8px; }
 .hw-target {
   flex: 1;
@@ -85,6 +99,7 @@ body {
   transition: border-color 0.15s;
 }
 .hw-target.off { border-color: rgba(251, 113, 133, 0.55); }
+.hw-target.sim { border-color: rgba(79, 209, 197, 0.45); }
 .hw-target-label {
   font-family: var(--font-display);
   font-size: 0.5rem;
@@ -110,6 +125,8 @@ body {
 .hw-unit { font-size: 0.66rem; font-weight: 700; color: var(--muted); letter-spacing: 0; }
 .hw-target-sub { font-family: var(--font-display); font-size: 0.56rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .hw-target-sub b { color: var(--effort, var(--accent)); font-weight: 800; font-size: 0.62rem; }
+.hw-target.sim .hw-target-sub b { color: var(--accent); }
+#hud-target-end { color: var(--muted); font-weight: 700; }
 .hw-guide { font-family: var(--font-display); font-size: 0.56rem; font-weight: 700; min-height: 0.9em; color: var(--muted); }
 .hw-guide.on { color: var(--accent); }
 .hw-guide.off { color: var(--danger); }

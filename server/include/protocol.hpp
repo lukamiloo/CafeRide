@@ -1,4 +1,4 @@
-// CafeRide binary wire protocol (v1).
+// CafeRide binary wire protocol (v2).
 //
 // Every WebSocket message is one frame:
 //   [type:u8][len:u16][payload: len bytes]
@@ -40,6 +40,10 @@ inline void put_u8(std::vector<uint8_t>& b, uint8_t v) {
 inline void put_u16(std::vector<uint8_t>& b, uint16_t v) {
     b.push_back(static_cast<uint8_t>(v & 0xFF));
     b.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+}
+
+inline void put_i16(std::vector<uint8_t>& b, int16_t v) {
+    put_u16(b, static_cast<uint16_t>(v));
 }
 
 inline void put_u32(std::vector<uint8_t>& b, uint32_t v) {
@@ -173,7 +177,9 @@ inline std::vector<uint8_t> build_device_list(const std::vector<DeviceInfo>& dev
 // Build a complete WORKOUT_LIST message.
 // Payload: count:u8, then per workout: id_len:id, name_len:name,
 // step_count:u8, and per step: duration_s:u16, start_w:u16, end_w:u16,
-// cadence:u8, label_len:u8, label:bytes. (Short strings carry a length byte.)
+// cadence:u8, mode:u8 (0 = ERG, 1 = SIM), start_grade_centi_pct:i16,
+// end_grade_centi_pct:i16, label_len:u8, label:bytes. (Short strings carry a
+// length byte.)
 inline std::vector<uint8_t> build_workout_list(const std::vector<Workout>& workouts) {
     std::vector<uint8_t> out;
     out.reserve(3 + workouts.size() * 32);
@@ -201,6 +207,15 @@ inline std::vector<uint8_t> build_workout_list(const std::vector<Workout>& worko
             put_u16(out, static_cast<uint16_t>(std::clamp(st.start_power_w, 0, 65535)));
             put_u16(out, static_cast<uint16_t>(std::clamp(st.end_power_w, 0, 65535)));
             put_u8(out, static_cast<uint8_t>(std::clamp(st.target_cadence_rpm, 0, 255)));
+            const uint8_t mode = static_cast<uint8_t>(st.mode);
+            put_u8(out, mode == WORKOUT_STEP_MODE_SIM ? WORKOUT_STEP_MODE_SIM
+                                                       : WORKOUT_STEP_MODE_ERG);
+            put_i16(out, static_cast<int16_t>(std::clamp(
+                             st.start_grade_centi_pct, kMinSimGradeCentiPct,
+                             kMaxSimGradeCentiPct)));
+            put_i16(out, static_cast<int16_t>(std::clamp(
+                             st.end_grade_centi_pct, kMinSimGradeCentiPct,
+                             kMaxSimGradeCentiPct)));
             put_str(st.label);
         }
     }
@@ -236,6 +251,10 @@ inline std::vector<uint8_t> build_workout_state(const WorkoutSnapshot& s) {
     put_u8(out, s.target_cadence_rpm);
     put_u32(out, s.total_elapsed_s);
     put_u32(out, s.workout_remaining_s);
+    // v2 trailing fields (additive; older decoders ignore them): target mode
+    // and the SIM grade target (0.01 % units; 0 for ERG steps).
+    put_u8(out, static_cast<uint8_t>(s.target_mode));
+    put_i16(out, s.target_grade_centi_pct);
 
     finish_frame(out, payload_start);
     return out;

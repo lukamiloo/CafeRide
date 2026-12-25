@@ -64,6 +64,8 @@ const WS_RUNNING = enumValue("workoutStatuses", "WORKOUT_STATUS_RUNNING");
 const WS_PAUSED = enumValue("workoutStatuses", "WORKOUT_STATUS_PAUSED");
 const WS_FINISHED = enumValue("workoutStatuses", "WORKOUT_STATUS_FINISHED");
 const ERR_WORKOUT_ACTIVE = enumValue("errorCodes", "ERR_WORKOUT_ACTIVE");
+const MODE_STEP_ERG = enumValue("workoutStepModes", "WORKOUT_STEP_MODE_ERG");
+const MODE_STEP_SIM = enumValue("workoutStepModes", "WORKOUT_STEP_MODE_SIM");
 
 // ---- frame helpers --------------------------------------------------------
 function frame(type, payload = new Uint8Array(0)) {
@@ -110,6 +112,11 @@ function pushU16(arr, v) {
   arr.push(v & 0xff, (v >> 8) & 0xff);
 }
 
+function pushI16(arr, v) {
+  const u = v & 0xffff;
+  arr.push(u & 0xff, (u >> 8) & 0xff);
+}
+
 function saveWorkoutPayload(workout) {
   const p = [];
   pushStr(p, workout.id || "");
@@ -118,10 +125,14 @@ function saveWorkoutPayload(workout) {
   p.push(count);
   for (let i = 0; i < count; i++) {
     const s = workout.steps[i];
+    const mode = s.mode === MODE_STEP_SIM ? MODE_STEP_SIM : MODE_STEP_ERG;
     pushU16(p, s.durationS);
     pushU16(p, s.startPowerW);
     pushU16(p, s.endPowerW);
     p.push(s.targetCadenceRpm & 0xff);
+    p.push(mode & 0xff);
+    pushI16(p, s.startGradeCentiPct ?? 0);
+    pushI16(p, s.endGradeCentiPct ?? s.startGradeCentiPct ?? 0);
     pushStr(p, s.label);
   }
   return new Uint8Array(p);
@@ -135,6 +146,11 @@ function parseWorkoutList(buf) {
     const s = dec.decode(buf.subarray(off, off + n));
     off += n;
     return s;
+  };
+  const readI16 = () => {
+    const v = buf[off] | (buf[off + 1] << 8);
+    off += 2;
+    return v >= 0x8000 ? v - 0x10000 : v;
   };
   const out = [];
   for (let i = 0; i < count; i++) {
@@ -150,8 +166,20 @@ function parseWorkoutList(buf) {
       const endPowerW = buf[off] | (buf[off + 1] << 8);
       off += 2;
       const targetCadenceRpm = buf[off++];
+      const mode = buf[off++];
+      const startGradeCentiPct = readI16();
+      const endGradeCentiPct = readI16();
       const label = readStr();
-      steps.push({ durationS, startPowerW, endPowerW, targetCadenceRpm, label });
+      steps.push({
+        label,
+        durationS,
+        mode,
+        startPowerW,
+        endPowerW,
+        startGradeCentiPct,
+        endGradeCentiPct,
+        targetCadenceRpm,
+      });
     }
     out.push({ id, name, steps });
   }
@@ -160,6 +188,7 @@ function parseWorkoutList(buf) {
 
 function parseWorkoutState(buf) {
   let off = 3;
+  const end = 3 + (buf[1] | (buf[2] << 8));
   const status = buf[off++];
   const pauseReason = buf[off++];
   const readStr = () => {
@@ -187,6 +216,14 @@ function parseWorkoutState(buf) {
   };
   const totalElapsedS = rd32();
   const workoutRemainingS = rd32();
+  let targetMode = MODE_STEP_ERG;
+  let targetGradeCentiPct = 0;
+  if (off + 3 <= end) {
+    targetMode = buf[off++];
+    const v = buf[off] | (buf[off + 1] << 8);
+    off += 2;
+    targetGradeCentiPct = v >= 0x8000 ? v - 0x10000 : v;
+  }
   return {
     status,
     pauseReason,
@@ -198,6 +235,8 @@ function parseWorkoutState(buf) {
     stepDurationS,
     stepRemainingS,
     targetPowerW,
+    targetMode,
+    targetGradeCentiPct,
     targetCadenceRpm,
     totalElapsedS,
     workoutRemainingS,
@@ -254,6 +293,9 @@ let simClearedSeen = false;
 let simDuringWorkoutSent = false;
 let ergOffAfterRunning = false;
 let leftoverCleanupDone = false;
+let sawWorkoutSimMode = false;
+let sawWorkoutSimRamp = false;
+let sawWorkoutErgAfterSim = false;
 
 const ws = new WebSocket(url);
 ws.binaryType = "arraybuffer";
@@ -375,24 +417,52 @@ ws.onopen = () => {
     ws.send(frame(MSG_SET_TARGET_POWER, new Uint8Array([MODE_OFF, ...i16(0)])));
   }, 7000));
 
-  // t=7.5s — create a short two-step workout (flat + ramp). Once the server
-  // echoes it in WORKOUT_LIST we start it (see onmessage).
+  // t=7.5s — create a short mixed three-step workout: ERG flat, SIM grade
+  // ramp, ERG power ramp. Once the server echoes it in WORKOUT_LIST we start it.
   createdName = "Smoke " + Date.now();
   timers.push(setTimeout(() => {
     const workout = {
       id: "",
       name: createdName,
       steps: [
-        { label: "Flat", durationS: 2, startPowerW: 100, endPowerW: 100, targetCadenceRpm: 90 },
-        { label: "Ramp", durationS: 2, startPowerW: 100, endPowerW: 200, targetCadenceRpm: 0 },
+        {
+          label: "Flat",
+          durationS: 2,
+          mode: MODE_STEP_ERG,
+          startPowerW: 100,
+          endPowerW: 100,
+          startGradeCentiPct: 0,
+          endGradeCentiPct: 0,
+          targetCadenceRpm: 90,
+        },
+        {
+          label: "Climb",
+          durationS: 2,
+          mode: MODE_STEP_SIM,
+          startPowerW: 0,
+          endPowerW: 0,
+          startGradeCentiPct: 0,
+          endGradeCentiPct: 800,
+          targetCadenceRpm: 0,
+        },
+        {
+          label: "Ramp",
+          durationS: 2,
+          mode: MODE_STEP_ERG,
+          startPowerW: 100,
+          endPowerW: 200,
+          startGradeCentiPct: 0,
+          endGradeCentiPct: 0,
+          targetCadenceRpm: 0,
+        },
       ],
     };
     console.log("→ SAVE_WORKOUT " + createdName);
     ws.send(frame(MSG_SAVE_WORKOUT, saveWorkoutPayload(workout)));
   }, 7500));
 
-  // t=16.0s — finish and evaluate.
-  timers.push(setTimeout(() => evaluate(), 16000));
+  // t=18.0s — finish and evaluate (6 s mixed workout + pause + cleanup).
+  timers.push(setTimeout(() => evaluate(), 18000));
 };
 
 ws.onmessage = (ev) => {
@@ -442,6 +512,13 @@ ws.onmessage = (ev) => {
         simClearedSeen = true;
       }
       if (workoutRunningObserved && mode === MODE_OFF) ergOffAfterRunning = true;
+      if (workoutRunningObserved && mode === MODE_SIM) {
+        sawWorkoutSimMode = true;
+        if (simGrade > 0 && simGrade <= 800) sawWorkoutSimRamp = true;
+      }
+      if (sawWorkoutSimMode && workoutRunningObserved && mode === MODE_ERG) {
+        sawWorkoutErgAfterSim = true;
+      }
       break;
     }
     case MSG_DEVICE_LIST:
@@ -644,20 +721,28 @@ function evaluate() {
     initialList.some((w) => w.id.startsWith("preset-")),
     `${initialList.length} workout(s)`
   );
-  check("SAVE_WORKOUT created the workout", !!savedCreated && savedCreated.steps.length === 2);
+  check("SAVE_WORKOUT created the workout", !!savedCreated && savedCreated.steps.length === 3);
   if (savedCreated) {
-    const [a, b] = savedCreated.steps;
+    const [a, b, c] = savedCreated.steps;
     check(
-      "created workout round-tripped (flat + ramp)",
-      a.startPowerW === 100 && a.endPowerW === 100 && b.startPowerW === 100 &&
-        b.endPowerW === 200 && a.targetCadenceRpm === 90,
-      `${a.label}/${a.durationS}s/${a.startPowerW}-${a.endPowerW}W, ${b.label}/${b.startPowerW}-${b.endPowerW}W`
+      "created workout round-tripped (ERG flat + SIM ramp + ERG ramp)",
+      a.mode === MODE_STEP_ERG &&
+        a.startPowerW === 100 &&
+        a.endPowerW === 100 &&
+        a.targetCadenceRpm === 90 &&
+        b.mode === MODE_STEP_SIM &&
+        b.startGradeCentiPct === 0 &&
+        b.endGradeCentiPct === 800 &&
+        c.mode === MODE_STEP_ERG &&
+        c.startPowerW === 100 &&
+        c.endPowerW === 200,
+      `${a.label}/${a.mode}/${a.startPowerW}-${a.endPowerW}W, ${b.label}/${b.mode}/${b.startGradeCentiPct}-${b.endGradeCentiPct}, ${c.label}/${c.mode}/${c.startPowerW}-${c.endPowerW}W`
     );
   }
   check("START_WORKOUT ran the workout", workoutRunningObserved);
   check(
     "WORKOUT_STATE reported running at step 0",
-    workoutStates.some((s) => s.status === WS_RUNNING && s.stepIndex === 0)
+    workoutStates.some((s) => s.status === WS_RUNNING && s.stepIndex === 0 && s.targetMode === MODE_STEP_ERG)
   );
   check("pause reported (user)", pausedObserved);
   check(
@@ -667,9 +752,20 @@ function evaluate() {
     )
   );
   check(
-    "ramp target interpolated above 100 W",
-    workoutStates.some((s) => s.stepIndex === 1 && s.targetPowerW > 100 && s.targetPowerW <= 200)
+    "SIM step exposed target mode + interpolated grade",
+    workoutStates.some(
+      (s) => s.stepIndex === 1 && s.targetMode === MODE_STEP_SIM && s.targetGradeCentiPct > 0 &&
+        s.targetGradeCentiPct <= 800 && s.targetPowerW === 0
+    )
   );
+  check(
+    "ramp target interpolated above 100 W",
+    workoutStates.some((s) => s.stepIndex === 2 && s.targetMode === MODE_STEP_ERG &&
+      s.targetPowerW > 100 && s.targetPowerW <= 200 && s.targetGradeCentiPct === 0)
+  );
+  check("trainer entered SIM mode during the SIM interval", sawWorkoutSimMode);
+  check("trainer followed the SIM grade ramp", sawWorkoutSimRamp);
+  check("trainer switched back from SIM to ERG for the final ramp", sawWorkoutErgAfterSim);
   check("workout reached finished", finishedObserved);
   check(
     "manual ERG blocked while workout active",

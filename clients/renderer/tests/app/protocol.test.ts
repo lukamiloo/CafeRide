@@ -27,6 +27,8 @@ import {
   TRAINER_MODE_SIM,
   WORKOUT_PAUSE_USER,
   WORKOUT_STATUS_PAUSED,
+  WORKOUT_STEP_MODE_ERG,
+  WORKOUT_STEP_MODE_SIM,
   decodeFrame,
   encodeDeleteWorkout,
   encodeSaveWorkout,
@@ -83,17 +85,20 @@ const DEVICE_LIST_HEX =
 const SCAN_HEX = "080000";
 const SELECT_DEVICE_HEX = "09040000025431";
 // Shared payload: workout { id: "", name: "Café", steps: [Warm up 300s 100->150W @90,
-// Étape 60s 200->200W @0] } with UTF-8 strings.
+// Étape 60s 200->200W @0] } with UTF-8 strings and v2 step fields (mode + grades).
 const WORKOUT_PAYLOAD_HEX =
-  "010005436166c3a9022c01640096005a075761726d2075703c00c800c8000006c38974617065";
+  "010005436166c3a9022c01640096005a0000000000075761726d2075703c00c800c80000000000000006c38974617065";
 // SAVE_WORKOUT has no outer workout count: id, name, step_count, steps.
-const SAVE_WORKOUT_HEX = `0a2500${WORKOUT_PAYLOAD_HEX.slice(2)}`;
+const SAVE_WORKOUT_HEX = `0a2f00${WORKOUT_PAYLOAD_HEX.slice(2)}`;
 const DELETE_WORKOUT_HEX = "0b0300027731";
 const START_WORKOUT_HEX = "0c0300027731";
 const STOP_WORKOUT_HEX = "0d0000";
 const PAUSE_WORKOUT_HEX = "0e010001";
-const WORKOUT_LIST_HEX = `0f2600${WORKOUT_PAYLOAD_HEX}`;
+const WORKOUT_LIST_HEX = `0f3000${WORKOUT_PAYLOAD_HEX}`;
 const WORKOUT_STATE_HEX =
+  "102e0002010277310a53776565742053706f740103095468726573686f6c642c017800f5005abc020000d2040000000000";
+// Pre-v2 WORKOUT_STATE payload (no trailing target_mode/grade) still decodes.
+const WORKOUT_STATE_LEGACY_HEX =
   "102b0002010277310a53776565742053706f740103095468726573686f6c642c017800f5005abc020000d2040000";
 const SET_TRAINER_SIM_HEX = "1102008601";
 // TRAINER_STATE with trailing sim_grade_centi_pct = 390 (0x86 0x01), mode SIM.
@@ -103,8 +108,26 @@ const GOLDEN_WORKOUT: Workout = {
   id: "",
   name: "Café",
   steps: [
-    { label: "Warm up", durationS: 300, startPowerW: 100, endPowerW: 150, targetCadenceRpm: 90 },
-    { label: "Étape", durationS: 60, startPowerW: 200, endPowerW: 200, targetCadenceRpm: 0 },
+    {
+      label: "Warm up",
+      durationS: 300,
+      mode: WORKOUT_STEP_MODE_ERG,
+      startPowerW: 100,
+      endPowerW: 150,
+      startGradeCentiPct: 0,
+      endGradeCentiPct: 0,
+      targetCadenceRpm: 90,
+    },
+    {
+      label: "Étape",
+      durationS: 60,
+      mode: WORKOUT_STEP_MODE_ERG,
+      startPowerW: 200,
+      endPowerW: 200,
+      startGradeCentiPct: 0,
+      endGradeCentiPct: 0,
+      targetCadenceRpm: 0,
+    },
   ],
 };
 
@@ -162,6 +185,8 @@ describe("protocol constants", () => {
     expect(METRIC_HEART_RATE).toBe(1);
     expect(WORKOUT_STATUS_PAUSED).toBe(2);
     expect(WORKOUT_PAUSE_USER).toBe(1);
+    expect(WORKOUT_STEP_MODE_ERG).toBe(0);
+    expect(WORKOUT_STEP_MODE_SIM).toBe(1);
   });
 });
 
@@ -288,10 +313,95 @@ describe("golden vectors decode for every message type", () => {
       stepDurationS: 300,
       stepRemainingS: 120,
       targetPowerW: 245,
+      targetMode: WORKOUT_STEP_MODE_ERG,
+      targetGradeCentiPct: 0,
       targetCadenceRpm: 90,
       totalElapsedS: 700,
       workoutRemainingS: 1234,
     });
+  });
+
+  it("decodes pre-v2 WORKOUT_STATE with default ERG mode and 0 grade", () => {
+    const legacy = decodeHex(WORKOUT_STATE_LEGACY_HEX)?.workoutState;
+    expect(legacy?.targetPowerW).toBe(245);
+    expect(legacy?.targetMode).toBe(WORKOUT_STEP_MODE_ERG);
+    expect(legacy?.targetGradeCentiPct).toBe(0);
+  });
+
+  it("decodes SIM grade steps and WORKOUT_STATE target mode/grade", () => {
+    const mixed: Workout = {
+      id: "w2",
+      name: "Grades",
+      steps: [
+        {
+          label: "Climb",
+          durationS: 120,
+          mode: WORKOUT_STEP_MODE_SIM,
+          startPowerW: 0,
+          endPowerW: 0,
+          startGradeCentiPct: -250,
+          endGradeCentiPct: 750,
+          targetCadenceRpm: 0,
+        },
+        {
+          label: "Spin",
+          durationS: 60,
+          startPowerW: 150,
+          endPowerW: 150,
+          targetCadenceRpm: 90,
+        },
+      ],
+    };
+    const save = encodeSaveWorkout(mixed);
+    const stepBytes = save.slice(3);
+    const payload = [1, ...stepBytes];
+    const list = new Uint8Array(3 + payload.length);
+    list[0] = MSG_WORKOUT_LIST;
+    list[1] = payload.length & 0xff;
+    list[2] = payload.length >> 8;
+    list.set(payload, 3);
+    const decoded = decodeFrame(toBuffer(list))?.workouts;
+    expect(decoded).toEqual([
+      {
+        id: "w2",
+        name: "Grades",
+        steps: [
+          {
+            label: "Climb",
+            durationS: 120,
+            mode: WORKOUT_STEP_MODE_SIM,
+            startPowerW: 0,
+            endPowerW: 0,
+            startGradeCentiPct: -250,
+            endGradeCentiPct: 750,
+            targetCadenceRpm: 0,
+          },
+          {
+            label: "Spin",
+            durationS: 60,
+            mode: WORKOUT_STEP_MODE_ERG,
+            startPowerW: 150,
+            endPowerW: 150,
+            startGradeCentiPct: 0,
+            endGradeCentiPct: 0,
+            targetCadenceRpm: 90,
+          },
+        ],
+      },
+    ]);
+
+    // WORKOUT_STATE trailing fields: SIM mode + -4.25 % grade (0xfe57 -> 57 fe).
+    const statePayload = [
+      1, 0, 2, 119, 50, 2, 72, 105,
+      0, 1, 5, 67, 108, 105, 109, 98,
+      120, 0, 60, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0,
+      WORKOUT_STEP_MODE_SIM, 0x57, 0xfe,
+    ];
+    const stateFrame = new Uint8Array([MSG_WORKOUT_STATE, statePayload.length, 0, ...statePayload]);
+    const st = decodeFrame(toBuffer(stateFrame))?.workoutState;
+    expect(st?.targetMode).toBe(WORKOUT_STEP_MODE_SIM);
+    expect(st?.targetGradeCentiPct).toBe(-425);
+    expect(st?.targetPowerW).toBe(0);
   });
 });
 

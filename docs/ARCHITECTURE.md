@@ -118,7 +118,7 @@ CafeRide/
 
 ---
 
-## 4. Binary wire protocol (v1)
+## 4. Binary wire protocol (v2)
 
 All integers are **little-endian** (matches BLE FTMS byte order). Every WebSocket
 binary message is exactly one frame:
@@ -130,7 +130,8 @@ binary message is exactly one frame:
 ```
 
 `len` is the payload length in bytes. The protocol is additive: adding a message
-type or a trailing field never breaks an older client.
+type or a trailing field never breaks an older client. (v2 extended the workout
+step record with a target mode and SIM grade fields; see `docs/protocol.md`.)
 
 Wire constants — message types (`MSG_*`), error codes (`ERR_*`), trainer modes
 and control states, device kinds, metric codes, and workout statuses/pause

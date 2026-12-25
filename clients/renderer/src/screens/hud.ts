@@ -10,14 +10,22 @@ import {
   WORKOUT_STATUS_PAUSED,
   WORKOUT_STATUS_FINISHED,
   WORKOUT_STATUS_IDLE,
+  WORKOUT_STEP_MODE_SIM,
+  SIM_GRADE_COLOR,
   effortColor,
+  isSimStep,
+  stepIsRamp,
   workoutPeakPower,
   powerRatio,
   type SensorSample,
   type Workout,
   type WorkoutState,
 } from "@caferide/core";
-import { formatClock, formatPowerRange } from "../app/format";
+import {
+  formatClock,
+  formatGradePct,
+  formatStepTargetWithMode,
+} from "../app/format";
 import { parseHudRideState, type HudRideState } from "../app/hud-state";
 import {
   displayedDistance,
@@ -78,9 +86,13 @@ export class HudScreen {
   private readonly stepEl: HTMLElement;
   private readonly stepLabelEl: HTMLElement;
   private readonly pausedEl: HTMLElement;
+  private readonly modeEl: HTMLElement;
   private readonly totalEl: HTMLElement;
   private readonly remainingEl: HTMLElement;
+  private readonly targetPrefixEl: HTMLElement;
   private readonly targetEl: HTMLElement;
+  private readonly targetUnitEl: HTMLElement;
+  private readonly targetEndEl: HTMLElement;
   private readonly cadenceEl: HTMLElement;
   private readonly livePowerEl: HTMLElement;
   private readonly liveCadenceEl: HTMLElement;
@@ -131,6 +143,7 @@ export class HudScreen {
       <div id="hud-workout" hidden>
         <div class="hw-head">
           <span id="hud-step" class="hw-step">Step 1/1</span>
+          <span id="hud-mode" class="hw-mode" hidden></span>
           <span id="hud-step-label"></span>
           <span class="hw-spacer"></span>
           <span id="hud-paused" class="hw-paused" hidden>PAUSED</span>
@@ -141,7 +154,7 @@ export class HudScreen {
           <div class="hw-target" id="hud-power-card">
             <div class="hw-target-label">Power</div>
             <div class="hw-target-value"><span id="hud-live-power">--</span><span class="hw-unit">W</span></div>
-            <div class="hw-target-sub">Target <b id="hud-target">0</b> W</div>
+            <div class="hw-target-sub" id="hud-target-line"><span id="hud-target-prefix">Target</span> <b id="hud-target">0</b><span id="hud-target-unit"> W</span><span id="hud-target-end"></span></div>
             <div class="hw-guide" id="hud-power-guide"></div>
           </div>
           <div class="hw-target" id="hud-cadence-card">
@@ -189,9 +202,13 @@ export class HudScreen {
     this.stepEl = q("#hud-step");
     this.stepLabelEl = q("#hud-step-label");
     this.pausedEl = q("#hud-paused");
+    this.modeEl = q("#hud-mode");
     this.totalEl = q("#hud-total");
     this.remainingEl = q("#hud-remaining");
+    this.targetPrefixEl = q("#hud-target-prefix");
     this.targetEl = q("#hud-target");
+    this.targetUnitEl = q("#hud-target-unit");
+    this.targetEndEl = q("#hud-target-end");
     this.cadenceEl = q("#hud-cadence");
     this.livePowerEl = q("#hud-live-power");
     this.liveCadenceEl = q("#hud-live-cadence");
@@ -474,24 +491,56 @@ export class HudScreen {
     const paused = st.status === WORKOUT_STATUS_PAUSED;
     const steps = this.store.state.workoutLibrary.find((w) => w.id === st.workoutId)?.steps ?? [];
     const peak = workoutPeakPower(steps);
-    this.el.style.setProperty("--effort", effortColor(powerRatio(st.targetPowerW, peak)));
+    const sim = st.targetMode === WORKOUT_STEP_MODE_SIM;
+    this.el.style.setProperty("--effort", sim ? SIM_GRADE_COLOR : effortColor(powerRatio(st.targetPowerW, peak)));
 
     this.stepEl.textContent = `Step ${st.stepIndex + 1}/${st.stepCount}`;
     this.stepLabelEl.textContent = st.stepLabel;
     this.pausedEl.hidden = !paused;
+    this.modeEl.hidden = false;
+    this.modeEl.textContent = sim ? "SIM" : "ERG";
+    this.modeEl.classList.toggle("sim", sim);
+    this.modeEl.classList.toggle("erg", !sim);
     this.totalEl.textContent = `Total ${formatClock(st.totalElapsedS)}`;
     this.remainingEl.textContent = formatClock(st.stepRemainingS);
+
+    // Mode-aware target: ERG power vs SIM grade, with ramp end when present.
+    const curStep = steps[st.stepIndex];
+    if (sim) {
+      this.targetPrefixEl.textContent = "SIM grade";
+      this.targetEl.textContent = formatGradePct(st.targetGradeCentiPct);
+      this.targetUnitEl.textContent = "";
+      const curSim = curStep && isSimStep(curStep) ? curStep : null;
+      this.targetEndEl.textContent =
+        curSim && stepIsRamp(curSim)
+          ? ` → ${formatGradePct(curSim.endGradeCentiPct ?? 0)}`
+          : "";
+    } else {
+      this.targetPrefixEl.textContent = "Target";
+      this.targetEl.textContent = String(st.targetPowerW);
+      this.targetUnitEl.textContent = " W";
+      const curErg = curStep && !isSimStep(curStep) ? curStep : null;
+      this.targetEndEl.textContent =
+        curErg && stepIsRamp(curErg) ? ` → ${curErg.endPowerW} W` : "";
+    }
+
     const latestPower = this.telemetry.powerWOrNull;
     const latestCadence = this.telemetry.cadenceRpmOrNull;
     // Live power + guidance (small target underneath).
     this.livePowerEl.textContent =
       latestPower !== null ? String(Math.round(latestPower)) : "--";
-    this.targetEl.textContent = String(st.targetPowerW);
-    const power = powerGuidance(latestPower, st.targetPowerW);
-    this.powerCardEl.classList.toggle("off", power.off);
-    this.powerGuideEl.textContent = power.guide;
-    this.powerGuideEl.classList.toggle("off", power.off);
-    this.powerGuideEl.classList.toggle("on", power.active && !power.off);
+    this.powerCardEl.classList.toggle("sim", sim);
+    if (sim) {
+      this.powerCardEl.classList.remove("off");
+      this.powerGuideEl.textContent = "Grade sim";
+      this.powerGuideEl.classList.remove("off", "on");
+    } else {
+      const power = powerGuidance(latestPower, st.targetPowerW);
+      this.powerCardEl.classList.toggle("off", power.off);
+      this.powerGuideEl.textContent = power.guide;
+      this.powerGuideEl.classList.toggle("off", power.off);
+      this.powerGuideEl.classList.toggle("on", power.active && !power.off);
+    }
 
     // Live cadence + guidance (no target cue when targetCadenceRpm is 0).
     this.liveCadenceEl.textContent =
@@ -530,7 +579,9 @@ export class HudScreen {
     const next = steps[nextIndex];
     const dot = document.createElement("span");
     dot.className = "next-dot";
-    dot.style.background = effortColor(powerRatio((next.startPowerW + next.endPowerW) / 2, peak));
+    dot.style.background = isSimStep(next)
+      ? SIM_GRADE_COLOR
+      : effortColor(powerRatio((next.startPowerW + next.endPowerW) / 2, peak));
 
     const pre = document.createElement("span");
     pre.textContent = `Next in ${formatClock(st.stepRemainingS)} · `;
@@ -541,10 +592,7 @@ export class HudScreen {
 
     const cadence = next.targetCadenceRpm > 0 ? ` · ${next.targetCadenceRpm} rpm` : "";
     const tail = document.createElement("span");
-    tail.textContent = ` · ${formatClock(next.durationS)} · ${formatPowerRange(
-      next.startPowerW,
-      next.endPowerW,
-    )}${cadence}`;
+    tail.textContent = ` · ${formatClock(next.durationS)} · ${formatStepTargetWithMode(next)}${cadence}`;
 
     this.nextEl.append(dot, pre, label, tail);
     this.nextEl.hidden = false;

@@ -1,4 +1,4 @@
-// CafeRide binary wire protocol (v1) — TypeScript decoder / encoders.
+// CafeRide binary wire protocol (v2) — TypeScript decoder / encoders.
 //
 // Every WebSocket message is one frame:
 //   [type:u8][len:u16][payload: len bytes]
@@ -28,6 +28,8 @@ import {
   MSG_WORKOUT_LIST,
   MSG_WORKOUT_STATE,
   MSG_SET_TRAINER_SIM,
+  WORKOUT_STEP_MODE_ERG,
+  WORKOUT_STEP_MODE_SIM,
 } from "./protocol.generated";
 
 export * from "./protocol.generated";
@@ -67,8 +69,13 @@ export interface DeviceInfo {
 export interface WorkoutStep {
   label: string;
   durationS: number;
+  /** WORKOUT_STEP_MODE_ERG (0, default when omitted) or WORKOUT_STEP_MODE_SIM (1). */
+  mode?: number;
   startPowerW: number;
   endPowerW: number;
+  /** SIM target gradient in 0.01 % units (-2000..+2000); ignored for ERG. */
+  startGradeCentiPct?: number;
+  endGradeCentiPct?: number;
   targetCadenceRpm: number; // 0 = no cue
 }
 
@@ -88,7 +95,9 @@ export interface WorkoutState {
   stepLabel: string;
   stepDurationS: number;
   stepRemainingS: number;
-  targetPowerW: number;
+  targetPowerW: number; // ERG current interpolated target; 0 for SIM steps
+  targetMode: number; // WORKOUT_STEP_MODE_ERG | WORKOUT_STEP_MODE_SIM
+  targetGradeCentiPct: number; // SIM current interpolated grade (0.01 % units); 0 for ERG
   targetCadenceRpm: number;
   totalElapsedS: number;
   workoutRemainingS: number;
@@ -249,7 +258,9 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
         const steps: WorkoutStep[] = [];
         let ok = true;
         for (let j = 0; j < stepCount; ++j) {
-          if (off + 7 > end) {
+          // v2 step: duration:u16, start_w:u16, end_w:u16, cadence:u8,
+          // mode:u8, start_grade:i16, end_grade:i16, label_str.
+          if (off + 12 > end) {
             ok = false;
             break;
           }
@@ -261,13 +272,28 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
           off += 2;
           const targetCadenceRpm = view.getUint8(off);
           off += 1;
+          const mode = view.getUint8(off);
+          off += 1;
+          const startGradeCentiPct = view.getInt16(off, true);
+          off += 2;
+          const endGradeCentiPct = view.getInt16(off, true);
+          off += 2;
           const labelR = readStr(off);
           if (!labelR) {
             ok = false;
             break;
           }
           off = labelR[1];
-          steps.push({ label: labelR[0], durationS, startPowerW, endPowerW, targetCadenceRpm });
+          steps.push({
+            label: labelR[0],
+            durationS,
+            mode,
+            startPowerW,
+            endPowerW,
+            startGradeCentiPct,
+            endGradeCentiPct,
+            targetCadenceRpm,
+          });
         }
         if (!ok) break;
         msg.workouts.push({ id: idR[0], name: nameR[0], steps });
@@ -308,6 +334,15 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
       const totalElapsedS = view.getUint32(off, true);
       off += 4;
       const workoutRemainingS = view.getUint32(off, true);
+      off += 4;
+      // v2 trailing target fields: target_mode:u8, target_grade_centi_pct:i16.
+      // Older 4-field-layout payloads decode with ERG / 0 grade defaults.
+      let targetMode: number = WORKOUT_STEP_MODE_ERG;
+      let targetGradeCentiPct = 0;
+      if (off + 3 <= end) {
+        targetMode = view.getUint8(off);
+        targetGradeCentiPct = view.getInt16(off + 1, true);
+      }
       msg.workoutState = {
         status,
         pauseReason,
@@ -319,6 +354,8 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
         stepDurationS,
         stepRemainingS,
         targetPowerW,
+        targetMode,
+        targetGradeCentiPct,
         targetCadenceRpm,
         totalElapsedS,
         workoutRemainingS,
@@ -390,6 +427,11 @@ function pushU16(p: number[], v: number): void {
   p.push(v & 0xff, (v >> 8) & 0xff);
 }
 
+function pushI16(p: number[], v: number): void {
+  const n = Math.max(-32768, Math.min(32767, Math.round(Number.isFinite(v) ? v : 0)));
+  p.push(n & 0xff, (n >> 8) & 0xff);
+}
+
 function buildFrame(type: number, payload: number[]): Uint8Array {
   const out = new Uint8Array(3 + payload.length);
   out[0] = type;
@@ -408,10 +450,14 @@ export function encodeSaveWorkout(workout: Workout): Uint8Array {
   p.push(count);
   for (let i = 0; i < count; ++i) {
     const s = workout.steps[i];
+    const mode = s.mode === WORKOUT_STEP_MODE_SIM ? WORKOUT_STEP_MODE_SIM : WORKOUT_STEP_MODE_ERG;
     pushU16(p, s.durationS);
     pushU16(p, s.startPowerW);
     pushU16(p, s.endPowerW);
     p.push(s.targetCadenceRpm & 0xff);
+    p.push(mode & 0xff);
+    pushI16(p, s.startGradeCentiPct ?? 0);
+    pushI16(p, s.endGradeCentiPct ?? s.startGradeCentiPct ?? 0);
     pushStr(p, s.label);
   }
   return buildFrame(MSG_SAVE_WORKOUT, p);
