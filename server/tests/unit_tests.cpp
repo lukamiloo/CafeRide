@@ -1,11 +1,16 @@
 // Minimal dependency-free unit tests for the pure components: the wire protocol
 // builders and the BLE parsers. Run via CTest (`ctest`) or directly.
+#include "ble_control.hpp"
+#include "ble_device_registry.hpp"
 #include "ble_parsers.hpp"
+#include "ble_sensor_cache.hpp"
+#include "ftms_codec.hpp"
 #include "protocol.hpp"
 #include "protocol_reader.hpp"
 #include "workout.hpp"
 #include "workout_store.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -391,6 +397,281 @@ void test_parsers() {
     }
 }
 
+void test_ftms_codec() {
+    using namespace caferide::ble;
+    std::printf("ftms codec\n");
+
+    CHECK_EQ(FtmsCommandCodec::kOpcodeRequestControl, 0x00);
+    CHECK_EQ(FtmsCommandCodec::kOpcodeSetTargetPower, 0x05);
+    CHECK_EQ(FtmsCommandCodec::kResponseOpcode, 0x80);
+    CHECK_EQ(FtmsCommandCodec::kResultSuccess, 0x01);
+    CHECK_EQ(FtmsCommandCodec::kMinTargetPowerW, 0);
+    CHECK_EQ(FtmsCommandCodec::kMaxTargetPowerW, 2000);
+
+    auto req = FtmsCommandCodec::request_control();
+    CHECK_EQ(req.size(), 1u);
+    if (req.size() == 1) CHECK_EQ(req[0], 0x00);
+
+    auto check_target = [](int watts, uint8_t lo, uint8_t hi) {
+        auto b = FtmsCommandCodec::set_target_power(watts);
+        CHECK_EQ(b.size(), 3u);
+        if (b.size() == 3) {
+            CHECK_EQ(b[0], 0x05);
+            CHECK_EQ(b[1], lo);
+            CHECK_EQ(b[2], hi);
+        }
+    };
+    check_target(0, 0x00, 0x00);
+    check_target(150, 0x96, 0x00);
+    check_target(2000, 0xD0, 0x07);
+    // Clamps to 0..2000 W.
+    check_target(-50, 0x00, 0x00);
+    check_target(2500, 0xD0, 0x07);
+
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(-1), 0);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(0), 0);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(150), 150);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(2000), 2000);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(2001), 2000);
+}
+
+void test_control_point() {
+    using namespace caferide::ble;
+    std::printf("control point\n");
+
+    ControlPoint cp;
+    CHECK(!cp.available());
+    CHECK(!cp.has_control());
+    CHECK(!cp.erg_active());
+    CHECK_EQ(cp.target_w(), 0);
+    int watts = 0;
+    CHECK(!cp.take_desired(watts));
+
+    // Target queue: clamp, last-write-wins, consumed by take_desired.
+    cp.post_target(150);
+    cp.post_target(200);
+    CHECK(cp.take_desired(watts));
+    CHECK_EQ(watts, 200);
+    CHECK(!cp.take_desired(watts));
+    cp.post_target(-25);
+    CHECK(cp.take_desired(watts));
+    CHECK_EQ(watts, 0);
+    cp.post_target(9999);
+    CHECK(cp.take_desired(watts));
+    CHECK_EQ(watts, 2000);
+    cp.post_target(180);
+    cp.release();
+    CHECK(cp.take_desired(watts));
+    CHECK_EQ(watts, 0);
+    CHECK(!cp.take_desired(watts));
+
+    cp.set_available(true);
+    CHECK(cp.available());
+    cp.set_available(false);
+    CHECK(!cp.available());
+
+    // clear_response drops a pending indication.
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00, 0x01});
+    cp.clear_response();
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::NoResponse);
+
+    // Indication decoding: Ok / Rejected / Unexpected / short.
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00, 0x01});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Ok);
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00, 0x02});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Rejected);
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x05, 0x01});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Rejected);
+    cp.on_indication(std::vector<uint8_t>{0x7f, 0x00, 0x01});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Unexpected);
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Unexpected);
+
+    // interrupt() wakes a blocked await_response immediately.
+    {
+        std::atomic<int> result{-1};
+        std::thread waiter([&] {
+            result.store(static_cast<int>(cp.await_response(0x05, 5000)));
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const auto t0 = std::chrono::steady_clock::now();
+        cp.interrupt();
+        waiter.join();
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - t0)
+                                    .count();
+        CHECK_EQ(result.load(), static_cast<int>(ControlPoint::Result::NoResponse));
+        CHECK(elapsed_ms < 1000);
+    }
+
+    // reset() clears flags/interrupt and re-arms await_response().
+    cp.reset();
+    CHECK(!cp.available());
+    CHECK(!cp.has_control());
+    CHECK(!cp.erg_active());
+    CHECK_EQ(cp.target_w(), 0);
+    CHECK(!cp.take_desired(watts));
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x05, 0x01});
+    CHECK(cp.await_response(0x05, 10) == ControlPoint::Result::Ok);
+
+    // apply_target records a successful target and ERG state.
+    cp.mark_control_granted();
+    CHECK(cp.has_control());
+    cp.apply_target(150);
+    CHECK_EQ(cp.target_w(), 150);
+    CHECK(cp.erg_active());
+    cp.apply_target(0);
+    CHECK_EQ(cp.target_w(), 0);
+    CHECK(!cp.erg_active());
+}
+
+void test_sensor_cache() {
+    using namespace caferide::ble;
+    using Clock = SensorCache::Clock;
+    constexpr uint8_t kPower = caferide::METRIC_POWER;
+    constexpr uint8_t kCadence = caferide::METRIC_CADENCE;
+    constexpr uint8_t kSpeed = caferide::METRIC_SPEED;
+    constexpr uint8_t kDistance = caferide::METRIC_DISTANCE;
+    constexpr uint8_t kHeartRate = caferide::METRIC_HEART_RATE;
+    std::printf("sensor cache\n");
+
+    SensorCache cache;
+    std::atomic<bool> trainer_connected{false};
+    std::atomic<bool> cadence_connected{false};
+    auto latest = [&](uint8_t metric, float& v, uint32_t& t) {
+        return cache.latest(metric, trainer_connected, cadence_connected, v, t);
+    };
+    const auto t0 = Clock::now();
+    float value = 0.f;
+    uint32_t ts = 0;
+
+    // Trainer not connected: latest() refuses even after samples arrive.
+    const std::vector<uint8_t> bike{0x44, 0x00, 0x10, 0x0E, 0xB4, 0x00, 0xC8, 0x00};
+    // flags=0x0044: speed=3600 (0.01 km/h -> 10 m/s), cadence=180 (90 rpm),
+    // power=200 W.
+    cache.on_bike(bike, t0);
+    CHECK(!latest(kPower, value, ts));
+
+    trainer_connected.store(true);
+    CHECK(latest(kPower, value, ts));
+    CHECK(std::fabs(value - 200.f) < 1e-4f);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 90.f) < 1e-4f);
+    CHECK(latest(kSpeed, value, ts));
+    CHECK(std::fabs(value - 10.f) < 1e-3f);
+    CHECK(latest(kDistance, value, ts));
+    CHECK(std::fabs(value) < 1e-4f);
+
+    // Distance integrates speed over a sane dt (< 2 s).
+    cache.on_bike(bike, t0 + std::chrono::seconds(1));
+    CHECK(latest(kDistance, value, ts));
+    CHECK(std::fabs(value - 10.f) < 1e-2f);
+    // Larger gaps do not integrate.
+    cache.on_bike(bike, t0 + std::chrono::seconds(5));
+    CHECK(latest(kDistance, value, ts));
+    CHECK(std::fabs(value - 10.f) < 1e-2f);
+
+    // HR sample.
+    cache.on_hr(std::vector<uint8_t>{0x00, 0x50}, t0);
+    CHECK(latest(kHeartRate, value, ts));
+    CHECK(std::fabs(value - 80.f) < 1e-4f);
+
+    // Dedicated cadence sensor overrides trainer cadence while connected.
+    cache.on_csc(std::vector<uint8_t>{0x02, 0x00, 0x00, 0x00, 0x00}, t0);
+    cache.on_csc(std::vector<uint8_t>{0x02, 0x02, 0x00, 0x00, 0x04}, t0);
+    cadence_connected.store(true);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+    cadence_connected.store(false);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 90.f) < 1e-4f);
+
+    // clear_for(Trainer) resets trainer metrics, not HR/cadence cache.
+    cache.clear_for(caferide::DeviceKind::Trainer);
+    CHECK(!latest(kPower, value, ts));
+    CHECK(!latest(kCadence, value, ts));
+    CHECK(!latest(kSpeed, value, ts));
+    CHECK(!latest(kDistance, value, ts));
+    CHECK(latest(kHeartRate, value, ts));
+    cadence_connected.store(true);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+
+    // clear_for(Cadence) only clears dedicated cadence; HR stays.
+    cache.clear_for(caferide::DeviceKind::Cadence);
+    CHECK(!latest(kCadence, value, ts));
+    CHECK(latest(kHeartRate, value, ts));
+}
+
+void test_device_registry() {
+    using namespace caferide::ble;
+    using caferide::DeviceInfo;
+    using caferide::DeviceKind;
+    std::printf("device registry\n");
+
+    DeviceRegistry registry;
+    CHECK(registry.devices().empty());
+    CHECK(!registry.contains("t1", DeviceKind::Trainer));
+    CHECK(!registry.is_active("t1", DeviceKind::Trainer));
+
+    // set_active inserts an unknown id at the front as connected.
+    registry.set_active(DeviceKind::Trainer, "t1");
+    auto devices = registry.devices();
+    CHECK_EQ(devices.size(), 1u);
+    if (!devices.empty()) {
+        CHECK(devices[0].id == "t1");
+        CHECK(devices[0].kind == DeviceKind::Trainer);
+        CHECK(devices[0].connected);
+        CHECK_EQ(devices[0].rssi, 0);
+    }
+    CHECK(registry.contains("t1", DeviceKind::Trainer));
+    CHECK(registry.is_active("t1", DeviceKind::Trainer));
+    CHECK(!registry.contains("t1", DeviceKind::HeartRate));
+
+    // merge preserves a missing active link at the front as connected.
+    registry.merge_scan_results(std::vector<DeviceInfo>{
+        {DeviceKind::HeartRate, -50, false, "h1", "Strap"},
+        {DeviceKind::Trainer, -40, false, "t2", "Trainer2"},
+    });
+    devices = registry.devices();
+    CHECK_EQ(devices.size(), 3u);
+    if (devices.size() == 3) {
+        CHECK(devices[0].id == "t1");
+        CHECK(devices[0].connected);
+        CHECK(devices[1].id == "h1");
+        CHECK(!devices[1].connected);
+        CHECK(devices[2].id == "t2");
+        CHECK(!devices[2].connected);
+    }
+
+    // Active id present in scan results is marked connected and not duplicated.
+    registry.merge_scan_results(std::vector<DeviceInfo>{
+        {DeviceKind::Trainer, -35, false, "t1", "Trainer1"},
+        {DeviceKind::HeartRate, -55, false, "h1", "Strap"},
+    });
+    devices = registry.devices();
+    CHECK_EQ(devices.size(), 2u);
+    if (devices.size() == 2) {
+        CHECK(devices[0].id == "t1");
+        CHECK(devices[0].connected);
+        CHECK_EQ(devices[0].rssi, -35);
+        CHECK(devices[1].id == "h1");
+        CHECK(!devices[1].connected);
+    }
+
+    auto lookup = registry.lookup("t1", DeviceKind::Trainer);
+    CHECK(lookup.found);
+    CHECK(lookup.active);
+    lookup = registry.lookup("h1", DeviceKind::Trainer);
+    CHECK(!lookup.found);
+    CHECK(!lookup.active);
+
+    registry.clear_active(DeviceKind::Trainer);
+    CHECK(!registry.is_active("t1", DeviceKind::Trainer));
+    devices = registry.devices();
+    if (!devices.empty()) CHECK(!devices[0].connected);
+}
+
 void test_workout_runner() {
     using Runner = caferide::WorkoutRunner;
     using Clock = Runner::Clock;
@@ -620,6 +901,10 @@ int main() {
     test_protocol_reader();
     test_generated_protocol();
     test_parsers();
+    test_ftms_codec();
+    test_control_point();
+    test_sensor_cache();
+    test_device_registry();
     test_workout_runner();
     test_workout_store();
 

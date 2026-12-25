@@ -1,6 +1,8 @@
 #include "ble_control.hpp"
 
-#include <algorithm>
+#include "ftms_codec.hpp"
+
+#include <chrono>
 
 namespace caferide::ble {
 
@@ -26,7 +28,7 @@ int ControlPoint::target_w() const {
 
 void ControlPoint::post_target(int watts) {
     std::lock_guard<std::mutex> lock(m_);
-    desired_w_ = std::clamp(watts, 0, 2000);
+    desired_w_ = FtmsCommandCodec::clamp_target_power(watts);
 }
 
 void ControlPoint::release() {
@@ -70,8 +72,12 @@ ControlPoint::Result ControlPoint::await_response(uint8_t opcode, int timeout_ms
     auto resp = std::move(*response_);
     response_.reset();
 
-    if (resp.size() < 3 || resp[0] != 0x80) return Result::Unexpected;
-    return (resp[1] == opcode && resp[2] == 0x01) ? Result::Ok : Result::Rejected;
+    if (resp.size() < 3 || resp[0] != FtmsCommandCodec::kResponseOpcode) {
+        return Result::Unexpected;
+    }
+    return (resp[1] == opcode && resp[2] == FtmsCommandCodec::kResultSuccess)
+               ? Result::Ok
+               : Result::Rejected;
 }
 
 void ControlPoint::interrupt() {

@@ -8,8 +8,12 @@ add_executable(caferide-backend
     src/ws_server.cpp
     src/sensors.cpp
     src/ble_source.cpp
+    src/ble_worker.cpp
+    src/ble_sensor_cache.cpp
+    src/ble_device_registry.cpp
     src/ble_parsers.cpp
     src/ble_control.cpp
+    src/ftms_codec.cpp
     src/prefs.cpp
     src/workout.cpp
     src/workout_store.cpp
@@ -54,10 +58,15 @@ else()
     target_compile_options(caferide-backend PRIVATE -Wall -Wextra)
 endif()
 
-# ---- Unit tests (protocol + parsers + workout runner/store; no hardware) ----
+# ---- Unit tests (protocol + parsers + control/cache/registry + workouts;
+#      no hardware, no SimpleBLE) ----
 add_executable(caferide-tests
     tests/unit_tests.cpp
     src/ble_parsers.cpp
+    src/ble_control.cpp
+    src/ftms_codec.cpp
+    src/ble_sensor_cache.cpp
+    src/ble_device_registry.cpp
     src/workout.cpp
     src/workout_store.cpp
 )
