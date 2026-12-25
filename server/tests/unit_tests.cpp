@@ -1,11 +1,17 @@
 // Minimal dependency-free unit tests for the pure components: the wire protocol
 // builders and the BLE parsers. Run via CTest (`ctest`) or directly.
+#include "ble_control.hpp"
+#include "ble_device_registry.hpp"
 #include "ble_parsers.hpp"
+#include "ble_sensor_cache.hpp"
+#include "ftms_codec.hpp"
 #include "protocol.hpp"
 #include "protocol_reader.hpp"
+#include "sensors.hpp"
 #include "workout.hpp"
 #include "workout_store.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -73,14 +80,31 @@ void test_protocol() {
     CHECK_EQ(list[5], 5);   // name length
     CHECK(std::string(list.begin() + 6, list.end()) == "Power");
 
-    // TRAINER_STATE: mode:u8 target:i16 control:u8.
+    // TRAINER_STATE: mode:u8 target:i16 control:u8 sim_grade_centi_pct:i16.
     auto state = caferide::build_trainer_state(caferide::TRAINER_MODE_ERG, 150,
                                                caferide::TRAINER_CONTROL_ACQUIRED);
+    CHECK_EQ(state.size(), 9u);
     CHECK_EQ(state[0], 0x06);
-    CHECK_EQ(state[1], 4);
+    CHECK_EQ(state[1], 6);
+    CHECK_EQ(state[2], 0);
     CHECK_EQ(state[3], caferide::TRAINER_MODE_ERG);
     CHECK_EQ(state[4] | (state[5] << 8), 150);
     CHECK_EQ(state[6], caferide::TRAINER_CONTROL_ACQUIRED);
+    CHECK_EQ(state[7] | (state[8] << 8), 0); // default trailing sim grade
+
+    // SIM mode appends signed i16 LE grade centi-percent.
+    auto sim = caferide::build_trainer_state(caferide::TRAINER_MODE_SIM, 0,
+                                             caferide::TRAINER_CONTROL_ACQUIRED, 390);
+    CHECK_EQ(sim.size(), 9u);
+    CHECK_EQ(sim[3], caferide::TRAINER_MODE_SIM);
+    CHECK_EQ(sim[4] | (sim[5] << 8), 0);
+    CHECK_EQ(sim[6], caferide::TRAINER_CONTROL_ACQUIRED);
+    CHECK_EQ(sim[7], 0x86);
+    CHECK_EQ(sim[8], 0x01);
+    auto neg = caferide::build_trainer_state(caferide::TRAINER_MODE_SIM, 0,
+                                             caferide::TRAINER_CONTROL_ACQUIRED, -250);
+    CHECK_EQ(neg[7], 0x06);
+    CHECK_EQ(neg[8], 0xFF);
 
     // HEARTBEAT.
     auto hb = caferide::build_heartbeat(1234);
@@ -218,6 +242,20 @@ void test_protocol_reader() {
             CHECK(scan_frame->type == caferide::MSG_SCAN);
             CHECK_EQ(scan_frame->payload.size(), 0u);
         }
+        // SET_TRAINER_SIM frame is known and decodes its trailing i16 grade.
+        const std::vector<uint8_t> sim = {caferide::MSG_SET_TRAINER_SIM, 2, 0,
+                                          0x86, 0x01};
+        auto sim_frame = caferide::parse_frame(sim);
+        CHECK(sim_frame.has_value());
+        if (sim_frame) {
+            CHECK_EQ(sim_frame->type, caferide::MSG_SET_TRAINER_SIM);
+            CHECK_EQ(sim_frame->payload.size(), 2u);
+            caferide::ByteReader r(sim_frame->payload);
+            int16_t grade = 0;
+            CHECK(r.read_i16(grade));
+            CHECK_EQ(grade, 390);
+            CHECK(r.at_end());
+        }
     }
 
     // parse_frame: structural failures.
@@ -237,11 +275,14 @@ void test_protocol_reader() {
     // parse_frame: unknown type codes are rejected.
     {
         const std::vector<uint8_t> unknown_low = {0x00, 0, 0};
-        const std::vector<uint8_t> unknown_high = {0x11, 0, 0};
+        const std::vector<uint8_t> unknown_high = {0x7F, 0, 0};
         const std::vector<uint8_t> unknown_ff = {0xFF, 0, 0};
+        const std::vector<uint8_t> unknown_12 = {0x12, 0, 0};
         CHECK(!caferide::parse_frame(unknown_low).has_value());
         CHECK(!caferide::parse_frame(unknown_high).has_value());
         CHECK(!caferide::parse_frame(unknown_ff).has_value());
+        CHECK(!caferide::parse_frame(unknown_12).has_value());
+        CHECK(caferide::is_known_message_type(caferide::MSG_SET_TRAINER_SIM));
     }
 }
 
@@ -249,6 +290,8 @@ void test_generated_protocol() {
     std::printf("generated protocol\n");
     static_assert(caferide::MSG_SENSOR_DATA == 0x01);
     static_assert(caferide::MSG_WORKOUT_STATE == 0x10);
+    static_assert(caferide::MSG_SET_TRAINER_SIM == 0x11);
+    static_assert(caferide::TRAINER_MODE_SIM == 2);
     static_assert(caferide::ERR_WORKOUT_ACTIVE == 8);
     static_assert(caferide::METRIC_ENERGY == 5);
     static_assert(caferide::TRAINER_CONTROL_ACQUIRED == 2);
@@ -275,10 +318,12 @@ void test_generated_protocol() {
     CHECK_EQ(caferide::MSG_SET_WORKOUT_PAUSED, 0x0E);
     CHECK_EQ(caferide::MSG_WORKOUT_LIST, 0x0F);
     CHECK_EQ(caferide::MSG_WORKOUT_STATE, 0x10);
+    CHECK_EQ(caferide::MSG_SET_TRAINER_SIM, 0x11);
     CHECK_EQ(caferide::ERR_SENSOR_DISCONNECTED, 1);
     CHECK_EQ(caferide::ERR_WORKOUT_ACTIVE, 8);
     CHECK_EQ(caferide::TRAINER_MODE_OFF, 0);
     CHECK_EQ(caferide::TRAINER_MODE_ERG, 1);
+    CHECK_EQ(caferide::TRAINER_MODE_SIM, 2);
     CHECK_EQ(caferide::TRAINER_CONTROL_UNAVAILABLE, 0);
     CHECK_EQ(caferide::TRAINER_CONTROL_AVAILABLE, 1);
     CHECK_EQ(caferide::TRAINER_CONTROL_ACQUIRED, 2);
@@ -389,6 +434,441 @@ void test_parsers() {
         CHECK(s.has_value());
         if (s) CHECK(!s->crank_revs.has_value());
     }
+}
+
+void test_ftms_codec() {
+    using namespace caferide::ble;
+    std::printf("ftms codec\n");
+
+    CHECK_EQ(FtmsCommandCodec::kOpcodeRequestControl, 0x00);
+    CHECK_EQ(FtmsCommandCodec::kOpcodeSetTargetPower, 0x05);
+    CHECK_EQ(FtmsCommandCodec::kResponseOpcode, 0x80);
+    CHECK_EQ(FtmsCommandCodec::kResultSuccess, 0x01);
+    CHECK_EQ(FtmsCommandCodec::kMinTargetPowerW, 0);
+    CHECK_EQ(FtmsCommandCodec::kMaxTargetPowerW, 2000);
+
+    auto req = FtmsCommandCodec::request_control();
+    CHECK_EQ(req.size(), 1u);
+    if (req.size() == 1) CHECK_EQ(req[0], 0x00);
+
+    auto check_target = [](int watts, uint8_t lo, uint8_t hi) {
+        auto b = FtmsCommandCodec::set_target_power(watts);
+        CHECK_EQ(b.size(), 3u);
+        if (b.size() == 3) {
+            CHECK_EQ(b[0], 0x05);
+            CHECK_EQ(b[1], lo);
+            CHECK_EQ(b[2], hi);
+        }
+    };
+    check_target(0, 0x00, 0x00);
+    check_target(150, 0x96, 0x00);
+    check_target(2000, 0xD0, 0x07);
+    // Clamps to 0..2000 W.
+    check_target(-50, 0x00, 0x00);
+    check_target(2500, 0xD0, 0x07);
+
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(-1), 0);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(0), 0);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(150), 150);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(2000), 2000);
+    CHECK_EQ(FtmsCommandCodec::clamp_target_power(2001), 2000);
+
+    // Set Indoor Bike Simulation Parameters (0x11).
+    CHECK_EQ(FtmsCommandCodec::kOpcodeSetSimulationParams, 0x11);
+    CHECK_EQ(FtmsCommandCodec::kResultOpNotSupported, 0x02);
+    CHECK_EQ(FtmsCommandCodec::kResultInvalidParameter, 0x03);
+    CHECK_EQ(FtmsCommandCodec::kMinSimGradeCentiPct, -2000);
+    CHECK_EQ(FtmsCommandCodec::kMaxSimGradeCentiPct, 2000);
+    CHECK_EQ(FtmsCommandCodec::kSimWindMsTimes1000, 0);
+    CHECK_EQ(FtmsCommandCodec::kSimCrrTimes10000, 50);
+    CHECK_EQ(FtmsCommandCodec::kSimCwTimes100, 21);
+    CHECK_EQ(FtmsCommandCodec::clamp_sim_grade_centi_pct(-2500), -2000);
+    CHECK_EQ(FtmsCommandCodec::clamp_sim_grade_centi_pct(-250), -250);
+    CHECK_EQ(FtmsCommandCodec::clamp_sim_grade_centi_pct(0), 0);
+    CHECK_EQ(FtmsCommandCodec::clamp_sim_grade_centi_pct(390), 390);
+    CHECK_EQ(FtmsCommandCodec::clamp_sim_grade_centi_pct(2500), 2000);
+
+    auto check_sim = [](int grade, const std::vector<uint8_t>& expected) {
+        const auto b = FtmsCommandCodec::simulation_params(grade);
+        CHECK_EQ(b.size(), 7u);
+        CHECK(b == expected);
+    };
+    // Fixed wind 0, Crr 50 (0.005), Cw 21 (0.21); only grade is dynamic.
+    check_sim(0, {0x11, 0x00, 0x00, 0x00, 0x00, 0x32, 0x15});
+    check_sim(390, {0x11, 0x00, 0x00, 0x86, 0x01, 0x32, 0x15});
+    check_sim(-250, {0x11, 0x00, 0x00, 0x06, 0xFF, 0x32, 0x15});
+    // Clamps to ±20 % (±2000 centi-percent).
+    check_sim(2000, {0x11, 0x00, 0x00, 0xD0, 0x07, 0x32, 0x15});
+    check_sim(2500, {0x11, 0x00, 0x00, 0xD0, 0x07, 0x32, 0x15});
+    check_sim(-2000, {0x11, 0x00, 0x00, 0x30, 0xF8, 0x32, 0x15});
+    check_sim(-5000, {0x11, 0x00, 0x00, 0x30, 0xF8, 0x32, 0x15});
+}
+
+void test_control_point() {
+    using namespace caferide::ble;
+    using Mode = ControlPoint::DesiredMode;
+    std::printf("control point\n");
+
+    ControlPoint cp;
+    CHECK(!cp.available());
+    CHECK(!cp.has_control());
+    CHECK(!cp.erg_active());
+    CHECK_EQ(cp.target_w(), 0);
+    CHECK(!cp.sim_active());
+    CHECK_EQ(cp.sim_grade_centi_pct(), 0);
+    CHECK_EQ(cp.last_result_code(), 0);
+    ControlPoint::DesiredCommand cmd;
+    CHECK(!cp.take_desired(cmd));
+
+    // Target queue: clamp, last-write-wins, consumed by take_desired.
+    cp.post_target(150);
+    cp.post_target(200);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Erg);
+    CHECK_EQ(cmd.watts, 200);
+    CHECK_EQ(cmd.grade_centi_pct, 0);
+    CHECK(!cp.take_desired(cmd));
+    cp.post_target(-25);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Off);
+    CHECK_EQ(cmd.watts, 0);
+    cp.post_target(9999);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Erg);
+    CHECK_EQ(cmd.watts, 2000);
+    cp.post_target(180);
+    cp.release();
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Off);
+    CHECK_EQ(cmd.watts, 0);
+    CHECK(!cp.take_desired(cmd));
+
+    // Simulation queue: clamp ±2000, last-write-wins across ERG/SIM/OFF.
+    cp.post_simulation(390);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Sim);
+    CHECK_EQ(cmd.watts, 0);
+    CHECK_EQ(cmd.grade_centi_pct, 390);
+    cp.post_target(150);
+    cp.post_simulation(-250);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Sim);
+    CHECK_EQ(cmd.grade_centi_pct, -250);
+    cp.post_simulation(2500);
+    CHECK(cp.take_desired(cmd));
+    CHECK_EQ(cmd.grade_centi_pct, 2000);
+    cp.post_simulation(-9999);
+    CHECK(cp.take_desired(cmd));
+    CHECK_EQ(cmd.grade_centi_pct, -2000);
+    cp.post_simulation(390);
+    cp.post_target(0);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Off);
+    CHECK(!cp.take_desired(cmd));
+
+    cp.set_available(true);
+    CHECK(cp.available());
+    cp.set_available(false);
+    CHECK(!cp.available());
+
+    // clear_response drops a pending indication and result code.
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00, 0x01});
+    cp.clear_response();
+    CHECK_EQ(cp.last_result_code(), 0);
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::NoResponse);
+
+    // Indication decoding: Ok / Rejected / Unexpected / short + result code.
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00, 0x01});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Ok);
+    CHECK_EQ(cp.last_result_code(), 0x01);
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00, 0x02});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Rejected);
+    CHECK_EQ(cp.last_result_code(), 0x02);
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x11, 0x03});
+    CHECK(cp.await_response(0x11, 10) == ControlPoint::Result::Rejected);
+    CHECK_EQ(cp.last_result_code(), 0x03);
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x05, 0x01});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Rejected);
+    cp.on_indication(std::vector<uint8_t>{0x7f, 0x00, 0x01});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Unexpected);
+    CHECK_EQ(cp.last_result_code(), 0);
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x00});
+    CHECK(cp.await_response(0x00, 10) == ControlPoint::Result::Unexpected);
+    CHECK_EQ(cp.last_result_code(), 0);
+
+    // interrupt() wakes a blocked await_response immediately.
+    {
+        std::atomic<int> result{-1};
+        std::thread waiter([&] {
+            result.store(static_cast<int>(cp.await_response(0x05, 5000)));
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const auto t0 = std::chrono::steady_clock::now();
+        cp.interrupt();
+        waiter.join();
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - t0)
+                                    .count();
+        CHECK_EQ(result.load(), static_cast<int>(ControlPoint::Result::NoResponse));
+        CHECK(elapsed_ms < 1000);
+    }
+
+    // reset() clears flags/interrupt/desired/sim and re-arms await_response().
+    cp.apply_simulation(390);
+    cp.post_simulation(500);
+    cp.reset();
+    CHECK(!cp.available());
+    CHECK(!cp.has_control());
+    CHECK(!cp.erg_active());
+    CHECK_EQ(cp.target_w(), 0);
+    CHECK(!cp.sim_active());
+    CHECK_EQ(cp.sim_grade_centi_pct(), 0);
+    CHECK_EQ(cp.last_result_code(), 0);
+    CHECK(!cp.take_desired(cmd));
+    cp.on_indication(std::vector<uint8_t>{0x80, 0x05, 0x01});
+    CHECK(cp.await_response(0x05, 10) == ControlPoint::Result::Ok);
+
+    // apply_target records a successful target and ERG state.
+    cp.mark_control_granted();
+    CHECK(cp.has_control());
+    cp.apply_target(150);
+    CHECK_EQ(cp.target_w(), 150);
+    CHECK(cp.erg_active());
+    CHECK(!cp.sim_active());
+    CHECK_EQ(cp.sim_grade_centi_pct(), 0);
+    cp.apply_target(0);
+    CHECK_EQ(cp.target_w(), 0);
+    CHECK(!cp.erg_active());
+
+    // apply_simulation clears ERG, tracks mode/grade, and clamps.
+    cp.apply_target(150);
+    cp.apply_simulation(390);
+    CHECK(cp.sim_active());
+    CHECK_EQ(cp.sim_grade_centi_pct(), 390);
+    CHECK(!cp.erg_active());
+    CHECK_EQ(cp.target_w(), 0);
+    cp.apply_simulation(9999);
+    CHECK_EQ(cp.sim_grade_centi_pct(), 2000);
+
+    // Redundancy: same SIM grade matches confirmed state; leaving SIM for OFF
+    // differs from confirmed state so 0x05 00 00 is still written.
+    cp.post_simulation(2000);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Sim);
+    CHECK_EQ(cmd.grade_centi_pct, cp.sim_grade_centi_pct());
+    cp.post_target(0);
+    CHECK(cp.take_desired(cmd));
+    CHECK(cmd.mode == Mode::Off);
+    CHECK(cp.sim_active());
+    CHECK(!cp.erg_active());
+    cp.apply_target(0);
+    CHECK(!cp.sim_active());
+    CHECK_EQ(cp.sim_grade_centi_pct(), 0);
+    CHECK(!cp.erg_active());
+
+    // apply_target from SIM switches back to ERG and clears sim state.
+    cp.apply_simulation(390);
+    cp.apply_target(150);
+    CHECK(cp.erg_active());
+    CHECK(!cp.sim_active());
+    CHECK_EQ(cp.sim_grade_centi_pct(), 0);
+    CHECK_EQ(cp.target_w(), 150);
+}
+
+void test_mock_trainer_sim() {
+    std::printf("mock trainer sim\n");
+
+    caferide::MockSensorSource mock;
+    CHECK(mock.start());
+    CHECK(!mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+    CHECK(!mock.erg_active());
+
+    // ERG -> SIM clears ERG and clamps grade.
+    CHECK(mock.set_target_power(150));
+    CHECK(mock.erg_active());
+    CHECK_EQ(mock.target_power(), 150);
+    CHECK(mock.set_simulation(390));
+    CHECK(mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 390);
+    CHECK(!mock.erg_active());
+    CHECK_EQ(mock.target_power(), 0);
+    CHECK(mock.set_simulation(-250));
+    CHECK_EQ(mock.sim_grade_centi_pct(), -250);
+    CHECK(mock.set_simulation(5000));
+    CHECK_EQ(mock.sim_grade_centi_pct(), 2000);
+    CHECK(mock.set_simulation(-5000));
+    CHECK_EQ(mock.sim_grade_centi_pct(), -2000);
+
+    // Manual ERG (including target 0) clears simulation state.
+    CHECK(mock.set_target_power(200));
+    CHECK(mock.erg_active());
+    CHECK(!mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+    CHECK_EQ(mock.target_power(), 200);
+    CHECK(mock.set_simulation(390));
+    CHECK(mock.sim_active());
+    CHECK(mock.set_target_power(0));
+    CHECK(!mock.erg_active());
+    CHECK(!mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+    CHECK_EQ(mock.target_power(), 0);
+
+    // Release clears both ERG and simulation.
+    CHECK(mock.set_simulation(390));
+    mock.release_control();
+    CHECK(!mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+    CHECK(!mock.erg_active());
+    CHECK_EQ(mock.target_power(), 0);
+    mock.stop();
+}
+
+void test_sensor_cache() {
+    using namespace caferide::ble;
+    using Clock = SensorCache::Clock;
+    constexpr uint8_t kPower = caferide::METRIC_POWER;
+    constexpr uint8_t kCadence = caferide::METRIC_CADENCE;
+    constexpr uint8_t kSpeed = caferide::METRIC_SPEED;
+    constexpr uint8_t kDistance = caferide::METRIC_DISTANCE;
+    constexpr uint8_t kHeartRate = caferide::METRIC_HEART_RATE;
+    std::printf("sensor cache\n");
+
+    SensorCache cache;
+    std::atomic<bool> trainer_connected{false};
+    std::atomic<bool> cadence_connected{false};
+    auto latest = [&](uint8_t metric, float& v, uint32_t& t) {
+        return cache.latest(metric, trainer_connected, cadence_connected, v, t);
+    };
+    const auto t0 = Clock::now();
+    float value = 0.f;
+    uint32_t ts = 0;
+
+    // Trainer not connected: latest() refuses even after samples arrive.
+    const std::vector<uint8_t> bike{0x44, 0x00, 0x10, 0x0E, 0xB4, 0x00, 0xC8, 0x00};
+    // flags=0x0044: speed=3600 (0.01 km/h -> 10 m/s), cadence=180 (90 rpm),
+    // power=200 W.
+    cache.on_bike(bike, t0);
+    CHECK(!latest(kPower, value, ts));
+
+    trainer_connected.store(true);
+    CHECK(latest(kPower, value, ts));
+    CHECK(std::fabs(value - 200.f) < 1e-4f);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 90.f) < 1e-4f);
+    CHECK(latest(kSpeed, value, ts));
+    CHECK(std::fabs(value - 10.f) < 1e-3f);
+    CHECK(latest(kDistance, value, ts));
+    CHECK(std::fabs(value) < 1e-4f);
+
+    // Distance integrates speed over a sane dt (< 2 s).
+    cache.on_bike(bike, t0 + std::chrono::seconds(1));
+    CHECK(latest(kDistance, value, ts));
+    CHECK(std::fabs(value - 10.f) < 1e-2f);
+    // Larger gaps do not integrate.
+    cache.on_bike(bike, t0 + std::chrono::seconds(5));
+    CHECK(latest(kDistance, value, ts));
+    CHECK(std::fabs(value - 10.f) < 1e-2f);
+
+    // HR sample.
+    cache.on_hr(std::vector<uint8_t>{0x00, 0x50}, t0);
+    CHECK(latest(kHeartRate, value, ts));
+    CHECK(std::fabs(value - 80.f) < 1e-4f);
+
+    // Dedicated cadence sensor overrides trainer cadence while connected.
+    cache.on_csc(std::vector<uint8_t>{0x02, 0x00, 0x00, 0x00, 0x00}, t0);
+    cache.on_csc(std::vector<uint8_t>{0x02, 0x02, 0x00, 0x00, 0x04}, t0);
+    cadence_connected.store(true);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+    cadence_connected.store(false);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 90.f) < 1e-4f);
+
+    // clear_for(Trainer) resets trainer metrics, not HR/cadence cache.
+    cache.clear_for(caferide::DeviceKind::Trainer);
+    CHECK(!latest(kPower, value, ts));
+    CHECK(!latest(kCadence, value, ts));
+    CHECK(!latest(kSpeed, value, ts));
+    CHECK(!latest(kDistance, value, ts));
+    CHECK(latest(kHeartRate, value, ts));
+    cadence_connected.store(true);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+
+    // clear_for(Cadence) only clears dedicated cadence; HR stays.
+    cache.clear_for(caferide::DeviceKind::Cadence);
+    CHECK(!latest(kCadence, value, ts));
+    CHECK(latest(kHeartRate, value, ts));
+}
+
+void test_device_registry() {
+    using namespace caferide::ble;
+    using caferide::DeviceInfo;
+    using caferide::DeviceKind;
+    std::printf("device registry\n");
+
+    DeviceRegistry registry;
+    CHECK(registry.devices().empty());
+    CHECK(!registry.contains("t1", DeviceKind::Trainer));
+    CHECK(!registry.is_active("t1", DeviceKind::Trainer));
+
+    // set_active inserts an unknown id at the front as connected.
+    registry.set_active(DeviceKind::Trainer, "t1");
+    auto devices = registry.devices();
+    CHECK_EQ(devices.size(), 1u);
+    if (!devices.empty()) {
+        CHECK(devices[0].id == "t1");
+        CHECK(devices[0].kind == DeviceKind::Trainer);
+        CHECK(devices[0].connected);
+        CHECK_EQ(devices[0].rssi, 0);
+    }
+    CHECK(registry.contains("t1", DeviceKind::Trainer));
+    CHECK(registry.is_active("t1", DeviceKind::Trainer));
+    CHECK(!registry.contains("t1", DeviceKind::HeartRate));
+
+    // merge preserves a missing active link at the front as connected.
+    registry.merge_scan_results(std::vector<DeviceInfo>{
+        {DeviceKind::HeartRate, -50, false, "h1", "Strap"},
+        {DeviceKind::Trainer, -40, false, "t2", "Trainer2"},
+    });
+    devices = registry.devices();
+    CHECK_EQ(devices.size(), 3u);
+    if (devices.size() == 3) {
+        CHECK(devices[0].id == "t1");
+        CHECK(devices[0].connected);
+        CHECK(devices[1].id == "h1");
+        CHECK(!devices[1].connected);
+        CHECK(devices[2].id == "t2");
+        CHECK(!devices[2].connected);
+    }
+
+    // Active id present in scan results is marked connected and not duplicated.
+    registry.merge_scan_results(std::vector<DeviceInfo>{
+        {DeviceKind::Trainer, -35, false, "t1", "Trainer1"},
+        {DeviceKind::HeartRate, -55, false, "h1", "Strap"},
+    });
+    devices = registry.devices();
+    CHECK_EQ(devices.size(), 2u);
+    if (devices.size() == 2) {
+        CHECK(devices[0].id == "t1");
+        CHECK(devices[0].connected);
+        CHECK_EQ(devices[0].rssi, -35);
+        CHECK(devices[1].id == "h1");
+        CHECK(!devices[1].connected);
+    }
+
+    auto lookup = registry.lookup("t1", DeviceKind::Trainer);
+    CHECK(lookup.found);
+    CHECK(lookup.active);
+    lookup = registry.lookup("h1", DeviceKind::Trainer);
+    CHECK(!lookup.found);
+    CHECK(!lookup.active);
+
+    registry.clear_active(DeviceKind::Trainer);
+    CHECK(!registry.is_active("t1", DeviceKind::Trainer));
+    devices = registry.devices();
+    if (!devices.empty()) CHECK(!devices[0].connected);
 }
 
 void test_workout_runner() {
@@ -620,6 +1100,11 @@ int main() {
     test_protocol_reader();
     test_generated_protocol();
     test_parsers();
+    test_ftms_codec();
+    test_control_point();
+    test_mock_trainer_sim();
+    test_sensor_cache();
+    test_device_registry();
     test_workout_runner();
     test_workout_store();
 

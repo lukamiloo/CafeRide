@@ -1,9 +1,52 @@
 # Trainer grade resistance via FTMS simulation mode — implementation plan
 
-**Status:** Planned — not started. Do not implement until this plan is approved.
+**Status:** **Implemented** (2026-12-24) — protocol, backend/BLE worker, mock
+source, renderer orchestration/UI, tests and docs are wired; real-trainer
+hardware validation remains (see “What landed / remaining validation” below).
 **Scope:** Make the trail's live grade change the physical resistance the smart
 trainer applies (Free Ride, ERG off). ERG workouts/manual ERG keep holding the
 requested watts.
+
+## What landed / remaining validation
+
+Landed:
+- WS `MSG_SET_TRAINER_SIM = 0x11` (`grade_centi_pct: i16` LE, server clamps
+  ±2000), `TRAINER_MODE_SIM = 2`, trailing `sim_grade_centi_pct` on
+  `TRAINER_STATE` (4-byte legacy frames still decode), plus matching spec /
+  generated protocol / docs / core client (`sendSetTrainerSimGrade`,
+  `encodeSetTrainerSimGrade`).
+- Backend `ControlPoint` last-write-wins desired queue for Off/ERG/SIM,
+  `0x11` FTMS encoding with fixed wind `0`, `Crr` `50`, `Cw` `21`, mock SIM
+  state, workout-active rejection (`ERR_WORKOUT_ACTIVE`), manual ERG override
+  and OFF release (`0x05 00 00`) clearing SIM.
+- Renderer `TrainerClient` owns ERG + simulation sends: grade quantized to
+  integer centi-percent clamped ±20 %, immediate send on trail start / return
+  from ERG / reconnect / control-state change, ≥ `0.1 %` delta and ≥ `500 ms`
+  throttle, bounded ≤ `1 Hz` retry until `TRAINER_STATE` confirms
+  `mode === SIM` with the current grade, synchronous cancellation on ERG/workout
+  takeover, OFF release only when ERG/SIM was active/requested/pending, and
+  tracking reset on disconnect/loss.
+- `PixelTrail`/`FreeRideFlow` surface live grade + riding/finished/idle signals;
+  `RideScreen` computes eligibility (visible, riding, connected + source
+  connected, controllable trainer, not ERG, no active/paused/finished workout)
+  and releases on picker/Home/leave/finish/workout takeover; `Ride again`
+  re-enters SIM. `ErgPodView` shows `SIM · +3.9%` (signed one decimal) and keeps
+  the ERG toggle/slider semantics (`Start ERG` from SIM).
+- Unit tests: C++ FTMS/control/session/mock, renderer protocol + new
+  `trainer-client.test.ts` (throttle/retry/ERG↔SIM/release/dispose), protocol
+  smoke (39/39), and mock-backend Electron E2E covering UI + `TRAINER_STATE`.
+- Docs updated in `docs/WORKOUT_EXPERIENCE.md` and `docs/protocol.md`.
+
+Remaining real-hardware validation (not verifiable with the mock backend):
+- Confirm the trainer advertises FTMS Feature bit 13 and accepts `0x11`
+  (`80 11 01`); check rejection paths (`02` op not supported, `03` invalid
+  parameter) leave the ride working and stop retries for that connection.
+- Verify the trainer's supported grade range/caps (±20 % or narrower), its
+  response latency, and that ERG↔SIM switching and OFF release leave the
+  trainer neutral (no lingering brake) in practice.
+- Check feel against the trainer's configured weight and fixed `Crr`/`Cw`
+  (no rider-weight transfer in `0x11`), and compare game speed vs. trainer
+  resistance on climbs/descents.
 
 ## Locked decisions
 

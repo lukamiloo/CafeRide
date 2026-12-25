@@ -38,6 +38,7 @@ const MSG_SENSOR_LIST = messageType("MSG_SENSOR_LIST");
 const MSG_HEARTBEAT = messageType("MSG_HEARTBEAT");
 const MSG_ERROR = messageType("MSG_ERROR");
 const MSG_SET_TARGET_POWER = messageType("MSG_SET_TARGET_POWER");
+const MSG_SET_TRAINER_SIM = messageType("MSG_SET_TRAINER_SIM");
 const MSG_TRAINER_STATE = messageType("MSG_TRAINER_STATE");
 const MSG_DEVICE_LIST = messageType("MSG_DEVICE_LIST");
 const MSG_SCAN = messageType("MSG_SCAN");
@@ -52,6 +53,7 @@ const MSG_WORKOUT_STATE = messageType("MSG_WORKOUT_STATE");
 
 const MODE_OFF = enumValue("trainerModes", "TRAINER_MODE_OFF");
 const MODE_ERG = enumValue("trainerModes", "TRAINER_MODE_ERG");
+const MODE_SIM = enumValue("trainerModes", "TRAINER_MODE_SIM");
 const CONTROL_ACQUIRED = enumValue("trainerControlStates", "TRAINER_CONTROL_ACQUIRED");
 const KIND_TRAINER = enumValue("deviceKinds", "DEVICE_KIND_TRAINER");
 const KIND_HR = enumValue("deviceKinds", "DEVICE_KIND_HR");
@@ -244,6 +246,12 @@ let manualErgSent = false;
 let finishedObserved = false;
 let deleteSent = false;
 let deletedConfirmed = false;
+let simStage = 0;
+let simGrade390Seen = false;
+let simClampedSeen = false;
+let simErgOverrideSeen = false;
+let simClearedSeen = false;
+let simDuringWorkoutSent = false;
 let ergOffAfterRunning = false;
 let leftoverCleanupDone = false;
 
@@ -339,7 +347,35 @@ ws.onopen = () => {
     ws.send(frame(MSG_SELECT_DEVICE, payload));
   }, 5200));
 
-  // t=6.0s — create a short two-step workout (flat + ramp). Once the server
+  // t=5.5s — simulation mode at +3.90 % (grade_centi_pct = 390).
+  timers.push(setTimeout(() => {
+    simStage = 1;
+    console.log("→ SET_TRAINER_SIM +390");
+    ws.send(frame(MSG_SET_TRAINER_SIM, i16(390)));
+  }, 5500));
+
+  // t=6.0s — out-of-range grade clamps to +20 % (+2000 centi-percent).
+  timers.push(setTimeout(() => {
+    simStage = 2;
+    console.log("→ SET_TRAINER_SIM +2500 (expect clamp +2000)");
+    ws.send(frame(MSG_SET_TRAINER_SIM, i16(2500)));
+  }, 6000));
+
+  // t=6.5s — manual ERG overrides simulation.
+  timers.push(setTimeout(() => {
+    simStage = 3;
+    console.log("→ SET_TARGET_POWER ERG 150 (overrides sim)");
+    ws.send(frame(MSG_SET_TARGET_POWER, new Uint8Array([MODE_ERG, ...i16(150)])));
+  }, 6500));
+
+  // t=7.0s — release/OFF clears simulation.
+  timers.push(setTimeout(() => {
+    simStage = 4;
+    console.log("→ SET_TARGET_POWER off (clears sim)");
+    ws.send(frame(MSG_SET_TARGET_POWER, new Uint8Array([MODE_OFF, ...i16(0)])));
+  }, 7000));
+
+  // t=7.5s — create a short two-step workout (flat + ramp). Once the server
   // echoes it in WORKOUT_LIST we start it (see onmessage).
   createdName = "Smoke " + Date.now();
   timers.push(setTimeout(() => {
@@ -353,10 +389,10 @@ ws.onopen = () => {
     };
     console.log("→ SAVE_WORKOUT " + createdName);
     ws.send(frame(MSG_SAVE_WORKOUT, saveWorkoutPayload(workout)));
-  }, 6000));
+  }, 7500));
 
-  // t=14.0s — finish and evaluate.
-  timers.push(setTimeout(() => evaluate(), 14000));
+  // t=16.0s — finish and evaluate.
+  timers.push(setTimeout(() => evaluate(), 16000));
 };
 
 ws.onmessage = (ev) => {
@@ -388,8 +424,23 @@ ws.onmessage = (ev) => {
       const mode = buf[3];
       const target = buf[4] | (buf[5] << 8);
       const control = buf[6];
-      lastTrainerState = { mode, target, control };
+      const rawSimGrade = len >= 6 ? buf[7] | (buf[8] << 8) : 0;
+      const simGrade = rawSimGrade >= 0x8000 ? rawSimGrade - 0x10000 : rawSimGrade;
+      lastTrainerState = { mode, target, control, simGrade };
       trainerStates.push(lastTrainerState);
+      if (simStage === 1 && mode === MODE_SIM && target === 0 &&
+          simGrade === 390 && control === CONTROL_ACQUIRED) {
+        simGrade390Seen = true;
+      }
+      if (simStage === 2 && mode === MODE_SIM && simGrade === 2000) {
+        simClampedSeen = true;
+      }
+      if (simStage === 3 && mode === MODE_ERG && target === 150 && simGrade === 0) {
+        simErgOverrideSeen = true;
+      }
+      if (simStage === 4 && mode === MODE_OFF && simGrade === 0) {
+        simClearedSeen = true;
+      }
       if (workoutRunningObserved && mode === MODE_OFF) ergOffAfterRunning = true;
       break;
     }
@@ -445,6 +496,11 @@ ws.onmessage = (ev) => {
           manualErgSent = true;
           console.log("→ SET_TARGET_POWER 150 during workout (expect ERROR)");
           ws.send(frame(MSG_SET_TARGET_POWER, new Uint8Array([MODE_ERG, ...i16(150)])));
+        }
+        if (!simDuringWorkoutSent) {
+          simDuringWorkoutSent = true;
+          console.log("→ SET_TRAINER_SIM 500 during workout (expect ERROR)");
+          ws.send(frame(MSG_SET_TRAINER_SIM, i16(500)));
         }
       }
       if (st.status === WS_PAUSED) {
@@ -508,6 +564,12 @@ function evaluate() {
     check("TRAINER_STATE reported off (ERG unsupported?)", !!ergOff);
   }
   check("TRAINER_STATE returned to off", !!ergOff);
+
+  // 3b. Grade simulation (FTMS 0x11 backend path).
+  check("SET_TRAINER_SIM entered SIM at grade 390", simGrade390Seen);
+  check("SET_TRAINER_SIM clamps out-of-range grade to +2000", simClampedSeen);
+  check("manual ERG overrides simulation", simErgOverrideSeen);
+  check("release/OFF clears simulation", simClearedSeen);
 
   // 4. Device list + scan + independent switching.
   check("DEVICE_LIST received", deviceLists.length > 0);
@@ -613,6 +675,15 @@ function evaluate() {
     "manual ERG blocked while workout active",
     errors.some((e) => e.code === ERR_WORKOUT_ACTIVE),
     errors.map((e) => `${e.code}:${e.message}`).join("; ")
+  );
+  check(
+    "simulation blocked while workout active (ERR_WORKOUT_ACTIVE)",
+    errors.some((e) => e.code === ERR_WORKOUT_ACTIVE && /resistance/i.test(e.message)),
+    errors.map((e) => `${e.code}:${e.message}`).join("; ")
+  );
+  check(
+    "rejected simulation during workout did not enter SIM",
+    simDuringWorkoutSent && !trainerStates.some((s) => s.mode === MODE_SIM && s.simGrade === 500)
   );
   check("ERG released after workout", ergOffAfterRunning);
   check("DELETE_WORKOUT removed it from library", deletedConfirmed);

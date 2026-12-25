@@ -1,0 +1,619 @@
+import { describe, expect, it } from "vitest";
+import { BIOMES } from "./biomes";
+import {
+  BIKE_X,
+  ROAD_Y,
+  TRAIL_HEIGHT,
+  TRAIL_VIEWPORT,
+  TRAIL_WIDTH,
+  TrailScenePlanner,
+  planScene,
+  terrainSlope,
+  terrainY,
+  zoneAt,
+} from "./scene-planner";
+import { TRAILS } from "./trails";
+import type { Biome, Trail, TrailSection, WorldInfo } from "./types";
+import { worldInfo } from "./world";
+
+const VIEW_SCALE = 0.8;
+const PX_PER_M = 34 * VIEW_SCALE;
+const PROP_SPACING = 168;
+const BEAN_SPACING = 148;
+const BEAN_OFFSET = 58;
+const DASH_SPACING = 84 * VIEW_SCALE;
+const DASH_STEP = Math.round(5 * VIEW_SCALE);
+const DASH_OFFSET = 18 * VIEW_SCALE;
+const DASH_COUNT = 14;
+const DASH_LANES = 3;
+const VERGE_SPACING = 64 * VIEW_SCALE;
+const VERGE_OFFSET = 12 * VIEW_SCALE;
+const VERGE_COUNT = 20;
+
+const PROP_BASE_SCALE: Record<string, number> = {
+  brew: 1.5,
+  pine: 1.6,
+  neon: 1.4,
+  city: 1.35,
+  aurora: 1.65,
+};
+
+function section(name: string, startM: number, endM: number, grade = 0): TrailSection {
+  return { name, startM, endM, gainM: 0, maxGradePct: grade, minGradePct: grade };
+}
+
+function makeTrail(
+  options: {
+    distanceM?: number;
+    gradePct?: number;
+    sections?: TrailSection[];
+    biome?: Biome;
+  } = {},
+): Trail {
+  const distanceM = options.distanceM ?? 400;
+  const gradePct = options.gradePct ?? 4;
+  const sections = options.sections ?? [section("All", 0, distanceM, gradePct)];
+  return {
+    id: "synthetic-trail",
+    name: "Synthetic Trail",
+    tagline: "",
+    difficulty: "Easy",
+    biome: options.biome ?? TRAILS[0].biome,
+    distanceM,
+    elevationGainM: 0,
+    maxGradePct: gradePct,
+    estimatedMin: 1,
+    accent: "#ffffff",
+    sections,
+    elevationAt: (m) => (Math.max(0, Math.min(distanceM, m)) * gradePct) / 100,
+    gradePctAt: () => gradePct,
+  };
+}
+
+function infoAt(trail: Trail, distanceM = 0): WorldInfo {
+  return worldInfo(trail, distanceM);
+}
+
+function wrapMod(n: number, m: number): number {
+  return ((n % m) + m) % m;
+}
+
+describe("terrain and zone helpers", () => {
+  it("terrainSlope scales grade and clamps to +/-0.13", () => {
+    expect(terrainSlope(0)).toBe(0);
+    expect(terrainSlope(5)).toBeCloseTo(0.12, 12);
+    expect(terrainSlope(-5)).toBeCloseTo(-0.12, 12);
+    expect(terrainSlope(2.5)).toBeCloseTo(0.06, 12);
+    expect(terrainSlope(10)).toBe(0.13);
+    expect(terrainSlope(100)).toBe(0.13);
+    expect(terrainSlope(-10)).toBe(-0.13);
+    expect(terrainSlope(-100)).toBe(-0.13);
+  });
+
+  it("terrainY pivots the road at the bike contact point", () => {
+    for (const slope of [0, 0.1, -0.13]) {
+      expect(terrainY(BIKE_X, slope)).toBe(ROAD_Y);
+    }
+    expect(terrainY(100, 0)).toBe(ROAD_Y);
+    expect(terrainY(BIKE_X + 100, 0.1)).toBeCloseTo(ROAD_Y - 10, 12);
+    expect(terrainY(BIKE_X - 100, 0.1)).toBeCloseTo(ROAD_Y + 10, 12);
+    // Positive slope raises the ground ahead (smaller y); negative lowers it.
+    expect(terrainY(BIKE_X + 100, -0.1)).toBeCloseTo(ROAD_Y + 10, 12);
+    expect(terrainY(BIKE_X + 200, -0.1)).toBeGreaterThan(terrainY(BIKE_X + 100, -0.1));
+  });
+
+  it("zoneAt maps distances to 0-based section indexes with half-open bounds", () => {
+    const trail = makeTrail({
+      distanceM: 400,
+      gradePct: 0,
+      sections: [section("A", 0, 100), section("B", 100, 250), section("C", 250, 400)],
+    });
+    const info = infoAt(trail);
+    expect(zoneAt(info, 0)).toBe(0);
+    expect(zoneAt(info, 99.999)).toBe(0);
+    expect(zoneAt(info, 100)).toBe(1);
+    expect(zoneAt(info, 249.999)).toBe(1);
+    expect(zoneAt(info, 250)).toBe(2);
+    expect(zoneAt(info, 399.999)).toBe(2);
+    // At or past the finish, clamp to the final zone.
+    expect(zoneAt(info, 400)).toBe(2);
+    expect(zoneAt(info, 10_000)).toBe(2);
+  });
+});
+
+describe("planScene layout basics", () => {
+  const trail = makeTrail({ distanceM: 400, gradePct: 4 });
+  const info = infoAt(trail, 60);
+
+  it("is deterministic and deep-equal across calls", () => {
+    const a = planScene(info, 1234.5);
+    const b = planScene(info, 1234.5);
+    expect(a).toEqual(b);
+    expect(a).not.toBe(b);
+    expect(a.props).not.toBe(b.props);
+    expect(a.gates).not.toBe(b.gates);
+    expect(a.beans).not.toBe(b.beans);
+    expect(a.roadDashes).not.toBe(b.roadDashes);
+    expect(a.verges).not.toBe(b.verges);
+  });
+
+  it("uses the 480x270 default viewport and derives slope/scroll/far fields", () => {
+    expect(TRAIL_WIDTH).toBe(480);
+    expect(TRAIL_HEIGHT).toBe(270);
+    expect(TRAIL_VIEWPORT).toEqual({ width: 480, height: 270 });
+    expect(ROAD_Y).toBe(188);
+    expect(BIKE_X).toBe(158);
+
+    const scrollPx = 1234.5;
+    const layout = planScene(info, scrollPx);
+    expect(layout.viewport).toEqual(TRAIL_VIEWPORT);
+    expect(layout.slope).toBe(terrainSlope(4));
+    expect(layout.slope).toBeCloseTo(0.096, 12);
+    expect(layout.scrollScaledPx).toBeCloseTo(scrollPx * VIEW_SCALE, 12);
+    // farShift = 74 + round(0.096 * 72) = 74 + 7 = 81
+    expect(layout.farShift).toBe(81);
+    expect(layout.farBase).toBe(ROAD_Y + 7);
+  });
+
+  it("derives far backdrop shift for flat and descending grades", () => {
+    const flat = planScene(infoAt(makeTrail({ gradePct: 0 })), 0);
+    expect(flat.slope).toBe(0);
+    expect(flat.farShift).toBe(74);
+    expect(flat.farBase).toBe(ROAD_Y);
+
+    const descent = planScene(infoAt(makeTrail({ gradePct: -4 })), 0);
+    expect(descent.slope).toBeCloseTo(-0.096, 12);
+    expect(descent.farShift).toBe(67);
+    expect(descent.farBase).toBe(ROAD_Y - 7);
+  });
+
+  it("echoes a custom viewport and uses its width for culling", () => {
+    const viewport = { width: 300, height: 180 };
+    const layout = planScene(info, 0, viewport);
+    expect(layout.viewport).toEqual(viewport);
+    for (const prop of layout.props) expect(prop.x).toBeLessThanOrEqual(300 + 95);
+    for (const bean of layout.beans) expect(bean.x).toBeLessThanOrEqual(300 + 10);
+    for (const gate of layout.gates) expect(gate.x).toBeLessThanOrEqual(300 + 60);
+    for (const dash of layout.roadDashes) expect(dash.lanes[0].x).toBeLessThanOrEqual(300 + 30);
+    for (const verge of layout.verges) expect(verge.x).toBeLessThanOrEqual(300 + 8);
+  });
+});
+
+describe("route gates", () => {
+  function expectGateDms(
+    gates: { x: number; style: string }[],
+    scrollPx: number,
+    expected: { dM: number; style: string }[],
+  ) {
+    expect(gates.map((g) => g.style)).toEqual(expected.map((e) => e.style));
+    const curM = scrollPx / 34;
+    gates.forEach((gate, i) => {
+      expect(gate.x).toBeCloseTo(BIKE_X + (expected[i].dM - curM) * PX_PER_M, 9);
+    });
+  }
+
+  it("shows the start gate and nearby section arches, culling distant gates", () => {
+    const trail = makeTrail({
+      distanceM: 18,
+      gradePct: 0,
+      sections: [section("A", 0, 6), section("B", 6, 12), section("C", 12, 18)],
+    });
+    const info = infoAt(trail);
+
+    const atStart = planScene(info, 0);
+    expectGateDms(atStart.gates, 0, [
+      { dM: 0, style: "start" },
+      { dM: 6, style: "section" },
+      { dM: 12, style: "section" },
+    ]);
+
+    // Mid-route: the start falls offscreen, the previous arch is still in the
+    // left margin, and the finish enters on the right.
+    const scrollPx = 12 * 34;
+    const mid = planScene(info, scrollPx);
+    expectGateDms(mid.gates, scrollPx, [
+      { dM: 6, style: "section" },
+      { dM: 12, style: "section" },
+      { dM: 18, style: "finish" },
+    ]);
+
+    // Culling boundary: at 10 m the start gate is at -114 px (< -60) and gone.
+    const scrollAt10 = 10 * 34;
+    expectGateDms(planScene(info, scrollAt10).gates, scrollAt10, [
+      { dM: 6, style: "section" },
+      { dM: 12, style: "section" },
+      { dM: 18, style: "finish" },
+    ]);
+
+    // Finish gate visible when riding through it.
+    const atFinish = 18 * 34;
+    expectGateDms(planScene(info, atFinish).gates, atFinish, [
+      { dM: 12, style: "section" },
+      { dM: 18, style: "finish" },
+    ]);
+  });
+
+  it("culls all gates when the viewport is too narrow", () => {
+    const trail = makeTrail({ distanceM: 18, gradePct: 0 });
+    const layout = planScene(infoAt(trail), 0, { width: 50, height: 270 });
+    expect(layout.gates).toEqual([]);
+  });
+
+  it("skips section arches within 1 m of the finish and at distance 0", () => {
+    const trail = makeTrail({
+      distanceM: 10,
+      gradePct: 0,
+      sections: [section("A", 0, 5), section("B", 5, 9.5), section("C", 9.5, 10)],
+    });
+    const layout = planScene(infoAt(trail), 0);
+    expectGateDms(layout.gates, 0, [
+      { dM: 0, style: "start" },
+      { dM: 5, style: "section" },
+      { dM: 10, style: "finish" },
+    ]);
+  });
+});
+
+describe("landmark postcard sign", () => {
+  it("places the sign at the next landmark distance with terrain anchoring", () => {
+    const trail = makeTrail({ distanceM: 5, gradePct: 4 });
+    const info = infoAt(trail, 0);
+    const layout = planScene(info, 0);
+    const slope = terrainSlope(4);
+    const sx = BIKE_X + info.nextLandmarkM * PX_PER_M;
+    expect(info.nextLandmarkM).toBe(5);
+    expect(layout.landmark).not.toBeNull();
+    expect(layout.landmark?.x).toBe(Math.round(sx));
+    expect(layout.landmark?.x).toBe(294);
+    expect(layout.landmark?.baseY).toBeCloseTo(terrainY(sx + 1, slope), 9);
+  });
+
+  it("culls the sign outside the viewport or near/at the finish", () => {
+    const trail = makeTrail({ distanceM: 5, gradePct: 4 });
+
+    // Width 100: sx = 294 > 100 + 30 -> culled.
+    const narrow = planScene(infoAt(trail, 0), 0, { width: 100, height: 270 });
+    expect(narrow.landmark).toBeNull();
+
+    // Width 300: sx = 294 <= 300 + 30 -> visible.
+    const wideEnough = planScene(infoAt(trail, 0), 0, { width: 300, height: 270 });
+    expect(wideEnough.landmark?.x).toBe(294);
+
+    // remainingM <= 0.01 or nextLandmarkM <= 0 -> no sign.
+    expect(planScene(infoAt(trail, 4.99), 0).landmark).toBeNull();
+    expect(planScene(infoAt(trail, 5), 0).landmark).toBeNull();
+    const noTarget = { ...infoAt(trail, 0), nextLandmarkM: 0 };
+    expect(planScene(noTarget, 0).landmark).toBeNull();
+
+    // Just before the cutoff the sign is still planned (rounded from 158.3).
+    const nearFinish = planScene(infoAt(trail, 4.989), 0);
+    expect(nearFinish.landmark?.x).toBe(158);
+    expect(nearFinish.landmark?.baseY).toBeCloseTo(
+      terrainY(BIKE_X + 0.011 * PX_PER_M + 1, terrainSlope(4)),
+      9,
+    );
+  });
+
+  it("culls the 1 km landmark on a full-length trail at the start", () => {
+    const brew = TRAILS[0];
+    const layout = planScene(infoAt(brew, 0), 0);
+    expect(layout.landmark).toBeNull();
+  });
+});
+
+describe("roadside props", () => {
+  const trail = makeTrail({
+    distanceM: 400,
+    gradePct: 4,
+    sections: [section("A", 0, 100), section("B", 100, 250), section("C", 250, 400)],
+  });
+  const info = infoAt(trail, 0);
+  const slope = terrainSlope(4);
+
+  it("stay in bounds, sit on the terrain, and use valid zones/scales across a scroll sweep", () => {
+    const width = 480;
+    const observed = new Set<number>();
+    let sawProps = false;
+
+    for (let scrollPx = 0; scrollPx <= trail.distanceM * 34; scrollPx += 40) {
+      const layout = planScene(info, scrollPx, { width, height: 270 });
+      let prevIndex = -Infinity;
+      for (const prop of layout.props) {
+        sawProps = true;
+        observed.add(prop.index);
+        expect(prop.index).toBeGreaterThan(prevIndex);
+        prevIndex = prop.index;
+        expect(Number.isInteger(prop.index)).toBe(true);
+        expect(prop.x).toBeGreaterThanOrEqual(-95);
+        expect(prop.x).toBeLessThanOrEqual(width + 95);
+        expect(Number.isFinite(prop.x)).toBe(true);
+        expect(prop.baseY).toBeCloseTo(terrainY(prop.x, slope), 9);
+        expect(prop.zone).toBeGreaterThanOrEqual(0);
+        expect(prop.zone).toBeLessThanOrEqual(trail.sections.length - 1);
+        const clampedSlotM = Math.max(
+          0,
+          Math.min(trail.distanceM, (prop.index * PROP_SPACING + 70) / 34),
+        );
+        expect(prop.zone).toBe(zoneAt(info, clampedSlotM));
+        const base = PROP_BASE_SCALE[trail.biome.id];
+        expect(prop.scale).toBeGreaterThanOrEqual(base * 0.9 - 1e-9);
+        expect(prop.scale).toBeLessThanOrEqual(base * 1.12 + 1e-9);
+      }
+    }
+
+    expect(sawProps).toBe(true);
+    const sorted = [...observed].sort((a, b) => a - b);
+    const min = sorted[0];
+    const max = sorted[sorted.length - 1];
+    expect(max - min + 1).toBeGreaterThan(sorted.length);
+    // Deterministic hash gaps leave interior empty slots over the sweep.
+    const gaps: number[] = [];
+    for (let k = min; k <= max; k++) if (!observed.has(k)) gaps.push(k);
+    expect(gaps.length).toBeGreaterThan(0);
+    expect(gaps.some((k) => k > min && k < max)).toBe(true);
+  });
+
+  it("keeps slot positions and gaps deterministic while scrolling", () => {
+    const viewport = { width: 480, height: 270 };
+    const scrollA = 2000;
+    const scrollB = 2100;
+    const a = planScene(info, scrollA, viewport);
+    const b = planScene(info, scrollB, viewport);
+    expect(planScene(info, scrollA, viewport)).toEqual(a);
+
+    const mapA = new Map(a.props.map((p) => [p.index, p]));
+    const mapB = new Map(b.props.map((p) => [p.index, p]));
+    const common = [...mapA.keys()].filter((k) => mapB.has(k));
+    expect(common.length).toBeGreaterThan(0);
+    for (const k of common) {
+      const pa = mapA.get(k)!;
+      const pb = mapB.get(k)!;
+      // Scrolling 100 px moves world scenery left by 100 * VIEW_SCALE px.
+      expect(pb.x).toBeCloseTo(pa.x - (scrollB - scrollA) * VIEW_SCALE, 9);
+      const slotM = (k * PROP_SPACING + 70) / 34;
+      expect(pa.zone).toBe(pb.zone);
+      expect(pa.scale).toBe(pb.scale);
+      expect(pa.zone).toBe(zoneAt(info, Math.max(0, Math.min(trail.distanceM, slotM))));
+    }
+    // Gaps depend on the slot hash, not on scroll position: any slot index
+    // visible in either plan is present in both iff it is not an empty gap.
+    // Scrolling right can only add slots at the right edge and drop them left.
+    const onlyB = [...mapB.keys()].filter((k) => !mapA.has(k));
+    for (const k of onlyB) {
+      expect(k).toBeGreaterThan(Math.max(...mapA.keys()));
+    }
+    const onlyA = [...mapA.keys()].filter((k) => !mapB.has(k));
+    for (const k of onlyA) {
+      expect(k).toBeLessThan(Math.min(...mapB.keys()));
+    }
+    const minB = Math.min(...mapB.keys());
+    const maxB = Math.max(...mapB.keys());
+    for (let k = minB; k <= maxB; k++) {
+      const inA = mapA.has(k);
+      const inB = mapB.has(k);
+      // Interior slots in range of both plans agree on presence/absence.
+      if (k >= Math.min(...mapA.keys()) && k <= Math.max(...mapA.keys())) {
+        expect(inB).toBe(inA);
+      }
+    }
+  });
+
+  it("applies per-biome scale ranges", () => {
+    for (const biome of BIOMES) {
+      const t = makeTrail({ distanceM: 200, gradePct: 0, biome });
+      const layout = planScene(infoAt(t, 0), 100, { width: 480, height: 270 });
+      expect(layout.props.length).toBeGreaterThan(0);
+      const base = PROP_BASE_SCALE[biome.id];
+      for (const prop of layout.props) {
+        expect(prop.scale).toBeGreaterThanOrEqual(base * 0.9 - 1e-9);
+        expect(prop.scale).toBeLessThanOrEqual(base * 1.12 + 1e-9);
+        expect(prop.zone).toBe(0);
+      }
+    }
+  });
+});
+
+describe("golden beans", () => {
+  function expectedBeans(scrollPx: number, width: number, slope: number) {
+    const kMin = Math.floor((scrollPx - (BIKE_X + 20) / VIEW_SCALE) / BEAN_SPACING);
+    const kMax = Math.ceil((scrollPx + (width - BIKE_X + 10) / VIEW_SCALE) / BEAN_SPACING);
+    const beans: { x: number; baseY: number; index: number }[] = [];
+    for (let k = kMin; k <= kMax; k++) {
+      const x = BIKE_X + (k * BEAN_SPACING + BEAN_OFFSET - scrollPx) * VIEW_SCALE;
+      if (x <= BIKE_X + 12 || x > width + 10) continue;
+      beans.push({ x, baseY: terrainY(x, slope), index: k });
+    }
+    return beans;
+  }
+
+  it("places beans ahead of the bike with exact spacing, bounds, and terrain height", () => {
+    const trail = makeTrail({ distanceM: 400, gradePct: 4 });
+    const info = infoAt(trail, 0);
+    const slope = terrainSlope(4);
+
+    for (const scrollPx of [0, 137, 500.5, 1234.5, 13600]) {
+      for (const width of [480, 200]) {
+        const layout = planScene(info, scrollPx, { width, height: 270 });
+        expect(layout.beans).toEqual(expectedBeans(scrollPx, width, slope));
+        for (const bean of layout.beans) {
+          expect(bean.x).toBeGreaterThan(BIKE_X + 12);
+          expect(bean.x).toBeLessThanOrEqual(width + 10);
+          expect(bean.x).toBeCloseTo(
+            BIKE_X + (bean.index * BEAN_SPACING + BEAN_OFFSET - scrollPx) * VIEW_SCALE,
+            9,
+          );
+          expect(bean.baseY).toBeCloseTo(terrainY(bean.x, slope), 9);
+        }
+      }
+    }
+
+    // Concrete short viewport: only the first bean slot is in frame.
+    const short = planScene(info, 0, { width: 200, height: 270 });
+    expect(short.beans.map((b) => b.index)).toEqual([0]);
+    expect(short.beans[0].x).toBeCloseTo(BIKE_X + BEAN_OFFSET * VIEW_SCALE, 9);
+  });
+
+  it("slides bean positions with scroll and never places one behind the bike", () => {
+    const trail = makeTrail({ distanceM: 400, gradePct: 0 });
+    const info = infoAt(trail, 0);
+    const a = planScene(info, 300);
+    const b = planScene(info, 340);
+    expect(a.beans.length).toBeGreaterThan(0);
+    for (const bean of [...a.beans, ...b.beans]) {
+      expect(bean.x).toBeGreaterThan(BIKE_X + 12);
+      expect(bean.index).toBeGreaterThanOrEqual(0);
+    }
+    const mapA = new Map(a.beans.map((x) => [x.index, x]));
+    for (const bean of b.beans) {
+      const prev = mapA.get(bean.index);
+      if (prev) expect(bean.x).toBeCloseTo(prev.x - 40 * VIEW_SCALE, 9);
+    }
+  });
+});
+
+describe("road dashes and verges", () => {
+  const trail = makeTrail({ distanceM: 400, gradePct: 4 });
+  const info = infoAt(trail, 0);
+  const slope = terrainSlope(4);
+
+  function expectedRoad(scrollPx: number, width: number, slopeValue: number) {
+    const sc = scrollPx * VIEW_SCALE;
+    const roadDashes = [];
+    const firstDash =
+      Math.floor((sc - BIKE_X - DASH_OFFSET - DASH_STEP * DASH_LANES) / DASH_SPACING) - 1;
+    for (let j = 0; j < DASH_COUNT; j++) {
+      const k = firstDash + j;
+      const x = Math.round(BIKE_X + k * DASH_SPACING + DASH_OFFSET - sc);
+      if (x < -30 || x > width + 30) continue;
+      const lanes = [];
+      for (let i = 0; i < DASH_LANES; i++) {
+        const dx = x + i * DASH_STEP;
+        lanes.push({
+          x: dx,
+          y: terrainY(dx + DASH_STEP / 2, slopeValue) + 10,
+          width: DASH_STEP,
+        });
+      }
+      roadDashes.push({
+        lanes,
+        sheen: {
+          x: x + Math.round(34 * VIEW_SCALE),
+          y: terrainY(x + 38 * VIEW_SCALE, slopeValue) + 18,
+          width: 6,
+        },
+        shadow: {
+          x: x + Math.round(4 * VIEW_SCALE),
+          y: terrainY(x + 13 * VIEW_SCALE, slopeValue) + 23,
+          width: 15,
+        },
+      });
+    }
+
+    const verges = [];
+    const firstVerge = Math.floor((sc - BIKE_X - VERGE_OFFSET) / VERGE_SPACING) - 1;
+    for (let j = 0; j < VERGE_COUNT; j++) {
+      const k = firstVerge + j;
+      const x = Math.round(BIKE_X + k * VERGE_SPACING + VERGE_OFFSET - sc);
+      if (x < -8 || x > width + 8) continue;
+      verges.push({
+        x,
+        topY: Math.round(terrainY(x, slopeValue)),
+        variant: wrapMod(k, 4),
+      });
+    }
+    return { roadDashes, verges };
+  }
+
+  it("matches the lane/sheen/shadow/verge formulas and culling bounds", () => {
+    for (const scrollPx of [0, 137, 500.5, 1234.5, 13600]) {
+      for (const width of [480, 200]) {
+        const layout = planScene(info, scrollPx, { width, height: 270 });
+        const expected = expectedRoad(scrollPx, width, slope);
+        expect(layout.roadDashes).toEqual(expected.roadDashes);
+        expect(layout.verges).toEqual(expected.verges);
+      }
+    }
+  });
+
+  it("keeps dashes and verges bounded, ordered, and within their spacing ranges", () => {
+    for (const scrollPx of [0, 137, 500.5, 1234.5, 13600]) {
+      const layout = planScene(info, scrollPx);
+      expect(layout.roadDashes.length).toBeGreaterThan(0);
+      expect(layout.roadDashes.length).toBeLessThanOrEqual(DASH_COUNT);
+      let prevDashX = -Infinity;
+      for (const dash of layout.roadDashes) {
+        const x = dash.lanes[0].x;
+        expect(x).toBeGreaterThanOrEqual(-30);
+        expect(x).toBeLessThanOrEqual(480 + 30);
+        if (prevDashX !== -Infinity) {
+          const delta = x - prevDashX;
+          expect(delta).toBeGreaterThanOrEqual(67);
+          expect(delta).toBeLessThanOrEqual(68);
+        }
+        prevDashX = x;
+        expect(dash.lanes).toHaveLength(DASH_LANES);
+        dash.lanes.forEach((lane, i) => {
+          expect(lane.x).toBe(x + i * DASH_STEP);
+          expect(lane.width).toBe(DASH_STEP);
+          expect(lane.y).toBeCloseTo(terrainY(lane.x + DASH_STEP / 2, slope) + 10, 9);
+        });
+        expect(dash.sheen.width).toBe(6);
+        expect(dash.sheen.x).toBe(x + 27);
+        expect(dash.sheen.y).toBeCloseTo(terrainY(x + 30.4, slope) + 18, 9);
+        expect(dash.shadow.width).toBe(15);
+        expect(dash.shadow.x).toBe(x + 3);
+        expect(dash.shadow.y).toBeCloseTo(terrainY(x + 10.4, slope) + 23, 9);
+      }
+
+      expect(layout.verges.length).toBeGreaterThan(0);
+      expect(layout.verges.length).toBeLessThanOrEqual(VERGE_COUNT);
+      let prevVergeX = -Infinity;
+      for (const verge of layout.verges) {
+        expect(verge.x).toBeGreaterThanOrEqual(-8);
+        expect(verge.x).toBeLessThanOrEqual(480 + 8);
+        if (prevVergeX !== -Infinity) {
+          const delta = verge.x - prevVergeX;
+          expect(delta).toBeGreaterThanOrEqual(51);
+          expect(delta).toBeLessThanOrEqual(52);
+        }
+        prevVergeX = verge.x;
+        expect(verge.topY).toBe(Math.round(terrainY(verge.x, slope)));
+        expect(Number.isInteger(verge.variant)).toBe(true);
+        expect(verge.variant).toBeGreaterThanOrEqual(0);
+        expect(verge.variant).toBeLessThanOrEqual(3);
+      }
+    }
+  });
+
+  it("cycles verge variants 0..3 for negative and positive slot indexes", () => {
+    const layout = planScene(info, 0);
+    const variants = layout.verges.map((v) => v.variant);
+    for (let i = 1; i < variants.length; i++) {
+      expect(variants[i]).toBe((variants[i - 1] + 1) % 4);
+    }
+    // The first visible verge at scroll 0 comes from slot k = -3 -> variant 1.
+    expect(layout.verges[0].variant).toBe(1);
+    expect(variants).toContain(0);
+    expect(variants).toContain(3);
+  });
+});
+
+describe("TrailScenePlanner facade", () => {
+  it("mirrors planScene and the terrain/zone helpers", () => {
+    const trail = makeTrail({
+      distanceM: 400,
+      gradePct: 4,
+      sections: [section("A", 0, 100), section("B", 100, 250), section("C", 250, 400)],
+    });
+    const info = infoAt(trail, 120);
+    const viewport = { width: 400, height: 240 };
+
+    expect(TrailScenePlanner.plan(info, 777, viewport)).toEqual(
+      planScene(info, 777, viewport),
+    );
+    expect(TrailScenePlanner.plan(info, 777)).toEqual(planScene(info, 777));
+    expect(TrailScenePlanner.terrainSlope(4)).toBe(terrainSlope(4));
+    expect(TrailScenePlanner.terrainY(250, 0.1)).toBe(terrainY(250, 0.1));
+    expect(TrailScenePlanner.zoneAt(info, 120)).toBe(zoneAt(info, 120));
+  });
+});

@@ -124,17 +124,19 @@ inline std::vector<uint8_t> build_heartbeat(uint32_t uptime_s) {
 }
 
 // Build a complete TRAINER_STATE message.
-// Payload: mode:u8 (0=off, 1=ERG), target_w:i16, control:u8 (see
-// TRAINER_CONTROL_* above).
+// Payload: mode:u8 (0=off, 1=ERG, 2=SIM), target_w:i16, control:u8 (see
+// TRAINER_CONTROL_* above), sim_grade_centi_pct:i16 (0 unless SIM).
 inline std::vector<uint8_t> build_trainer_state(uint8_t mode, int16_t target_w,
-                                                uint8_t control) {
+                                                uint8_t control,
+                                                int16_t sim_grade_centi_pct = 0) {
     std::vector<uint8_t> out;
-    out.reserve(7);
+    out.reserve(9);
     put_u8(out, MSG_TRAINER_STATE);
-    put_u16(out, 4);
+    put_u16(out, 6);
     put_u8(out, mode);
     put_u16(out, static_cast<uint16_t>(target_w));
     put_u8(out, control);
+    put_u16(out, static_cast<uint16_t>(sim_grade_centi_pct));
     return out;
 }
 

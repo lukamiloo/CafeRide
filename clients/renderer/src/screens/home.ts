@@ -119,6 +119,7 @@ export class HomeScreen {
   private bgLast = 0;
   private bgLastDraw = 0;
   private bgT = 0;
+  private readonly disposers: Array<() => void> = [];
 
   constructor(private readonly store: AppStore) {
     this.el = document.createElement("section");
@@ -174,15 +175,27 @@ export class HomeScreen {
     this.bgCtx = bgCtx;
     this.bgCtx.imageSmoothingEnabled = false;
     this.renderBackdrop();
-    this.reducedQuery.addEventListener("change", (ev) => {
+    const onReducedMotionChange = (ev: MediaQueryListEvent): void => {
       this.reducedMotion = ev.matches;
       this.renderBackdrop();
-    });
+    };
+    this.reducedQuery.addEventListener("change", onReducedMotionChange);
+    this.disposers.push(() =>
+      this.reducedQuery.removeEventListener("change", onReducedMotionChange),
+    );
 
-    store.subscribe(() => this.update());
-    onPreferencesChange(() => this.updateGreeting());
+    this.disposers.push(
+      store.watch(["connected", "sourceConnected", "sensorCount"], () => this.update()),
+      onPreferencesChange(() => this.updateGreeting()),
+    );
     this.updateGreeting();
     this.update();
+  }
+
+  dispose(): void {
+    this.stopBackdrop();
+    for (const dispose of this.disposers) dispose();
+    this.disposers.length = 0;
   }
 
   onShow(): void {

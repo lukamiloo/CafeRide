@@ -82,12 +82,32 @@ int MockSensorSource::target_power() const {
 bool MockSensorSource::set_target_power(int watts) {
     target_power_ = std::clamp(watts, 0, 2000);
     erg_active_ = target_power_ > 0;
+    sim_active_ = false;
+    sim_grade_centi_pct_ = 0;
+    return true;
+}
+
+bool MockSensorSource::sim_active() const {
+    return sim_active_;
+}
+
+int MockSensorSource::sim_grade_centi_pct() const {
+    return sim_grade_centi_pct_;
+}
+
+bool MockSensorSource::set_simulation(int grade_centi_pct) {
+    sim_grade_centi_pct_ = std::clamp(grade_centi_pct, -2000, 2000);
+    sim_active_ = true;
+    erg_active_ = false;
+    target_power_ = 0;
     return true;
 }
 
 void MockSensorSource::release_control() {
     target_power_ = 0;
     erg_active_ = false;
+    sim_active_ = false;
+    sim_grade_centi_pct_ = 0;
 }
 
 std::vector<DeviceInfo> MockSensorSource::devices() const {

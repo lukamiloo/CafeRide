@@ -2,6 +2,10 @@
 // Stored in localStorage on this computer; the dashboard mirrors updates to the
 // pop-out HUD through Electron IPC so both windows stay in sync in dev and
 // packaged builds. Sensor selections remain owned by the backend prefs file.
+import {
+  asPreferencesJson,
+  type HudPreferencesJson,
+} from "../../../desktop/electron/hud-contract";
 
 export type Units = "metric" | "imperial";
 
@@ -78,9 +82,7 @@ export function savePreferences(prefs: UserPreferences): UserPreferences {
     new CustomEvent<UserPreferences>(PREFERENCES_EVENT, { detail: normalized }),
   );
   // Keep an already-open pop-out HUD in sync (no-op in a plain browser/HUD page).
-  const bridge = (window as { caferide?: { syncHudPreferences?: (value: string) => void } })
-    .caferide;
-  bridge?.syncHudPreferences?.(json);
+  window.caferide?.syncHudPreferences(json);
   return normalized;
 }
 
@@ -97,11 +99,13 @@ export function onPreferencesChange(cb: (prefs: UserPreferences) => void): () =>
   return () => window.removeEventListener(PREFERENCES_EVENT, handler);
 }
 
-export function preferencesJson(): string {
+export function preferencesJson(): HudPreferencesJson {
   return JSON.stringify(loadPreferences());
 }
 
-export function parsePreferencesJson(json: string): UserPreferences | null {
+export function parsePreferencesJson(value: unknown): UserPreferences | null {
+  const json = asPreferencesJson(value);
+  if (json === null) return null;
   try {
     return normalizePreferences(JSON.parse(json));
   } catch {

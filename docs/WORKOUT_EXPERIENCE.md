@@ -464,11 +464,36 @@ basic golden-hour City Trail.
     more watts always mean more speed. Trainer-reported `SPEED`/`DISTANCE` samples are
     ignored for the virtual trail, so route progress, postcard timing, section arches,
     finish time and displayed speed are all physically consistent with the grade.
-  - **Planned — physical trainer grade resistance:** send the live grade to the
-    trainer via FTMS Set Indoor Bike Simulation Parameters (`0x11`) with wind `0`,
-    fixed concrete `Crr = 0.005` and `Cw = 0.21`; only grade is dynamic. ERG keeps
-    priority; Free Ride with ERG off drives simulation mode. Full plan:
-    [`plans/TRAINER_GRADE_RESISTANCE.md`](plans/TRAINER_GRADE_RESISTANCE.md).
+  - **Physical trainer grade resistance (FTMS simulation mode) [implemented]:**
+    while riding Free Ride with manual ERG off and no active workout, the live
+    trail grade (`trail.gradePctAt(distanceM)`) is mirrored to the smart trainer
+    through FTMS Set Indoor Bike Simulation Parameters (`0x11`), quantized to
+    signed `0.01 %` steps and clamped to `±20 %` (`±2000` centi-percent). Wind
+    and rolling/aero coefficients are fixed concrete constants, not dynamic:
+    wind `0.000 m/s`, `Crr = 0.005` (encoded `50` → `0x32`) and `Cw = 0.21 kg/m`
+    (encoded `21` → `0x15`); only grade changes. ERG and workouts always take
+    priority: starting manual ERG or a workout cancels pending simulation sends
+    so no late `0x11` can override ERG, and stopping manual ERG / returning from
+    a workout re-enters simulation at the current trail grade. Renderer
+    eligibility requires the Ride screen visible, a trail riding (not picker or
+    finished overlay), WebSocket + sensor source connected, a controllable
+    trainer (`controlState !== unavailable`; `AVAILABLE` is sufficient because
+    the BLE worker requests control before writing `0x11`), `mode !== ERG`, and
+    no active/paused/finished workout. Initial grades send immediately on trail
+    start, returning from ERG, reconnect or control-state change; normal updates
+    require a ≥ `0.1 %` grade delta and ≥ `500 ms` between sends (rapid grade
+    changes coalesce to the latest value); while `TRAINER_STATE` has not yet
+    confirmed `mode === SIM` with the current grade the renderer retries at
+    ≤ `1 Hz` so transient BLE failures recover without flooding. Opening the
+    trail picker, Home/leaving Ride or finishing a trail releases the trainer
+    (`OFF`, `0x05 00 00`) and cancels pending frames; `Ride again` re-enters
+    simulation for the new ride. Limitations: FTMS `0x11` carries no rider
+    weight, so trainers use their own configured/default weight; `Crr`/wind are
+    fixed and there is no weight compensation, wind or surface modelling in v1.
+    Trainers that reject `0x11` (or lack FTMS feature bit 13) simply keep riding
+    with the game's own physics; see
+    [`plans/TRAINER_GRADE_RESISTANCE.md`](plans/TRAINER_GRADE_RESISTANCE.md)
+    for the wire layout and real-hardware validation checklist.
   - If no `POWER` sample has arrived (e.g. cadence-only sensor), the old fallback
     speed estimate from cadence is used so the world still moves.
   **World scroll is driven by that ride speed at `34 px per meter`** (tuned in
@@ -1138,3 +1163,4 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | **Plan only (not implemented):** physical trainer grade resistance via FTMS `0x11` Set Indoor Bike Simulation Parameters, fixed concrete wind/rolling/aero constants (`wind 0`, `Crr 0.005`, `Cw 0.21`), dynamic grade only, ERG priority, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM`, mock + BLE worker + renderer wiring and test plan | Planned — see `docs/plans/TRAINER_GRADE_RESISTANCE.md` |
 | 2026-12-24 | Pop-out HUD lifecycle: **WORKOUT COMPLETE** / **TRAIL COMPLETE** states; auto-closes on workout stop / leaving Ride / returning to trail picker; route state + incline cached/cleared over IPC (`hud:ride-state`, `hud:incline`) | Implemented (`screens/ride.ts`, `screens/hud.ts`, `app/hud-state.ts`, Electron IPC) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |
+| 2026-12-24 | Physical trainer grade resistance via FTMS `0x11` simulation mode: locked `wind 0` / `Crr 0.005 (50)` / `Cw 0.21 (21)` constants, live trail grade only clamped ±20 %, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM` + trailing sim grade, ERG/workout priority, renderer `TrainerClient` eligibility/0.1 % + 500 ms throttle/≤1 Hz retry/release on picker/Home/finish, ERG pod `SIM · +x.x%` status | Implemented (`protocol/spec.json`, core protocol/client, `server/src/*`, `trainer-client.ts`, `pixel-trail.ts`, `free-ride-flow.ts`, `ride.ts`, `erg-pod-view.ts`); see `docs/plans/TRAINER_GRADE_RESISTANCE.md`; real-trainer feature bit 13 / weight validation remains |

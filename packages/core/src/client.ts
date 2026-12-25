@@ -9,6 +9,7 @@ import {
   encodeScan,
   encodeSelectDevice,
   encodeSetTargetPower,
+  encodeSetTrainerSimGrade,
   encodeSaveWorkout,
   encodeDeleteWorkout,
   encodeStartWorkout,
@@ -84,6 +85,10 @@ export class TelemetryClient {
 
   sendSetTargetPower(mode: number, watts: number): void {
     if (this.isOpen) this.socket!.send(encodeSetTargetPower(mode, watts));
+  }
+
+  sendSetTrainerSimGrade(gradeCentiPct: number): void {
+    if (this.isOpen) this.socket!.send(encodeSetTrainerSimGrade(gradeCentiPct));
   }
 
   sendScan(): void {

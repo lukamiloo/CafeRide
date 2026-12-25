@@ -42,7 +42,7 @@
       "value": 6,
       "name": "TRAINER_STATE",
       "direction": "server->client",
-      "description": "Current resistance mode, target and control state (mode:u8, target_w:i16, control:u8)."
+      "description": "Current resistance mode, target and control state (mode:u8, target_w:i16, control:u8, sim_grade_centi_pct:i16)."
     },
     "MSG_DEVICE_LIST": {
       "value": 7,
@@ -103,6 +103,12 @@
       "name": "WORKOUT_STATE",
       "direction": "server->client",
       "description": "Progress snapshot for the active workout (status, pause reason, step progress, targets, timers)."
+    },
+    "MSG_SET_TRAINER_SIM": {
+      "value": 17,
+      "name": "SET_TRAINER_SIM",
+      "direction": "client->server",
+      "description": "Virtual grade simulation (grade_centi_pct:i16, 0.01% units, clamped to +-2000). Rejected while a workout is active."
     }
   },
   "enums": {
@@ -125,7 +131,7 @@
       },
       "ERR_TRAINER_CONTROL": {
         "value": 5,
-        "description": "Trainer ERG control unavailable or rejected."
+        "description": "Trainer ERG/simulation control unavailable or rejected."
       },
       "ERR_WORKOUT_INVALID": {
         "value": 6,
@@ -137,7 +143,7 @@
       },
       "ERR_WORKOUT_ACTIVE": {
         "value": 8,
-        "description": "Workout active; manual ERG control blocked."
+        "description": "Workout active; manual ERG/simulation control blocked."
       }
     },
     "trainerModes": {
@@ -148,6 +154,10 @@
       "TRAINER_MODE_ERG": {
         "value": 1,
         "description": "ERG mode at target power."
+      },
+      "TRAINER_MODE_SIM": {
+        "value": 2,
+        "description": "Simulation mode at the requested grade (FTMS 0x11)."
       }
     },
     "trainerControlStates": {

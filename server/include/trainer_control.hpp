@@ -31,7 +31,18 @@ public:
     // Returns false if the request could not be queued.
     virtual bool set_target_power(int watts) = 0;
 
-    // Leave ERG / release control.
+    // True while FTMS simulation mode is active.
+    virtual bool sim_active() const = 0;
+
+    // Last requested simulated grade in 0.01 % units (0 when off).
+    virtual int sim_grade_centi_pct() const = 0;
+
+    // Enter simulation mode at the given grade in 0.01 % units, clamped to
+    // [-2000, +2000] (±20 %) by the implementation.
+    // Returns false if the request could not be queued.
+    virtual bool set_simulation(int grade_centi_pct) = 0;
+
+    // Leave ERG / simulation and release control.
     virtual void release_control() = 0;
 };
 

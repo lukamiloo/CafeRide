@@ -1,5 +1,6 @@
 #include "session.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <limits>
@@ -29,16 +30,27 @@ void Session::stop() {
 std::vector<uint8_t> Session::trainer_state() {
     auto* control = backend_.control();
     if (!control) {
-        return build_trainer_state(TRAINER_MODE_OFF, 0, TRAINER_CONTROL_UNAVAILABLE);
+        return build_trainer_state(TRAINER_MODE_OFF, 0, TRAINER_CONTROL_UNAVAILABLE,
+                                   0);
     }
     const uint8_t control_state =
         control->has_control()
             ? TRAINER_CONTROL_ACQUIRED
             : (control->control_available() ? TRAINER_CONTROL_AVAILABLE
                                             : TRAINER_CONTROL_UNAVAILABLE);
-    return build_trainer_state(
-        control->erg_active() ? TRAINER_MODE_ERG : TRAINER_MODE_OFF,
-        static_cast<int16_t>(control->target_power()), control_state);
+    // ERG wins over simulation if both are somehow active; target power is
+    // reported only in ERG, and sim grade only in SIM.
+    if (control->erg_active()) {
+        return build_trainer_state(
+            TRAINER_MODE_ERG, static_cast<int16_t>(control->target_power()),
+            control_state, 0);
+    }
+    if (control->sim_active()) {
+        return build_trainer_state(
+            TRAINER_MODE_SIM, 0, control_state,
+            static_cast<int16_t>(control->sim_grade_centi_pct()));
+    }
+    return build_trainer_state(TRAINER_MODE_OFF, 0, control_state, 0);
 }
 
 void Session::broadcast_error(uint16_t code, const std::string& message) {
@@ -78,6 +90,7 @@ void Session::on_message(const uint8_t* data, size_t len) {
     };
     static constexpr Entry kHandlers[] = {
         {MSG_SET_TARGET_POWER, &Session::on_set_target_power},
+        {MSG_SET_TRAINER_SIM, &Session::on_set_trainer_sim},
         {MSG_SCAN, &Session::on_scan},
         {MSG_SELECT_DEVICE, &Session::on_select_device},
         {MSG_SAVE_WORKOUT, &Session::on_save_workout},
@@ -125,6 +138,31 @@ void Session::on_set_target_power(ByteReader& in) {
             control->release_control();
             break;
     }
+}
+
+void Session::on_set_trainer_sim(ByteReader& in) {
+    // Payload: grade_centi_pct:i16 (0.01 % units, clamped to ±20 %).
+    int16_t grade = 0;
+    if (!in.read_i16(grade)) return;
+    if (runner_.active()) {
+        broadcast_error(ERR_WORKOUT_ACTIVE,
+                        "workout active; stop the workout to control trainer "
+                        "resistance");
+        return;
+    }
+
+    auto* control = backend_.control();
+    if (!control) {
+        broadcast_error(ERR_TRAINER_CONTROL, "trainer control unavailable");
+        return;
+    }
+    if (!control->control_available()) {
+        broadcast_error(ERR_TRAINER_CONTROL, "trainer does not expose ERG control");
+        return;
+    }
+    const int clamped =
+        std::clamp(static_cast<int>(grade), -2000, 2000);
+    control->set_simulation(clamped);
 }
 
 void Session::on_scan(ByteReader&) {

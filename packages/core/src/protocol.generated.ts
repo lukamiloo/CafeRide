@@ -20,6 +20,7 @@ export const MSG_STOP_WORKOUT = 0x0d;
 export const MSG_SET_WORKOUT_PAUSED = 0x0e;
 export const MSG_WORKOUT_LIST = 0x0f;
 export const MSG_WORKOUT_STATE = 0x10;
+export const MSG_SET_TRAINER_SIM = 0x11;
 
 // ---- Error codes -------------------------------------------------
 export const ERR_SENSOR_DISCONNECTED = 1;
@@ -34,6 +35,7 @@ export const ERR_WORKOUT_ACTIVE = 8;
 // ---- Trainer modes and control states ----------------------------
 export const TRAINER_MODE_OFF = 0;
 export const TRAINER_MODE_ERG = 1;
+export const TRAINER_MODE_SIM = 2;
 export const TRAINER_CONTROL_UNAVAILABLE = 0;
 export const TRAINER_CONTROL_AVAILABLE = 1;
 export const TRAINER_CONTROL_ACQUIRED = 2;

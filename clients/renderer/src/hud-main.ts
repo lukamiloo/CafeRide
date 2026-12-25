@@ -10,4 +10,16 @@ const store = new AppStore();
 const hud = new HudScreen(store);
 root.append(hud.el);
 const client = createTelemetryClient(store);
+let disposed = false;
+
+export function disposeHud(): void {
+  if (disposed) return;
+  disposed = true;
+  window.removeEventListener("beforeunload", disposeHud);
+  hud.dispose();
+  client.stop();
+  store.dispose();
+}
+
+window.addEventListener("beforeunload", disposeHud);
 client.start();

@@ -1,0 +1,131 @@
+// Single source of truth for the Electron pop-out HUD bridge: channel names,
+// payload types, boundary guards and serializers. Pure TypeScript with zero
+// runtime imports, so the Electron main process, sandbox-safe preload type
+// imports and the Vite-bundled renderer can all share it.
+
+export const HUD_CHANNELS = {
+  show: "hud:show",
+  hide: "hud:hide",
+  preferences: "hud:preferences",
+  incline: "hud:incline",
+  rideState: "hud:ride-state",
+  height: "hud:height",
+  toggleFullscreen: "window:toggle-fullscreen",
+  exitFullscreen: "window:exit-fullscreen",
+} as const;
+
+export type HudChannel = (typeof HUD_CHANNELS)[keyof typeof HUD_CHANNELS];
+
+// Preferences travel as JSON produced/validated by the renderer's preferences
+// module; the shell only forwards the string.
+export type HudPreferencesJson = string;
+export type HudPreferences = HudPreferencesJson;
+export type HudRideStateJson = string;
+
+export type HudRideStateStatus = "riding" | "finished";
+
+export interface HudRideState {
+  status: HudRideStateStatus;
+  trailName: string;
+  distanceM: number;
+  totalDistanceM: number;
+  climbM: number;
+  elapsedS: number;
+  postcards: number;
+}
+
+export interface HudIncline {
+  pct: number | null;
+  trailId: string | null;
+}
+
+// IPC argument tuples per direction (Electron sends positional arguments).
+export interface DashboardToMainPayloads {
+  "hud:show": [preferencesJson?: HudPreferencesJson];
+  "hud:hide": [];
+  "hud:preferences": [preferencesJson: HudPreferencesJson];
+  "hud:incline": [pct: number | null, trailId: string | null];
+  "hud:ride-state": [stateJson: HudRideStateJson | null];
+  "window:toggle-fullscreen": [];
+  "window:exit-fullscreen": [];
+}
+
+export interface HudToMainPayloads {
+  "hud:height": [height: number];
+}
+
+export interface MainToHudPayloads {
+  "hud:preferences": [preferencesJson: HudPreferencesJson];
+  "hud:incline": [pct: number | null, trailId: string | null];
+  "hud:ride-state": [stateJson: HudRideStateJson | null];
+}
+
+export type DashboardToMainChannel = keyof DashboardToMainPayloads;
+export type HudToMainChannel = keyof HudToMainPayloads;
+export type MainToHudChannel = keyof MainToHudPayloads;
+
+// Preload bridge surfaces consumed by the dashboard and HUD renderers.
+export interface CaferideBridge {
+  showHud(preferencesJson?: HudPreferencesJson): void;
+  hideHud(): void;
+  syncHudPreferences(preferencesJson: HudPreferencesJson): void;
+  setHudIncline(pct: number | null, trailId: string | null): void;
+  setHudRideState(stateJson: HudRideStateJson | null): void;
+  toggleFullscreen(): void;
+  exitFullscreen(): void;
+}
+
+export interface CaferideHudBridge {
+  setHeight(height: number): void;
+  onPreferences(callback: (preferencesJson: HudPreferencesJson) => void): () => void;
+  onIncline(callback: (pct: number | null, trailId: string | null) => void): () => void;
+  onRideState(callback: (stateJson: HudRideStateJson | null) => void): () => void;
+}
+
+// ---- Boundary guards / serializers -----------------------------------------
+
+export function normalizeIncline(pct: unknown, trailId: unknown): HudIncline {
+  return {
+    pct: typeof pct === "number" && Number.isFinite(pct) ? pct : null,
+    trailId: typeof trailId === "string" ? trailId : null,
+  };
+}
+
+export function asPreferencesJson(value: unknown): HudPreferencesJson | null {
+  return typeof value === "string" ? value : null;
+}
+
+export function asHudRideStateJson(value: unknown): HudRideStateJson | null {
+  return typeof value === "string" ? value : null;
+}
+
+export function asHudHeight(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function parseHudRideState(
+  json: HudRideStateJson | null | undefined,
+): HudRideState | null {
+  if (!json) return null;
+  try {
+    const raw = JSON.parse(json) as Partial<HudRideState>;
+    if (raw.status !== "riding" && raw.status !== "finished") return null;
+    const num = (v: unknown): number =>
+      typeof v === "number" && Number.isFinite(v) ? v : 0;
+    return {
+      status: raw.status,
+      trailName: typeof raw.trailName === "string" ? raw.trailName : "",
+      distanceM: num(raw.distanceM),
+      totalDistanceM: num(raw.totalDistanceM),
+      climbM: num(raw.climbM),
+      elapsedS: num(raw.elapsedS),
+      postcards: Math.round(num(raw.postcards)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeHudRideState(state: HudRideState): HudRideStateJson {
+  return JSON.stringify(state);
+}

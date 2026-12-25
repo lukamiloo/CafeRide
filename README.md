@@ -43,8 +43,9 @@ cmake -S . -B build && cmake --build build -j
 ./build/bin/caferide-backend --mock          # mock data, port 9002
 ./build/bin/caferide-backend --device Hammer --hr Polar --scan 8   # real BLE
 
-# unit tests
+# unit tests (C++ server, then renderer/shared TS modules via Vitest)
 ctest --test-dir build --output-on-failure
+npm test
 
 # renderer dev server (dashboard at http://localhost:5173, HUD at /hud.html)
 cd clients/renderer && npm install && npm run dev
