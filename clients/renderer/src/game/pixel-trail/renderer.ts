@@ -236,7 +236,41 @@ function drawRouteGates(
   gates: SceneGate[],
   slope: number,
 ): void {
-  for (const gate of gates) drawGate(ctx, b, gate.x, slope, gate.style);
+  for (const gate of gates) {
+    // Draw gate art on integer pixels but translate by the fractional part so
+    // the arch glides smoothly as it scrolls past.
+    const baseX = Math.round(gate.x);
+    const fractionalX = gate.x - baseX;
+    ctx.save();
+    if (fractionalX !== 0) ctx.translate(fractionalX, 0);
+    drawGate(ctx, b, baseX, slope, gate.style);
+    ctx.restore();
+  }
+}
+
+// Fill a band that follows the terrain slope between two x positions. Using
+// canvas paths keeps the road edge a continuous anti-aliased line instead of a
+// 2px staircase; the renderer's backing store is device-resolution, so these
+// edges stay crisp and glide smoothly as the grade changes.
+function fillTerrainBand(
+  ctx: Ctx,
+  x0: number,
+  x1: number,
+  slope: number,
+  topOffset: number,
+  height: number,
+  color: string,
+): void {
+  const y0 = terrainY(x0, slope) + topOffset;
+  const y1 = terrainY(x1, slope) + topOffset;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.lineTo(x1, y1 + height);
+  ctx.lineTo(x0, y0 + height);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
 }
 
 function drawGround(
@@ -247,26 +281,64 @@ function drawGround(
 ): void {
   const viewWidth = layout.viewport.width;
   const viewHeight = layout.viewport.height;
-  // Pixel-stepped sloped road: 2px columns keep the surface edge crisp (no
-  // anti-aliased diagonal) while following terrainY().
-  const colW = 2;
-  for (let x = 0; x < viewWidth; x += colW) {
-    const y = Math.round(terrainY(x + colW / 2, slope));
-    px(ctx, x, y, colW, viewHeight - y, b.groundBody);
-    px(ctx, x, y, colW, 2, b.groundTop);
-    px(ctx, x, y + 2, colW, 2, b.groundEdge);
-    px(ctx, x, y + 4, colW, 2, b.verge);
-  }
 
-  // Road markings scroll at the zoomed-out camera speed (scrollPx * VIEW_SCALE).
+  // Smooth sloped ground plane: fill from the continuous terrain line down to
+  // the bottom edge, then lay the surface strips along the same smooth line.
+  const leftY = terrainY(0, slope);
+  const rightY = terrainY(viewWidth, slope);
+  ctx.beginPath();
+  ctx.moveTo(0, leftY);
+  ctx.lineTo(viewWidth, rightY);
+  ctx.lineTo(viewWidth, viewHeight);
+  ctx.lineTo(0, viewHeight);
+  ctx.closePath();
+  ctx.fillStyle = b.groundBody;
+  ctx.fill();
+
+  fillTerrainBand(ctx, 0, viewWidth, slope, 0, 2, b.groundTop);
+  fillTerrainBand(ctx, 0, viewWidth, slope, 2, 2, b.groundEdge);
+  fillTerrainBand(ctx, 0, viewWidth, slope, 4, 2, b.verge);
+
+  // Road markings follow the same smooth terrain line (and scroll with
+  // subpixel positions from the planner).
+  const terrainOffset = (y: number, x: number, width: number): number =>
+    y - terrainY(x + width / 2, slope);
   for (const dash of layout.roadDashes) {
-    for (const lane of dash.lanes) px(ctx, lane.x, lane.y, lane.width, 2, b.pathDot);
-    px(ctx, dash.sheen.x, dash.sheen.y, dash.sheen.width, 1, "rgba(255,255,255,0.12)");
-    px(ctx, dash.shadow.x, dash.shadow.y, dash.shadow.width, 1, "rgba(0,0,0,0.2)");
+    if (dash.lanes.length > 0) {
+      const first = dash.lanes[0];
+      const last = dash.lanes[dash.lanes.length - 1];
+      const dashX0 = first.x;
+      const dashX1 = last.x + last.width;
+      const offset = terrainOffset(first.y, first.x, first.width);
+      fillTerrainBand(ctx, dashX0, dashX1, slope, offset, 2, b.pathDot);
+    }
+    fillTerrainBand(
+      ctx,
+      dash.sheen.x,
+      dash.sheen.x + dash.sheen.width,
+      slope,
+      terrainOffset(dash.sheen.y, dash.sheen.x, dash.sheen.width),
+      1,
+      "rgba(255,255,255,0.12)",
+    );
+    fillTerrainBand(
+      ctx,
+      dash.shadow.x,
+      dash.shadow.x + dash.shadow.width,
+      slope,
+      terrainOffset(dash.shadow.y, dash.shadow.x, dash.shadow.width),
+      1,
+      "rgba(0,0,0,0.2)",
+    );
   }
 
+  // Verge tufts keep integer local pixels but ride on fractional terrain
+  // anchors so they glide with the smooth road line.
   for (const verge of layout.verges) {
-    b.drawVerge(ctx, verge.x, verge.topY, verge.variant);
+    ctx.save();
+    ctx.translate(verge.x, verge.topY);
+    b.drawVerge(ctx, 0, 0, verge.variant);
+    ctx.restore();
   }
 }
 

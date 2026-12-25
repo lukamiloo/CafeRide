@@ -376,7 +376,8 @@ basic golden-hour City Trail.
 - **Landscape follows the grade [implemented]:** the world itself now shows climbs and
   descents. Side-view terrain tilts with `gradePctAt` around Cade's wheel contact
   (`SLOPE_PER_PCT = 0.024`, clamped ±0.13, so a 4% grade is ~5.5°): the road surface is a
-  crisp pixel-stepped slope, and lane dashes, verge tufts, props, golden beans and the
+  smooth sloped terrain line (continuous canvas paths instead of stair-stepped
+  columns), smooth slope-following lane dashes plus verge tufts, props, golden beans and the
   landmark sign are all pinned to `terrainY(x)` while staying upright. Cade rotates with
   the slope around the tire contact; the far backdrop pitches slightly down on climbs
   (more open sky) and lifts on descents (skyline rises as the road drops away), with a
@@ -1155,6 +1156,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Chase camera pulled back and raised: 2400px depth, horizon 70 (far backdrop re-anchored, subtle ground haze), far scale 0.30 / spread 0.40 so distant scene fills a wide band, Cade down to 1.18×, denser prop rows and four texture bands | Implemented (`renderer-chase.ts`) |
 | 2026-12-24 | Retired the experimental third-person chase camera: removed `renderer-chase.ts`, the `VIEW: CHASE/SIDE` toggle, pointer-look and the camera preference; the side-scroller is now the single ride view (shared by gameplay, picker previews and Home backdrop) | Implemented (`pixel-trail.ts`, `preferences.ts`, `settings.ts`, `renderer.ts`, CSS) |
 | 2026-12-24 | Side-view landscape now reflects real elevation: terrain, lane marks, props, beans, landmark sign and Cade tilt/follow the live grade (pixel-stepped slope around wheel contact), far backdrop pitches with climb/descent, distant-ground fill behind dips; elevation panel shows live altitude `▲/▼` | Implemented (`renderer.ts`, `pixel-trail.ts`) |
+| 2026-12-25 | Smoothed the sloped trail line: ground surface and colored strips are filled as continuous canvas paths instead of 2px staircase columns; lane dashes/sheen/shadow follow the smooth terrain line, road markings/verges/landmark signs scroll at fractional subpixel positions, and gates translate smoothly | Implemented (`renderer.ts`, `scene-planner.ts`) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*.ts`, `pixel-trail.ts`) |
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |

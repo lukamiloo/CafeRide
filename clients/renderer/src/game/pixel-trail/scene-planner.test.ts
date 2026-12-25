@@ -263,7 +263,7 @@ describe("landmark postcard sign", () => {
     const sx = BIKE_X + info.nextLandmarkM * PX_PER_M;
     expect(info.nextLandmarkM).toBe(5);
     expect(layout.landmark).not.toBeNull();
-    expect(layout.landmark?.x).toBe(Math.round(sx));
+    expect(layout.landmark?.x).toBeCloseTo(sx, 9);
     expect(layout.landmark?.x).toBe(294);
     expect(layout.landmark?.baseY).toBeCloseTo(terrainY(sx + 1, slope), 9);
   });
@@ -277,7 +277,7 @@ describe("landmark postcard sign", () => {
 
     // Width 300: sx = 294 <= 300 + 30 -> visible.
     const wideEnough = planScene(infoAt(trail, 0), 0, { width: 300, height: 270 });
-    expect(wideEnough.landmark?.x).toBe(294);
+    expect(wideEnough.landmark?.x).toBeCloseTo(294, 9);
 
     // remainingM <= 0.01 or nextLandmarkM <= 0 -> no sign.
     expect(planScene(infoAt(trail, 4.99), 0).landmark).toBeNull();
@@ -285,9 +285,10 @@ describe("landmark postcard sign", () => {
     const noTarget = { ...infoAt(trail, 0), nextLandmarkM: 0 };
     expect(planScene(noTarget, 0).landmark).toBeNull();
 
-    // Just before the cutoff the sign is still planned (rounded from 158.3).
+    // Just before the cutoff the sign is still planned with fractional x so
+    // it glides smoothly instead of stepping a logical pixel.
     const nearFinish = planScene(infoAt(trail, 4.989), 0);
-    expect(nearFinish.landmark?.x).toBe(158);
+    expect(nearFinish.landmark?.x).toBeCloseTo(BIKE_X + 0.011 * PX_PER_M, 9);
     expect(nearFinish.landmark?.baseY).toBeCloseTo(
       terrainY(BIKE_X + 0.011 * PX_PER_M + 1, terrainSlope(4)),
       9,
@@ -483,7 +484,7 @@ describe("road dashes and verges", () => {
       Math.floor((sc - BIKE_X - DASH_OFFSET - DASH_STEP * DASH_LANES) / DASH_SPACING) - 1;
     for (let j = 0; j < DASH_COUNT; j++) {
       const k = firstDash + j;
-      const x = Math.round(BIKE_X + k * DASH_SPACING + DASH_OFFSET - sc);
+      const x = BIKE_X + k * DASH_SPACING + DASH_OFFSET - sc;
       if (x < -30 || x > width + 30) continue;
       const lanes = [];
       for (let i = 0; i < DASH_LANES; i++) {
@@ -513,11 +514,11 @@ describe("road dashes and verges", () => {
     const firstVerge = Math.floor((sc - BIKE_X - VERGE_OFFSET) / VERGE_SPACING) - 1;
     for (let j = 0; j < VERGE_COUNT; j++) {
       const k = firstVerge + j;
-      const x = Math.round(BIKE_X + k * VERGE_SPACING + VERGE_OFFSET - sc);
+      const x = BIKE_X + k * VERGE_SPACING + VERGE_OFFSET - sc;
       if (x < -8 || x > width + 8) continue;
       verges.push({
         x,
-        topY: Math.round(terrainY(x, slopeValue)),
+        topY: terrainY(x, slopeValue),
         variant: wrapMod(k, 4),
       });
     }
@@ -577,7 +578,7 @@ describe("road dashes and verges", () => {
           expect(delta).toBeLessThanOrEqual(52);
         }
         prevVergeX = verge.x;
-        expect(verge.topY).toBe(Math.round(terrainY(verge.x, slope)));
+        expect(verge.topY).toBeCloseTo(terrainY(verge.x, slope), 9);
         expect(Number.isInteger(verge.variant)).toBe(true);
         expect(verge.variant).toBeGreaterThanOrEqual(0);
         expect(verge.variant).toBeLessThanOrEqual(3);

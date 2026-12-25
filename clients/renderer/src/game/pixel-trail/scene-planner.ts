@@ -180,7 +180,9 @@ function planLandmark(
   if (info.remainingM <= 0.01 || info.nextLandmarkM <= 0) return null;
   const sx = BIKE_X + info.nextLandmarkM * VISUAL_PX_PER_M * VIEW_SCALE;
   if (sx < -30 || sx > viewWidth + 30) return null;
-  return { x: Math.round(sx), baseY: terrainY(sx + 1, slope) };
+  // Keep the projected x fractional: the renderer translates sprites
+  // subpixel-smoothly so signs glance past instead of stepping one pixel.
+  return { x: sx, baseY: terrainY(sx + 1, slope) };
 }
 
 // Map-style route markers drawn in the world: a start arch, a district arch at
@@ -228,9 +230,10 @@ function planRoad(
     Math.floor((sc - BIKE_X - DASH_OFFSET - DASH_STEP * DASH_LANES) / DASH_SPACING) - 1;
   for (let j = 0; j < DASH_COUNT; j++) {
     const k = firstDash + j;
-    const x = Math.round(BIKE_X + k * DASH_SPACING + DASH_OFFSET - sc);
+    // Fractional x keeps road markings gliding at subpixel speed instead of
+    // jumping a whole logical pixel at a time (which read as choppy scroll).
+    const x = BIKE_X + k * DASH_SPACING + DASH_OFFSET - sc;
     if (x < -30 || x > viewWidth + 30) continue;
-    // Lane dashes are laid along the grade in small pixel steps.
     const lanes: SceneRoadMark[] = [];
     for (let i = 0; i < DASH_LANES; i++) {
       const dx = x + i * DASH_STEP;
@@ -259,11 +262,11 @@ function planRoad(
   const firstVerge = Math.floor((sc - BIKE_X - VERGE_OFFSET) / VERGE_SPACING) - 1;
   for (let j = 0; j < VERGE_COUNT; j++) {
     const k = firstVerge + j;
-    const x = Math.round(BIKE_X + k * VERGE_SPACING + VERGE_OFFSET - sc);
+    const x = BIKE_X + k * VERGE_SPACING + VERGE_OFFSET - sc;
     if (x < -8 || x > viewWidth + 8) continue;
     verges.push({
       x,
-      topY: Math.round(terrainY(x, slope)),
+      topY: terrainY(x, slope),
       variant: wrapMod(k, 4),
     });
   }
