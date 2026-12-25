@@ -1231,6 +1231,52 @@
           "endPct": 1
         }
       ]
+    },
+    {
+      "id": "flatlands-of-bore",
+      "name": "The Flatlands of Bore",
+      "tagline": "One hundred dead-flat kilometres of open prairie \u2014 steady ERG mileage",
+      "difficulty": "Moderate",
+      "biome": "flatlands",
+      "distanceM": 100000,
+      "accent": "#e7c05c",
+      "estimatedMin": 250,
+      "profile": {
+        "climbM": 0,
+        "waves": []
+      },
+      "sections": [
+        {
+          "name": "Bore Flats",
+          "startPct": 0,
+          "endPct": 0.16
+        },
+        {
+          "name": "Silo Stretch",
+          "startPct": 0.16,
+          "endPct": 0.34
+        },
+        {
+          "name": "Telephone Mile",
+          "startPct": 0.34,
+          "endPct": 0.54
+        },
+        {
+          "name": "Wheatline",
+          "startPct": 0.54,
+          "endPct": 0.72
+        },
+        {
+          "name": "Tumbleweed Straight",
+          "startPct": 0.72,
+          "endPct": 0.88
+        },
+        {
+          "name": "The Longest Straight",
+          "startPct": 0.88,
+          "endPct": 1
+        }
+      ]
     }
   ]
 }

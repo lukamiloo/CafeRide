@@ -44,6 +44,7 @@ const PROP_BASE_SCALE: Record<string, number> = {
   forest: 1.6,
   alpine: 1.65,
   aurora: 1.65,
+  flatlands: 1.45,
 };
 
 function propSpacingFor(biome: Biome): number {
@@ -779,6 +780,24 @@ describe("pre-zone warning signs", () => {
     expect(flat?.x).toBeCloseTo(BIKE_X, 9);
     expect(layout.zoneSigns.some((s) => s.title === "Lizard Hill")).toBe(false);
     expect(layout.zoneSigns.some((s) => s.title === "Home Stretch")).toBe(false);
+  });
+
+  it("plans every zone sign as a neutral ZONE AHEAD on the dead-flat Flatlands of Bore", () => {
+    const flat = TRAILS.find((t) => t.id === "flatlands-of-bore");
+    expect(flat).toBeDefined();
+    if (!flat) return;
+    expect(flat.sections.length).toBe(6);
+    for (const section of flat.sections) {
+      const scrollPx = Math.max(0, section.startM - 6) * 28;
+      const layout = planScene(worldInfo(flat, scrollPx / 28), scrollPx);
+      expect(layout.slope).toBe(0);
+      // farShift stays at the flat baseline (74) and no far tilt is applied.
+      expect(layout.farShift).toBe(74);
+      const sign = layout.zoneSigns.find((s) => s.title === section.name);
+      expect(sign).toBeDefined();
+      expect(sign?.style).toBe("zone");
+      expect(sign?.detail).toBe("ZONE AHEAD");
+    }
   });
 });
 

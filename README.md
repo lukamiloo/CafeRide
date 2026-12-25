@@ -6,18 +6,20 @@ CafeRide is an indoor-cycling desktop app that turns your trainer into a pixel-a
 adventure. A C++ server talks to your smart trainer and heart-rate strap over
 Bluetooth and streams live telemetry to the desktop app, where structured workouts,
 real-time metrics and a pop-out HUD meet **Free Ride: Pixel Trail** — an
-elevation-aware, side-scrolling ride across real grades, real landmarks and 16
+elevation-aware, side-scrolling ride across real grades, real landmarks and 17
 handcrafted routes.
 
 ## Highlights
 
-- **Free Ride: Pixel Trail** — 16 routes across 9 biome themes, from flat lakefront
-  cruisers to rolling forests and the Extreme **Mount Neverest**.
+- **Free Ride: Pixel Trail** — 17 routes across 10 biome themes, from flat lakefront
+  cruisers and the dead-flat prairie of **The Flatlands of Bore** to rolling
+  forests and the Extreme **Mount Neverest**.
 - **Real places, pixel-perfect** — ride past Toronto's CN Tower and TTC streetcar,
   Vancouver's Lions Gate Bridge and Stanley Park, Montreal's Mount Royal and Old
   Port, through towering redwood groves and up snow-capped alpine switchbacks.
-- **Every grade counts** — from 0.3% rail trails to 13.7% summit walls, including
-  the 100 km Lake Ontario Century and the 60 km Redwood Rail Trail.
+- **Every grade counts** — from the completely flat 0.0% prairie of The Flatlands
+  of Bore and 0.3% rail trails to 13.7% summit walls, including the 100 km Lake
+  Ontario Century and the 60 km Redwood Rail Trail.
 - **A trail that talks back** — real street-name blades, a city gateway sign at the
   start, `KM n` postcard markers and CLIMB / DOWN / ZONE AHEAD billboards before every
   named zone.
@@ -75,6 +77,9 @@ See [`LICENSE`](LICENSE) for license details.
 - **New worlds to ride** — Toronto, Vancouver and Montreal city routes, Redwood
   Forest and High Alpine, plus the Extreme **Mount Neverest** (20 km, +1,218 m,
   13.7% max).
+- **The Flatlands of Bore** — a 100 km, 0.0%-grade prairie route built for steady
+  ERG workouts: huge open sky, endless wheat fields, grain silos, wind turbines
+  and quiet farmsteads.
 - **Gradient variety** — flat lakefront and rail-trail cruisers, rolling routes with
   descending finishes, and steep summit climbs across the catalog.
 - **Signs of the ride** — real street-name blades at street-grid intervals, 1 km

@@ -45,6 +45,7 @@ const PROP_SCALE_BY_BIOME: Record<BiomeId, number> = {
   montreal: 1.35,
   forest: 1.6,
   alpine: 1.65,
+  flatlands: 1.45,
 };
 
 const DASH_SPACING = 84 * VIEW_SCALE;

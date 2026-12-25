@@ -140,5 +140,12 @@ describe("grade-aware bean schedule", () => {
     const centuryPerKm = beansPerLap(century) / (century.distanceM / 1000);
     expect(neverestPerKm).toBeGreaterThan(centuryPerKm * 6);
     expect(centuryPerKm).toBeLessThan(6);
+
+    // The dead-flat prairie century is the sparsest bean route in the catalog.
+    const flatlands = TRAILS.find((t) => t.id === "flatlands-of-bore")!;
+    const flatlandsPerKm = beansPerLap(flatlands) / (flatlands.distanceM / 1000);
+    expect(flatlandsPerKm).toBeLessThan(centuryPerKm);
+    expect(flatlandsPerKm).toBeLessThan(4);
+    expect(neverestPerKm).toBeGreaterThan(flatlandsPerKm * 8);
   });
 });

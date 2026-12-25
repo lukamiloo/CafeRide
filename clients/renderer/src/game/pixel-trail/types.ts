@@ -10,7 +10,8 @@ export type BiomeId =
   | "montreal"
   | "forest"
   | "alpine"
-  | "aurora";
+  | "aurora"
+  | "flatlands";
 
 export type Difficulty = "Easy" | "Moderate" | "Hard" | "Extreme";
 

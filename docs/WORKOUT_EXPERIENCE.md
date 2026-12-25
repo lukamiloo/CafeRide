@@ -367,6 +367,7 @@ basic golden-hour City Trail.
   - **Mount Royal Grind** — 12.0 km · +458 m · 8.1% max · ends -3.0% · Hard · ~53 min (climb to summit → Camillien Houde descent)
   - **Redwood Rail Trail** — 60.0 km · +38 m · 0.3% max · ends flat · Easy · ~150 min (forest rail-trail)
   - **Mount Neverest** — 20.0 km · +1,218 m · 13.7% max · ends +13.4% climb · **Extreme** · ~122 min (the brutal alpine mountain)
+  - **The Flatlands of Bore** — 100.0 km · +0 m · 0.0% max · completely flat (0.0% grade everywhere) · Moderate · ~250 min (dead-flat open prairie, ERG-friendly; no street grid)
 - **Pre-ride trail picker (`screens/trail-picker.ts`, `styles/trail-picker.css`):**
   entering Free Ride from Home opens a full-viewport **"Choose a trail"** menu before the
   ride starts. Cards show a live pixel-art preview rendered from the real game renderer
@@ -415,7 +416,8 @@ basic golden-hour City Trail.
   Mountain`; Aurora `Whiteout Ridge` / `Treacherous Summit`; Toronto `Harbourfront` /
   `Distillery Loop`; Vancouver `Prospect Point` / `Coal Harbour`; Montreal `Peel Street
   Steps` / `Camillien Houde Descent`; Forest `Redwood Cathedral` / `Trestle Creek`;
-  Alpine `Hairpin Hell` / `Summit Wall`). Each upcoming zone gets a roadside warning
+  Alpine `Hairpin Hell` / `Summit Wall`; Flatlands `Bore Flats` / `The Longest Straight`).
+  Each upcoming zone gets a roadside warning
   billboard a few metres before the gate: amber **CLIMB UP TO x%**, teal **DOWN TO x%**,
   or neutral **ZONE AHEAD** (mixed sections pick the dominant extreme), with the zone
   name large enough to read while approaching. Crossing a boundary still raises the
@@ -465,7 +467,12 @@ basic golden-hour City Trail.
   Sky 8.1%, Mount Royal Grind 8.1%) and summit finishes (City Grand Tour, Pinewood
   Ultra, Aurora Long Night, Mount Neverest). Mount Neverest is the dedicated Extreme
   mountain: 20 km, +1,218 m, 13.7% max, only 2–14% grades the whole way (never flat)
-  and a 13.4% summit wall finish.
+  and a 13.4% summit wall finish. **The Flatlands of Bore** is the opposite
+  extreme: 100 km with `climbM: 0` and no waves, so `elevationAt` / `gradePctAt`
+  are exactly 0 everywhere, every section reports 0 gain and 0.0% max/min, the
+  profile chart draws a calm flat line, the HUD reads `FLAT 0.0%`, and all six
+  zone signs are neutral `ZONE AHEAD` boards — a deliberately boring, steady
+  ERG-friendly prairie century.
 - **New city & nature biomes [implemented]:** **Toronto** (CN Tower, Rogers Centre dome,
   Lake Ontario + island ferry, TORONTO sign, red TTC streetcar, maple trees, brick
   rowhouses), **Vancouver** (North Shore snow peaks, Lions Gate Bridge, Canada Place
@@ -503,8 +510,8 @@ basic golden-hour City Trail.
   - `beans.ts` — deterministic grade-aware coffee-bean schedule + `beansBefore` /
     `beanSlotsInRange` / `beansPerLap` (shared by planner and reward math)
   - `biomes/` — one folder per biome (`brew-bay/`, `pinewood-pump/`, `city-trail/`,
-    `aurora-ascent/`, `toronto/`, `vancouver/`, `montreal/`, `forest/`, `alpine/`;
-    `neon-espresso/` parked for a later neon pass). Each folder holds `index.ts` (biome
+    `aurora-ascent/`, `toronto/`, `vancouver/`, `montreal/`, `forest/`, `alpine/`,
+    `flatlands/`; `neon-espresso/` parked for a later neon pass). Each folder holds `index.ts` (biome
     config: palette, pixel stamp, `streetSign`, `propSpacing`, `drawVerge`), `elements.ts`
     (element draw functions + `elements` catalog), `backdrop.ts` (`drawFar` and its far
     helpers) and optional `shared.ts` helpers. Shared drawing helpers live in `kit.ts`
@@ -529,7 +536,13 @@ basic golden-hour City Trail.
   cross, Oratory, Biosphère, clock tower, basilica spires, spiral-stair rowhouses);
   **Forest** (giant redwoods, sun shafts, ferns, trestles, mushrooms, ranger hut);
   **Alpine** (jagged peaks, glacial lake, cable car, cairns, chevron switchback signs,
-  refuge hut, snow poles).
+  refuge hut, snow poles); **Flatlands** (dead-straight prairie horizon, big calm
+  six-band sky, three world-indexed patchwork field bands with crop rows, far
+  windbreak hedgerow, grain elevators + farmsteads, water tower, slow-turning
+  wind turbines, birds; 12 roadside elements — fence post, telephone pole, hay
+  bale, grain silo, farm windmill, farmhouse, red barn, scarecrow, grazing cow,
+  wheat tuft, tumbleweed, old pickup truck — each with 4 variants and 5-zone
+  weights; no street grid or gateway sign).
 - **Placement (edge-to-edge Free Ride):** `RideScreen` owns both the trail picker and
   the game card. In Free Ride the screen becomes a fixed **full-viewport layer**:
   `trail-picking` shows the picker; choosing a trail swaps to the game, where the canvas
@@ -804,7 +817,7 @@ a separate code path:
   XP pickups.
 - Pixel cyclist Cade with rotating wheels, crank arms/pedals, legs synced 1:1 to
   cadence, torso bob/sway, dust puffs, effort speed lines at high power.
-- **Nine biome themes, sixteen trails** (all maps can be looped endlessly; Neon Espresso
+- **Ten biome themes, seventeen trails** (all maps can be looped endlessly; Neon Espresso
   parked for a later neon pass):
 
 | Trail / biome | Distance · climb | Mood | Signature props & background |
@@ -825,11 +838,13 @@ a separate code path:
 | **Mount Royal Grind** (`montreal`) | 12.0 km · +458 m | Short steep climb | Plateau → Peel Street Steps → Mount Royal Summit → Camillien Houde descent → Outremont finish |
 | **Redwood Rail Trail** (`forest`) | 60.0 km · +38 m | Giant redwood forest | World-indexed redwoods/cedars with connected crowns, sun shafts, ferns, trestles, ranger hut, fireflies; nearly flat 0.3% max |
 | **Mount Neverest** (`alpine`) | 20.0 km · +1,218 m | Brutal alpine mountain (Extreme) | Jagged snow peaks, glacial lake, cable car, chevron switchback signs, cairns, refuge hut; 2–14% grade, 13.7% max |
+| **The Flatlands of Bore** (`flatlands`) | 100.0 km · +0 m | Dead-flat open prairie (steady ERG) | Huge calm sky + straight horizon, patchwork wheat fields, grain elevators/farmsteads, water tower, slow wind turbines, windbreak hedgerow, birds; fence posts, telephone poles, hay bales, grain silos, farm windmills, farmhouses, red barns, scarecrows, grazing cows, wheat tufts, tumbleweeds, old trucks; 0.0% grade everywhere, no street grid |
 
 **Trail progression, elevation & rewards**
 
 - **Finite trails + endless loops:** each route is a fixed distance from `trails.json`
-  (6–100 km, including flat 18/25/60/100 km cruisers, steep 8.1–13.7% climbs, and the
+  (6–100 km, including flat 18/25/60/100 km cruisers, the completely flat 100 km
+  prairie century, steep 8.1–13.7% climbs, and the
   Extreme Mount Neverest) with its own elevation profile, finish character (climb,
   descent or flat) and named zones. Finish shows the TRAIL COMPLETE summary, or enable
   `LOOP` / choose `Loop forever` to ride any map lap after lap with cumulative rewards.
@@ -846,8 +861,11 @@ a separate code path:
 - **Elevation feel:** the chosen trail's grade drives the sloped in-game terrain,
   Cade's lean and far-backdrop pitch, the elevation panel altitude/marker/grade/
   next-section readout, and the pop-out HUD Incline tile + Cade tilt.
-- **Ride lengths:** ~15 min (Brew Bay) to ~250 min (Lake Ontario Century, 100 km);
-  riders wanting longer sessions can pick the 40/60/100 km maps or loop any map endlessly.
+- **Ride lengths:** ~15 min (Brew Bay) to ~250 min (Lake Ontario Century and
+  The Flatlands of Bore, both 100 km); riders wanting longer sessions can pick the
+  40/60/100 km maps or loop any map endlessly. The Flatlands of Bore is the pure
+  steady-state option: zero grade and zero climb for the whole 100 km, so riders
+  chasing a fixed ERG wattage never have to shift effort for terrain.
 
 **Visual / technical notes**
 
@@ -1290,6 +1308,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | Coffee beans: per-pixel brown bean sprite (no yellow/star look); grade-aware deterministic 20 m bean schedule (rare on flats/descents, dense on steep/hard climbs) driving both pickups and banked XP/bean count | Implemented (`beans.ts`, `world.ts`, `scene-planner.ts`, `renderer.ts`) |
 | 2026-12-25 | Real-scale signage: city street-name blades at exact `streets` intervals with ordered real street names (Toronto/Vancouver/Montreal/generic grids); 1 km postcard signs now read `KM n` | Implemented (`trails.json`, `trails.ts`, `scene-planner.ts`, `renderer.ts`) |
 | 2026-12-25 | City-name gateway signs (TORONTO / VANCOUVER / MONTREAL) moved out of the repeating prop rotation into `placement: "start"` one-shot elements placed once just past the start line per lap | Implemented (`types.ts`, `biomes/kit.ts`, `scene-planner.ts`, `renderer.ts`, city `elements.ts`) |
+| 2026-12-25 | **The Flatlands of Bore**: 17th trail and 10th active biome `flatlands` — a 100 km, 0 m-climb, 0.0%-grade-everywhere prairie route (Moderate, ~250 min, no street grid) for calm steady ERG mileage. Flat profile (`climbM: 0`, empty `waves`) parses to exact zero elevation/grade/gain with six flat zones (Bore Flats → The Longest Straight) and neutral `ZONE AHEAD` signs; new biome folder with 12 rural elements, patchwork-field/windbreak/grain-elevator/water-tower/wind-turbine backdrop, 4 verge variants, `propSpacing: 220` and `PROP_SCALE_BY_BIOME` 1.45 | Implemented (`trails.json`, `biomes/flatlands/`, `biomes/index.ts`, `types.ts`, `scene-planner.ts`, tests, docs) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*/`, `pixel-trail.ts`) |
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |
