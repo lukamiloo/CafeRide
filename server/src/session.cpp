@@ -6,23 +6,6 @@
 #include <string>
 
 namespace caferide {
-namespace {
-
-uint16_t rd_u16(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
-
-// Read a length-prefixed UTF-8 string from a payload, advancing offset.
-bool read_str(const uint8_t* p, size_t len, size_t& off, std::string& out) {
-    if (off + 1 > len) return false;
-    const uint8_t n = p[off++];
-    if (off + n > len) return false;
-    out.assign(reinterpret_cast<const char*>(p + off), n);
-    off += n;
-    return true;
-}
-
-} // namespace
 
 Session::Session(WebSocketServer& server, Backend backend)
     : server_(server),
@@ -84,186 +67,189 @@ void Session::on_connect(int fd) {
 }
 
 void Session::on_message(const uint8_t* data, size_t len) {
-    if (len < 3) return;
-    const uint8_t type = data[0];
-    const size_t payload_len = size_t(data[1]) | (size_t(data[2]) << 8);
-    if (len < 3 + payload_len) return;
-    const uint8_t* p = data + 3;
+    if (!data || len < 3) return;
+    const auto frame = parse_frame(std::span<const uint8_t>(data, len));
+    if (!frame) return;
 
-    switch (type) {
-        case MSG_SET_TARGET_POWER: {
-            // Payload: mode:u8 (0=off, 1=ERG), target_w:i16.
-            if (payload_len < 3) return;
-            if (runner_.active()) {
-                broadcast_error(ERR_WORKOUT_ACTIVE,
-                                "workout active; stop the workout to control ERG manually");
-                return;
-            }
-            const uint8_t mode = data[3];
-            const int16_t target =
-                static_cast<int16_t>(uint16_t(data[4]) | (uint16_t(data[5]) << 8));
+    using Handler = void (Session::*)(ByteReader&);
+    struct Entry {
+        uint8_t type;
+        Handler handler;
+    };
+    static constexpr Entry kHandlers[] = {
+        {MSG_SET_TARGET_POWER, &Session::on_set_target_power},
+        {MSG_SCAN, &Session::on_scan},
+        {MSG_SELECT_DEVICE, &Session::on_select_device},
+        {MSG_SAVE_WORKOUT, &Session::on_save_workout},
+        {MSG_DELETE_WORKOUT, &Session::on_delete_workout},
+        {MSG_START_WORKOUT, &Session::on_start_workout},
+        {MSG_STOP_WORKOUT, &Session::on_stop_workout},
+        {MSG_SET_WORKOUT_PAUSED, &Session::on_set_workout_paused},
+    };
 
-            auto* control = backend_.control();
-            if (!control) {
-                broadcast_error(ERR_TRAINER_CONTROL, "trainer control unavailable");
-                return;
-            }
-            if (!control->control_available()) {
-                broadcast_error(ERR_TRAINER_CONTROL, "trainer does not expose ERG control");
-                return;
-            }
-            switch (mode) {
-                case TRAINER_MODE_ERG:
-                    control->set_target_power(target);
-                    break;
-                case TRAINER_MODE_OFF:
-                default:
-                    control->release_control();
-                    break;
-            }
-            break;
+    ByteReader in(frame->payload);
+    for (const auto& entry : kHandlers) {
+        if (entry.type == frame->type) {
+            (this->*entry.handler)(in);
+            return;
         }
+    }
+}
 
-        case MSG_SCAN:
-            if (auto* switcher = backend_.switcher()) switcher->request_scan();
+void Session::on_set_target_power(ByteReader& in) {
+    // Payload: mode:u8 (0=off, 1=ERG), target_w:i16.
+    uint8_t mode = 0;
+    int16_t target = 0;
+    if (!in.read_u8(mode) || !in.read_i16(target)) return;
+    if (runner_.active()) {
+        broadcast_error(ERR_WORKOUT_ACTIVE,
+                        "workout active; stop the workout to control ERG manually");
+        return;
+    }
+
+    auto* control = backend_.control();
+    if (!control) {
+        broadcast_error(ERR_TRAINER_CONTROL, "trainer control unavailable");
+        return;
+    }
+    if (!control->control_available()) {
+        broadcast_error(ERR_TRAINER_CONTROL, "trainer does not expose ERG control");
+        return;
+    }
+    switch (mode) {
+        case TRAINER_MODE_ERG:
+            control->set_target_power(target);
             break;
-
-        case MSG_SELECT_DEVICE: {
-            // Payload: kind:u8 (0=trainer, 1=heart rate, 2=cadence), id_len:u8, id:bytes.
-            if (payload_len < 2) return;
-            const uint8_t kind = data[3];
-            const uint8_t id_len = data[4];
-            if (payload_len < 2 + size_t(id_len)) return;
-            const std::string id(reinterpret_cast<const char*>(data + 5), id_len);
-            const DeviceKind dkind = kind == 0   ? DeviceKind::Trainer
-                                     : kind == 1 ? DeviceKind::HeartRate
-                                                 : DeviceKind::Cadence;
-
-            auto* switcher = backend_.switcher();
-            if (!switcher) {
-                broadcast_error(ERR_BLE_UNAVAILABLE, "device switching unavailable");
-                return;
-            }
-            // Only replacing the trainer drops ERG control. Switching HR or
-            // cadence leaves the trainer and any active ERG target untouched.
-            if (dkind == DeviceKind::Trainer) {
-                if (auto* control = backend_.control()) control->release_control();
-            }
-            if (!switcher->select(id, dkind)) {
-                broadcast_error(ERR_BLE_CONNECT, "unknown device");
-            }
-            break;
-        }
-
-        case MSG_SAVE_WORKOUT: {
-            size_t off = 0;
-            std::string id, name;
-            if (!read_str(p, payload_len, off, id) || !read_str(p, payload_len, off, name) ||
-                off + 1 > payload_len) {
-                broadcast_error(ERR_WORKOUT_INVALID, "malformed workout");
-                return;
-            }
-            const uint8_t count = p[off++];
-            std::vector<WorkoutStep> steps;
-            steps.reserve(count);
-            for (uint8_t i = 0; i < count; ++i) {
-                if (off + 7 > payload_len) { // duration, start, end (6) + cadence (1)
-                    broadcast_error(ERR_WORKOUT_INVALID, "malformed workout");
-                    return;
-                }
-                WorkoutStep st;
-                st.duration_s = rd_u16(p + off);
-                off += 2;
-                st.start_power_w = rd_u16(p + off);
-                off += 2;
-                st.end_power_w = rd_u16(p + off);
-                off += 2;
-                st.target_cadence_rpm = p[off++];
-                if (!read_str(p, payload_len, off, st.label)) {
-                    broadcast_error(ERR_WORKOUT_INVALID, "malformed workout");
-                    return;
-                }
-                steps.push_back(std::move(st));
-            }
-
-            Workout candidate;
-            candidate.id = id;
-            candidate.name = name;
-            candidate.steps = steps;
-            std::string err;
-            if (!validate_workout(candidate, err)) {
-                broadcast_error(ERR_WORKOUT_INVALID, err);
-                return;
-            }
-            if (id.empty()) {
-                auto created = workouts_.create(name, steps);
-                std::printf("[caferide] workout created: %s (%s)\n", created.id.c_str(),
-                            name.c_str());
-            } else if (!workouts_.update(id, name, steps)) {
-                broadcast_error(ERR_WORKOUT_NOT_FOUND, "workout not found");
-                return;
-            }
-            broadcast_workout_list();
-            break;
-        }
-
-        case MSG_DELETE_WORKOUT: {
-            size_t off = 0;
-            std::string id;
-            if (!read_str(p, payload_len, off, id)) {
-                broadcast_error(ERR_WORKOUT_INVALID, "malformed workout id");
-                return;
-            }
-            if (!workouts_.remove(id)) {
-                broadcast_error(ERR_WORKOUT_NOT_FOUND, "workout not found");
-                return;
-            }
-            broadcast_workout_list();
-            break;
-        }
-
-        case MSG_START_WORKOUT: {
-            size_t off = 0;
-            std::string id;
-            if (!read_str(p, payload_len, off, id)) {
-                broadcast_error(ERR_WORKOUT_INVALID, "malformed workout id");
-                return;
-            }
-            auto workout = workouts_.find(id);
-            if (!workout) {
-                broadcast_error(ERR_WORKOUT_NOT_FOUND, "workout not found");
-                return;
-            }
-            auto* control = backend_.control();
-            if (!control) {
-                broadcast_error(ERR_TRAINER_CONTROL, "trainer control unavailable");
-                return;
-            }
-            if (!control->control_available()) {
-                broadcast_error(ERR_TRAINER_CONTROL, "trainer does not expose ERG control");
-                return;
-            }
-            runner_.start(*workout, std::chrono::steady_clock::now());
-            last_target_sent_ = std::numeric_limits<int>::min();
-            last_step_applied_ = -1;
-            std::printf("[caferide] workout started: %s (%s)\n", workout->id.c_str(),
-                        workout->name.c_str());
-            break;
-        }
-
-        case MSG_STOP_WORKOUT:
-            runner_.stop();
-            break;
-
-        case MSG_SET_WORKOUT_PAUSED: {
-            if (payload_len < 1) return;
-            runner_.set_user_paused(p[0] != 0, std::chrono::steady_clock::now());
-            break;
-        }
-
+        case TRAINER_MODE_OFF:
         default:
+            control->release_control();
             break;
     }
+}
+
+void Session::on_scan(ByteReader&) {
+    if (auto* switcher = backend_.switcher()) switcher->request_scan();
+}
+
+void Session::on_select_device(ByteReader& in) {
+    // Payload: kind:u8 (0=trainer, 1=heart rate, 2=cadence), id_len:u8, id:bytes.
+    uint8_t kind = 0;
+    std::string id;
+    if (!in.read_u8(kind) || !in.read_str8(id)) return;
+    const DeviceKind dkind = kind == 0   ? DeviceKind::Trainer
+                             : kind == 1 ? DeviceKind::HeartRate
+                                         : DeviceKind::Cadence;
+
+    auto* switcher = backend_.switcher();
+    if (!switcher) {
+        broadcast_error(ERR_BLE_UNAVAILABLE, "device switching unavailable");
+        return;
+    }
+    // Only replacing the trainer drops ERG control. Switching HR or
+    // cadence leaves the trainer and any active ERG target untouched.
+    if (dkind == DeviceKind::Trainer) {
+        if (auto* control = backend_.control()) control->release_control();
+    }
+    if (!switcher->select(id, dkind)) {
+        broadcast_error(ERR_BLE_CONNECT, "unknown device");
+    }
+}
+
+void Session::on_save_workout(ByteReader& in) {
+    std::string id, name;
+    uint8_t count = 0;
+    if (!in.read_str8(id) || !in.read_str8(name) || !in.read_u8(count)) {
+        broadcast_error(ERR_WORKOUT_INVALID, "malformed workout");
+        return;
+    }
+    std::vector<WorkoutStep> steps;
+    steps.reserve(count);
+    for (uint8_t i = 0; i < count; ++i) {
+        WorkoutStep st;
+        uint16_t duration = 0;
+        uint16_t start = 0;
+        uint16_t end = 0;
+        uint8_t cadence = 0;
+        if (!in.read_u16(duration) || !in.read_u16(start) || !in.read_u16(end) ||
+            !in.read_u8(cadence) || !in.read_str8(st.label)) {
+            broadcast_error(ERR_WORKOUT_INVALID, "malformed workout");
+            return;
+        }
+        st.duration_s = duration;
+        st.start_power_w = start;
+        st.end_power_w = end;
+        st.target_cadence_rpm = cadence;
+        steps.push_back(std::move(st));
+    }
+
+    Workout candidate;
+    candidate.id = id;
+    candidate.name = name;
+    candidate.steps = steps;
+    std::string err;
+    if (!validate_workout(candidate, err)) {
+        broadcast_error(ERR_WORKOUT_INVALID, err);
+        return;
+    }
+    if (id.empty()) {
+        auto created = workouts_.create(name, steps);
+        std::printf("[caferide] workout created: %s (%s)\n", created.id.c_str(),
+                    name.c_str());
+    } else if (!workouts_.update(id, name, steps)) {
+        broadcast_error(ERR_WORKOUT_NOT_FOUND, "workout not found");
+        return;
+    }
+    broadcast_workout_list();
+}
+
+void Session::on_delete_workout(ByteReader& in) {
+    std::string id;
+    if (!in.read_str8(id)) {
+        broadcast_error(ERR_WORKOUT_INVALID, "malformed workout id");
+        return;
+    }
+    if (!workouts_.remove(id)) {
+        broadcast_error(ERR_WORKOUT_NOT_FOUND, "workout not found");
+        return;
+    }
+    broadcast_workout_list();
+}
+
+void Session::on_start_workout(ByteReader& in) {
+    std::string id;
+    if (!in.read_str8(id)) {
+        broadcast_error(ERR_WORKOUT_INVALID, "malformed workout id");
+        return;
+    }
+    auto workout = workouts_.find(id);
+    if (!workout) {
+        broadcast_error(ERR_WORKOUT_NOT_FOUND, "workout not found");
+        return;
+    }
+    auto* control = backend_.control();
+    if (!control) {
+        broadcast_error(ERR_TRAINER_CONTROL, "trainer control unavailable");
+        return;
+    }
+    if (!control->control_available()) {
+        broadcast_error(ERR_TRAINER_CONTROL, "trainer does not expose ERG control");
+        return;
+    }
+    runner_.start(*workout, std::chrono::steady_clock::now());
+    last_target_sent_ = std::numeric_limits<int>::min();
+    last_step_applied_ = -1;
+    std::printf("[caferide] workout started: %s (%s)\n", workout->id.c_str(),
+                workout->name.c_str());
+}
+
+void Session::on_stop_workout(ByteReader&) {
+    runner_.stop();
+}
+
+void Session::on_set_workout_paused(ByteReader& in) {
+    uint8_t paused = 0;
+    if (!in.read_u8(paused)) return;
+    runner_.set_user_paused(paused != 0, std::chrono::steady_clock::now());
 }
 
 void Session::on_tick() {

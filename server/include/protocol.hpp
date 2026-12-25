@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "device_switcher.hpp"
+#include "protocol_generated.hpp"
 #include "workout.hpp"
 
 namespace caferide {
@@ -26,59 +27,10 @@ struct SensorInfo {
     uint8_t     metric;
 };
 
-// ---- Message types -------------------------------------------------------
-enum : uint8_t {
-    MSG_SENSOR_DATA = 0x01,
-    MSG_SENSOR_LIST = 0x02,
-    MSG_HEARTBEAT  = 0x03,
-    MSG_ERROR      = 0x04,
-    MSG_SET_TARGET_POWER = 0x05, // client -> server: mode:u8, target_w:i16
-    MSG_TRAINER_STATE    = 0x06, // server -> client: mode:u8, target_w:i16, control:u8
-    MSG_DEVICE_LIST      = 0x07, // server -> client: repeated device records
-    MSG_SCAN             = 0x08, // client -> server: (no payload)
-    MSG_SELECT_DEVICE    = 0x09, // client -> server: kind:u8, id_len:u8, id:bytes
-    MSG_SAVE_WORKOUT     = 0x0A, // client -> server: id, name, steps
-    MSG_DELETE_WORKOUT   = 0x0B, // client -> server: id
-    MSG_START_WORKOUT    = 0x0C, // client -> server: id
-    MSG_STOP_WORKOUT     = 0x0D, // client -> server: (no payload)
-    MSG_SET_WORKOUT_PAUSED = 0x0E, // client -> server: paused:u8
-    MSG_WORKOUT_LIST     = 0x0F, // server -> client: count + workouts
-    MSG_WORKOUT_STATE    = 0x10, // server -> client: progress snapshot
-};
-
-// ---- Trainer mode / control state ----------------------------------------
-enum : uint8_t {
-    TRAINER_MODE_OFF = 0,
-    TRAINER_MODE_ERG = 1,
-};
-
-enum : uint8_t {
-    TRAINER_CONTROL_UNAVAILABLE = 0, // no writable control point discovered
-    TRAINER_CONTROL_AVAILABLE   = 1, // control point present, control not granted
-    TRAINER_CONTROL_ACQUIRED    = 2, // control granted
-};
-
-// ---- Metric codes ---------------------------------------------------------
-enum : uint8_t {
-    METRIC_POWER     = 0,
-    METRIC_HEART_RATE = 1,
-    METRIC_CADENCE   = 2,
-    METRIC_SPEED     = 3,
-    METRIC_DISTANCE  = 4,
-    METRIC_ENERGY    = 5,
-};
-
-// ---- Error codes (ERROR message) ------------------------------------------
-enum : uint16_t {
-    ERR_SENSOR_DISCONNECTED = 1,
-    ERR_UNKNOWN_METRIC      = 2,
-    ERR_BLE_UNAVAILABLE     = 3,
-    ERR_BLE_CONNECT         = 4,
-    ERR_TRAINER_CONTROL     = 5,
-    ERR_WORKOUT_INVALID     = 6,
-    ERR_WORKOUT_NOT_FOUND   = 7,
-    ERR_WORKOUT_ACTIVE      = 8,
-};
+// ---- Wire constants ------------------------------------------------------
+// Message types, error codes, trainer modes/control states, device kinds,
+// metrics and workout statuses come from protocol_generated.hpp, generated
+// from protocol/spec.json. Edit the spec and run `npm run protocol:gen`.
 
 // ---- Little-endian writers -------------------------------------------------
 inline void put_u8(std::vector<uint8_t>& b, uint8_t v) {

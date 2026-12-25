@@ -5,6 +5,7 @@
 
 #include "backend.hpp"
 #include "protocol.hpp"
+#include "protocol_reader.hpp"
 #include "workout.hpp"
 #include "workout_store.hpp"
 #include "ws_server.hpp"
@@ -33,6 +34,17 @@ public:
     void on_tick();
 
 private:
+    // Inbound message handlers. Each reads its payload via ByteReader; malformed
+    // or truncated payloads return early without side effects.
+    void on_set_target_power(ByteReader& in);
+    void on_scan(ByteReader& in);
+    void on_select_device(ByteReader& in);
+    void on_save_workout(ByteReader& in);
+    void on_delete_workout(ByteReader& in);
+    void on_start_workout(ByteReader& in);
+    void on_stop_workout(ByteReader& in);
+    void on_set_workout_paused(ByteReader& in);
+
     std::vector<uint8_t> trainer_state();
     void broadcast_error(uint16_t code, const std::string& message);
     void broadcast_workout_list();

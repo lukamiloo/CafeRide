@@ -70,6 +70,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
+# ---- Protocol codegen freshness -------------------------------------------
+
+echo "==> Checking generated protocol files"
+node "$ROOT/scripts/gen_protocol.mjs" --check
+
 # ---- 0. Preflight ---------------------------------------------------------
 
 if [[ "$BACKEND_PORT" != "9002" ]]; then

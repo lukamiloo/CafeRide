@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "protocol_generated.hpp"
+
 namespace caferide {
 
 struct WorkoutStep {
@@ -29,16 +31,16 @@ struct Workout {
 };
 
 enum class WorkoutStatus : uint8_t {
-    Idle = 0,
-    Running = 1,
-    Paused = 2,
-    Finished = 3,
+    Idle = WORKOUT_STATUS_IDLE,
+    Running = WORKOUT_STATUS_RUNNING,
+    Paused = WORKOUT_STATUS_PAUSED,
+    Finished = WORKOUT_STATUS_FINISHED,
 };
 
 enum class WorkoutPauseReason : uint8_t {
-    None = 0,
-    User = 1,
-    Trainer = 2, // auto-paused: trainer disconnected / ERG control unavailable
+    None = WORKOUT_PAUSE_NONE,
+    User = WORKOUT_PAUSE_USER,
+    Trainer = WORKOUT_PAUSE_TRAINER, // auto-paused: trainer disconnected / ERG control unavailable
 };
 
 struct WorkoutSnapshot {

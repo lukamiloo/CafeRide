@@ -11,41 +11,57 @@
 //
 // Exit code 0 = all applicable checks passed, 1 = at least one failed.
 
+import { readFileSync } from "node:fs";
+
 const url = process.argv[2] || "ws://127.0.0.1:9002";
 
 const dec = new TextDecoder();
 const enc = new TextEncoder();
 
-// ---- protocol constants (mirror of server/include/protocol.hpp) ----------
-const MSG_SENSOR_DATA = 0x01;
-const MSG_SENSOR_LIST = 0x02;
-const MSG_HEARTBEAT = 0x03;
-const MSG_ERROR = 0x04;
-const MSG_SET_TARGET_POWER = 0x05;
-const MSG_TRAINER_STATE = 0x06;
-const MSG_DEVICE_LIST = 0x07;
-const MSG_SCAN = 0x08;
-const MSG_SELECT_DEVICE = 0x09;
-const MSG_SAVE_WORKOUT = 0x0a;
-const MSG_DELETE_WORKOUT = 0x0b;
-const MSG_START_WORKOUT = 0x0c;
-const MSG_STOP_WORKOUT = 0x0d;
-const MSG_SET_WORKOUT_PAUSED = 0x0e;
-const MSG_WORKOUT_LIST = 0x0f;
-const MSG_WORKOUT_STATE = 0x10;
+// ---- protocol constants (loaded from protocol/spec.json) ------------------
+const spec = JSON.parse(
+  readFileSync(new URL("../protocol/spec.json", import.meta.url), "utf8")
+);
+const messageType = (name) => {
+  const msg = spec.messageTypes[name];
+  if (!msg) throw new Error(`missing message type ${name} in protocol/spec.json`);
+  return msg.value;
+};
+const enumValue = (group, name) => {
+  const entry = spec.enums[group]?.[name];
+  if (!entry) throw new Error(`missing enum ${group}.${name} in protocol/spec.json`);
+  return typeof entry === "number" ? entry : entry.value;
+};
 
-const MODE_OFF = 0;
-const MODE_ERG = 1;
-const CONTROL_ACQUIRED = 2;
-const KIND_TRAINER = 0;
-const KIND_HR = 1;
-const KIND_CADENCE = 2;
+const MSG_SENSOR_DATA = messageType("MSG_SENSOR_DATA");
+const MSG_SENSOR_LIST = messageType("MSG_SENSOR_LIST");
+const MSG_HEARTBEAT = messageType("MSG_HEARTBEAT");
+const MSG_ERROR = messageType("MSG_ERROR");
+const MSG_SET_TARGET_POWER = messageType("MSG_SET_TARGET_POWER");
+const MSG_TRAINER_STATE = messageType("MSG_TRAINER_STATE");
+const MSG_DEVICE_LIST = messageType("MSG_DEVICE_LIST");
+const MSG_SCAN = messageType("MSG_SCAN");
+const MSG_SELECT_DEVICE = messageType("MSG_SELECT_DEVICE");
+const MSG_SAVE_WORKOUT = messageType("MSG_SAVE_WORKOUT");
+const MSG_DELETE_WORKOUT = messageType("MSG_DELETE_WORKOUT");
+const MSG_START_WORKOUT = messageType("MSG_START_WORKOUT");
+const MSG_STOP_WORKOUT = messageType("MSG_STOP_WORKOUT");
+const MSG_SET_WORKOUT_PAUSED = messageType("MSG_SET_WORKOUT_PAUSED");
+const MSG_WORKOUT_LIST = messageType("MSG_WORKOUT_LIST");
+const MSG_WORKOUT_STATE = messageType("MSG_WORKOUT_STATE");
 
-const WS_IDLE = 0;
-const WS_RUNNING = 1;
-const WS_PAUSED = 2;
-const WS_FINISHED = 3;
-const ERR_WORKOUT_ACTIVE = 8;
+const MODE_OFF = enumValue("trainerModes", "TRAINER_MODE_OFF");
+const MODE_ERG = enumValue("trainerModes", "TRAINER_MODE_ERG");
+const CONTROL_ACQUIRED = enumValue("trainerControlStates", "TRAINER_CONTROL_ACQUIRED");
+const KIND_TRAINER = enumValue("deviceKinds", "DEVICE_KIND_TRAINER");
+const KIND_HR = enumValue("deviceKinds", "DEVICE_KIND_HR");
+const KIND_CADENCE = enumValue("deviceKinds", "DEVICE_KIND_CADENCE");
+
+const WS_IDLE = enumValue("workoutStatuses", "WORKOUT_STATUS_IDLE");
+const WS_RUNNING = enumValue("workoutStatuses", "WORKOUT_STATUS_RUNNING");
+const WS_PAUSED = enumValue("workoutStatuses", "WORKOUT_STATUS_PAUSED");
+const WS_FINISHED = enumValue("workoutStatuses", "WORKOUT_STATUS_FINISHED");
+const ERR_WORKOUT_ACTIVE = enumValue("errorCodes", "ERR_WORKOUT_ACTIVE");
 
 // ---- frame helpers --------------------------------------------------------
 function frame(type, payload = new Uint8Array(0)) {

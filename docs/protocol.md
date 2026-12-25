@@ -1,13 +1,26 @@
 # CafeRide wire protocol (v1)
 
-This is the canonical reference for the binary WebSocket protocol. Two
-hand-maintained mirrors implement it and must be kept in sync:
+This is the canonical human-readable payload reference for the binary
+WebSocket protocol. Wire constants (message types, error codes, trainer modes
+and control states, device kinds, metric codes/metadata, workout statuses and
+pause reasons) live in the single machine-readable source:
 
-- `server/include/protocol.hpp` — C++ frame builders
-- `packages/core/src/protocol.ts` — TypeScript decoder / encoders
+- `protocol/spec.json` — canonical wire constants (edit this, not the mirrors)
 
-The end-to-end smoke test (`scripts/protocol_smoke.mjs`) exercises the full
-protocol against a running backend, so wire-level drift fails loudly.
+Generated from that spec by the zero-dependency Node script
+`scripts/gen_protocol.mjs`:
+
+- `server/include/protocol_generated.hpp` — C++ constants (included by
+  `server/include/protocol.hpp`)
+- `packages/core/src/protocol.generated.ts` — TypeScript constants (re-exported
+  by `packages/core/src/protocol.ts`)
+
+Run `npm run protocol:gen` after changing `protocol/spec.json`;
+`npm run protocol:check` (also run by `scripts/dev.sh` before builds) fails if
+the generated files are stale. The end-to-end smoke test
+(`scripts/protocol_smoke.mjs`) loads its constants directly from
+`protocol/spec.json` and exercises the full protocol against a running
+backend, so wire-level drift fails loudly.
 
 ## Frame format
 

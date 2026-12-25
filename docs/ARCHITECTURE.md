@@ -61,14 +61,18 @@ tiny on-the-wire footprint.
 
 ```
 CafeRide/
-├── docs/                    ← ARCHITECTURE.md (this file) + protocol.md (wire spec)
+├── docs/                    ← ARCHITECTURE.md (this file) + protocol.md (wire payload reference)
+├── protocol/
+│   └── spec.json            ← canonical machine-readable wire constants (source for codegen)
 ├── README.md
 ├── CMakeLists.txt           ← top-level build + test registration
 ├── server/                  ← C++ backend (the single service)
 │   ├── CMakeLists.txt
 │   ├── Info.plist           ← macOS Bluetooth usage description
 │   ├── include/
-│   │   ├── protocol.hpp       ← binary frame builders (shared wire spec)
+│   │   ├── protocol.hpp       ← binary frame builders (uses generated constants)
+│   │   ├── protocol_generated.hpp ← AUTO-GENERATED wire constants (do not edit)
+│   │   ├── protocol_reader.hpp ← bounds-checked ByteReader + frame/header parser
 │   │   ├── ws_server.hpp      ← minimal RFC 6455 WebSocket server
 │   │   ├── sensors.hpp        ← SensorSource interface + mock + shared channel list
 │   │   ├── trainer_control.hpp ← TrainerControl capability interface
@@ -95,16 +99,20 @@ CafeRide/
 │   │       ├── screens/       ← home, ride, workouts, settings, hud
 │   │       └── styles/        ← tokens (theme) + per-screen CSS
 │   └── desktop/             ← Electron shell (main process, preloads, windows)
-└── packages/
-    └── core/                ← @caferide/core (protocol, TelemetryClient, effort palette)
+├── packages/
+│   └── core/                ← @caferide/core (protocol, TelemetryClient, effort palette)
+│       └── src/
+│           ├── protocol.ts          ← decoder / encoders (re-exports generated constants)
+│           └── protocol.generated.ts ← AUTO-GENERATED wire constants (do not edit)
 ├── tools/
 │   └── spike/               ← Phase 2a throwaway SimpleBLE probe
 │       ├── ble_spike.cpp
 │       ├── Info.plist
 │       └── CMakeLists.txt
 └── scripts/
-    ├── dev.sh               ← build + test + run the whole stack
-    └── protocol_smoke.mjs   ← end-to-end protocol smoke test
+    ├── gen_protocol.mjs     ← generates C++/TS constants from protocol/spec.json
+    ├── dev.sh               ← protocol check + build + test + run the whole stack
+    └── protocol_smoke.mjs   ← end-to-end protocol smoke test (loads protocol/spec.json)
 ```
 
 ---
@@ -112,7 +120,7 @@ CafeRide/
 ## 4. Binary wire protocol (v1)
 
 All integers are **little-endian** (matches BLE FTMS byte order). Every WebSocket
-message is one frame:
+binary message is exactly one frame:
 
 ```
 ┌──────────┬──────────┬───────────────┐
@@ -120,133 +128,23 @@ message is one frame:
 └──────────┴──────────┴───────────────┘
 ```
 
-### Message types
+`len` is the payload length in bytes. The protocol is additive: adding a message
+type or a trailing field never breaks an older client.
 
-| `type` | Name               | Direction | Payload |
-|--------|--------------------|-----------|---------|
-| `0x01` | `SENSOR_DATA`      | S → C     | one or more sensor samples |
-| `0x02` | `SENSOR_LIST`      | S → C     | table of available sensors |
-| `0x03` | `HEARTBEAT`        | S → C     | server tick / uptime |
-| `0x04` | `ERROR`            | S → C     | error code + message |
-| `0x05` | `SET_TARGET_POWER` | C → S     | ERG target in watts |
-| `0x06` | `TRAINER_STATE`    | S → C     | current resistance mode + target |
-| `0x07` | `DEVICE_LIST`      | S → C     | discovered BLE devices |
-| `0x08` | `SCAN`             | C → S     | request a fresh BLE scan |
-| `0x09` | `SELECT_DEVICE`    | C → S     | pick which device to connect |
+Wire constants — message types (`MSG_*`), error codes (`ERR_*`), trainer modes
+and control states, device kinds, metric codes, and workout statuses/pause
+reasons — live in the single machine-readable spec `protocol/spec.json`. A
+zero-dependency Node generator (`scripts/gen_protocol.mjs`) produces
+`server/include/protocol_generated.hpp` and
+`packages/core/src/protocol.generated.ts`; run `npm run protocol:gen` after
+editing the spec (and `npm run protocol:check`, also run by `scripts/dev.sh`, to
+verify freshness). The C++ frame builders/reader live in
+`server/include/protocol.hpp` and `server/include/protocol_reader.hpp`; the
+TypeScript decoder/encoders live in `packages/core/src/protocol.ts`.
 
-`0x01`–`0x04` are the Phase 1 set; `0x05`–`0x09` are additive and do not change the
-existing frames, so a Phase 1 client keeps working against a Phase 2 backend.
-
-### `SENSOR_DATA` payload
-
-Repeated sample records, each:
-
-```
-sensor_id : u16
-metric    : u8     (see metric table)
-value     : f32    (IEEE-754, little-endian)
-timestamp : u32    (ms since epoch, low 32 bits)
-```
-
-### Metric codes
-
-| Code | Metric   | Units |
-|------|----------|-------|
-| 0    | POWER    | watts |
-| 1    | HEART_RATE| bpm |
-| 2    | CADENCE  | rpm |
-| 3    | SPEED    | m/s |
-| 4    | DISTANCE | m |
-| 5    | ENERGY   | kJ |
-
-### `SENSOR_LIST` payload
-
-Repeated sensor records, each:
-
-```
-sensor_id : u16
-name_len  : u8
-name      : name_len bytes (UTF-8)
-```
-
-### `HEARTBEAT` payload
-
-```
-uptime_s : u32   (seconds since backend start)
-```
-
-### `ERROR` payload
-
-```
-code    : u16    (see error codes)
-msg_len : u16
-message : msg_len bytes (UTF-8)
-```
-
-Error codes:
-
-| Code | Meaning |
-|------|---------|
-| 1 | sensor source disconnected |
-| 2 | unknown metric |
-| 3 | BLE unavailable (no adapter / permission denied) |
-| 4 | BLE connect failed |
-| 5 | trainer control rejected (unsupported opcode or control not permitted) |
-
-### `SET_TARGET_POWER` payload (client → server)
-
-```
-mode       : u8   (0 = off / release, 1 = ERG)
-target_w   : i16  (ERG target, watts; clamped to 0..2000)
-```
-
-Setting `mode = 1` implicitly enters ERG. `mode = 0` (or a target `<= 0`) releases the
-effort by setting the target to `0 W`; the Hammer rejects FTMS `Reset`, so we keep control
-and leave ERG idle instead. Use `TRAINER_STATE.mode` for the authoritative state.
-
-### `TRAINER_STATE` payload (server → client)
-
-```
-mode       : u8   (0 = off / free ride, 1 = ERG)
-target_w   : i16  (last requested target, watts)
-control    : u8   (0 = unavailable, 1 = available, 2 = acquired)
-```
-
-`control = 0` means the source/trainer exposes no writable FTMS control point, so the
-UI disables ERG. `control = 1` means a control point exists but `Request Control` has not
-succeeded yet (the UI shows “requesting control…” while ERG is on). `control = 2` means
-control is granted. Emitted on change, on connect, and once per second.
-
-### `DEVICE_LIST` payload (server → client)
-
-```
-count : u8
-repeat count times:
-  kind        : u8    (0 = trainer, 1 = heart rate)
-  rssi        : i8    (dBm; 0 when unknown)
-  connected   : u8    (0/1)
-  id_len      : u8
-  id          : id_len bytes (UTF-8, SimpleBLE identifier — the selector)
-  name_len    : u8
-  name        : name_len bytes (UTF-8, advertised name; may be empty)
-```
-
-Emitted after `SCAN`, and whenever the scan result set or connection state changes.
-
-### `SCAN` payload (client → server)
-
-Empty. Requests a ~5 s BLE scan; the backend answers with `DEVICE_LIST`.
-
-### `SELECT_DEVICE` payload (client → server)
-
-```
-kind   : u8   (0 = trainer, 1 = heart rate)
-id_len : u8
-id     : id_len bytes (UTF-8, matches a `DEVICE_LIST` id)
-```
-
-Switches the connection for that device kind. The previous device of the same kind is
-disconnected and its cached values are cleared.
+**Canonical payload and semantics reference:** [`docs/protocol.md`](protocol.md).
+That document covers every message's payload layout, metric/error tables, and
+the workout runner / ERG behavior. Do not duplicate the wire layout here.
 
 > **Why binary, not JSON:** a `SENSOR_DATA` frame for 5 sensors is ~5 × 11 + 3 = 58
 > bytes. The same data in JSON is several hundred bytes and needs a parser. Binary keeps

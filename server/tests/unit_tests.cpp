@@ -2,6 +2,7 @@
 // builders and the BLE parsers. Run via CTest (`ctest`) or directly.
 #include "ble_parsers.hpp"
 #include "protocol.hpp"
+#include "protocol_reader.hpp"
 #include "workout.hpp"
 #include "workout_store.hpp"
 
@@ -108,6 +109,188 @@ void test_protocol() {
     CHECK_EQ(dl[6], 1); // connected
     CHECK_EQ(dl[7], 3); // "abc"
     CHECK(std::string(dl.begin() + 8, dl.begin() + 11) == "abc");
+}
+
+void test_protocol_reader() {
+    std::printf("protocol reader\n");
+
+    // Little-endian unsigned/signed integer and float reads.
+    {
+        const std::vector<uint8_t> bytes = {
+            0x34, 0x12,                                     // u16 = 0x1234
+            0xFE, 0xFF,                                     // i16 = -2
+            0x78, 0x56, 0x34, 0x12,                         // u32 = 0x12345678
+            0x00, 0x00, 0xC0, 0x3F,                         // f32 = 1.5
+            0xFB,                                           // i8 = -5
+            0x03, 'a', 'b', 'c',                            // str8 = "abc"
+            0x01, 0x02, 0x03,                               // raw bytes
+        };
+        caferide::ByteReader r(bytes);
+        uint16_t u16 = 0;
+        int16_t i16 = 0;
+        uint32_t u32 = 0;
+        float f32 = 0.0f;
+        int8_t i8 = 0;
+        std::string s;
+        std::span<const uint8_t> raw;
+
+        CHECK(r.read_u16(u16));
+        CHECK_EQ(u16, 0x1234);
+        CHECK(r.read_i16(i16));
+        CHECK_EQ(i16, -2);
+        CHECK(r.read_u32(u32));
+        CHECK_EQ(u32, 0x12345678u);
+        CHECK(r.read_f32(f32));
+        CHECK(std::fabs(f32 - 1.5f) < 1e-6f);
+        CHECK(r.read_i8(i8));
+        CHECK_EQ(i8, -5);
+        CHECK_EQ(r.position(), 13u);
+        CHECK_EQ(r.remaining(), bytes.size() - 13);
+        CHECK(r.read_str8(s));
+        CHECK(s == "abc");
+        CHECK(r.read_bytes(3, raw));
+        CHECK_EQ(raw.size(), 3u);
+        CHECK_EQ(raw[0], 0x01);
+        CHECK_EQ(raw[2], 0x03);
+        CHECK(r.at_end());
+        CHECK_EQ(r.remaining(), 0u);
+    }
+
+    // Bounds failures do not advance the reader.
+    {
+        const std::vector<uint8_t> bytes = {0x05, 'a', 'b'};
+        caferide::ByteReader r(bytes);
+        uint8_t u8 = 0;
+        uint32_t u32 = 0;
+        float f32 = 0.0f;
+        std::string s;
+        std::span<const uint8_t> raw;
+
+        CHECK(r.read_u8(u8));
+        CHECK_EQ(u8, 0x05);
+        CHECK(!r.read_str8(s)); // claims 5 bytes, only 2 remain
+        CHECK_EQ(r.position(), 1u);
+        CHECK(!r.read_u32(u32));
+        CHECK(!r.read_f32(f32));
+        CHECK(!r.read_bytes(3, raw));
+        CHECK_EQ(r.position(), 1u);
+        CHECK(r.read_bytes(2, raw));
+        CHECK(!r.read_u8(u8));
+        CHECK(r.at_end());
+        CHECK(!r.skip(1));
+    }
+    {
+        const std::vector<uint8_t> empty;
+        caferide::ByteReader r(empty);
+        uint8_t u8 = 0;
+        uint16_t u16 = 0;
+        int16_t i16 = 0;
+        uint32_t u32 = 0;
+        float f32 = 0.0f;
+        std::string s;
+        CHECK(!r.read_u8(u8));
+        CHECK(!r.read_u16(u16));
+        CHECK(!r.read_i16(i16));
+        CHECK(!r.read_u32(u32));
+        CHECK(!r.read_f32(f32));
+        CHECK(!r.read_str8(s));
+        CHECK_EQ(r.remaining(), 0u);
+    }
+
+    // parse_frame: valid frames.
+    {
+        auto hb = caferide::build_heartbeat(1234);
+        auto frame = caferide::parse_frame(hb);
+        CHECK(frame.has_value());
+        if (frame) {
+            CHECK_EQ(frame->type, caferide::MSG_HEARTBEAT);
+            CHECK_EQ(frame->payload.size(), 4u);
+            caferide::ByteReader r(frame->payload);
+            uint32_t uptime = 0;
+            CHECK(r.read_u32(uptime));
+            CHECK_EQ(uptime, 1234u);
+            CHECK(r.at_end());
+        }
+        const std::vector<uint8_t> scan = {caferide::MSG_SCAN, 0, 0};
+        auto scan_frame = caferide::parse_frame(scan);
+        CHECK(scan_frame.has_value());
+        if (scan_frame) {
+            CHECK(scan_frame->type == caferide::MSG_SCAN);
+            CHECK_EQ(scan_frame->payload.size(), 0u);
+        }
+    }
+
+    // parse_frame: structural failures.
+    {
+        const std::vector<uint8_t> short_header = {caferide::MSG_SCAN, 0};
+        CHECK(!caferide::parse_frame(short_header).has_value());
+        const std::vector<uint8_t> empty;
+        CHECK(!caferide::parse_frame(empty).has_value());
+        const std::vector<uint8_t> truncated_payload = {caferide::MSG_HEARTBEAT, 4, 0, 1, 2};
+        CHECK(!caferide::parse_frame(truncated_payload).has_value());
+        const std::vector<uint8_t> trailing = {caferide::MSG_SCAN, 0, 0, 0};
+        CHECK(!caferide::parse_frame(trailing).has_value());
+        const std::vector<uint8_t> wrong_declared = {caferide::MSG_HEARTBEAT, 3, 0, 1, 2, 3, 4};
+        CHECK(!caferide::parse_frame(wrong_declared).has_value());
+    }
+
+    // parse_frame: unknown type codes are rejected.
+    {
+        const std::vector<uint8_t> unknown_low = {0x00, 0, 0};
+        const std::vector<uint8_t> unknown_high = {0x11, 0, 0};
+        const std::vector<uint8_t> unknown_ff = {0xFF, 0, 0};
+        CHECK(!caferide::parse_frame(unknown_low).has_value());
+        CHECK(!caferide::parse_frame(unknown_high).has_value());
+        CHECK(!caferide::parse_frame(unknown_ff).has_value());
+    }
+}
+
+void test_generated_protocol() {
+    std::printf("generated protocol\n");
+    static_assert(caferide::MSG_SENSOR_DATA == 0x01);
+    static_assert(caferide::MSG_WORKOUT_STATE == 0x10);
+    static_assert(caferide::ERR_WORKOUT_ACTIVE == 8);
+    static_assert(caferide::METRIC_ENERGY == 5);
+    static_assert(caferide::TRAINER_CONTROL_ACQUIRED == 2);
+    static_assert(static_cast<uint8_t>(caferide::WorkoutStatus::Finished) ==
+                  caferide::WORKOUT_STATUS_FINISHED);
+    static_assert(static_cast<uint8_t>(caferide::WorkoutPauseReason::Trainer) ==
+                  caferide::WORKOUT_PAUSE_TRAINER);
+    static_assert(static_cast<uint8_t>(caferide::DeviceKind::Cadence) ==
+                  caferide::DEVICE_KIND_CADENCE);
+
+    CHECK_EQ(caferide::MSG_SENSOR_DATA, 0x01);
+    CHECK_EQ(caferide::MSG_SENSOR_LIST, 0x02);
+    CHECK_EQ(caferide::MSG_HEARTBEAT, 0x03);
+    CHECK_EQ(caferide::MSG_ERROR, 0x04);
+    CHECK_EQ(caferide::MSG_SET_TARGET_POWER, 0x05);
+    CHECK_EQ(caferide::MSG_TRAINER_STATE, 0x06);
+    CHECK_EQ(caferide::MSG_DEVICE_LIST, 0x07);
+    CHECK_EQ(caferide::MSG_SCAN, 0x08);
+    CHECK_EQ(caferide::MSG_SELECT_DEVICE, 0x09);
+    CHECK_EQ(caferide::MSG_SAVE_WORKOUT, 0x0A);
+    CHECK_EQ(caferide::MSG_DELETE_WORKOUT, 0x0B);
+    CHECK_EQ(caferide::MSG_START_WORKOUT, 0x0C);
+    CHECK_EQ(caferide::MSG_STOP_WORKOUT, 0x0D);
+    CHECK_EQ(caferide::MSG_SET_WORKOUT_PAUSED, 0x0E);
+    CHECK_EQ(caferide::MSG_WORKOUT_LIST, 0x0F);
+    CHECK_EQ(caferide::MSG_WORKOUT_STATE, 0x10);
+    CHECK_EQ(caferide::ERR_SENSOR_DISCONNECTED, 1);
+    CHECK_EQ(caferide::ERR_WORKOUT_ACTIVE, 8);
+    CHECK_EQ(caferide::TRAINER_MODE_OFF, 0);
+    CHECK_EQ(caferide::TRAINER_MODE_ERG, 1);
+    CHECK_EQ(caferide::TRAINER_CONTROL_UNAVAILABLE, 0);
+    CHECK_EQ(caferide::TRAINER_CONTROL_AVAILABLE, 1);
+    CHECK_EQ(caferide::TRAINER_CONTROL_ACQUIRED, 2);
+    CHECK_EQ(caferide::DEVICE_KIND_TRAINER, 0);
+    CHECK_EQ(caferide::DEVICE_KIND_HR, 1);
+    CHECK_EQ(caferide::DEVICE_KIND_CADENCE, 2);
+    CHECK_EQ(caferide::METRIC_POWER, 0);
+    CHECK_EQ(caferide::METRIC_ENERGY, 5);
+    CHECK_EQ(caferide::WORKOUT_STATUS_IDLE, 0);
+    CHECK_EQ(caferide::WORKOUT_STATUS_FINISHED, 3);
+    CHECK_EQ(caferide::WORKOUT_PAUSE_NONE, 0);
+    CHECK_EQ(caferide::WORKOUT_PAUSE_TRAINER, 2);
 }
 
 void test_parsers() {
@@ -434,6 +617,8 @@ void test_workout_store() {
 
 int main() {
     test_protocol();
+    test_protocol_reader();
+    test_generated_protocol();
     test_parsers();
     test_workout_runner();
     test_workout_store();
