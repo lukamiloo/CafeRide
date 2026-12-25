@@ -167,8 +167,13 @@ export class RideScreen {
     // dropped on leaving the screen; an active session keeps its choice so
     // returning to the Ride screen restores the same stage.
     if (!this.isWorkoutActive()) this.workoutLaunch = null;
-    this.hud.clearRideState();
+    // Stop the Free Ride game/session and the game stage first so no queued
+    // frame or telemetry push can re-push riding state, then clear + hide the
+    // pop-out HUD's Free Ride state.
+    this.freeRide.show(false);
+    this.gameView.setVisible(false);
     this.standardHudTrailId = null;
+    this.hud.clearRideState();
     if (this.isWorkoutActive()) {
       // An active workout owns the trainer; only drop any queued manual target
       // or simulation frame.
@@ -176,8 +181,6 @@ export class RideScreen {
     } else {
       this.trainerClient.release(this.isTrainerActive());
     }
-    this.freeRide.show(false);
-    this.gameView.setVisible(false);
     this.syncTrainerResistance();
   }
 
@@ -229,6 +232,9 @@ export class RideScreen {
   }
 
   private handleRideState(state: FreeRideRideState): void {
+    // Track whether Free Ride currently owns the HUD ride state so a workout
+    // taking over can drop it without re-sending nulls on every store update.
+    this.hud.markFreeRideRideState(state.riding || state.finished);
     if (state.finished) {
       // Finishing a trail leaves the trainer neutral immediately; Ride again
       // re-enters simulation once the new ride's grade signal arrives.
@@ -304,6 +310,9 @@ export class RideScreen {
     this.workoutWasActive = activeWorkout;
     if (activeWorkout) {
       this.trainerClient.release(this.isTrainerActive(), false);
+      // A workout owns the HUD now: drop any lingering Free Ride ride state
+      // before the stage pushes its own trail/biome/incline context.
+      this.hud.endFreeRideState();
     }
     const gameTrail = activeWorkout ? this.activeGameTrail() : null;
     const wantStandardHud = activeWorkout && gameTrail === null;

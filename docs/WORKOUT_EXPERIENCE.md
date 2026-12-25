@@ -789,22 +789,33 @@ stable internal biome id `city`.
   has arrived yet (e.g. standalone HUD preview).
 - **Pop-out HUD lifecycle & ride state [new]:** the dashboard now drives the HUD's ride
   state instead of leaving stale data on screen. On entering a trail it sends
-  `setHudRideState({status:"riding", trailName, ...})`; the idle line shows
-  `free ride · <trail>`. When the trail finishes it sends `status:"finished"` with final
+  `setHudRideState({status:"riding", trailName, ...})`; while riding the progress line
+  shows the ride's own elapsed time plus `free ride · <trail>` (never backend uptime).
+  When the trail finishes it sends `status:"finished"` with final
   distance/climb/time/postcards, and the HUD replaces the progress line with a
   **TRAIL COMPLETE** card (`London Trail` + summary) while staying open until the rider
-  picks another trail / goes Home. Workouts follow the runner's own state:
-  **WORKOUT COMPLETE** (workout name, total time, step count) replaces the progress line
-  when `WORKOUT_STATUS_FINISHED`. The dashboard closes the pop-out HUD automatically when
-  a workout is stopped/ends without finishing, when leaving the Ride screen, or when
-  returning to the trail picker; finishing a workout and pressing Repeat keeps it
-  following the new run. Free Ride refreshes `setHudRideState` at HUD cadence while
-  riding so the gradient map's rider marker moves live. Route/incline caches are cleared
-  on picker/leave so workout HUDs never show stale trail grades; game-mode workouts push
-  their chosen map + live grade (`setHudIncline`), and classic workouts push a remembered
-  (or deterministic fallback) trail biome so the Cade cam never always defaults to Brew
-  Bay. IPC channels: `hud:ride-state`, `hud:incline` (grade + trail id), plus existing
-  `hud:preferences` / `hud:show` / `hud:hide`.
+  picks another trail / goes Home, loops forever or rides again. Workouts follow the
+  runner's own state: **WORKOUT COMPLETE** (workout name, total time, step count)
+  replaces the progress line when `WORKOUT_STATUS_FINISHED`. The dashboard closes the
+  pop-out HUD automatically when a workout is stopped/ends without finishing, when
+  leaving the Ride screen, when returning to the trail picker, or when closing/leaving a
+  Free Ride (Home, Trails, finish Home/Choose trail, screen dispose/reload); closing also
+  stops the Free Ride loop/frame clock and sends hide + `setHudRideState(null)` +
+  `setHudIncline(null, null)` unconditionally, so no late frame or cached snapshot can
+  keep or replay a Free Ride session. When no ride/workout is active the HUD shows a
+  neutral idle line (`0:00 ready`, `no trainer`, or the manual `ERG …` state) and never
+  labels idle as `free ride`. Finishing a workout and pressing Repeat, or continuing a
+  trail with `Ride again` / `Loop forever`, pushes riding state again and resumes the
+  gradient map and live cam. Free Ride refreshes `setHudRideState` at HUD cadence while
+  riding so the gradient map's rider marker moves live, and every new ride pushes its
+  starting grade + trail id fresh (even on the same trail after a clear). Route/incline
+  caches are cleared on picker/leave so workout HUDs never show stale trail grades;
+  game-mode workouts push their chosen map + live grade (`setHudIncline`), classic
+  workouts push a remembered (or deterministic fallback) trail biome so the Cade cam
+  never always defaults to Brew Bay, and a workout taking over drops only the Free Ride
+  ride-state channel without wiping that workout trail context. IPC channels:
+  `hud:ride-state`, `hud:incline` (grade + trail id), plus existing `hud:preferences` /
+  `hud:show` / `hud:hide`.
 - **Pop-out HUD controls, prominence & customization [implemented]:** the HUD is now
   interactive for the active workout while keeping the rest of the surface draggable.
   Its pause/resume state is derived by the pure `app/hud-controls.ts` mapper, and
@@ -821,7 +832,7 @@ stable internal biome id `city`.
 | Live Power / Cadence cards | Preserve live readouts, ±5 guidance and colors; SIM power stays advisory (`Grade sim`) |
 | Next Set card (`#hud-next`) | Distinct card with `NEXT SET` kicker + `in <time>`, next step label, step index/duration, ERG W or SIM grade/ramp target (+ cadence) or **Final step — finish strong**; hidden by **Next set** toggle |
 | Gradient map (`#hud-gradient`) | Header (`GRADIENT MAP`, title, step/time or climb/progress) plus a crisp canvas: active workouts draw the mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker (`drawPowerProfile` compact mode); Free Ride draws the selected trail elevation profile with live rider marker (`drawElevationProfile`); hidden when idle/finished/unresolved, during a finished ride/workout, or when the **Gradient map** toggle is off; canvas `aria-label` summarizes progress/intervals |
-| Cade live cam | 192×88 pixel canvas: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay |
+| Cade live cam | 192×88 pixel canvas: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay; he only pedals while a workout is running or a Free Ride is riding with sensors online — paused/finished workouts, finished/closed Free Rides and offline sensors freeze him (crank/wheels/scroll/scene time frozen, no dust/wind/effort streaks) and he resumes on resume / `Ride again` / `Loop forever` / new ride |
 | Settings → Ride → Pop-out HUD | **HUD size** segmented control (`Compact` / `Standard` / `Large`) and **Gradient map**, **Cade live cam**, **Next set**, **Live metrics** toggles; persisted in `caferide.preferences.v1` and synced live to the open HUD |
 | Root layout hooks | `.hud[data-size]`, `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; compact scales padding/type/cam/metrics/gradient height, large enlarges target/next set/gradient map, hidden cards reflow Cade/metrics cleanly; reduced-motion disables HUD transitions and freezes time-driven cam/backdrop motion |
 | Electron window sizing | `hud-window.ts` allows narrower/taller bounds (min 320×56, max height 900) so Compact doesn't clip and Large/ramp/next/gradient cards fit; `ResizeObserver` + preference-triggered render keeps `hud:height` in sync |
@@ -832,6 +843,20 @@ stable internal biome id `city`.
   `#hud-gradient` with `hide-gradient-map` reflow. `hud-scene.ts` now paints distinct
   192×88 pixel backdrops per biome while keeping the Cade rider, sloped road, glints,
   aurora, clouds/stars and reduced-motion behaviour.
+- **Pop-out HUD stops free riding when the ride ends [implemented]:** pure
+  `app/hud-activity.ts` resolves the HUD activity phase (`workout-running/paused/
+  finished`, `free-ride-riding/finished`, `idle`), whether Cade should pedal
+  (`hudCadePedaling`: only online + running workout or riding Free Ride) and the
+  progress line (`resolveHudProgressLine`: ride `elapsedS` while riding, `0:00` +
+  neutral `ready` when idle — no backend `uptimeS` timer and no idle `free ride` label).
+  The HUD frame loop freezes scene time/scroll, crank/wheel angles (`moving:false`, no
+  dust/wind/effort streaks) whenever Cade is held, clears route incline/trail/scene
+  state on `setHudRideState(null)` unless a workout owns the HUD, and `HudLauncher`
+  hides + clears Free Ride HUD/incline/snapshot state on every close/leave/dispose.
+  `PixelTrail.setActive(false)` stops the loop/frame clock, resets progress/loop/finish
+  state and guards against late frames; new rides reset the cached incline/trail id so
+  the same trail pushes fresh after a clear. Loop forever / LOOP: ON keep looping while
+  the ride continues and resume the HUD live cam; closing it stops both.
 - **Camera / POV [implemented]:** the 16-bit side-scroller is the only ride view
   (rebuilt for the 480×270 frame; enlarged terrain backdrop and taller sky, same
   rider/biome art). The experimental third-person chase camera was retired after
@@ -1473,6 +1498,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Game-mode workouts**: Start now asks No-nonsense mode (classic panel) vs Game mode on a map of your choosing (all 17 routes with live previews, remembered choice); full-frame in-world workout view (`workout-game-view.ts`) overlays workout name/step/countdown, ERG/SIM target+ramp guidance, mixed profile/progress, next interval, Pause/Stop and live metrics while the map loops and the backend runner owns trainer targets | Implemented (`app/workout-launch.ts`, `screens/ride/workout-launch-dialog.ts`, `screens/ride/workout-game-view.ts`, `styles/workout-game.css`, `screens/ride.ts`, `screens/ride/hud-launcher.ts`, `main.ts`, tests) |
 | 2026-12-25 | **Pop-out HUD pause, target/next prominence, customization**: pause/resume button in the HUD drives `setWorkoutPaused` (live state, offline/pending disabled, trainer auto-pause waits); current Target upgraded to a hero card (ERG/SIM badge, large value, ramp range, guidance/delta/cadence) and Next Set to a distinct larger card; Settings → Ride adds HUD size (Compact/Standard/Large) plus Cade cam / Next set / Live metrics toggles persisted in preferences and live-synced via `hud:preferences` with root size/visibility classes and wider Electron height clamps | Implemented (`app/hud-controls.ts`, `app/preferences.ts`, `screens/hud.ts`, `hud-main.ts`, `styles/hud.css`, `screens/settings.ts`, `styles/settings.css`, `hud-window.ts`, tests, docs, README) |
 | 2026-12-25 | **Pop-out HUD gradient map + biome-matched Cade cam**: HUD gains a **Gradient map** panel (active workout: mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker; Free Ride: trail elevation profile with live rider marker driven by HUD-cadence `hud:ride-state` updates; hidden when idle/finished/unavailable) and the `hudGradientMap` preference toggle (default on, `hide-gradient-map` + height reflow) in Settings → Ride; Cade live cam gains distinct 192×88 pixel backdrops for all biomes (Brew headland/lighthouse/sea, London Eye/Big Ben/Tower Bridge skyline, pine ridges, aurora curtains + snow peaks, Toronto CN Tower/Rogers Centre lakefront, Vancouver sails/Lions Gate, Mount Royal cross/Oratory/rowhouses, redwood forest, alpine snow peaks, flatlands silos/turbines, parked neon), time-frozen under reduced motion. Biome context wiring: game-mode workouts push chosen map + live grade via `setHudIncline` (cleared on hide), standard workouts use last chosen workout map or deterministic non-Brew trail (`app/hud-biome.ts`), Free Ride unchanged; `drawElevationProfile` gained logical-size options, `drawPowerProfile` gained compact label-free/observe-resize options | Implemented (`app/hud-gradient.ts`, `app/hud-biome.ts`, `screens/hud.ts`, `game/pixel-trail/hud-scene.ts`, `game/pixel-trail/trail-profile.ts`, `components/power-profile.ts`, `styles/hud.css`, `screens/settings.ts`, `screens/ride.ts`, `screens/ride/workout-game-view.ts`, `game/pixel-trail/pixel-trail.ts`, `app/preferences.ts`, tests, docs, README) |
+| 2026-12-25 | **HUD stops Free Ride when the ride ends/closes**: `app/hud-activity.ts` resolves workout/Free Ride activity phase, Cade pedalling (only online + running workout or riding Free Ride; paused/finished/closed/offline hold him still with frozen crank/wheels/scroll/time and no dust/wind streaks) and the progress line (Free Ride elapsed from `elapsedS`, idle `0:00 ready` instead of backend uptime/`free ride`); `HudScreen` clears route incline/trail/scene on `setHudRideState(null)` unless a workout owns the HUD, `PixelTrail.setActive(false)` stops/resets the session/loop and late-frame guard, new rides reset cached incline/trail id, and `HudLauncher` hides + clears ride/incline/snapshot state unconditionally on close/leave/dispose while `Loop forever`/`Ride again` re-push riding state | Implemented (`app/hud-activity.ts`, `screens/hud.ts`, `screens/ride/hud-launcher.ts`, `screens/ride.ts`, `game/pixel-trail/pixel-trail.ts`, tests, docs, README) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*/`, `pixel-trail.ts`) |
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |

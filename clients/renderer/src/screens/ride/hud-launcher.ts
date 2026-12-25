@@ -14,6 +14,10 @@ export class HudLauncher {
   private readonly trailBtn: HTMLButtonElement;
   private hudVisible = false;
   private hudContext: HudContext = null;
+  // Whether the pop-out HUD (or the shell's cached snapshot) currently holds a
+  // Free Ride riding/finished payload. Lets syncWorkout drop it when a workout
+  // takes over without re-sending null on every store update.
+  private freeRideStateActive = false;
   private bound = false;
 
   private readonly onToggleClick = (): void => {
@@ -88,15 +92,39 @@ export class HudLauncher {
     this.hudContext = activeWorkout ? "workout" : "freeride";
   }
 
+  // Free Ride reporter: the game pushes a riding/finished ride state over IPC.
+  markFreeRideRideState(active: boolean): void {
+    this.freeRideStateActive = active;
+  }
+
+  // A workout now owns the HUD: drop any Free Ride ride state from the HUD
+  // and the shell cache without closing the window (the workout pushes its own
+  // trail/biome/incline right after). Never touches the incline channel so
+  // game-mode/classic workout biome context is preserved.
+  endFreeRideState(): void {
+    if (!this.freeRideStateActive) return;
+    this.freeRideStateActive = false;
+    window.caferide?.setHudRideState(null);
+  }
+
   // Clear pop-out HUD route state when leaving Free Ride or the Ride screen.
+  // Always sends hide + nulls (no `hudVisible` guard) so a shell window that
+  // outlived a stale renderer flag, or a snapshot cached from a previous page
+  // load, can never keep showing/replaying a Free Ride session.
   clearRideState(): void {
-    this.hideHud();
+    this.freeRideStateActive = false;
+    this.hudVisible = false;
+    this.hudContext = null;
+    window.caferide?.hideHud();
     window.caferide?.setHudRideState(null);
     window.caferide?.setHudIncline(null, null);
+    this.syncHudButtons();
   }
 
   dispose(): void {
-    if (this.hudVisible) this.hideHud();
+    // Leaving the Ride screen / reloading the dashboard must also clear the
+    // shell's cached Free Ride snapshot so reopening HUD later starts clean.
+    this.clearRideState();
     if (this.bound) {
       this.topBtn.removeEventListener("click", this.onToggleClick);
       this.trailBtn.removeEventListener("click", this.onToggleClick);
@@ -104,7 +132,6 @@ export class HudLauncher {
   }
 
   private hideHud(): void {
-    if (!this.hudVisible) return;
     this.hudVisible = false;
     this.hudContext = null;
     window.caferide?.hideHud();

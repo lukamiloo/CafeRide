@@ -4,12 +4,9 @@ import {
   METRIC_CADENCE,
   METRIC_SPEED,
   METRIC_DISTANCE,
-  TRAINER_CONTROL_ACQUIRED,
-  TRAINER_MODE_ERG,
-  WORKOUT_STATUS_RUNNING,
-  WORKOUT_STATUS_PAUSED,
   WORKOUT_STATUS_FINISHED,
-  WORKOUT_STATUS_IDLE,
+  WORKOUT_STATUS_PAUSED,
+  WORKOUT_STATUS_RUNNING,
   WORKOUT_STEP_MODE_SIM,
   SIM_GRADE_COLOR,
   effortColor,
@@ -21,6 +18,12 @@ import {
   type WorkoutState,
 } from "@caferide/core";
 import { formatClock, formatStepTargetWithMode } from "../app/format";
+import {
+  hudCadePedaling,
+  resolveHudActivityPhase,
+  resolveHudProgressLine,
+  type HudActivityPhase,
+} from "../app/hud-activity";
 import { resolveHudWorkoutTrailId } from "../app/hud-biome";
 import { hudPauseControl } from "../app/hud-controls";
 import { resolveHudGradientMap } from "../app/hud-gradient";
@@ -68,6 +71,11 @@ class HudDistanceTracker {
     if (this.baseM === null) this.baseM = valueM;
     else if (valueM < this.baseM) this.baseM = 0;
     this.travelledM = Math.max(0, valueM - this.baseM);
+  }
+
+  reset(): void {
+    this.baseM = null;
+    this.travelledM = 0;
   }
 
   get distanceM(): number {
@@ -133,6 +141,10 @@ export class HudScreen {
   private routeInclinePct: number | null = null;
   private routeTrailId: string | null = null;
   private routeRide: HudRideState | null = null;
+  // Distance that actually drives the Cade scene scroll/incline fallback. It
+  // only follows live samples while a ride is actively running so the scene
+  // freezes (stops pedalling/scroll) at a pause, finish or close.
+  private sceneDistanceM = 0;
   private readonly telemetry = new RiderTelemetry({ speedSource: "sensor" });
   private readonly distance = new HudDistanceTracker();
 
@@ -323,18 +335,26 @@ export class HudScreen {
     if (offPreferences) this.disposers.push(offPreferences);
     const offIncline = window.caferideHud?.onIncline((pct, trailId) => {
       const trailChanged = trailId !== this.routeTrailId;
+      const cleared = pct === null && trailId === null && this.routeInclinePct !== null;
       this.routeInclinePct = pct;
       this.routeTrailId = trailId;
       // Trail/biome changes repaint the gradient map promptly; pure grade ticks
       // keep flowing through the frame loop without extra DOM work.
-      if (trailChanged) {
+      if (trailChanged || cleared) {
         this.lastBiomeId = null;
         this.render();
       }
     });
     if (offIncline) this.disposers.push(offIncline);
     const offRideState = window.caferideHud?.onRideState((json) => {
-      this.routeRide = parseHudRideState(json);
+      const next = parseHudRideState(json);
+      this.routeRide = next;
+      if (!next) {
+        // Free Ride closed/cleared: drop its route geometry (incline, trail
+        // biome, gradient map) unless a workout owns the HUD — game-mode and
+        // standard workouts push their own incline/trail right after this.
+        if (!this.workoutOwnsHud()) this.clearRouteState();
+      }
       this.render();
     });
     if (offRideState) this.disposers.push(offRideState);
@@ -357,14 +377,7 @@ export class HudScreen {
 
     this.disposers.push(
       store.watch(
-        [
-          "connected",
-          "sourceConnected",
-          "uptimeS",
-          "workoutState",
-          "workoutLibrary",
-          "trainerState",
-        ],
+        ["connected", "sourceConnected", "workoutState", "workoutLibrary", "trainerState"],
         () => this.render(),
       ),
       store.onSamples((samples) => this.onSamples(samples)),
@@ -456,23 +469,30 @@ export class HudScreen {
     this.lastFrame = now;
     const state = this.store.state;
     const online = state.connected && state.sourceConnected;
+    const phase = resolveHudActivityPhase(state.workoutState, this.routeRide);
+    const pedaling = hudCadePedaling(phase, online);
 
-    if (online) {
+    if (pedaling) {
       // Sensor-speed mode ignores grade/weight; power/cadence/speed easing,
       // offline relax and crank/wheel phases all come from RiderTelemetry.
       this.telemetry.updateOnline(dt, 0, 0);
       this.animTimeS += dt;
+      this.sceneDistanceM = this.distance.distanceM;
     } else {
+      // Ride/workout paused, finished, closed or offline: ease telemetry down
+      // without advancing crank/wheel angles, scene time or road scroll so
+      // Cade coasts to a stop instead of continuing the ride visuals.
       this.telemetry.updateOffline(dt);
     }
 
-    const distanceM = this.distance.distanceM;
-    const inclinePct = this.routeInclinePct ?? inclinePercentAt(distanceM);
+    const distanceM = this.sceneDistanceM;
+    const inclinePct = this.currentInclinePct(phase);
     this.updateInclineUi(inclinePct);
 
     // The HUD cam pulses off the raw latest HR reading (not the game's
-    // smoothed HR), matching its pre-shared-model visual behaviour.
-    const visual = this.telemetry.visualState(online, this.reducedMotion, true);
+    // smoothed HR), matching its pre-shared-model visual behaviour. Passing
+    // `pedaling` as the online flag keeps `moving` false whenever Cade is held.
+    const visual = this.telemetry.visualState(pedaling, this.reducedMotion, true);
     const biome = this.currentBiome();
     if (biome.id !== this.lastBiomeId) {
       this.lastBiomeId = biome.id;
@@ -509,6 +529,40 @@ export class HudScreen {
   private currentBiome(): Biome {
     const trail = this.routeTrailId ? getTrail(this.routeTrailId) : undefined;
     return trail?.biome ?? this.fallbackBiome;
+  }
+
+  // A workout (running, paused or showing its completion card) currently owns
+  // the HUD's incline/trail context; a Free Ride clear must not wipe it.
+  private workoutOwnsHud(): boolean {
+    const status = this.store.state.workoutState?.status;
+    return (
+      status === WORKOUT_STATUS_RUNNING ||
+      status === WORKOUT_STATUS_PAUSED ||
+      status === WORKOUT_STATUS_FINISHED
+    );
+  }
+
+  // Free Ride closed/cleared: reset route-specific HUD state to a neutral idle
+  // pose so no stale trail biome, incline, gradient map or Cade pedalling pose
+  // lingers if the HUD window is still open.
+  private clearRouteState(): void {
+    this.routeInclinePct = null;
+    this.routeTrailId = null;
+    this.lastBiomeId = null;
+    this.sceneDistanceM = 0;
+    this.animTimeS = 0;
+    this.lastInclineUi = Number.NaN;
+    this.distance.reset();
+    this.telemetry.resetForRide();
+  }
+
+  // Active/paused/finished ride or workout: use the pushed route grade (Free
+  // Ride, game-mode workouts) or the rolling fallback (standard workouts);
+  // because sceneDistanceM freezes when not pedalling the fallback stops
+  // changing too. Idle/closed: flat (+0.0%) unless a grade is still pushed.
+  private currentInclinePct(phase: HudActivityPhase): number {
+    if (phase === "idle") return this.routeInclinePct ?? 0;
+    return this.routeInclinePct ?? inclinePercentAt(this.sceneDistanceM);
   }
 
   private updateInclineUi(pct: number): void {
@@ -563,15 +617,13 @@ export class HudScreen {
   private paint(): void {
     const state = this.store.state;
     const workoutState = state.workoutState;
-    const status = workoutState?.status ?? WORKOUT_STATUS_IDLE;
     if (this.pausePending && (workoutState?.status ?? null) !== this.pausePendingStatus) {
       this.clearPausePending();
     }
-    const active =
-      workoutState !== null &&
-      (status === WORKOUT_STATUS_RUNNING || status === WORKOUT_STATUS_PAUSED);
-    const finishedWorkout = !active && workoutState !== null && status === WORKOUT_STATUS_FINISHED;
-    const finishedRide = !active && !finishedWorkout && this.routeRide?.status === "finished";
+    const phase = resolveHudActivityPhase(workoutState, this.routeRide);
+    const active = phase === "workout-running" || phase === "workout-paused";
+    const finishedWorkout = phase === "workout-finished";
+    const finishedRide = phase === "free-ride-finished";
 
     this.statusDotEl.classList.toggle("on", state.sourceConnected);
     this.workoutBlockEl.hidden = !active;
@@ -610,26 +662,20 @@ export class HudScreen {
       return;
     }
 
-    // Idle: simple elapsed + free-ride/ERG status line.
-    this.elapsedEl.textContent = formatClock(state.uptimeS);
-    if (!state.sourceConnected) {
-      this.ergStatusEl.textContent = "no trainer";
-      this.ergStatusEl.classList.remove("on");
-      return;
-    }
+    // Active Free Ride or neutral idle: elapsed is the ride's own time (0:00
+    // when idle — never backend uptime) and idle never reads "free ride".
     const trainerState = state.trainerState;
-    if (!trainerState || trainerState.mode !== TRAINER_MODE_ERG) {
-      const trailName = this.routeRide?.trailName;
-      this.ergStatusEl.textContent = trailName ? `free ride · ${trailName}` : "free ride";
-      this.ergStatusEl.classList.remove("on");
-      return;
-    }
-    if (trainerState.controlState === TRAINER_CONTROL_ACQUIRED) {
-      this.ergStatusEl.textContent = `ERG ${trainerState.targetW} W`;
-    } else {
-      this.ergStatusEl.textContent = "ERG …";
-    }
-    this.ergStatusEl.classList.add("on");
+    const line = resolveHudProgressLine({
+      phase,
+      ride: this.routeRide,
+      sourceConnected: state.sourceConnected,
+      trainerMode: trainerState?.mode ?? null,
+      trainerControlState: trainerState?.controlState ?? null,
+      trainerTargetW: trainerState?.targetW ?? null,
+    });
+    this.elapsedEl.textContent = formatClock(line.elapsedS);
+    this.ergStatusEl.textContent = line.statusText;
+    this.ergStatusEl.classList.toggle("on", line.statusOn);
   }
 
   // Gradient map panel: active workout → live mixed ERG/SIM interval profile

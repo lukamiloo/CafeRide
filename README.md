@@ -101,6 +101,11 @@ See [`LICENSE`](LICENSE) for license details.
   and live metrics live from **Settings → Ride**. The Cade cam now matches the biome
   you're riding — Brew Bay, London, the pines, redwoods, snowy peaks, Toronto,
   Vancouver, Montreal or the prairie — including game-mode workout maps.
+- **HUD that stops when the ride does** — closing or leaving a Free Ride clears the
+  pop-out HUD's ride state, incline and trail context, idle returns to a neutral
+  `0:00 ready` line, and Cade coasts to a stop in the live cam whenever the ride is
+  finished, paused or closed (then pedals again on resume, `Ride again` or
+  `Loop forever`).
 - **London, and a world that moves** — the golden-hour city routes are now
   **London Trail** (8 km) and **London** (20 km) across the Thames, Tower Bridge,
   Westminster, Hyde Park and Buckingham, with a LONDON gateway sign, red
