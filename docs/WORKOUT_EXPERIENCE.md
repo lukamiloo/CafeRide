@@ -464,6 +464,11 @@ basic golden-hour City Trail.
     more watts always mean more speed. Trainer-reported `SPEED`/`DISTANCE` samples are
     ignored for the virtual trail, so route progress, postcard timing, section arches,
     finish time and displayed speed are all physically consistent with the grade.
+  - **Planned — physical trainer grade resistance:** send the live grade to the
+    trainer via FTMS Set Indoor Bike Simulation Parameters (`0x11`) with wind `0`,
+    fixed concrete `Crr = 0.005` and `Cw = 0.21`; only grade is dynamic. ERG keeps
+    priority; Free Ride with ERG off drives simulation mode. Full plan:
+    [`plans/TRAINER_GRADE_RESISTANCE.md`](plans/TRAINER_GRADE_RESISTANCE.md).
   - If no `POWER` sample has arrived (e.g. cadence-only sensor), the old fallback
     speed estimate from cadence is used so the world still moves.
   **World scroll is driven by that ride speed at `34 px per meter`** (tuned in
@@ -1130,5 +1135,6 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |
 | 2026-12-24 | In-game HUD layout refresh: elevation map moved top-center; NEXT POSTCARD chip moved directly beneath the Ride Postcards stack (bottom-right); telemetry enlarged and exactly centered via 3-column HUD grid; added live **Grade** stat with signed % and center-origin bar | Implemented (`pixel-trail.ts`, `pixel-trail.css`) |
 | 2026-12-24 | Route physics: speed and route progress now come from watts vs. resistance (`advanceRideSpeed` — drivetrain efficiency, rolling resistance, aero drag, gravity from live trail grade, rider weight + bike mass, 60 km/h cap, 20 ms substep integration with inertia). Grades slow/flatten speed; descents accelerate; trainer `SPEED`/`DISTANCE` no longer drive the virtual trail; cadence-only fallback kept | Implemented (`world.ts`, `pixel-trail.ts`) |
+| 2026-12-24 | **Plan only (not implemented):** physical trainer grade resistance via FTMS `0x11` Set Indoor Bike Simulation Parameters, fixed concrete wind/rolling/aero constants (`wind 0`, `Crr 0.005`, `Cw 0.21`), dynamic grade only, ERG priority, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM`, mock + BLE worker + renderer wiring and test plan | Planned — see `docs/plans/TRAINER_GRADE_RESISTANCE.md` |
 | 2026-12-24 | Pop-out HUD lifecycle: **WORKOUT COMPLETE** / **TRAIL COMPLETE** states; auto-closes on workout stop / leaving Ride / returning to trail picker; route state + incline cached/cleared over IPC (`hud:ride-state`, `hud:incline`) | Implemented (`screens/ride.ts`, `screens/hud.ts`, `app/hud-state.ts`, Electron IPC) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |
