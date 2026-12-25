@@ -61,6 +61,7 @@ export class SettingsScreen {
   private readonly weightUnitEl: HTMLElement;
   private readonly ftpInput: HTMLInputElement;
   private readonly hudSizeButtons: HTMLButtonElement[];
+  private readonly hudGradientInput: HTMLInputElement;
   private readonly hudCadeInput: HTMLInputElement;
   private readonly hudNextInput: HTMLInputElement;
   private readonly hudMetricsInput: HTMLInputElement;
@@ -173,6 +174,16 @@ export class SettingsScreen {
               </div>
               <div class="settings-row">
                 <div class="settings-row-label">
+                  <label for="set-hud-gradient">Gradient map</label>
+                  <span>Show the workout interval map or trail elevation profile with your live position</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-gradient" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
                   <label for="set-hud-cade">Cade live cam</label>
                   <span>Animated Cade cam beside the HUD stats</span>
                 </div>
@@ -229,6 +240,7 @@ export class SettingsScreen {
     this.hudSizeButtons = [
       ...this.el.querySelectorAll<HTMLButtonElement>("[data-hud-size]"),
     ];
+    this.hudGradientInput = q("#set-hud-gradient") as HTMLInputElement;
     this.hudCadeInput = q("#set-hud-cade") as HTMLInputElement;
     this.hudNextInput = q("#set-hud-next") as HTMLInputElement;
     this.hudMetricsInput = q("#set-hud-metrics") as HTMLInputElement;
@@ -355,6 +367,14 @@ export class SettingsScreen {
       this.disposers.push(() => btn.removeEventListener("click", onHudSizeClick));
     }
 
+    const onHudGradientChange = (): void => {
+      this.prefs = updatePreferences({ hudGradientMap: this.hudGradientInput.checked });
+    };
+    this.hudGradientInput.addEventListener("change", onHudGradientChange);
+    this.disposers.push(() =>
+      this.hudGradientInput.removeEventListener("change", onHudGradientChange),
+    );
+
     const onHudCadeChange = (): void => {
       this.prefs = updatePreferences({ hudCadeCam: this.hudCadeInput.checked });
     };
@@ -408,6 +428,7 @@ export class SettingsScreen {
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     }
+    this.hudGradientInput.checked = prefs.hudGradientMap;
     this.hudCadeInput.checked = prefs.hudCadeCam;
     this.hudNextInput.checked = prefs.hudNextSet;
     this.hudMetricsInput.checked = prefs.hudMetrics;

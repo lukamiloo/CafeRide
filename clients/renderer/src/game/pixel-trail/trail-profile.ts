@@ -7,6 +7,11 @@ export interface ElevationProfileOptions {
   distanceM?: number | null;
   showMarker?: boolean;
   showSections?: boolean;
+  // Logical drawing size in pixels. Defaults to the canvas bitmap size; the
+  // pop-out HUD passes its CSS-pixel box while the backing store is DPR-scaled
+  // (with a matching context transform) so the pixel-art marker keeps its size.
+  logicalWidth?: number;
+  logicalHeight?: number;
 }
 
 const clamp = (v: number, min: number, max: number): number =>
@@ -25,8 +30,8 @@ export function drawElevationProfile(
 ): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const W = canvas.width;
-  const H = canvas.height;
+  const W = Math.max(1, Math.round(options.logicalWidth ?? canvas.width));
+  const H = Math.max(1, Math.round(options.logicalHeight ?? canvas.height));
   ctx.clearRect(0, 0, W, H);
   if (trail.distanceM <= 0) return;
 

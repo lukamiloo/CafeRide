@@ -368,6 +368,9 @@ export class PixelTrail {
     );
     this.hud.announceMilestone(info);
     if (this.rideState === "riding" && this.sessionActive) {
+      // Refresh the HUD ride state at HUD cadence so the pop-out gradient map
+      // marker follows the rider in real time (distance/climb/elapsed).
+      this.pushHudRideState("riding");
       this.emitRideSignal("riding");
     }
   }

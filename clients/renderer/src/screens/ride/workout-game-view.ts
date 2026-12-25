@@ -160,6 +160,8 @@ export class WorkoutGameView {
   private lastLive = 0;
   private lastStatus = WORKOUT_STATUS_IDLE;
   private lastWorkoutId: string | null = null;
+  private lastHudIncline: number | null = null;
+  private lastHudTrailId: string | null = null;
   private guideTargetW: number | null = null;
   private guideCadenceRpm: number | null = null;
   private guideSim = false;
@@ -464,6 +466,8 @@ export class WorkoutGameView {
     this.animTimeS = 0;
     this.lastNow = performance.now();
     this.lastLive = 0;
+    this.lastHudIncline = null;
+    this.lastHudTrailId = null;
     this.renderAll();
   }
 
@@ -498,11 +502,21 @@ export class WorkoutGameView {
       }
       this.lastNow = performance.now();
       this.lastLive = 0;
+      // This stage now owns the pop-out HUD's trail/biome context, so force a
+      // fresh incline+trail push even if the cached values look unchanged.
+      this.lastHudIncline = null;
+      this.lastHudTrailId = null;
       this.resizeCanvas();
       this.renderAll();
+      this.pushHudIncline();
       this.syncLoop();
     } else {
       this.stopLoop();
+      this.lastHudIncline = null;
+      this.lastHudTrailId = null;
+      // Leaving the game stage releases its HUD trail context; the next owner
+      // (standard workout or Free Ride) replaces it with its own trail id.
+      window.caferide?.setHudIncline(null, null);
     }
   }
 
@@ -571,6 +585,25 @@ export class WorkoutGameView {
       prevStatus !== WORKOUT_STATUS_FINISHED
     ) {
       this.repeatBtnEl.focus({ preventScroll: true });
+    }
+  }
+
+  // Mirror the chosen map + live grade to the pop-out HUD (biome + incline)
+  // through the same hud:incline channel Free Ride uses, but only while this
+  // game stage is the visible ride.
+  private pushHudIncline(): void {
+    if (!this.visible) return;
+    const trail = this.trail;
+    const pos = lapPosition(this.worldDistanceM, trail.distanceM);
+    const rounded = Math.round(trail.gradePctAt(pos.lapDistanceM) * 10) / 10;
+    if (
+      this.lastHudIncline === null ||
+      Math.abs(rounded - this.lastHudIncline) >= 0.05 ||
+      this.lastHudTrailId !== trail.id
+    ) {
+      this.lastHudIncline = rounded;
+      this.lastHudTrailId = trail.id;
+      window.caferide?.setHudIncline(rounded, trail.id);
     }
   }
 
@@ -982,5 +1015,6 @@ export class WorkoutGameView {
       2,
     );
     this.distUnitEl.textContent = distanceUnitLabel(units);
+    this.pushHudIncline();
   }
 }

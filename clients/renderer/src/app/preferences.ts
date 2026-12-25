@@ -19,6 +19,7 @@ export interface UserPreferences {
   hudSize: HudSize;
   hudNextSet: boolean;
   hudMetrics: boolean;
+  hudGradientMap: boolean;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -33,6 +34,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hudSize: "standard",
   hudNextSet: true,
   hudMetrics: true,
+  hudGradientMap: true,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -68,6 +70,7 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     hudSize,
     hudNextSet: r.hudNextSet !== false,
     hudMetrics: r.hudMetrics !== false,
+    hudGradientMap: r.hudGradientMap !== false,
   };
 }
 

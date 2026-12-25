@@ -20,13 +20,15 @@ import {
 import { connectionStatusText } from "../app/status";
 import type { AppStore } from "../app/store";
 import { TrainerClient } from "../app/trainer-client";
+import { resolveHudWorkoutTrailId } from "../app/hud-biome";
 import {
+  loadLastWorkoutTrailId,
   resolveGameWorkoutTrailId,
   type ActiveWorkoutLaunch,
 } from "../app/workout-launch";
 import { MetricCard } from "../components/metric-card";
 import { RiderTelemetry } from "../game/pixel-trail/rider-telemetry";
-import { getTrail } from "../game/pixel-trail/trails";
+import { TRAILS, getTrail } from "../game/pixel-trail/trails";
 import type { Trail } from "../game/pixel-trail/types";
 import { ErgPodView } from "./ride/erg-pod-view";
 import { FreeRideFlow, type FreeRideRideState } from "./ride/free-ride-flow";
@@ -57,6 +59,9 @@ export class RideScreen {
   // once that session ends (stop / state cleared) the choice is dropped.
   private workoutLaunch: ActiveWorkoutLaunch | null = null;
   private workoutWasActive = false;
+  // Trail id last pushed to the HUD for a classic (no-nonsense) workout so the
+  // Cade cam shows a sensible biome; null when no classic workout owns it.
+  private standardHudTrailId: string | null = null;
 
   private readonly cards = new Map<number, MetricCard>();
   private readonly disposers: Array<() => void> = [];
@@ -163,6 +168,7 @@ export class RideScreen {
     // returning to the Ride screen restores the same stage.
     if (!this.isWorkoutActive()) this.workoutLaunch = null;
     this.hud.clearRideState();
+    this.standardHudTrailId = null;
     if (this.isWorkoutActive()) {
       // An active workout owns the trainer; only drop any queued manual target
       // or simulation frame.
@@ -218,6 +224,7 @@ export class RideScreen {
     // Opening the picker releases both manual ERG and active simulation.
     this.trainerClient.release(this.isTrainerActive());
     this.hud.clearRideState();
+    this.standardHudTrailId = null;
     this.syncTrainerResistance();
   }
 
@@ -298,10 +305,35 @@ export class RideScreen {
     if (activeWorkout) {
       this.trainerClient.release(this.isTrainerActive(), false);
     }
-    this.applyLayout(activeWorkout);
+    const gameTrail = activeWorkout ? this.activeGameTrail() : null;
+    const wantStandardHud = activeWorkout && gameTrail === null;
+    // Drop a classic-workout HUD biome before game mode / Free Ride takes over.
+    if (!wantStandardHud && this.standardHudTrailId !== null) {
+      this.standardHudTrailId = null;
+      window.caferide?.setHudIncline(null, null);
+    }
+    this.applyLayout(activeWorkout, gameTrail);
+    if (wantStandardHud) this.pushStandardWorkoutHudTrail();
     this.workoutView.update();
     this.hud.syncLifecycle();
     this.syncTrainerResistance();
+  }
+
+  // Classic/no-nonsense workouts have no map of their own; point the HUD Cade
+  // cam at the last chosen workout map (validated) or a deterministic fallback
+  // biome derived from the workout id. Grade stays null so the HUD's rolling
+  // incline fallback keeps animating the road tilt.
+  private pushStandardWorkoutHudTrail(): void {
+    const st = this.store.state.workoutState;
+    const activeWorkoutId = st && st.status !== WORKOUT_STATUS_IDLE ? st.workoutId : undefined;
+    const trailId = resolveHudWorkoutTrailId(
+      TRAILS,
+      loadLastWorkoutTrailId(),
+      activeWorkoutId,
+    );
+    if (!trailId || this.standardHudTrailId === trailId) return;
+    this.standardHudTrailId = trailId;
+    window.caferide?.setHudIncline(null, trailId);
   }
 
   // The trail for the active workout when the launch choice selected game
@@ -321,8 +353,11 @@ export class RideScreen {
   // Single place for root/layout visibility: classic workout panel vs game
   // workout stage vs Free Ride stage, ERG slot vs workout panel, metric cards,
   // full-viewport free-ride framing and the pop-out HUD button slot.
-  private applyLayout(activeWorkout: boolean): void {
-    const gameTrail = activeWorkout ? this.activeGameTrail() : null;
+  private applyLayout(
+    activeWorkout: boolean,
+    resolvedGameTrail: Trail | null = activeWorkout ? this.activeGameTrail() : null,
+  ): void {
+    const gameTrail = resolvedGameTrail;
     const gameMode = gameTrail !== null;
     if (gameTrail && this.gameView.currentTrail.id !== gameTrail.id) {
       this.gameView.setTrail(gameTrail);

@@ -11,6 +11,17 @@ export interface ProfileProgress {
   progress: number; // 0..1 elapsed within the current step
 }
 
+export interface PowerProfileOptions {
+  // Per-set label rows above each bar (default true when progress is given).
+  // The pop-out HUD's compact gradient map turns these off to give the bars
+  // and live marker the full chart height.
+  labels?: boolean;
+  // Auto-redraw when layout size changes (default true). The pop-out HUD
+  // disables this because it owns its redraw/resize cadence and reuses the same
+  // canvas for trail elevation profiles.
+  observeResize?: boolean;
+}
+
 // Fit a label into maxWidth, truncating with an ellipsis ("" when too narrow).
 function fitLabel(
   ctx: CanvasRenderingContext2D,
@@ -80,8 +91,11 @@ export function drawPowerProfile(
   canvas: HTMLCanvasElement,
   steps: WorkoutStep[],
   progress?: ProfileProgress,
+  options: PowerProfileOptions = {},
 ): void {
-  trackResize(canvas, () => drawPowerProfile(canvas, steps, progress));
+  if (options.observeResize !== false) {
+    trackResize(canvas, () => drawPowerProfile(canvas, steps, progress, options));
+  }
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
@@ -129,8 +143,10 @@ export function drawPowerProfile(
   }
   if (total <= 0) return;
 
-  // Reserve a top strip for the two-line per-set labels when showing a live workout.
-  const padTop = progress ? 40 : 4;
+  // Reserve a top strip for the two-line per-set labels when showing a live
+  // workout. Compact (label-free) HUD profiles only reserve the marker strip.
+  const showLabels = progress !== undefined && options.labels !== false;
+  const padTop = progress ? (showLabels ? 40 : 12) : 4;
   const padBottom = 4;
   const baseline = h - padBottom;
   const usable = Math.max(1, baseline - padTop);
@@ -187,6 +203,22 @@ export function drawPowerProfile(
     if (i === progress.stepIndex + 1) return 0.68;
     return 0.38;
   };
+
+  // Compact HUD profiles highlight the live step with a faint column behind
+  // its bars so the current interval reads at a glance even when bars are slim.
+  if (progress && !showLabels) {
+    const idx = Math.max(0, Math.min(progress.stepIndex, steps.length - 1));
+    let before = 0;
+    for (let i = 0; i < idx; i++) before += Math.max(0, steps[i].durationS);
+    const curDur = Math.max(0, steps[idx].durationS);
+    ctx.fillStyle = "rgba(232, 236, 244, 0.065)";
+    ctx.fillRect(
+      xFor(before),
+      padTop - 4,
+      Math.max(1, xFor(before + curDur) - xFor(before)),
+      baseline - padTop + 4,
+    );
+  }
 
   let elapsed = 0;
   for (let i = 0; i < steps.length; i++) {
@@ -291,10 +323,11 @@ export function drawPowerProfile(
     ctx.beginPath();
     ctx.arc(xp, padTop - 7, 3, 0, Math.PI * 2);
     ctx.fill();
-
-    // Per-set labels above each bar, two lines: set name, then target ·
-    // cadence · time. Upcoming sets are readable, the next accent-coloured,
-    // the current bright, completed ones dim. Narrow bars truncate.
+  }
+  // Per-set labels above each bar, two lines: set name, then target ·
+  // cadence · time. Upcoming sets are readable, the next accent-coloured,
+  // the current bright, completed ones dim. Narrow bars truncate.
+  if (progress && showLabels) {
     const titleFont =
       "600 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
     const subFont =

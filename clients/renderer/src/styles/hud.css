@@ -30,6 +30,7 @@ body {
   --hud-timer: 1.2rem;
   --hud-step-label: 0.82rem;
   --hud-step-chip: 0.58rem;
+  --hud-gradient-h: 76px;
   position: relative;
   background: linear-gradient(165deg, #182238 0%, #0c1220 100%);
   border: 2px solid rgba(246, 200, 95, 0.35);
@@ -57,6 +58,7 @@ body {
   --hud-timer: 1.02rem;
   --hud-step-label: 0.72rem;
   --hud-step-chip: 0.52rem;
+  --hud-gradient-h: 58px;
 }
 .hud[data-size="large"] {
   --hud-pad-y: 15px;
@@ -77,6 +79,7 @@ body {
   --hud-timer: 1.5rem;
   --hud-step-label: 0.95rem;
   --hud-step-chip: 0.64rem;
+  --hud-gradient-h: 98px;
 }
 .hud::before {
   content: "";
@@ -451,6 +454,10 @@ body {
   border-radius: 0.2rem;
   padding: 1px 4px;
   pointer-events: none;
+  max-width: calc(100% - 10px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .hud.hide-cade .hud-main { justify-content: center; }
 .hud.hide-metrics .metrics { display: none !important; }
@@ -511,6 +518,68 @@ body {
 .metric.incline.up .value { color: var(--amber); }
 .metric.incline.down .value { color: var(--blue); }
 .metric .unit { font-size: var(--hud-metric-unit); color: var(--muted); margin-left: 1px; }
+
+/* ---- Gradient map panel (workout interval map / trail elevation) ---- */
+.hud-gradient {
+  margin-top: var(--hud-gap);
+  padding: 6px 10px 7px;
+  background: linear-gradient(160deg, rgba(7, 10, 18, 0.74), rgba(7, 10, 18, 0.5));
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.hud[data-size="compact"] .hud-gradient { padding: 5px 8px 5px; }
+.hud[data-size="large"] .hud-gradient { padding: 8px 12px 9px; }
+.hud-gradient-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+  min-width: 0;
+}
+.hud-gradient-kicker {
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-size: var(--hud-kicker);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.hud-gradient-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud[data-size="compact"] .hud-gradient-title { font-size: 0.58rem; }
+.hud[data-size="large"] .hud-gradient-title { font-size: 0.76rem; }
+.hud-gradient-meta {
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hud[data-size="compact"] .hud-gradient-meta { font-size: 0.5rem; }
+.hud[data-size="large"] .hud-gradient-meta { font-size: 0.62rem; }
+.hud-gradient canvas {
+  display: block;
+  width: 100%;
+  height: var(--hud-gradient-h);
+  min-width: 0;
+}
+.hud.hide-gradient-map .hud-gradient { display: none !important; }
 
 /* ---- Finished workout / finished trail state ---- */
 .hud-ended {

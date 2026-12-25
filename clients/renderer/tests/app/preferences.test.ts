@@ -78,6 +78,7 @@ describe("preference defaults", () => {
       hudSize: "standard",
       hudNextSet: true,
       hudMetrics: true,
+      hudGradientMap: true,
     });
   });
 });
@@ -144,12 +145,17 @@ describe("normalizePreferences", () => {
     }
   });
 
-  it("defaults HUD next-set and metrics toggles to true unless explicitly false", () => {
+  it("defaults HUD next-set, metrics and gradient map toggles to true unless explicitly false", () => {
     expect(normalizePreferences({ hudNextSet: false }).hudNextSet).toBe(false);
     expect(normalizePreferences({ hudMetrics: false }).hudMetrics).toBe(false);
+    expect(normalizePreferences({ hudGradientMap: false }).hudGradientMap).toBe(false);
+    expect(normalizePreferences({ hudGradientMap: true }).hudGradientMap).toBe(true);
     for (const bad of [undefined, 0, "false", null, true]) {
       expect(normalizePreferences({ hudNextSet: bad }).hudNextSet).toBe(true);
       expect(normalizePreferences({ hudMetrics: bad }).hudMetrics).toBe(true);
+    }
+    for (const bad of [undefined, 0, "false", null]) {
+      expect(normalizePreferences({ hudGradientMap: bad }).hudGradientMap).toBe(true);
     }
   });
 
@@ -170,6 +176,7 @@ describe("normalizePreferences", () => {
       hudSize: "standard",
       hudNextSet: true,
       hudMetrics: true,
+      hudGradientMap: true,
     });
   });
 
@@ -178,6 +185,7 @@ describe("normalizePreferences", () => {
     expect(Object.keys(normalized).sort()).toEqual([
       "ftpW",
       "hudCadeCam",
+      "hudGradientMap",
       "hudMetrics",
       "hudNextSet",
       "hudSize",
@@ -224,6 +232,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       hudSize: "large",
       hudNextSet: false,
       hudMetrics: false,
+      hudGradientMap: false,
     });
 
     expect(saved).toEqual({
@@ -235,6 +244,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       hudSize: "large",
       hudNextSet: false,
       hudMetrics: false,
+      hudGradientMap: false,
     });
     expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(saved);
     expect(syncHudPreferences).toHaveBeenCalledTimes(1);
@@ -276,6 +286,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       hudSize: "standard",
       hudNextSet: true,
       hudMetrics: true,
+      hudGradientMap: true,
     });
     expect(loadPreferences()).toEqual(updated);
     expect(syncHudPreferences).toHaveBeenCalledWith(JSON.stringify(updated));
@@ -287,12 +298,19 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       hudSize: "compact",
       hudNextSet: false,
       hudMetrics: false,
+      hudGradientMap: false,
     });
     expect(updated.hudSize).toBe("compact");
     expect(updated.hudNextSet).toBe(false);
     expect(updated.hudMetrics).toBe(false);
+    expect(updated.hudGradientMap).toBe(false);
     expect(parsePreferencesJson(JSON.stringify(updated))).toEqual(updated);
     expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+
+    // Re-enabling restores true and still round-trips through the HUD JSON.
+    const reenabled = updatePreferences({ hudGradientMap: true });
+    expect(reenabled.hudGradientMap).toBe(true);
+    expect(parsePreferencesJson(JSON.stringify(reenabled))?.hudGradientMap).toBe(true);
   });
 });
 

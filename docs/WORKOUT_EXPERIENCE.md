@@ -47,8 +47,8 @@ Use explicit labels while this is still being designed:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
   - **Ride:** **Pop-out HUD** customization — HUD size segmented control (Compact /
-    Standard / Large) plus toggles for Cade live cam, Next set card and Live metrics.
-    Changes save locally and live-apply to an already-open HUD.
+    Standard / Large) plus toggles for **Gradient map**, **Cade live cam**, **Next set**
+    card and **Live metrics**. Changes save locally and live-apply to an already-open HUD.
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
@@ -89,12 +89,16 @@ Use explicit labels while this is still being designed:
   **Target** hero card (ERG/SIM mode badge, large live target value, ramp range, target
   guidance + cadence cue), live Power/Cadence cards, a larger **Next Set** card
   (`NEXT SET` kicker, label/index, duration, ERG/SIM target summary or final-step
-  message), a **Cade live cam** (pixel canvas: 1:1 cadence pedaling, speed
-  wheel/ground motion, active trail biome + incline slope/rider tilt), a six-tile
-  metrics grid (Power, HR, Cadence, Speed, Dist, Incline — real route grade when riding)
-  and idle status/free-ride line. Settings → Ride customizes HUD size
-  (Compact/Standard/Large) and Cade cam / Next set / Live metrics visibility; see the
-  pop-out HUD controls table in §5.6.
+  message), a **Gradient map** panel (active workout: mixed ERG/SIM interval map with
+  current-step highlight and live progress marker; Free Ride: selected trail's elevation
+  profile with live rider marker; hidden when idle/finished/unavailable), a **Cade live
+  cam** (pixel canvas: 1:1 cadence pedaling, speed wheel/ground motion, incline
+  slope/rider tilt, and a biome-specific pixel backdrop matching the active trail map —
+  Free Ride, game-mode workout map, or remembered/deterministic fallback for standard
+  workouts), a six-tile metrics grid (Power, HR, Cadence, Speed, Dist, Incline — real
+  route grade when riding) and idle status/free-ride line. Settings → Ride customizes
+  HUD size (Compact/Standard/Large) and Gradient map / Cade cam / Next set / Live
+  metrics visibility; see the pop-out HUD controls table in §5.6.
 - **Windowed dashboard** — content scales fluidly with viewport; Free Ride and
   game-mode workouts take the full frame with the Pixel Trail stage (16:9 in-world stats
   and controls), while No-nonsense workouts keep the classic panel + metric cards.
@@ -573,13 +577,14 @@ stable internal biome id `city`.
 
 - **User preferences module [new]:** `clients/renderer/src/app/preferences.ts` owns the
   typed profile/preferences (`riderName`, `units`, `weightKg`, `ftpW`, `hudCadeCam`,
-  `hudSize`, `hudNextSet`, `hudMetrics`), validation/normalization, unit conversion
+  `hudSize`, `hudNextSet`, `hudMetrics`, `hudGradientMap`), validation/normalization, unit conversion
   helpers, change events and HUD sync. Settings edits apply live: the in-game telemetry
   HUD, workout metric cards and pop-out HUD switch to mph/mi when Imperial is chosen;
   HUD size and visibility options set root `data-size="compact|standard|large"` plus
-  `hide-cade` / `hide-next` / `hide-metrics` classes on the HUD, which reflows and
-  re-syncs the Electron window height. Unknown HUD sizes normalize to `standard` and
-  older saved prefs without the new fields load the defaults (next set + metrics on).
+  `hide-cade` / `hide-next` / `hide-metrics` / `hide-gradient-map` classes on the HUD,
+  which reflows and re-syncs the Electron window height. Unknown HUD sizes normalize to
+  `standard` and older saved prefs without the new fields load the defaults (next set,
+  metrics and gradient map on).
 - **Pixel Trail module:** `clients/renderer/src/game/pixel-trail/` (self-contained game section):
   - `pixel-trail.ts` — DOM/HUD controller, route elevation panel, trail start/finish,
     telemetry bridge, session lifecycle, RAF
@@ -793,9 +798,13 @@ stable internal biome id `city`.
   when `WORKOUT_STATUS_FINISHED`. The dashboard closes the pop-out HUD automatically when
   a workout is stopped/ends without finishing, when leaving the Ride screen, or when
   returning to the trail picker; finishing a workout and pressing Repeat keeps it
-  following the new run. Route/incline caches are cleared on picker/leave so workout
-  HUDs never show stale trail grades. IPC channels: `hud:ride-state`, `hud:incline`
-  (grade + trail id), plus existing `hud:preferences` / `hud:show` / `hud:hide`.
+  following the new run. Free Ride refreshes `setHudRideState` at HUD cadence while
+  riding so the gradient map's rider marker moves live. Route/incline caches are cleared
+  on picker/leave so workout HUDs never show stale trail grades; game-mode workouts push
+  their chosen map + live grade (`setHudIncline`), and classic workouts push a remembered
+  (or deterministic fallback) trail biome so the Cade cam never always defaults to Brew
+  Bay. IPC channels: `hud:ride-state`, `hud:incline` (grade + trail id), plus existing
+  `hud:preferences` / `hud:show` / `hud:hide`.
 - **Pop-out HUD controls, prominence & customization [implemented]:** the HUD is now
   interactive for the active workout while keeping the rest of the surface draggable.
   Its pause/resume state is derived by the pure `app/hud-controls.ts` mapper, and
@@ -811,9 +820,18 @@ stable internal biome id `city`.
 | Target hero card | Mode badge (`ERG` / `SIM`), large bold live target (`140 W` / `+4.2%`), ramp range when different (`100 → 140 W` / `+2.0% → +6.5%`), guidance (`On target` / `More power` / signed delta W / `Grade sim · power free`) and cadence cue when set; screen-reader label mirrors the target + guidance |
 | Live Power / Cadence cards | Preserve live readouts, ±5 guidance and colors; SIM power stays advisory (`Grade sim`) |
 | Next Set card (`#hud-next`) | Distinct card with `NEXT SET` kicker + `in <time>`, next step label, step index/duration, ERG W or SIM grade/ramp target (+ cadence) or **Final step — finish strong**; hidden by **Next set** toggle |
-| Settings → Ride → Pop-out HUD | **HUD size** segmented control (`Compact` / `Standard` / `Large`) and **Cade live cam**, **Next set**, **Live metrics** toggles; persisted in `caferide.preferences.v1` and synced live to the open HUD |
-| Root layout hooks | `.hud[data-size]`, `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`; compact scales padding/type/cam/metrics, large enlarges target/next set, hidden cards reflow Cade/metrics cleanly; reduced-motion disables HUD transitions |
-| Electron window sizing | `hud-window.ts` allows narrower/taller bounds (min 320×56, max height 900) so Compact doesn't clip and Large/ramp/next cards fit; `ResizeObserver` + preference-triggered render keeps `hud:height` in sync |
+| Gradient map (`#hud-gradient`) | Header (`GRADIENT MAP`, title, step/time or climb/progress) plus a crisp canvas: active workouts draw the mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker (`drawPowerProfile` compact mode); Free Ride draws the selected trail elevation profile with live rider marker (`drawElevationProfile`); hidden when idle/finished/unresolved, during a finished ride/workout, or when the **Gradient map** toggle is off; canvas `aria-label` summarizes progress/intervals |
+| Cade live cam | 192×88 pixel canvas: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay |
+| Settings → Ride → Pop-out HUD | **HUD size** segmented control (`Compact` / `Standard` / `Large`) and **Gradient map**, **Cade live cam**, **Next set**, **Live metrics** toggles; persisted in `caferide.preferences.v1` and synced live to the open HUD |
+| Root layout hooks | `.hud[data-size]`, `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; compact scales padding/type/cam/metrics/gradient height, large enlarges target/next set/gradient map, hidden cards reflow Cade/metrics cleanly; reduced-motion disables HUD transitions and freezes time-driven cam/backdrop motion |
+| Electron window sizing | `hud-window.ts` allows narrower/taller bounds (min 320×56, max height 900) so Compact doesn't clip and Large/ramp/next/gradient cards fit; `ResizeObserver` + preference-triggered render keeps `hud:height` in sync |
+- **Pop-out HUD gradient map + biome Cade cam [implemented]:** pure selection/formatting
+  lives in `app/hud-gradient.ts` (`resolveHudGradientMap` → `workout` / `route` / `none`)
+  and `app/hud-biome.ts` (`resolveHudTrailId` / `resolveHudWorkoutTrailId`), with
+  `hudGradientMap` (default `true`) normalized in preferences and rendered on the HUD as
+  `#hud-gradient` with `hide-gradient-map` reflow. `hud-scene.ts` now paints distinct
+  192×88 pixel backdrops per biome while keeping the Cade rider, sloped road, glints,
+  aurora, clouds/stars and reduced-motion behaviour.
 - **Camera / POV [implemented]:** the 16-bit side-scroller is the only ride view
   (rebuilt for the 480×270 frame; enlarged terrain backdrop and taller sky, same
   rider/biome art). The experimental third-person chase camera was retired after
@@ -1454,6 +1472,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Universal workout creator (protocol v2)**: mixed ERG power (W start→end) and SIM gradient (% start→end, centi-percent ±20%) workout steps with backend ERG↔SIM switching on step boundaries; data-entry table + drag-and-drop workout map (block reorder, gap drops, template palette) over one draft; dual-lane ERG/SIM profile charts and ride/HUD target labels; fixed WebSocket frame-length mask bug (`0x3F`→`0x7F`) | Implemented (`screens/workouts.ts`, `screens/workouts/workout-draft.ts`, `components/power-profile.ts`, `screens/ride/workout-ride-view.ts`, `screens/hud.ts`, `packages/core/src/*`, `protocol/spec.json`, generated protocol, `server/src/{workout,workout_store,session,ws_server,ble_worker}.cpp`, tests, `docs/protocol.md`) |
 | 2026-12-25 | **Game-mode workouts**: Start now asks No-nonsense mode (classic panel) vs Game mode on a map of your choosing (all 17 routes with live previews, remembered choice); full-frame in-world workout view (`workout-game-view.ts`) overlays workout name/step/countdown, ERG/SIM target+ramp guidance, mixed profile/progress, next interval, Pause/Stop and live metrics while the map loops and the backend runner owns trainer targets | Implemented (`app/workout-launch.ts`, `screens/ride/workout-launch-dialog.ts`, `screens/ride/workout-game-view.ts`, `styles/workout-game.css`, `screens/ride.ts`, `screens/ride/hud-launcher.ts`, `main.ts`, tests) |
 | 2026-12-25 | **Pop-out HUD pause, target/next prominence, customization**: pause/resume button in the HUD drives `setWorkoutPaused` (live state, offline/pending disabled, trainer auto-pause waits); current Target upgraded to a hero card (ERG/SIM badge, large value, ramp range, guidance/delta/cadence) and Next Set to a distinct larger card; Settings → Ride adds HUD size (Compact/Standard/Large) plus Cade cam / Next set / Live metrics toggles persisted in preferences and live-synced via `hud:preferences` with root size/visibility classes and wider Electron height clamps | Implemented (`app/hud-controls.ts`, `app/preferences.ts`, `screens/hud.ts`, `hud-main.ts`, `styles/hud.css`, `screens/settings.ts`, `styles/settings.css`, `hud-window.ts`, tests, docs, README) |
+| 2026-12-25 | **Pop-out HUD gradient map + biome-matched Cade cam**: HUD gains a **Gradient map** panel (active workout: mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker; Free Ride: trail elevation profile with live rider marker driven by HUD-cadence `hud:ride-state` updates; hidden when idle/finished/unavailable) and the `hudGradientMap` preference toggle (default on, `hide-gradient-map` + height reflow) in Settings → Ride; Cade live cam gains distinct 192×88 pixel backdrops for all biomes (Brew headland/lighthouse/sea, London Eye/Big Ben/Tower Bridge skyline, pine ridges, aurora curtains + snow peaks, Toronto CN Tower/Rogers Centre lakefront, Vancouver sails/Lions Gate, Mount Royal cross/Oratory/rowhouses, redwood forest, alpine snow peaks, flatlands silos/turbines, parked neon), time-frozen under reduced motion. Biome context wiring: game-mode workouts push chosen map + live grade via `setHudIncline` (cleared on hide), standard workouts use last chosen workout map or deterministic non-Brew trail (`app/hud-biome.ts`), Free Ride unchanged; `drawElevationProfile` gained logical-size options, `drawPowerProfile` gained compact label-free/observe-resize options | Implemented (`app/hud-gradient.ts`, `app/hud-biome.ts`, `screens/hud.ts`, `game/pixel-trail/hud-scene.ts`, `game/pixel-trail/trail-profile.ts`, `components/power-profile.ts`, `styles/hud.css`, `screens/settings.ts`, `screens/ride.ts`, `screens/ride/workout-game-view.ts`, `game/pixel-trail/pixel-trail.ts`, `app/preferences.ts`, tests, docs, README) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*/`, `pixel-trail.ts`) |
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |

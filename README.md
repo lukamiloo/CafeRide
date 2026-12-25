@@ -95,8 +95,12 @@ See [`LICENSE`](LICENSE) for license details.
   overlaid on the game.
 - **A smarter pop-out HUD** — pause or resume the active workout right from the floating
   HUD, read the current target and next set as bold hero cards (mixed ERG/SIM and ramps
-  included), and customize HUD size (Compact / Standard / Large), Cade cam, next set and
-  live metrics live from **Settings → Ride**.
+  included), follow your ride on a live **gradient map** (the workout's ERG/SIM interval
+  profile with a step marker, or the trail's elevation profile with your position), and
+  customize HUD size (Compact / Standard / Large) plus gradient map, Cade cam, next set
+  and live metrics live from **Settings → Ride**. The Cade cam now matches the biome
+  you're riding — Brew Bay, London, the pines, redwoods, snowy peaks, Toronto,
+  Vancouver, Montreal or the prairie — including game-mode workout maps.
 - **London, and a world that moves** — the golden-hour city routes are now
   **London Trail** (8 km) and **London** (20 km) across the Thames, Tower Bridge,
   Westminster, Hyde Park and Buckingham, with a LONDON gateway sign, red

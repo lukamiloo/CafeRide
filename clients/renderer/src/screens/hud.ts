@@ -21,7 +21,9 @@ import {
   type WorkoutState,
 } from "@caferide/core";
 import { formatClock, formatStepTargetWithMode } from "../app/format";
+import { resolveHudWorkoutTrailId } from "../app/hud-biome";
 import { hudPauseControl } from "../app/hud-controls";
+import { resolveHudGradientMap } from "../app/hud-gradient";
 import { parseHudRideState, type HudRideState } from "../app/hud-state";
 import {
   displayedDistance,
@@ -39,6 +41,7 @@ import {
 } from "../app/preferences";
 import type { AppStore } from "../app/store";
 import { cadenceGuidance, powerGuidance } from "../app/targets";
+import { drawPowerProfile } from "../components/power-profile";
 import {
   drawHudCadeScene,
   HUD_CADE_HEIGHT,
@@ -46,7 +49,9 @@ import {
 } from "../game/pixel-trail/hud-scene";
 import { describeWorkoutStepTarget } from "../app/workout-launch";
 import { RiderTelemetry } from "../game/pixel-trail/rider-telemetry";
+import { drawElevationProfile } from "../game/pixel-trail/trail-profile";
 import { TRAILS, getTrail } from "../game/pixel-trail/trails";
+import type { Biome } from "../game/pixel-trail/types";
 import {
   CHARACTER_NAME,
   inclinePercentAt,
@@ -109,6 +114,12 @@ export class HudScreen {
   private readonly valueEls: Record<number, HTMLElement>;
   private readonly cadeCanvas: HTMLCanvasElement;
   private readonly cadeCtx: CanvasRenderingContext2D;
+  private readonly cadeTagEl: HTMLElement;
+  private readonly gradientEl: HTMLElement;
+  private readonly gradientTitleEl: HTMLElement;
+  private readonly gradientMetaEl: HTMLElement;
+  private readonly gradientCanvas: HTMLCanvasElement;
+  private readonly fallbackBiome: Biome;
   private readonly inclineValueEl: HTMLElement;
   private readonly inclineTileEl: HTMLElement;
   private readonly cadeEl: HTMLElement;
@@ -138,6 +149,8 @@ export class HudScreen {
   private disposed = false;
   private lastAria = 0;
   private lastInclineUi = Number.NaN;
+  private lastBiomeId: string | null = null;
+  private lastGradientKey = "";
   private pausePending = false;
   private pausePendingStatus: number | null = null;
   private pausePendingTimer = 0;
@@ -221,6 +234,15 @@ export class HudScreen {
           <div class="metric incline" id="v-incline-tile"><div class="label">Incline</div><div><span class="value" id="v-incline">0.0</span><span class="unit">%</span></div></div>
         </div>
       </div>
+      <section class="hud-gradient" id="hud-gradient" role="group" aria-label="Gradient map" hidden>
+        <div class="hud-gradient-head">
+          <span class="hud-gradient-kicker">Gradient map</span>
+          <span class="hud-gradient-title" id="hud-gradient-title"></span>
+          <span class="hud-gradient-meta" id="hud-gradient-meta"></span>
+        </div>
+        <canvas id="hud-gradient-canvas" class="hud-gradient-canvas" width="320" height="76"
+          role="img" aria-label="Gradient map"></canvas>
+      </section>
       <div class="progress" id="hud-progress">
         <span id="status-dot"></span>
         <span id="elapsed">0:00</span>
@@ -276,6 +298,14 @@ export class HudScreen {
     if (!cadeCtx) throw new Error("2d canvas context unavailable");
     this.cadeCtx = cadeCtx;
     this.cadeCtx.imageSmoothingEnabled = false;
+    this.cadeTagEl = q(".hud-cade-tag");
+    this.gradientEl = q("#hud-gradient");
+    this.gradientTitleEl = q("#hud-gradient-title");
+    this.gradientMetaEl = q("#hud-gradient-meta");
+    this.gradientCanvas = q("#hud-gradient-canvas") as HTMLCanvasElement;
+    const fallbackTrailId = resolveHudWorkoutTrailId(TRAILS, null, null);
+    this.fallbackBiome =
+      (fallbackTrailId ? getTrail(fallbackTrailId)?.biome : undefined) ?? TRAILS[0].biome;
     this.inclineValueEl = q("#v-incline");
     this.inclineTileEl = q("#v-incline-tile");
     this.cadeEl = q(".hud-cade");
@@ -292,8 +322,15 @@ export class HudScreen {
     });
     if (offPreferences) this.disposers.push(offPreferences);
     const offIncline = window.caferideHud?.onIncline((pct, trailId) => {
+      const trailChanged = trailId !== this.routeTrailId;
       this.routeInclinePct = pct;
       this.routeTrailId = trailId;
+      // Trail/biome changes repaint the gradient map promptly; pure grade ticks
+      // keep flowing through the frame loop without extra DOM work.
+      if (trailChanged) {
+        this.lastBiomeId = null;
+        this.render();
+      }
     });
     if (offIncline) this.disposers.push(offIncline);
     const offRideState = window.caferideHud?.onRideState((json) => {
@@ -333,7 +370,13 @@ export class HudScreen {
       store.onSamples((samples) => this.onSamples(samples)),
     );
 
-    this.resizeObserver = new ResizeObserver(() => this.syncHeight());
+    this.resizeObserver = new ResizeObserver(() => {
+      this.syncHeight();
+      // Any laid-out size change (HUD size preset, window width, panel shown)
+      // re-renders the gradient map at the new CSS box.
+      this.lastGradientKey = "";
+      this.paintGradientMap();
+    });
     this.resizeObserver.observe(this.el);
     this.render();
     this.startFrame();
@@ -381,6 +424,7 @@ export class HudScreen {
     this.el.classList.toggle("hide-cade", !prefs.hudCadeCam);
     this.el.classList.toggle("hide-metrics", !prefs.hudMetrics);
     this.el.classList.toggle("hide-next", !prefs.hudNextSet);
+    this.el.classList.toggle("hide-gradient-map", !prefs.hudGradientMap);
     this.cadeEl.hidden = !prefs.hudCadeCam;
     // Refresh displayed speed/dist with the new units on the next samples;
     // clear stale numbers now so the old unit never sits beside the new label.
@@ -429,8 +473,13 @@ export class HudScreen {
     // The HUD cam pulses off the raw latest HR reading (not the game's
     // smoothed HR), matching its pre-shared-model visual behaviour.
     const visual = this.telemetry.visualState(online, this.reducedMotion, true);
+    const biome = this.currentBiome();
+    if (biome.id !== this.lastBiomeId) {
+      this.lastBiomeId = biome.id;
+      this.cadeTagEl.textContent = `${CHARACTER_NAME.toUpperCase()} LIVE · ${biome.name.toUpperCase()}`;
+      this.cadeCanvas.dataset.biome = biome.id;
+    }
     if (!this.cadeEl.hidden) {
-      const biome = (this.routeTrailId ? getTrail(this.routeTrailId)?.biome : null) ?? TRAILS[0].biome;
       drawHudCadeScene(
         this.cadeCtx,
         biome,
@@ -445,7 +494,7 @@ export class HudScreen {
       this.lastAria = now;
       this.cadeCanvas.setAttribute(
         "aria-label",
-        `${CHARACTER_NAME}: ${Math.round(this.telemetry.smoothCadenceRpm)} rpm, ${formatSpeedValue(
+        `${CHARACTER_NAME} in ${biome.name}: ${Math.round(this.telemetry.smoothCadenceRpm)} rpm, ${formatSpeedValue(
           this.telemetry.smoothSpeedMps,
           this.prefs.units,
           1,
@@ -456,6 +505,11 @@ export class HudScreen {
     }
     this.rafId = requestAnimationFrame(this.frame);
   };
+
+  private currentBiome(): Biome {
+    const trail = this.routeTrailId ? getTrail(this.routeTrailId) : undefined;
+    return trail?.biome ?? this.fallbackBiome;
+  }
 
   private updateInclineUi(pct: number): void {
     if (Math.abs(pct - this.lastInclineUi) < 0.05) return;
@@ -524,6 +578,7 @@ export class HudScreen {
     this.paintPauseButton(active ? workoutState : null);
     this.progressEl.hidden = active || finishedWorkout || finishedRide;
     this.hudEndedEl.hidden = !(finishedWorkout || finishedRide);
+    this.paintGradientMap();
 
     if (active && workoutState) {
       this.paintWorkout(workoutState);
@@ -575,6 +630,80 @@ export class HudScreen {
       this.ergStatusEl.textContent = "ERG …";
     }
     this.ergStatusEl.classList.add("on");
+  }
+
+  // Gradient map panel: active workout → live mixed ERG/SIM interval profile
+  // with step marker; Free Ride route → trail elevation profile with rider
+  // marker. Idle/finished/unresolved states hide the panel entirely.
+  private paintGradientMap(): void {
+    if (!this.prefs.hudGradientMap) {
+      this.gradientEl.hidden = true;
+      this.lastGradientKey = "";
+      return;
+    }
+    const state = this.store.state;
+    const view = resolveHudGradientMap({
+      workoutState: state.workoutState,
+      workoutLibrary: state.workoutLibrary,
+      ride: this.routeRide,
+      trailId: this.routeTrailId,
+      units: this.prefs.units,
+      resolveTrail: (id) => getTrail(id),
+    });
+    if (view.mode === "none") {
+      this.gradientEl.hidden = true;
+      this.lastGradientKey = "";
+      return;
+    }
+    this.gradientEl.hidden = false;
+    this.gradientTitleEl.textContent = view.title;
+    this.gradientMetaEl.textContent = view.meta;
+    this.gradientCanvas.setAttribute("aria-label", view.ariaLabel);
+    this.gradientEl.setAttribute("aria-label", `Gradient map: ${view.title}`);
+
+    const rect = this.gradientCanvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) {
+      // Canvas has no laid-out box yet (e.g. window still waking up); the
+      // ResizeObserver repaints once it does.
+      this.lastGradientKey = "";
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = Math.round(rect.width);
+    const cssH = Math.round(rect.height);
+    const key =
+      view.mode === "workout"
+        ? `w|${view.workoutId}|${view.steps.length}|${Math.round(
+            view.totalDurationS,
+          )}|${view.progress.stepIndex}|${Math.round(view.progress.progress * 500)}|${cssW}x${cssH}@${dpr}`
+        : `r|${view.trailId}|${Math.round(view.progress * 1000)}|${cssW}x${cssH}@${dpr}`;
+    if (key === this.lastGradientKey) return;
+    this.lastGradientKey = key;
+
+    if (view.mode === "workout") {
+      // Reuses the shared mixed ERG/SIM profile renderer with per-set labels
+      // off so the HUD keeps the bars + live step marker compact.
+      drawPowerProfile(this.gradientCanvas, view.steps, view.progress, {
+        labels: false,
+        observeResize: false,
+      });
+      return;
+    }
+    // Route elevation profile: DPR-scaled backing store drawn in CSS-pixel
+    // logical space so the shared pixel profile + Cade marker stay crisp.
+    const backingW = Math.max(1, Math.round(cssW * dpr));
+    const backingH = Math.max(1, Math.round(cssH * dpr));
+    if (this.gradientCanvas.width !== backingW) this.gradientCanvas.width = backingW;
+    if (this.gradientCanvas.height !== backingH) this.gradientCanvas.height = backingH;
+    const ctx = this.gradientCanvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(backingW / cssW, 0, 0, backingH / cssH, 0, 0);
+    drawElevationProfile(this.gradientCanvas, view.trail, {
+      distanceM: view.distanceM,
+      showMarker: true,
+      logicalWidth: cssW,
+      logicalHeight: cssH,
+    });
   }
 
   private paintWorkout(st: WorkoutState): void {
