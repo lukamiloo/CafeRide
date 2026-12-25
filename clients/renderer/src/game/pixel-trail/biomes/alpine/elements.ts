@@ -1,5 +1,9 @@
-import { drawPixelWord, pixelWordWidth } from "../kit";
-import { px, line, hash, wrapMod } from "../../pixel";
+// High Alpine roadside catalog. Mountain wildlife and high-altitude gear
+// (mountain goat, golden eagle, carving skier, snow hare, fluttering route
+// flags) receive `t` via `animTime(anim)`; t = 0 is the static rest pose for
+// previews and reduced-motion riders.
+import { animTime, drawPixelWord, pixelWordWidth } from "../kit";
+import { px, line, hash, pixelCircle, wrapMod } from "../../pixel";
 import type { Ctx, BiomeElement } from "../../types";
 import { A, Pt, fillPoly, blob } from "./shared";
 
@@ -1452,6 +1456,366 @@ function drawSnowBoardwalk(ctx: Ctx, x: number, base: number, variant: number): 
   blob(ctx, x + 29, base - 2, 8, 3.2, A.snowShade, A.snow, A.snowLit);
 }
 
+// ---- mountain wildlife + high-altitude gear (dynamic) ------------------------
+
+const GOAT_PALETTES = [
+  { fur: A.snow, hi: A.snowLit, shade: A.snowShade, shadow: "#8fa9c4" },
+  { fur: "#dbe8f4", hi: "#ffffff", shade: A.snowShade, shadow: "#7f99b4" },
+  { fur: "#f1f6fb", hi: "#ffffff", shade: "#c4d8ea", shadow: "#8fa9c4" },
+  { fur: "#cfdeee", hi: "#eef5fc", shade: "#a8c0d8", shadow: "#7890aa" },
+];
+
+// Mountain goat perched on a rocky ledge (dynamic: head bobs as it chews,
+// beard sways, ears and tail flick; t = 0 is a still, watchful pose).
+function drawMountainGoat(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = GOAT_PALETTES[wrapMod(variant, GOAT_PALETTES.length)];
+  const nod = t > 0 ? Math.round(Math.sin(t * 1.7 + variant) * 1.2) : 0;
+  const beard = t > 0 ? Math.round(Math.sin(t * 2.6 + variant) * 1) : 0;
+  const flick = t > 0 && Math.sin(t * 3.1 + variant) > 0.55 ? -1 : 0;
+  px(ctx, x - 15, base - 1, 32, 2, "rgba(24, 36, 54, 0.24)");
+  // Rock ledge: dark base, sunlit top, snow cap.
+  px(ctx, x - 15, base - 5, 30, 5, A.rockDark);
+  px(ctx, x - 13, base - 7, 25, 3, A.rock);
+  px(ctx, x - 11, base - 7, 19, 1, A.rockLit);
+  px(ctx, x + 9, base - 5, 6, 5, A.rockDark);
+  px(ctx, x - 13, base - 8, 10, 2, A.snow);
+  px(ctx, x - 11, base - 9, 6, 1, A.snowLit);
+  px(ctx, x + 4, base - 8, 5, 1, A.snowShade);
+  // Legs planted on the ledge (far pair shaded).
+  px(ctx, x - 7, base - 15, 3, 9, pal.shade);
+  px(ctx, x - 3, base - 15, 3, 9, pal.fur);
+  px(ctx, x + 3, base - 15, 3, 9, pal.shade);
+  px(ctx, x + 6, base - 15, 3, 9, pal.fur);
+  for (const hx of [x - 7, x - 3, x + 3, x + 6]) px(ctx, hx, base - 7, 3, 2, A.ink);
+  // Shaggy white body with a bright back and skirt of fur tufts.
+  px(ctx, x - 9, base - 25, 18, 10, pal.fur);
+  px(ctx, x - 7, base - 27, 14, 12, pal.fur);
+  px(ctx, x - 7, base - 27, 14, 2, pal.hi);
+  px(ctx, x + 2, base - 25, 5, 9, pal.shade);
+  for (let i = 0; i < 5; i++) {
+    px(ctx, x - 8 + i * 4, base - 16 + (i % 2), 2, 3, pal.shade);
+  }
+  px(ctx, x + 9, base - 25 + flick, 3, 3, pal.fur);
+  px(ctx, x + 10, base - 24 + flick, 2, 2, pal.shade);
+  // Neck, head, muzzle, eye and ear.
+  px(ctx, x - 12, base - 29, 6, 7, pal.fur);
+  px(ctx, x - 12, base - 29, 6, 1, pal.hi);
+  const hy = base - 32 + nod;
+  px(ctx, x - 17, hy, 10, 7, pal.fur);
+  px(ctx, x - 17, hy, 10, 1, pal.hi);
+  px(ctx, x - 20, hy + 3, 4, 4, pal.shade);
+  px(ctx, x - 20, hy + 3, 2, 2, A.ink);
+  px(ctx, x - 13, hy + 2, 1, 1, A.ink);
+  px(ctx, x - 13, hy + 2, 1, 1, "#141c26");
+  px(ctx, x - 9, hy - 1, 3, 2, pal.shade);
+  // Chin beard swinging with each chew.
+  px(ctx, x - 18, hy + 6, 2, 3, pal.shade);
+  px(ctx, x - 18 + beard, hy + 8, 2, 3, pal.shadow);
+  // Big backward-curving dark horns (two-tone).
+  line(ctx, x - 14, hy - 1, x - 16, hy - 6, A.ink, 2);
+  line(ctx, x - 16, hy - 6, x - 12, hy - 10, A.ink, 2);
+  line(ctx, x - 12, hy - 10, x - 6, hy - 11, A.ink, 2);
+  line(ctx, x - 12, hy - 1, x - 13, hy - 5, A.steel, 2);
+  line(ctx, x - 13, hy - 5, x - 9, hy - 9, A.steel, 2);
+  line(ctx, x - 9, hy - 9, x - 4, hy - 10, A.steel, 1);
+  // Brass neck bell on odd variants.
+  if (variant % 2 === 1) {
+    px(ctx, x - 10, base - 25, 4, 4, A.gold);
+    px(ctx, x - 9, base - 24, 2, 2, A.goldLit);
+    px(ctx, x - 9, base - 21, 2, 1, A.ink);
+  }
+  // Snowflakes drifting off the ledge.
+  if (t > 0) {
+    const drift = wrapMod(t * 0.3 + variant * 0.2, 1);
+    px(ctx, x + 12 + Math.round(drift * 4), base - 6 + Math.round(drift * 8), 1, 1, "rgba(233,244,252,0.8)");
+    px(ctx, x - 14 - Math.round(drift * 3), base - 2 + Math.round(drift * 4), 1, 1, "rgba(233,244,252,0.6)");
+  }
+}
+
+// Golden eagle on a crag (dynamic: scans for prey, periodically stretches
+// and beats its wings, rousing its feathers; t = 0 is a folded-wing pose).
+function drawGoldenEagle(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const dark = "#4a2f1c";
+  const mid = "#6b4529";
+  const gold = "#e0a458";
+  const goldHi = "#f6c85f";
+  const scan = t > 0 ? Math.round(Math.sin(t * 0.75 + variant * 1.2) * 1.5) : 0;
+  const beat = t > 0 ? (Math.sin(t * 1.15 + variant * 1.5) + 1) / 2 : 0;
+  const spread = beat > 0.62;
+  px(ctx, x - 15, base - 1, 32, 2, "rgba(24, 36, 54, 0.24)");
+  // Crag: dark base, layered slate faces and snow on the top.
+  px(ctx, x - 14, base - 7, 28, 7, A.rockDark);
+  px(ctx, x - 11, base - 11, 21, 5, A.rock);
+  px(ctx, x - 9, base - 13, 16, 3, A.rockLit);
+  px(ctx, x + 7, base - 6, 7, 6, A.rockDark);
+  px(ctx, x - 12, base - 13, 12, 2, A.snow);
+  px(ctx, x - 9, base - 14, 7, 1, A.snowLit);
+  px(ctx, x - 4, base - 9, 6, 1, A.rockMid);
+  // Tail feathers, white-tipped, resting on the crag edge.
+  px(ctx, x - 5, base - 15, 9, 3, dark);
+  px(ctx, x - 5, base - 13, 9, 1, "#e8dcc8");
+  px(ctx, x - 2, base - 12, 5, 1, dark);
+  // Talons gripping the rock.
+  px(ctx, x - 3, base - 14, 3, 2, goldHi);
+  px(ctx, x + 2, base - 14, 3, 2, goldHi);
+  // Body: dark brown with a warm golden breast.
+  px(ctx, x - 6, base - 26, 12, 13, dark);
+  px(ctx, x - 5, base - 24, 5, 10, mid);
+  px(ctx, x - 3, base - 23, 3, 8, gold);
+  px(ctx, x - 3, base - 23, 2, 5, goldHi);
+  if (spread) {
+    // Wings beat upward: fan of feathers rising from the back.
+    const lift = Math.round((beat - 0.62) * 20);
+    for (let i = 0; i < 9; i++) {
+      const w = 12 - Math.round(i * 0.9);
+      px(ctx, x - 1 + i, base - 24 - i - lift, w, 2, i % 2 === 0 ? dark : mid);
+      px(ctx, x - 1 + i + w - 2, base - 24 - i - lift, 2, 2, i % 3 === 0 ? goldHi : gold);
+    }
+    px(ctx, x - 2, base - 23 - lift, 5, 2, goldHi);
+  } else {
+    // Folded wing with golden-edged coverts.
+    px(ctx, x + 1, base - 25, 5, 10, dark);
+    px(ctx, x + 2, base - 24, 3, 2, mid);
+    px(ctx, x + 4, base - 22, 2, 6, "#8a5a34");
+    px(ctx, x + 3, base - 16, 3, 2, "#e8dcc8");
+    px(ctx, x + 1, base - 25, 5, 1, gold);
+  }
+  // Head with golden nape, hooked yellow beak and fierce eye.
+  const hx = x - 9 + scan;
+  px(ctx, hx, base - 32, 9, 7, dark);
+  px(ctx, hx + 5, base - 31, 4, 6, gold);
+  px(ctx, hx + 6, base - 31, 2, 3, goldHi);
+  px(ctx, hx - 3, base - 29, 4, 3, goldHi);
+  px(ctx, hx - 3, base - 27, 2, 2, gold);
+  px(ctx, hx + 1, base - 30, 2, 2, "#ffe7a3");
+  px(ctx, hx + 2, base - 30, 1, 1, A.ink);
+  px(ctx, hx, base - 31, 4, 1, dark);
+  px(ctx, hx + 2, base - 33, 3, 2, dark);
+  // Drifting feathers on the wing-beat.
+  if (spread) {
+    const f = wrapMod(t * 0.9 + variant * 0.3, 1);
+    px(ctx, x + 15 - Math.round(f * 5), base - 20 + Math.round(f * 12), 2, 1, "#e8dcc8");
+    px(ctx, x + 11 - Math.round(f * 7), base - 16 + Math.round(f * 8), 2, 1, mid);
+  }
+}
+
+const ALPINE_SKIER_PALETTES = [
+  { jacket: A.orange, lit: A.orangeLit, dark: A.orangeDark, hat: "#22344d", ski: "#c7362f" },
+  { jacket: A.coral, lit: A.coralLit, dark: A.coralDark, hat: "#f6c85f", ski: "#22344d" },
+  { jacket: "#f6c85f", lit: "#ffe7a3", dark: "#b8862a", hat: "#c2473f", ski: "#3f8fc0" },
+  { jacket: "#3fb6c9", lit: "#7fd8e4", dark: "#1f6f74", hat: "#e0a458", ski: "#22344d" },
+];
+
+// Alpine skier carving across the snow (dynamic: body edges side to side,
+// poles plant alternately, scarf streams and snow sprays off the tails;
+// t = 0 is a balanced carve pose).
+function drawAlpineSkier(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = ALPINE_SKIER_PALETTES[wrapMod(variant, ALPINE_SKIER_PALETTES.length)];
+  const carve = t > 0 ? Math.sin(t * 2.6 + variant) : 0;
+  const lean = Math.round(carve * 1.5);
+  const pole = t > 0 ? Math.sin(t * 4.4 + variant) : 0;
+  const spray = t > 0 ? wrapMod(t * 0.85 + variant * 0.23, 1) : 0.25;
+  px(ctx, x - 23, base - 1, 48, 2, "rgba(24, 36, 54, 0.22)");
+  // Carved snow strip + twin skis with upturned tips.
+  px(ctx, x - 21, base - 2, 44, 2, "#cfe5f7");
+  px(ctx, x - 19, base - 3, 38, 1, "#e9f4fc");
+  px(ctx, x - 21, base - 2, 42, 2, pal.ski);
+  px(ctx, x + 19, base - 4, 2, 2, pal.ski);
+  px(ctx, x - 16, base - 2, 30, 1, "#e8eef6");
+  px(ctx, x - 18, base - 4, 2, 2, A.steelHi);
+  // Snow spray kicked up behind the ski tails, looping out and fading.
+  ctx.save();
+  ctx.globalAlpha = 0.65 * (1 - spray * 0.6);
+  px(ctx, x - 22 - Math.round(spray * 6), base - 3 - Math.round(spray * 3), 3, 2, "#ffffff");
+  px(ctx, x - 25 - Math.round(spray * 8), base - 5 - Math.round(spray * 5), 2, 2, "#e9f4fc");
+  px(ctx, x - 19 - Math.round(spray * 10), base - 8 - Math.round(spray * 3), 2, 1, "#cfe5f7");
+  ctx.restore();
+  // Legs and boots: knees absorb the carve lean.
+  px(ctx, x - 5, base - 14, 4, 6, "#1a2940");
+  px(ctx, x - 6 + lean, base - 9, 4, 6, "#1a2940");
+  px(ctx, x - 1, base - 15, 4, 6, "#2b405c");
+  px(ctx, x - 1 + lean, base - 10, 4, 6, "#2b405c");
+  px(ctx, x - 1 + lean, base - 5, 6, 3, "#141a26");
+  px(ctx, x + lean, base - 5, 3, 1, "#f6c85f");
+  // Upper body leaning into the turn.
+  ctx.save();
+  ctx.translate(lean, 0);
+  // Poles: left trails behind, right plants forward on the beat.
+  const lhx = x - 9;
+  const lhy = base - 21 - Math.round(pole * 2);
+  const rhx = x + 9;
+  const rhy = base - 21 + Math.round(pole * 2);
+  line(ctx, lhx, lhy, lhx - 8, base - 3, "#22344d", 1);
+  line(ctx, lhx, lhy, lhx - 7, base - 4, A.steelHi, 1);
+  px(ctx, lhx - 8, base - 5, 3, 1, A.steel);
+  line(ctx, rhx, rhy, rhx + 4, base - 3, "#22344d", 1);
+  line(ctx, rhx, rhy, rhx + 4, base - 4, A.steelHi, 1);
+  px(ctx, rhx + 3, base - 5, 3, 1, A.steel);
+  // Torso in a bright shell jacket with chest stripe + race bib.
+  px(ctx, x - 6, base - 28, 11, 14, pal.jacket);
+  px(ctx, x - 6, base - 28, 3, 14, pal.lit);
+  px(ctx, x + 3, base - 28, 2, 14, pal.dark);
+  px(ctx, x - 6, base - 22, 11, 2, "#f1e4cf");
+  px(ctx, x - 2, base - 26, 4, 4, "#f1e4cf");
+  px(ctx, x - 1, base - 25, 2, 2, pal.dark);
+  // Arms to the pole grips.
+  line(ctx, x - 3, base - 26, lhx, lhy, pal.dark, 3);
+  line(ctx, x - 3, base - 26, lhx, lhy, pal.jacket, 1);
+  line(ctx, x + 3, base - 26, rhx, rhy, pal.dark, 3);
+  line(ctx, x + 3, base - 26, rhx, rhy, pal.jacket, 1);
+  px(ctx, lhx - 1, lhy - 1, 3, 3, "#f1e4cf");
+  px(ctx, rhx - 1, rhy - 1, 3, 3, "#f1e4cf");
+  // Head with mirrored goggles, helmet and streaming scarf.
+  const hdy = base - 36 + (carve > 0.2 ? 1 : 0);
+  px(ctx, x - 4, hdy, 8, 7, "#e8b58b");
+  px(ctx, x - 4, hdy, 8, 1, "#c99a6a");
+  px(ctx, x - 4, hdy + 2, 8, 3, "#f6c85f");
+  px(ctx, x - 2, hdy + 2, 3, 2, "#fff3c2");
+  px(ctx, x + 1, hdy + 2, 3, 2, "#7fd8e4");
+  px(ctx, x - 5, hdy - 4, 11, 5, pal.hat);
+  px(ctx, x - 5, hdy - 4, 11, 1, pal.lit);
+  px(ctx, x - 5, hdy - 1, 11, 1, "#1d2430");
+  px(ctx, x + 2, hdy - 5, 3, 1, "#f1e4cf");
+  for (let i = 0; i < 6; i++) {
+    const wave = t > 0 ? Math.round(Math.sin(t * 7.6 - i * 0.9 + variant) * 1.6) : 0;
+    px(ctx, x - 7 - i * 3, base - 29 + i + wave, 3, 2, i % 2 === 0 ? "#ffe7a3" : pal.jacket);
+  }
+  ctx.restore();
+}
+
+const HARE_PALETTES = [
+  { fur: A.snow, hi: A.snowLit, shade: A.snowShade, ear: "#b9d4ea" },
+  { fur: "#e8f1fa", hi: "#ffffff", shade: "#c0d3e6", ear: "#9fb8d0" },
+  { fur: "#f4f8fc", hi: "#ffffff", shade: "#cfe0ef", ear: "#a9c2d8" },
+  { fur: "#d6e4f2", hi: "#eef5fc", shade: "#aac2d8", ear: "#8fa9c4" },
+];
+
+// Mountain hare in winter coat (dynamic: nibbles grass, twitches its long
+// ears, hops a couple of pixels every few seconds; t = 0 is a calm pose).
+function drawSnowHare(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = HARE_PALETTES[wrapMod(variant, HARE_PALETTES.length)];
+  const hop = t > 0 && Math.sin(t * 1.9 + variant * 2.2) > 0.8 ? -2 : 0;
+  const nib = t > 0 && Math.sin(t * 8.2 + variant) > 0 ? 1 : 0;
+  const ear = t > 0 && Math.sin(t * 3.8 + variant * 0.9) > 0.5 ? 1 : 0;
+  px(ctx, x - 13, base - 1, 28, 2, "rgba(24, 36, 54, 0.22)");
+  // Snow mound + a dry grass tuft under the muzzle.
+  px(ctx, x - 12, base - 2, 25, 2, "#cfe5f7");
+  px(ctx, x - 9, base - 3, 19, 1, "#e9f4fc");
+  px(ctx, x - 14, base - 4, 1, 3, "#8a9a6a");
+  px(ctx, x - 12, base - 3, 1, 2, "#a4ad7a");
+  ctx.save();
+  ctx.translate(0, hop);
+  // Round body, bright back, shaded belly, tucked feet and cotton tail.
+  pixelCircle(ctx, x + 4, base - 8, 5, pal.fur);
+  px(ctx, x - 8, base - 12, 13, 9, pal.fur);
+  px(ctx, x - 6, base - 13, 11, 11, pal.fur);
+  px(ctx, x - 6, base - 13, 11, 2, pal.hi);
+  px(ctx, x - 5, base - 4, 11, 2, pal.shade);
+  px(ctx, x + 3, base - 5, 6, 2, pal.shade);
+  px(ctx, x + 2, base - 4, 8, 2, pal.fur);
+  px(ctx, x - 8, base - 8, 2, 5, pal.shade);
+  px(ctx, x - 6, base - 3, 3, 2, pal.hi);
+  pixelCircle(ctx, x + 9, base - 9, 2, pal.hi);
+  // Head with cheek shading, eye and nose.
+  const hy = base - 18 + nib;
+  px(ctx, x - 12, hy, 8, 7, pal.fur);
+  px(ctx, x - 12, hy, 8, 1, pal.hi);
+  px(ctx, x - 10, hy + 4, 5, 2, pal.shade);
+  px(ctx, x - 13, hy + 3, 2, 2, "#8f6a7a");
+  px(ctx, x - 8, hy + 2, 2, 2, "#141c26");
+  px(ctx, x - 8, hy + 2, 1, 1, "#ffffff");
+  // Long ears with dark tips, the front one flicking.
+  px(ctx, x - 9, hy - 6, 2, 7, pal.fur);
+  px(ctx, x - 9, hy - 6, 2, 2, A.ink);
+  px(ctx, x - 9, hy - 4, 1, 5, pal.ear);
+  px(ctx, x - 7 + ear, hy - 5, 2, 7, pal.fur);
+  px(ctx, x - 7 + ear, hy - 5, 2, 2, A.ink);
+  px(ctx, x - 7 + ear, hy - 3, 1, 5, pal.ear);
+  ctx.restore();
+}
+
+// Route flags strung between two snowbound posts (dynamic: pennants ripple
+// in a travelling wave along the line; t = 0 is a tidy, still bunting).
+function drawRouteFlags(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const flagCols = [A.coral, A.gold, A.ice, A.orange, "#f4fcff", A.coral, A.gold];
+  px(ctx, x - 27, base - 1, 55, 2, "rgba(24, 36, 54, 0.24)");
+  px(ctx, x - 28, base - 4, 10, 4, A.snowShade);
+  px(ctx, x - 26, base - 5, 7, 1, A.snowLit);
+  px(ctx, x + 19, base - 4, 10, 4, A.snowShade);
+  px(ctx, x + 21, base - 5, 7, 1, A.snowLit);
+  // Timber posts with gold caps and twisted rope wraps.
+  px(ctx, x - 24, base - 41, 3, 40, A.wood);
+  px(ctx, x - 24, base - 41, 1, 40, A.woodLit);
+  px(ctx, x - 22, base - 41, 1, 40, A.woodDark);
+  px(ctx, x - 25, base - 43, 5, 2, A.gold);
+  px(ctx, x - 24, base - 37, 3, 1, "#d9c7a8");
+  px(ctx, x - 24, base - 19, 3, 1, "#d9c7a8");
+  px(ctx, x + 21, base - 43, 3, 42, A.wood);
+  px(ctx, x + 21, base - 43, 1, 42, A.woodLit);
+  px(ctx, x + 23, base - 43, 1, 42, A.woodDark);
+  px(ctx, x + 20, base - 45, 5, 2, A.gold);
+  px(ctx, x + 21, base - 38, 3, 1, "#d9c7a8");
+  px(ctx, x + 21, base - 20, 3, 1, "#d9c7a8");
+  // Sagging rope between the post caps.
+  const ropeY = (u: number): number => base - 42 + Math.round(Math.sin(u * Math.PI) * 8);
+  for (let i = 0; i <= 44; i++) {
+    const u = i / 44;
+    px(ctx, x - 22 + Math.round(u * 44), ropeY(u), 1, 1, "#d9c7a8");
+  }
+  // Seven pennants hanging from the rope; lower rows ripple with time.
+  for (let i = 0; i < 7; i++) {
+    const fx = x - 19 + i * 6;
+    const u = (fx + 2 - (x - 22)) / 44;
+    const fy = ropeY(Math.max(0, Math.min(1, u)));
+    const fl = t > 0 ? Math.round(Math.sin(t * 6.2 - i * 0.85 + variant) * 1.4) : 0;
+    const col = flagCols[(i + variant) % flagCols.length]!;
+    px(ctx, fx, fy + 1, 4, 1, col);
+    px(ctx, fx + 1 + fl, fy + 2, 3, 1, col);
+    px(ctx, fx + 1 + fl, fy + 3, 2, 1, col);
+    px(ctx, fx + 2 + fl, fy + 4, 1, 1, col);
+    px(ctx, fx, fy + 1, 2, 1, "#ffffff");
+  }
+  // Small brass bell hanging at the centre of the rope (sways with the wind).
+  const sway = t > 0 ? Math.round(Math.sin(t * 3.1 + variant) * 1.2) : 0;
+  px(ctx, x - 1, ropeY(0.5) + 1, 1, 3, "#d9c7a8");
+  px(ctx, x - 3 + sway, ropeY(0.5) + 4, 5, 4, A.gold);
+  px(ctx, x - 2 + sway, ropeY(0.5) + 4, 2, 2, A.goldLit);
+  px(ctx, x - 2 + sway, ropeY(0.5) + 8, 3, 1, A.ink);
+  // Tiny icicles under the rope ends.
+  px(ctx, x - 20, ropeY(0.05) + 1, 1, 3, A.icePale);
+  px(ctx, x + 19, ropeY(0.95) + 1, 1, 3, A.icePale);
+}
+
 // ---- element catalog ---------------------------------------------------------
 
 export const ELEMENTS: readonly BiomeElement[] = [
@@ -1520,5 +1884,31 @@ export const ELEMENTS: readonly BiomeElement[] = [
     id: "snow_boardwalk",
     weights: [2, 1, 1, 1, 1],
     draw: (ctx, x, base, variant) => drawSnowBoardwalk(ctx, x, base, variant),
+  },
+  // ---- mountain wildlife + high-altitude gear (dynamic) ----
+  {
+    id: "mountain_goat",
+    weights: [2, 2, 3, 3, 3],
+    draw: (ctx, x, base, variant, anim) => drawMountainGoat(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "golden_eagle",
+    weights: [1, 1, 2, 2, 2],
+    draw: (ctx, x, base, variant, anim) => drawGoldenEagle(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "alpine_skier",
+    weights: [1, 2, 1, 1, 1],
+    draw: (ctx, x, base, variant, anim) => drawAlpineSkier(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "snow_hare",
+    weights: [2, 2, 2, 3, 2],
+    draw: (ctx, x, base, variant, anim) => drawSnowHare(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "route_flags",
+    weights: [1, 1, 2, 2, 2],
+    draw: (ctx, x, base, variant, anim) => drawRouteFlags(ctx, x, base, variant, animTime(anim)),
   },
 ];

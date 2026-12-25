@@ -336,8 +336,9 @@ clear, beautiful 2D progress stage that is easy to maintain inside the renderer.
 
 **Status update (2026-12-24):** Free Ride is now a **trail picker → finite route with
 elevation profile, finish line and route-elevation GUI** instead of the earlier endless
-biome loop. Neon Espresso is parked for a later neon pass; the first city route is a
-basic golden-hour City Trail.
+biome loop. Neon Espresso is parked for a later neon pass; the golden-hour city routes
+are **London Trail** (8 km) and **London** (20 km), riding the London biome under the
+stable internal biome id `city`.
 
 - **Trail catalog (`trails.json`) — data-driven maps for a future sandbox builder:**
   `clients/renderer/src/game/pixel-trail/trails.json` (schemaVersion 1) is the source of
@@ -352,11 +353,11 @@ basic golden-hour City Trail.
   always match the route. Editing or round-tripping this JSON is the intended
   integration point for a sandbox trail builder.
   - **Brew Bay** — 6.0 km · +36 m · 2.6% max · ends -0.9% · Easy · ~15 min
-  - **City Trail** — 8.0 km · +45 m · 2.4% max · ends -1.4% · Moderate · ~20 min · streets every 200 m
+  - **London Trail** — 8.0 km · +45 m · 2.4% max · ends -1.4% · Moderate · ~20 min · streets every 200 m (Thames Embankment → Tower Bridge Climb → Westminster → St James's Park → Buckingham Finish; stable id `city-trail`)
   - **Pinewood Pump** — 9.0 km · +80 m · 3.5% max · ends flat · Moderate · ~22 min
   - **Aurora Ascent** — 12.0 km · +291 m · 8.1% max · ends +4.0% climb · Hard · ~42 min
   - **Brew Bay Grand Tour** — 15.0 km · +138 m · 3.2% max · ends -3.2% · Moderate · ~38 min
-  - **City Grand Tour** — 20.0 km · +191 m · 4.1% max · ends +3.0% climb · Hard · ~50 min · streets every 250 m
+  - **London** — 20.0 km · +191 m · 4.1% max · ends +3.0% climb · Hard · ~50 min · streets every 250 m (Thames Quayside → Tower Bridge Mile → Westminster → Hyde Park Loop → Buckingham Finish; stable id `city-grand-tour`)
   - **Pinewood Ultra** — 24.0 km · +307 m · 5.0% max · Hard · ~61 min (downhill start → Lizard Hill → Pine Ridge descent → Treacherous Mountain finish)
   - **Aurora Long Night** — 30.0 km · +509 m · 5.8% max · Hard · ~89 min (lake flat → Whiteout Ridge rolling → Treacherous Summit finish)
   - **Toronto Waterfront** — 25.0 km · +47 m · 0.8% max · ends flat · Easy · ~63 min · streets every 200 m (Toronto grid)
@@ -411,8 +412,8 @@ basic golden-hour City Trail.
   distant-ground fill behind the slope so dips reveal land, not sky. Trail-picker
   thumbnails use the same renderer, so previews inherit the slope too.
 - **Zone naming & climb signs [implemented]:** every trail's sections are named zones
-  fitted to its biome (e.g., City `Dawn Quayside` / `Gaslamp Quarter` / `Homecoming
-  Hill`; Brew `Saltwind Bluff` / `Ember Beach`; Pinewood `Lizard Hill` / `Treacherous
+  fitted to its biome (e.g., London `Thames Quayside` / `Westminster` / `Buckingham
+  Finish`; Brew `Saltwind Bluff` / `Ember Beach`; Pinewood `Lizard Hill` / `Treacherous
   Mountain`; Aurora `Whiteout Ridge` / `Treacherous Summit`; Toronto `Harbourfront` /
   `Distillery Loop`; Vancouver `Prospect Point` / `Coal Harbour`; Montreal `Peel Street
   Steps` / `Camillien Houde Descent`; Forest `Redwood Cathedral` / `Trestle Creek`;
@@ -425,32 +426,71 @@ basic golden-hour City Trail.
   is planned purely in `scene-planner.ts` (`zoneSigns`) and painted with canvas text on
   the smooth scene.
 - **Street-name blades & km markers [implemented]:** city routes carry a `streets` grid
-  in `trails.json`; green/blue street-name blades (Toronto/Vancouver green, Montreal
-  blue, generic City green) are planned at exact intervals and ordered real street
-  names (e.g., Toronto Waterfront every 200 m: Bay St, Yonge St, Church St, Jarvis St…;
-  Lake Ontario Century every 500 m: Lake Shore Blvd W, Royal York Rd, Kipling Ave,
-  Hurontario St, Trafalgar Rd, Bronte Rd, Guelph Line, Niagara St; Montreal Canal Run
-  every 200 m: Rue de la Commune, Rue Saint-Paul, Rue Peel, Rue Atwater…).
+  in `trails.json`; green/blue street-name blades (Toronto/Vancouver/London green,
+  Montreal blue) are planned at exact intervals and ordered real street names (e.g.,
+  Toronto Waterfront every 200 m: Bay St, Yonge St, Church St, Jarvis St…; Lake Ontario
+  Century every 500 m: Lake Shore Blvd W, Royal York Rd, Kipling Ave, Hurontario St,
+  Trafalgar Rd, Bronte Rd, Guelph Line, Niagara St; London Trail every 200 m: Victoria
+  Embankment, Whitehall, The Mall, Strand, Fleet Street…; London every 250 m: Thames
+  Embankment, Parliament St, Westminster Bridge, Pall Mall, Park Lane…; Montreal Canal
+  Run every 200 m: Rue de la Commune, Rue Saint-Paul, Rue Peel, Rue Atwater…).
   Street blades draw on slim poles anchored to the terrain and glide at fractional
   pixels. The 1 km postcard landmark sign now also reads **KM n** so scale feels real
   on every map, including non-city forest and mountain routes. City-name gateway signs
-  (**TORONTO**, **VANCOUVER**, **MONTREAL**) use `placement: "start"` in each city's
-  element catalog: they are excluded from the repeating scatter rotation and planned
-  once just past the start line each lap (`START_PROP_M = 9`, `scene-planner.startProps`),
-  so the city's name only appears at the start.
+  (**LONDON**, **TORONTO**, **VANCOUVER**, **MONTREAL**) use `placement: "start"` in each
+  city's element catalog: they are excluded from the repeating scatter rotation and
+  planned once just past the start line each lap (`START_PROP_M = 9`,
+  `scene-planner.startProps`), so the city's name only appears at the start. London's
+  gateway is element id `london-sign`; the city biome keeps the internal id `city` and
+  the trails keep ids `city-trail` / `city-grand-tour` for save and lookup compatibility.
 - **Scene stability & richer biomes [implemented]:** fixed flashing/repeating backdrop
   artefacts by making sky cloud layers, Brew sea glints, City bush/tree rows, Aurora ice
   glints/snow, Pinewood near-forest silhouettes and every new-biome skyline/landmark
   **world-indexed** (stable per-slot identity, no wrap/jump flashes). Elements now live
   in a per-biome data catalog (`elements: BiomeElement[]` with `id`, per-zone `weights`
-  and `draw(ctx, x, base, variant)`), so each biome owns its own scenery list and new
-  elements are added there; the scene planner reads `biome.propSpacing` (204–225) and a
-  12% gap chance to space elements out with more air between them. Trees were rebuilt
-  as continuous connected silhouettes (overlapping crown tiers, visible branches and
-  trunks, no air gaps) in pine, cedar, redwood, maple and alpine pines. Coffee-bean XP
-  pickups are a crisp per-pixel **brown roasted bean** (dark outline, brown body, curved
-  center crease, warm shoulder highlight, tiny road shadow) labelled **COFFEE BEANS** /
-  `Coffee bean +25 XP`.
+  and `draw(ctx, x, base, variant, anim?)`), so each biome owns its own scenery list and
+  new elements are added there; the scene planner reads `biome.propSpacing` (204–232)
+  and a 12% gap chance to space elements out with more air between them. Trees were
+  rebuilt as continuous connected silhouettes (overlapping crown tiers, visible
+  branches and trunks, no air gaps) in pine, cedar, redwood, maple and alpine pines.
+  Coffee-bean XP pickups are a crisp per-pixel **brown roasted bean** (dark outline,
+  brown body, curved center crease, warm shoulder highlight, tiny road shadow) labelled
+  **COFFEE BEANS** / `Coffee bean +25 XP`.
+- **Dynamic scenery & animation architecture [implemented]:** every biome now mixes
+  calm landmarks with living, time-animated scenery. `types.ts` adds `ElementAnim`
+  (`{ t, scrollPx, reducedMotion }`), an optional 5th `anim` argument to
+  `BiomeElement.draw` (existing 4-arg painters remain assignable and simply hold their
+  rest pose) and optional `t` / `reducedMotion` arguments to `Biome.drawFar` (3-arg
+  backdrops remain valid). `renderer.ts drawScene` builds one animation context and
+  passes it to `drawFar` and — through `kit.ts drawBiomeProp` / `drawBiomeElement` —
+  to every roadside element and gateway sign. `kit.ts` exports `animTime(anim)` (the
+  elapsed time a painter should use: `0` when no context is supplied or when
+  `reducedMotion` is true) and `effectiveAnim(anim)` (drops the context for
+  reduced-motion riders, so elements never see a moving clock in that mode).
+  Animations are pure functions of `t`, the stable per-slot variant and world-indexed
+  slots — never `Math.random()`, never wall-clock time — and loop smoothly from their
+  `t = 0` rest pose, which is also what static trail-picker previews and thumbnails
+  render. Reduced-motion riders get the frozen rest pose for both elements and
+  backdrops; pedal/wheel/world-scroll behaviour is unchanged.
+  - **London backdrop:** four world-indexed skyline layers joined by **St Paul's
+    Cathedral** dome, the slowly turning **London Eye** (time-driven rim capsules and
+    spokes, one turn ≈ 45 s), **Elizabeth Tower / Big Ben** with a ticking minute and
+    hour hand, and **Tower Bridge**; an embankment road in front of the near skyline
+    carries time-driven **red double-deckers and black cabs** in world-indexed slots
+    (with a jittered per-slot lane), plus pigeons.
+  - **Animated roadside cast:** London double-decker (turning wheels, idle bob,
+    headlight pulse, exhaust), black cab (wheels, pulsing TAXI lamp), Underground
+    roundel (pulsing signal lamp), K6 phone box (breathing interior glow), King's Guard
+    (marching in place, swaying bearskin plume), pigeon flock (pecking/flapping),
+    Thames swan and sailing barge (bob, sway, fluttering pennant, wake), bus-stop flag
+    (beacon pulse, lifting timetable corner) and street musician (strumming, nodding,
+    rising notes). Every other biome adds its own dynamic cast — see the biome list
+    below — and the flatlands wind turbine, grazing cow and tumbleweed also animate
+    now. Tests in `tests/game/pixel-trail/biomes/dynamic-catalogs.test.ts` render every
+    catalog through a recording canvas and assert per-biome additions are dynamic,
+    deterministic, safe across variants and frozen under reduced motion; `kit.test.ts`
+    covers `anim` forwarding, and trails/scene-planner tests cover the London naming,
+    zones, street grid and `london-sign` gateway.
 - **Grade-aware bean pickups [implemented]:** beans sit on a deterministic 20 m
   opportunity grid (`beans.ts`) whose spawn chance depends on local grade, section and
   difficulty — sparse on flats (~1 per 300+ m) and descents, dense strings on steep
@@ -461,10 +501,10 @@ basic golden-hour City Trail.
 - **Grade-profile variety [implemented]:** routes no longer all finish on a climb. The
   catalog mixes flat cruisers (Toronto Waterfront, Montreal Canal Run, Lake Ontario
   Century, Redwood Rail Trail, max grade ≤0.8%), rolling/descending finishes (Brew Bay
-  -0.9%, City Trail -1.4%, Brew Bay Grand Tour -3.2%, Vancouver Seawall -3.6%, Mount
+  -0.9%, London Trail -1.4%, Brew Bay Grand Tour -3.2%, Vancouver Seawall -3.6%, Mount
   Royal Grind -3.0%, Sea to Sky flat valley run-in), mid-route hills with descents
   (Vancouver Prospect Point, Mount Royal), steep climbs (Aurora Ascent 8.1%, Sea to
-  Sky 8.1%, Mount Royal Grind 8.1%) and summit finishes (City Grand Tour, Pinewood
+  Sky 8.1%, Mount Royal Grind 8.1%) and summit finishes (London, Pinewood
   Ultra, Aurora Long Night, Mount Neverest). Mount Neverest is the dedicated Extreme
   mountain: 20 km, +1,218 m, 13.7% max, only 2–14% grades the whole way (never flat)
   and a 13.4% summit wall finish. **The Flatlands of Bore** is the opposite
@@ -473,16 +513,24 @@ basic golden-hour City Trail.
   profile chart draws a calm flat line, the HUD reads `FLAT 0.0%`, and all six
   zone signs are neutral `ZONE AHEAD` boards — a deliberately boring, steady
   ERG-friendly prairie century.
-- **New city & nature biomes [implemented]:** **Toronto** (CN Tower, Rogers Centre dome,
-  Lake Ontario + island ferry, TORONTO sign, red TTC streetcar, maple trees, brick
-  rowhouses), **Vancouver** (North Shore snow peaks, Lions Gate Bridge, Canada Place
-  sails, Science World dome, Seabus, totem pole, Inukshuk, Stanley Park), **Montreal**
-  (Mount Royal + illuminated cross, Saint Joseph's Oratory, Biosphère dome, Old Port
-  clock tower, Notre-Dame twin spires, exterior spiral-stair rowhouses, BAGEL shop),
-  **Forest** (world-indexed giant redwoods and cedars with connected canopies, misty
-  ridges, sun shafts, ferns, trestles, ranger cabin, drift of leaves/fireflies) and
-  **Alpine** (jagged snow-capped peaks, glacial lake, cable car, weather hut, cairns,
-  chevron switchback signs, snow poles, refuge hut, summit marker).
+- **New city & nature biomes [implemented]:** **London** (rethemed from the old generic
+  city: St Paul's dome, rotating London Eye, Big Ben with ticking hands, Tower Bridge,
+  double-deckers + black cabs on the embankment, LONDON gateway sign, Tube roundel,
+  red K6 phone box, King's Guard, pigeons, Thames swan + sailing barge, bus-stop flag,
+  street saxophonist), **Toronto** (CN Tower, Rogers Centre dome, Lake Ontario + island
+  ferry, TORONTO sign, red TTC streetcar, maple trees, brick rowhouses, raccoons with
+  green bins, Canada goose family, street-hockey net, cyclist), **Vancouver** (North
+  Shore snow peaks, Lions Gate Bridge, Canada Place sails, Science World dome, Seabus,
+  totem pole, Inukshuk, Stanley Park, surfacing orcas, sea kayaker, harbour seal,
+  floatplane), **Montreal** (Mount Royal + illuminated cross, Saint Joseph's Oratory,
+  Biosphère dome, Old Port clock tower, Notre-Dame twin spires, exterior spiral-stair
+  rowhouses, BAGEL shop, saxophonist, pigeon flock, calèche, park squirrel, river
+  ferry), **Forest** (world-indexed giant redwoods and cedars with connected canopies,
+  misty ridges, sun shafts, ferns, trestles, ranger cabin, deer, spotted owl, squirrel,
+  pileated woodpecker, butterflies, drifting leaves/fireflies) and **Alpine** (jagged
+  snow-capped peaks, glacial lake, cable car, weather hut, cairns, chevron switchback
+  signs, snow poles, refuge hut, summit marker, mountain goat, golden eagle, carving
+  skier, snow hare, fluttering route flags).
 - **Pop-out HUD incline is now real:** the dashboard pushes the current trail grade and
   trail id over IPC (`setHudIncline(pct, trailId)` → `hud:incline`), so the HUD's Incline
   tile and Cade cam tilt show the actual route grade and selected trail biome; the old
@@ -515,34 +563,61 @@ basic golden-hour City Trail.
     config: palette, pixel stamp, `streetSign`, `propSpacing`, `drawVerge`), `elements.ts`
     (element draw functions + `elements` catalog), `backdrop.ts` (`drawFar` and its far
     helpers) and optional `shared.ts` helpers. Shared drawing helpers live in `kit.ts`
-    (`drawPixelWord`, `drawBuildingLayer`, `drawBirdFlock`, `drawBiomeProp`); registry is
-    `index.ts`. Renderer tests live in `clients/renderer/tests/` (mirroring `src/`,
-    including per-biome `biomes/<biome>/catalog.test.ts` contract tests)
-  - `types.ts` — shared types (`BiomeId`, `Difficulty`, `BiomeElement`, `StreetGrid`,
-    `Biome`, `Trail`, `TrailSection`, `VisualState`, `WorldInfo`)
+    (`drawPixelWord`, `drawBuildingLayer`, `drawBirdFlock`, `drawBiomeProp`,
+    `drawBiomeElement`, `animTime`, `effectiveAnim`); registry is `index.ts`.
+    Renderer tests live in `clients/renderer/tests/` (mirroring `src/`, including
+    per-biome `biomes/<biome>/catalog.test.ts` contract tests, `biomes/kit.test.ts`
+    anim-forwarding tests and `biomes/dynamic-catalogs.test.ts`)
+  - `types.ts` — shared types (`BiomeId`, `Difficulty`, `ElementAnim`, `BiomeElement`,
+    `StreetGrid`, `Biome`, `Trail`, `TrailSection`, `VisualState`, `WorldInfo`)
   - `pixel.ts`, `index.ts`, `pixel-trail.css`
 - **Background elements per trail [new]:** each biome has its own layered scenery and
-  its own `elements` catalog: Brew Bay (archipelago haze, sea glints, lighthouse cottage +
-  beam, freighter, sailboat, gulls, palms, beach shacks, rowboats, surfboard racks,
-  sandcastles, ice-cream cart, lifeguard tower); Pinewood Pump (snow ridge, valley mist,
-  near forest band, continuous-crown pines, log cabins, fences, stumps, log piles,
-  boulders, wildflowers, canoe rack, birdhouse); **City Trail** (4-layer skyline with
-  clock tower, park shrubs + trees, birds, brick café, lamps, townhouses, planters,
-  newsstands, bike racks, flower stall); Aurora Ascent (aurora bands, far peak ridge,
-  frozen lake band, drifting snow, summit marker, connected-crown snow pines, lodges,
-  ice crystals, ice spires, snowmen, ski rack); **Toronto** (CN Tower, Rogers Centre,
-  Lake Ontario ferry, TORONTO sign, streetcar); **Vancouver** (North Shore peaks, Lions
-  Gate, Canada Place, Science World, totem pole, Inukshuk); **Montreal** (Mount Royal
-  cross, Oratory, Biosphère, clock tower, basilica spires, spiral-stair rowhouses);
-  **Forest** (giant redwoods, sun shafts, ferns, trestles, mushrooms, ranger hut);
-  **Alpine** (jagged peaks, glacial lake, cable car, cairns, chevron switchback signs,
-  refuge hut, snow poles); **Flatlands** (dead-straight prairie horizon, big calm
-  six-band sky, three world-indexed patchwork field bands with crop rows, far
-  windbreak hedgerow, grain elevators + farmsteads, water tower, slow-turning
-  wind turbines, birds; 12 roadside elements — fence post, telephone pole, hay
-  bale, grain silo, farm windmill, farmhouse, red barn, scarecrow, grazing cow,
-  wheat tuft, tumbleweed, old pickup truck — each with 4 variants and 5-zone
-  weights; no street grid or gateway sign).
+  its own `elements` catalog, now with at least 14 elements per active biome and a
+  non-building / animal / vehicle / living cast in every one (dynamic-animated items
+  marked **•**): Brew Bay (archipelago haze, sea glints, lighthouse cottage + beam,
+  freighter, sailboat, gulls, palms, beach shacks, rowboats, surfboard racks,
+  sandcastles, ice-cream cart, lifeguard tower, **•** scuttling crab, **•** pecking +
+  flapping gulls, **•** bouncing beach ball, **•** kite on a sand stake with
+  fluttering tail, **•** beach dog wagging its tail); Pinewood Pump (snow ridge,
+  valley forest band, continuous-crown pines, log cabins, fences, stumps, log piles,
+  boulders, wildflowers, canoe rack, birdhouse, **•** grazing/alert deer + antlered
+  stag, **•** nibbling rabbit, **•** drumming woodpecker on a snag, **•** butterflies
+  over wildflowers, **•** flickering campfire with rising embers + smoke); **London**
+  (4-layer golden-hour skyline with **•** St Paul's dome, **•** rotating London Eye,
+  **•** Big Ben with ticking clock hands, **•** Tower Bridge, park shrubs + trees,
+  **•** embankment double-deckers + black cabs, pigeons; brick café, lamps,
+  townhouses, planters, newsstands, bike racks, flower stall, food cart, fountain,
+  red pillar box, **•** red double-decker bus, **•** black cab, **•** Underground
+  roundel, **•** red K6 phone box, **•** King's Guard sentry, **•** pigeon flock,
+  **•** Thames swan, **•** Thames sailing barge, **•** bus-stop flag, **•** busking
+  saxophonist/guitarist with drifting notes, plus the `london-sign` gateway);
+  Aurora Ascent (aurora bands, far peak ridge, frozen lake band, drifting snow, summit
+  marker, connected-crown snow pines, lodges, ice crystals, ice spires, snowmen, ski
+  rack, **•** snowy owl, **•** arctic fox, **•** cross-country skier, **•** warm
+  snow lantern); **Toronto** (CN Tower, Rogers Centre, Lake Ontario ferry, TORONTO
+  sign, streetcar, maples, rowhouses, **•** raccoon raiding a green bin, **•** Canada
+  goose family with goslings, **•** street-hockey net with sliding puck, **•**
+  waterfront cyclist); **Vancouver** (North Shore peaks, Lions Gate, Canada Place,
+  Science World, totem pole, Inukshuk, **•** surfacing orca pod with spout, **•** sea
+  kayaker, **•** rock-hauling harbour seal, **•** taxiing floatplane); **Montreal**
+  (Mount Royal cross, Oratory, Biosphère, clock tower, basilica spires, spiral-stair
+  rowhouses, **•** jazz saxophonist with drifting notes, **•** pigeon flock, **•**
+  horse-drawn calèche, **•** park squirrel (incl. black squirrel), **•** river shuttle
+  ferry); **Forest** (giant redwoods, sun shafts, ferns, trestles, mushrooms, ranger
+  hut, **•** deer + antlered stag, **•** spotted owl on a mossy stump, **•** Douglas
+  squirrel, **•** pileated woodpecker, **•** butterflies, **•** drifting autumn
+  leaves); **Alpine** (jagged peaks, glacial lake, cable car, cairns, chevron
+  switchback signs, refuge hut, snow poles, **•** mountain goat on a ledge, **•**
+  golden eagle stretching its wings, **•** carving skier with snow spray, **•** snow
+  hare, **•** rippling route flags); **Flatlands** (dead-straight prairie horizon, big
+  calm six-band sky, three world-indexed patchwork field bands with crop rows, far
+  windbreak hedgerow, grain elevators + farmsteads, water tower, slow-turning wind
+  turbines, birds; 17 roadside elements — fence post, telephone pole, hay bale, grain
+  silo, **•** farm windmill, farmhouse, red barn, scarecrow, **•** grazing cow (tail
+  swish + head bob), wheat tuft, **•** tumbling tumbleweed, old pickup truck, **•**
+  tractor with lugged wheels + driver, **•** nodding pumpjack, **•** crop-duster with
+  shadow + spray, **•** farm dog, **•** fluttering laundry line — each with 4 variants
+  and 5-zone weights; no street grid or gateway sign).
 - **Placement (edge-to-edge Free Ride):** `RideScreen` owns both the trail picker and
   the game card. In Free Ride the screen becomes a fixed **full-viewport layer**:
   `trail-picking` shows the picker; choosing a trail swaps to the game, where the canvas
@@ -675,7 +750,7 @@ basic golden-hour City Trail.
   `setHudRideState({status:"riding", trailName, ...})`; the idle line shows
   `free ride · <trail>`. When the trail finishes it sends `status:"finished"` with final
   distance/climb/time/postcards, and the HUD replaces the progress line with a
-  **TRAIL COMPLETE** card (`City Trail` + summary) while staying open until the rider
+  **TRAIL COMPLETE** card (`London Trail` + summary) while staying open until the rider
   picks another trail / goes Home. Workouts follow the runner's own state:
   **WORKOUT COMPLETE** (workout name, total time, step count) replaces the progress line
   when `WORKOUT_STATUS_FINISHED`. The dashboard closes the pop-out HUD automatically when
@@ -822,23 +897,23 @@ a separate code path:
 
 | Trail / biome | Distance · climb | Mood | Signature props & background |
 |---|---|---|---|
-| **Brew Bay** (`brew`) | 6.0 km · +36 m | Sunrise shoreline | Archipelago haze, sea glints, lighthouse cottage + beam, freighter + sailboat, gulls, palms, beach shacks, rowboats, surfboard racks, sandcastles |
+| **Brew Bay** (`brew`) | 6.0 km · +36 m | Sunrise shoreline | Archipelago haze, sea glints, lighthouse cottage + beam, freighter + sailboat, gulls, palms, beach shacks, rowboats, surfboard racks, sandcastles; animated crab, gull pair/trio, bouncing beach ball, anchored kite, tail-wagging beach dog |
 | **Brew Bay Grand Tour** (`brew`) | 15.0 km · +138 m | Longer coastal circuit | Harbor Reach → Saltwind Bluff → Ember Beach → Lighthouse Point (descending finish) |
-| **City Trail** (`city`) | 8.0 km · +45 m | Golden-hour town | 4-layer skyline with clock tower, park shrubs, street trees, birds, cafés, lamps, townhouses, flower stall; street blades every 200 m |
-| **City Grand Tour** (`city`) | 20.0 km · +191 m | Full city loop | Iron Bridge Mile → Gaslamp Quarter → Cedar Park descent → Homecoming Hill |
-| **Pinewood Pump** (`pine`) | 9.0 km · +80 m | Bright day forest | Snow ridge, valley mist, near forest band, continuous pines, log cabins, fences, log piles, boulders, wildflowers |
+| **London Trail** (`city`, id `city-trail`) | 8.0 km · +45 m | Golden-hour London | Thames Embankment → Tower Bridge Climb → Westminster → St James's Park → Buckingham Finish; 4-layer skyline with Big Ben, rotating London Eye, St Paul's + Tower Bridge, LONDON gateway sign, embankment buses/cabs, red double-decker bus, black cab, Underground roundel, red phone box, King's Guard, pigeons, Thames swan + barge, bus-stop flag, street musician; street blades every 200 m |
+| **London** (`city`, id `city-grand-tour`) | 20.0 km · +191 m | Full London tour | Thames Quayside → Tower Bridge Mile → Westminster → Hyde Park Loop → Buckingham Finish (summit finish); street blades every 250 m |
+| **Pinewood Pump** (`pine`) | 9.0 km · +80 m | Bright day forest | Snow ridge, valley mist, near forest band, continuous pines, log cabins, fences, log piles, boulders, wildflowers; animated deer/stag, rabbit, drumming woodpecker, butterflies, flickering campfire |
 | **Pinewood Ultra** (`pine`) | 24.0 km · +307 m | Long forest epic | Downhill Timber Gate → Lizard Hill → Cabin Hollow → Pine Ridge descent → Treacherous Mountain |
-| **Aurora Ascent** (`aurora`) | 12.0 km · +291 m | Night snowy peaks | Aurora bands, far ridge, frozen lake band, snow, summit marker, snow pines, lodges, ice spires, summit climb |
+| **Aurora Ascent** (`aurora`) | 12.0 km · +291 m | Night snowy peaks | Aurora bands, far ridge, frozen lake band, snow, summit marker, snow pines, lodges, ice spires; animated snowy owl, arctic fox, cross-country skier, glowing snow lantern, summit climb |
 | **Aurora Long Night** (`aurora`) | 30.0 km · +509 m | All-night alpine marathon | Timberline Gate → Switchback Pass → Frozen Mirror Lake → Whiteout Ridge → Treacherous Summit |
-| **Toronto Waterfront** (`toronto`) | 25.0 km · +47 m | Flat lakefront city | CN Tower, Rogers Centre, island ferry, TORONTO sign, TTC streetcar, maples, brick rowhouses; flat 0.8% max |
+| **Toronto Waterfront** (`toronto`) | 25.0 km · +47 m | Flat lakefront city | CN Tower, Rogers Centre, island ferry, TORONTO sign, TTC streetcar, maples, brick rowhouses; animated raccoon + green bin, Canada goose family, street-hockey net, cyclist; flat 0.8% max |
 | **Lake Ontario Century** (`toronto`) | 100.0 km · +250 m | Lakeshore century | Toronto waterfront + Canadian lakefront towns; flat 0.8% max, 500 m street grid |
-| **Vancouver Seawall** (`vancouver`) | 22.0 km · +249 m | Coastal mountains | North Shore peaks, Lions Gate, Canada Place sails, Science World, totem pole, Inukshuk, Seabus |
+| **Vancouver Seawall** (`vancouver`) | 22.0 km · +249 m | Coastal mountains | North Shore peaks, Lions Gate, Canada Place sails, Science World, totem pole, Inukshuk, Seabus; animated surfacing orca pod, sea kayaker, harbour seal, floatplane |
 | **Sea to Sky Gran Fondo** (`vancouver`) | 40.0 km · +1,087 m | Mountain gran fondo | Prospect/Furry Creek climbs to 8.1%, Stawamus Chief descent, Whistler Valley finish |
-| **Montreal Canal Run** (`montreal`) | 18.0 km · +31 m | Flat canal city | Mount Royal cross, Oratory, Biosphère, clock tower, basilica spires, BAGEL shop, spiral-stair rowhouses; flat 0.7% max |
+| **Montreal Canal Run** (`montreal`) | 18.0 km · +31 m | Flat canal city | Mount Royal cross, Oratory, Biosphère, clock tower, basilica spires, BAGEL shop, spiral-stair rowhouses; animated jazz saxophonist, pigeon flock, calèche, park squirrel, river ferry; flat 0.7% max |
 | **Mount Royal Grind** (`montreal`) | 12.0 km · +458 m | Short steep climb | Plateau → Peel Street Steps → Mount Royal Summit → Camillien Houde descent → Outremont finish |
-| **Redwood Rail Trail** (`forest`) | 60.0 km · +38 m | Giant redwood forest | World-indexed redwoods/cedars with connected crowns, sun shafts, ferns, trestles, ranger hut, fireflies; nearly flat 0.3% max |
-| **Mount Neverest** (`alpine`) | 20.0 km · +1,218 m | Brutal alpine mountain (Extreme) | Jagged snow peaks, glacial lake, cable car, chevron switchback signs, cairns, refuge hut; 2–14% grade, 13.7% max |
-| **The Flatlands of Bore** (`flatlands`) | 100.0 km · +0 m | Dead-flat open prairie (steady ERG) | Huge calm sky + straight horizon, patchwork wheat fields, grain elevators/farmsteads, water tower, slow wind turbines, windbreak hedgerow, birds; fence posts, telephone poles, hay bales, grain silos, farm windmills, farmhouses, red barns, scarecrows, grazing cows, wheat tufts, tumbleweeds, old trucks; 0.0% grade everywhere, no street grid |
+| **Redwood Rail Trail** (`forest`) | 60.0 km · +38 m | Giant redwood forest | World-indexed redwoods/cedars with connected crowns, sun shafts, ferns, trestles, ranger hut, fireflies; animated deer/stag, spotted owl, Douglas squirrel, pileated woodpecker, butterflies, drifting leaves; nearly flat 0.3% max |
+| **Mount Neverest** (`alpine`) | 20.0 km · +1,218 m | Brutal alpine mountain (Extreme) | Jagged snow peaks, glacial lake, cable car, chevron switchback signs, cairns, refuge hut; animated mountain goat, golden eagle, carving skier, snow hare, route flags; 2–14% grade, 13.7% max |
+| **The Flatlands of Bore** (`flatlands`) | 100.0 km · +0 m | Dead-flat open prairie (steady ERG) | Huge calm sky + straight horizon, patchwork wheat fields, grain elevators/farmsteads, water tower, slow wind turbines, windbreak hedgerow, birds; fence posts, telephone poles, hay bales, grain silos, farm windmills, farmhouses, red barns, scarecrows, grazing cows, wheat tufts, tumbleweeds, old trucks; animated tractors, nodding pumpjacks, crop-duster with shadow + spray, farm dogs, fluttering laundry lines; 0.0% grade everywhere, no street grid |
 
 **Trail progression, elevation & rewards**
 
@@ -1309,6 +1384,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | Real-scale signage: city street-name blades at exact `streets` intervals with ordered real street names (Toronto/Vancouver/Montreal/generic grids); 1 km postcard signs now read `KM n` | Implemented (`trails.json`, `trails.ts`, `scene-planner.ts`, `renderer.ts`) |
 | 2026-12-25 | City-name gateway signs (TORONTO / VANCOUVER / MONTREAL) moved out of the repeating prop rotation into `placement: "start"` one-shot elements placed once just past the start line per lap | Implemented (`types.ts`, `biomes/kit.ts`, `scene-planner.ts`, `renderer.ts`, city `elements.ts`) |
 | 2026-12-25 | **The Flatlands of Bore**: 17th trail and 10th active biome `flatlands` — a 100 km, 0 m-climb, 0.0%-grade-everywhere prairie route (Moderate, ~250 min, no street grid) for calm steady ERG mileage. Flat profile (`climbM: 0`, empty `waves`) parses to exact zero elevation/grade/gain with six flat zones (Bore Flats → The Longest Straight) and neutral `ZONE AHEAD` signs; new biome folder with 12 rural elements, patchwork-field/windbreak/grain-elevator/water-tower/wind-turbine backdrop, 4 verge variants, `propSpacing: 220` and `PROP_SCALE_BY_BIOME` 1.45 | Implemented (`trails.json`, `biomes/flatlands/`, `biomes/index.ts`, `types.ts`, `scene-planner.ts`, tests, docs) |
+| 2026-12-25 | **London retheme + animated worlds**: the `city` biome is now **London** (`London Trail` 8 km, **London** 20 km, stable ids `city-trail`/`city-grand-tour`, internal biome id `city`) with Thames/Westminster/Hyde Park/Buckingham zones, London street grids and a `london-sign` gateway; backdrop rethemed to St Paul's, rotating London Eye, ticking Big Ben, Tower Bridge, embankment double-deckers + black cabs; London adds double-decker bus, black cab, Underground roundel, red K6 phone box, King's Guard, pigeons, Thames swan + sailing barge, bus-stop flag, street musician; every active biome gains 4–6 non-building/living elements (animals, boats, vehicles, skiers, farm machinery, weather) with ≥1 time-animated each and flatlands turbines/cow/tumbleweed now animate. New `ElementAnim` context + `anim?` 5th draw arg + `drawFar(t, reducedMotion)` args threaded through `renderer.ts`/`kit.ts`, deterministic and frozen to the rest pose under reduced motion and static previews; docs + tests updated | Implemented (`types.ts`, `biomes/kit.ts`, `renderer.ts`, all active `biomes/*/elements.ts` + `city-trail/backdrop.ts`, `trails.json`, `trail-template.ts`, tests, docs, README) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*/`, `pixel-trail.ts`) |
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |

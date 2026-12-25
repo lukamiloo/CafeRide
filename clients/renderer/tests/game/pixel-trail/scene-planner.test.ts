@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BEAN_OFFSET_M, beanSlotsInRange } from "../../../src/game/pixel-trail/beans";
 import { BIOMES } from "../../../src/game/pixel-trail/biomes";
+import { CITY_TRAIL } from "../../../src/game/pixel-trail/biomes/city-trail";
 import { MONTREAL_BIOME } from "../../../src/game/pixel-trail/biomes/montreal";
 import { TORONTO_BIOME } from "../../../src/game/pixel-trail/biomes/toronto";
 import { VANCOUVER_BIOME } from "../../../src/game/pixel-trail/biomes/vancouver";
@@ -832,8 +833,10 @@ describe("start-only city gateway signs", () => {
     expectStart(TORONTO_BIOME, "toronto-sign");
     expectStart(VANCOUVER_BIOME, "vancouver-sign");
     expectStart(MONTREAL_BIOME, "montreal-sign");
+    // London (internal id "city") joined the city gateway-sign group.
+    expectStart(CITY_TRAIL, "london-sign");
     for (const biome of BIOMES) {
-      if (["toronto", "vancouver", "montreal"].includes(biome.id)) continue;
+      if (["city", "toronto", "vancouver", "montreal"].includes(biome.id)) continue;
       const trail = makeTrail({ distanceM: 400, gradePct: 0, biome });
       expect(planScene(infoAt(trail, 0), 0).startProps).toEqual([]);
     }

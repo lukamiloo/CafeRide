@@ -1,4 +1,7 @@
-import { drawPixelWord } from "../kit";
+// Vancouver seawall roadside catalog. Harbour life (surfacing orca, sea
+// kayaker, harbour seal, taxiing floatplane) receives `t` via
+// `animTime(anim)`; t = 0 is the static rest pose for previews/reduced motion.
+import { animTime, drawPixelWord } from "../kit";
 import { px, line, pixelCircle, wrapMod } from "../../pixel";
 import type { Ctx, BiomeElement } from "../../types";
 
@@ -511,6 +514,293 @@ function drawSailTrailer(ctx: Ctx, x: number, base: number, variant: number): vo
   px(ctx, x + 1, base - 55, 4, 1, trim);
 }
 
+// ---- harbour life ----------------------------------------------------------
+
+// Orca back surfacing in a patch of Salish Sea (dynamic: the back rises and
+// sinks, the blowhole spouts at the crest, tail flukes lift on their own
+// phase and ripples slide across the water). t = 0 shows a surfaced back.
+function drawOrcaBack(
+  ctx: Ctx,
+  ox: number,
+  base: number,
+  seed: number,
+  t: number,
+  scale: number,
+): void {
+  const surf = t > 0 ? (Math.sin(t * 1.3 + seed) + 1) / 2 : 0.62;
+  const big = scale >= 0.9;
+  const h = Math.round((2 + surf * 5) * scale);
+  const hw = Math.round(15 * scale);
+  const topY = base - 5 - h;
+  // Black back with a slate sheen on top and a white saddle patch.
+  px(ctx, ox - hw, topY, hw * 2, 2, "#16212e");
+  px(ctx, ox - hw + 2, topY + 2, hw * 2 - 4, 3, "#16212e");
+  px(ctx, ox - hw + 1, topY, Math.max(2, Math.round(hw * 0.55)), 1, "#32435a");
+  px(ctx, ox + Math.round(hw * 0.22), topY + 2, Math.max(3, Math.round(6 * scale)), 2, "#dfe8f0");
+  // Tall dorsal fin (slightly swept back).
+  const finH = Math.round(10 * scale);
+  for (let i = 0; i < finH; i++) {
+    const wide = i < finH * 0.45;
+    const fx = ox - (wide ? 2 : 1) + Math.round(i * 0.22);
+    px(ctx, fx, topY - i, wide ? 4 : 2, 1, "#16212e");
+    if (i === 1) px(ctx, fx, topY - i, wide ? 4 : 2, 1, "#32435a");
+  }
+  // Blowhole spray at the top of the surfacing arc.
+  if (t > 0 && surf > 0.74) {
+    const sx = ox - Math.round(3 * scale);
+    px(ctx, sx, topY - 2, 2, 4, "#cfe8f2");
+    px(ctx, sx - 2, topY - 5, 2, 3, "#e8f4fa");
+    px(ctx, sx + 2, topY - 6, 2, 3, "#e8f4fa");
+    px(ctx, sx + 5, topY - 3, 2, 2, "#cfe8f2");
+    px(ctx, sx, topY - 7, 1, 2, "#ffffff");
+  }
+  // Tail fluke lifts behind the back on its own beat.
+  const fluke = t > 0 ? Math.sin(t * 1.3 + seed + 2.1) : 0.95;
+  if (fluke > 0.35) {
+    const fx = ox + hw - 1;
+    px(ctx, fx, topY - 1, 3, 3, "#16212e");
+    px(ctx, fx - 2, topY - 4, 8, 2, "#16212e");
+    px(ctx, fx + 1, topY - 5, 2, 1, "#16212e");
+    px(ctx, fx + 5, topY - 3, 2, 1, "#16212e");
+    px(ctx, fx, topY - 4, 3, 1, "#32435a");
+  }
+  if (big && t > 0 && surf > 0.84) {
+    // A few sparkles on the spout.
+    px(ctx, ox - 6, topY - 9, 1, 1, "#ffffff");
+    px(ctx, ox - 8, topY - 6, 1, 1, "#cfe8f2");
+    px(ctx, ox + 5, topY - 7, 1, 1, "#ffffff");
+  }
+}
+
+function drawOrca(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  // Water band anchored on the seawall verge.
+  px(ctx, x - 31, base - 5, 62, 5, "#1f7199");
+  px(ctx, x - 31, base - 5, 62, 1, "#6fb8cc");
+  px(ctx, x - 31, base - 4, 62, 1, "rgba(154,221,232,0.32)");
+  px(ctx, x - 31, base - 1, 62, 1, "#195f85");
+  // Ripples sliding out from the surfacing whale.
+  for (let i = 0; i < 4; i++) {
+    const rx = x - 27 + i * 15 + (t > 0 ? Math.round(Math.sin(t * 1.7 + i * 1.3) * 2) : 0);
+    px(ctx, rx, base - 4 + (i % 2), 6, 1, i % 2 === 0 ? "#9ad2e8" : "#5fc4d4");
+  }
+  // A calf surfaces beside the cow on variants 1 and 3.
+  if (variant % 2 === 1) {
+    drawOrcaBack(ctx, x + 21, base, 2.6 + variant * 0.5, t + 0.7, 0.55);
+  }
+  drawOrcaBack(ctx, x - (variant % 2 === 1 ? 6 : 0), base, 0.6 + variant * 0.8, t, 1);
+  // White belly flash at the waterline.
+  px(ctx, x - 12, base - 6, 10, 1, "#dfe8f0");
+  px(ctx, x + 4, base - 6, 6, 1, "#dfe8f0");
+}
+
+const KAYAK_PALETTES = [
+  { hull: "#f6c85f", hi: "#ffe7a3", vest: "#e0564b" },
+  { hull: "#e0564b", hi: "#f47a6b", vest: "#f1e4cf" },
+  { hull: "#3fb6c9", hi: "#7fd8e4", vest: "#f6c85f" },
+  { hull: "#7c5cff", hi: "#a894ff", vest: "#4fd1c5" },
+];
+
+// Sea kayaker paddling in place (dynamic: paddle sweeps side to side, hull
+// bobs and wake ripples slide past; t = 0 is a neutral mid-stroke pose).
+function drawSeaKayaker(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = KAYAK_PALETTES[wrapMod(variant, KAYAK_PALETTES.length)];
+  px(ctx, x - 25, base - 5, 50, 5, "#1f7199");
+  px(ctx, x - 25, base - 5, 50, 1, "#6fb8cc");
+  px(ctx, x - 25, base - 1, 50, 1, "#195f85");
+  const bob = t > 0 ? Math.round(Math.sin(t * 1.8 + variant * 1.1)) : 0;
+  const y = base - 6 + bob;
+  // Kayak hull: long slim deck with upturned bow + stern.
+  px(ctx, x - 17, y - 1, 34, 3, pal.hull);
+  px(ctx, x - 20, y - 2, 5, 2, pal.hull);
+  px(ctx, x + 16, y - 2, 5, 2, pal.hull);
+  px(ctx, x - 14, y - 1, 28, 1, pal.hi);
+  px(ctx, x - 20, y - 2, 2, 1, pal.hi);
+  px(ctx, x - 5, y - 1, 11, 2, "#22344d");
+  px(ctx, x - 4, y, 9, 1, "#4a6a86");
+  // Paddler: life vest with stripes, arms, head with cap.
+  px(ctx, x - 3, y - 10, 7, 9, pal.vest);
+  px(ctx, x - 3, y - 10, 2, 9, "#f6c85f");
+  px(ctx, x - 2, y - 8, 2, 2, "#22344d");
+  px(ctx, x - 2, y - 5, 2, 2, "#22344d");
+  px(ctx, x - 2, y - 16, 6, 6, "#e8b58b");
+  px(ctx, x - 2, y - 16, 6, 1, "#c99a6a");
+  px(ctx, x - 3, y - 19, 8, 3, "#22344d");
+  px(ctx, x - 6, y - 16, 5, 1, "#22344d");
+  px(ctx, x, y - 14, 1, 1, "#22344d");
+  // Paddle: rocks around the chest pivot; blades are pale cedar.
+  const swing = 0.32 + (t > 0 ? Math.sin(t * 4.2 + variant) * 0.55 : variant * 0.14);
+  const dx = Math.cos(swing);
+  const dy = Math.sin(swing) * 0.55;
+  const py = y - 12;
+  const ax0 = x - dx * 14;
+  const ay0 = py - dy * 14;
+  const ax1 = x + dx * 14;
+  const ay1 = py + dy * 14;
+  line(ctx, ax0, ay0, ax1, ay1, "#3a2b22", 2);
+  line(ctx, ax0, ay0, x, py, "#8a6243", 1);
+  px(ctx, ax0 - 2, ay0 - 2, 5, 4, "#f1e4cf");
+  px(ctx, ax0 - 2, ay0 - 2, 5, 1, "#ffffff");
+  px(ctx, ax1 - 2, ay1 - 2, 5, 4, "#f1e4cf");
+  px(ctx, ax1 - 2, ay1 - 2, 5, 1, "#ffffff");
+  // Hands on the shaft.
+  px(ctx, x - 7, py - 2, 3, 3, "#e8b58b");
+  px(ctx, x + 4, py - 1, 3, 3, "#e8b58b");
+  // Wake dashes.
+  for (let i = 0; i < 3; i++) {
+    const gx = x - 22 + i * 16 + (t > 0 ? Math.round(Math.sin(t * 2.1 + i * 1.4) * 2) : 0);
+    px(ctx, gx, base - 4, 5, 1, i % 2 === 0 ? "#9ad2e8" : "#5fc4d4");
+  }
+}
+
+const SEAL_PALETTES = [
+  { body: "#9aa4b4", dark: "#6f7b8c", hi: "#c2ccd8" },
+  { body: "#7f8a9a", dark: "#5d6878", hi: "#a8b3c2" },
+  { body: "#a8b0ba", dark: "#7a8494", hi: "#d0d7e0" },
+  { body: "#cfc3ae", dark: "#9a8f7c", hi: "#e8dfcf" },
+];
+
+// Harbour seal hauled out on a rock (dynamic: head bobs to watch the seawall,
+// rear flippers lift and wave, whiskers twitch; t = 0 is a restful pose).
+function drawHarborSeal(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = SEAL_PALETTES[wrapMod(variant, SEAL_PALETTES.length)];
+  px(ctx, x - 16, base - 1, 34, 2, "rgba(20, 30, 42, 0.26)");
+  // Barnacled rock with a sunlit crown and shaded base.
+  px(ctx, x - 15, base - 8, 30, 8, "#5f6878");
+  px(ctx, x - 12, base - 10, 22, 2, "#8b93a3");
+  px(ctx, x - 8, base - 12, 13, 2, "#a4adbb");
+  px(ctx, x + 9, base - 6, 6, 6, "#4a5364");
+  px(ctx, x - 15, base - 6, 3, 6, "#707a8a");
+  px(ctx, x - 4, base - 9, 2, 1, "#cfd8e4");
+  px(ctx, x + 4, base - 8, 1, 1, "#cfd8e4");
+  px(ctx, x - 11, base - 4, 2, 1, "#4a5364");
+  // Seal body: plump grey torpedo with a gleam on the back.
+  px(ctx, x - 10, base - 18, 20, 7, pal.body);
+  px(ctx, x - 8, base - 20, 17, 9, pal.body);
+  px(ctx, x - 6, base - 20, 14, 2, pal.hi);
+  px(ctx, x - 5, base - 12, 14, 2, pal.dark);
+  for (const [sx, sy] of [[-3, -16], [2, -18], [5, -14], [-1, -13]]) {
+    px(ctx, x + sx, base + sy, 1, 1, pal.dark);
+  }
+  // Front flipper resting on the rock.
+  px(ctx, x - 10, base - 13, 5, 2, pal.dark);
+  px(ctx, x - 11, base - 12, 2, 2, "#5f6878");
+  // Rear flippers lift and fan on the beat.
+  const lift = t > 0 ? Math.max(0, Math.round(Math.sin(t * 2.2 + variant * 1.2) * 1.6)) : 0;
+  px(ctx, x + 10, base - 17 - lift, 4, 2, pal.dark);
+  px(ctx, x + 13, base - 19 - lift, 4, 2, pal.body);
+  px(ctx, x + 15, base - 16 - lift, 3, 2, pal.dark);
+  px(ctx, x + 9, base - 15, 3, 2, pal.dark);
+  // Head held up, bobbing to watch the path.
+  const hy = base - 26 + (t > 0 ? Math.round(Math.sin(t * 1.6 + variant * 0.8) * 1.5) : 0);
+  px(ctx, x - 14, hy, 9, 9, pal.body);
+  px(ctx, x - 14, hy, 9, 2, pal.hi);
+  px(ctx, x - 16, hy + 4, 4, 5, pal.body);
+  px(ctx, x - 16, hy + 4, 4, 1, pal.hi);
+  px(ctx, x - 17, hy + 5, 2, 2, "#1d2430");
+  px(ctx, x - 12, hy + 2, 2, 2, "#141a26");
+  px(ctx, x - 12, hy + 2, 1, 1, "#ffffff");
+  px(ctx, x - 7, hy + 1, 2, 3, pal.dark);
+  // Whiskers twitch with the head bob.
+  px(ctx, x - 19, hy + 7, 4, 1, "#f1e4cf");
+  px(ctx, x - 18, hy + 8, 3, 1, "#f1e4cf");
+  if (t > 0 && Math.sin(t * 3.7 + variant) > 0.6) {
+    px(ctx, x - 20, hy + 6, 2, 1, "#ffffff");
+  }
+}
+
+const PLANE_STRIPES = ["#e0564b", "#3fb6c9", "#f6c85f", "#3f9a7a"];
+
+// Floatplane taxiing across a harbour patch (dynamic: prop blur spins,
+// aircraft bobs on the swell, wake and window glints travel; t = 0 rests).
+function drawSeaplane(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const stripe = PLANE_STRIPES[wrapMod(variant, PLANE_STRIPES.length)];
+  px(ctx, x - 36, base - 5, 72, 5, "#1f7199");
+  px(ctx, x - 36, base - 5, 72, 1, "#6fb8cc");
+  px(ctx, x - 36, base - 1, 72, 1, "#195f85");
+  const bob = t > 0 ? Math.round(Math.sin(t * 2.3 + variant * 1.2)) : 0;
+  const y = base - 6 + bob;
+  // Float + struts (the float rides the water surface).
+  px(ctx, x - 28, y - 1, 42, 3, "#f1e4cf");
+  px(ctx, x - 26, y - 1, 36, 1, "#ffffff");
+  px(ctx, x - 30, y - 2, 4, 2, "#f1e4cf");
+  px(ctx, x + 14, y - 2, 4, 2, "#d6cbae");
+  line(ctx, x - 15, y - 1, x - 10, y - 7, "#5b6a78", 1);
+  line(ctx, x + 2, y - 1, x + 7, y - 7, "#5b6a78", 1);
+  // Tail fin + stabiliser rising at the back (right).
+  px(ctx, x + 15, y - 20, 7, 10, "#f4f7fa");
+  px(ctx, x + 18, y - 23, 5, 4, stripe);
+  px(ctx, x + 11, y - 12, 12, 2, "#e8eef4");
+  px(ctx, x + 11, y - 12, 12, 1, stripe);
+  // Fuselage with coloured cheat line and windows.
+  px(ctx, x - 21, y - 13, 42, 8, "#f4f7fa");
+  px(ctx, x - 21, y - 13, 42, 2, "#ffffff");
+  px(ctx, x - 21, y - 9, 42, 2, stripe);
+  px(ctx, x + 17, y - 13, 4, 8, "#d6dee6");
+  for (let i = 0; i < 3; i++) {
+    const wx = x - 15 + i * 9;
+    px(ctx, wx, y - 12, 6, 4, "#2b405c");
+    px(ctx, wx + 1, y - 11, 4, 1, "#7fb8d4");
+    if (t > 0 && Math.sin(t * 3 + i * 1.7 + variant) > 0.6) px(ctx, wx + 1, y - 10, 2, 1, "#e8f4fa");
+  }
+  // High wing on struts with the stripe repeated along its edge.
+  line(ctx, x - 13, y - 16, x - 9, y - 13, "#5b6a78", 1);
+  line(ctx, x + 9, y - 16, x + 5, y - 13, "#5b6a78", 1);
+  px(ctx, x - 22, y - 19, 40, 3, "#eef3f7");
+  px(ctx, x - 22, y - 19, 40, 1, stripe);
+  px(ctx, x - 22, y - 17, 40, 1, "#c2ccd6");
+  // Engine cowl + spinning propeller at the nose (left).
+  px(ctx, x - 25, y - 13, 6, 8, "#d6493f");
+  px(ctx, x - 25, y - 13, 6, 1, "#f47a6b");
+  px(ctx, x - 27, y - 10, 3, 3, "#22344d");
+  const propA = t > 0 ? t * 27 : 0;
+  for (let s = 0; s < 2; s++) {
+    const a = propA + (s * Math.PI) / 2;
+    line(
+      ctx,
+      x - 26 - Math.cos(a) * 1,
+      y - 9 - Math.sin(a) * 6,
+      x - 26 + Math.cos(a) * 1,
+      y - 9 + Math.sin(a) * 6,
+      "#22344d",
+      1,
+    );
+  }
+  if (t > 0) {
+    px(ctx, x - 26, y - 15, 1, 12, "rgba(194,201,204,0.4)");
+    px(ctx, x - 28, y - 10, 5, 1, "rgba(194,201,204,0.3)");
+  }
+  // Bow wake + slapping ripples.
+  for (let i = 0; i < 4; i++) {
+    const gx = x - 33 + i * 18 + (t > 0 ? Math.round(Math.sin(t * 2.4 + i * 1.2) * 2) : 0);
+    px(ctx, gx, base - 4, 6, 1, i % 2 === 0 ? "#9ad2e8" : "#5fc4d4");
+  }
+  if (t > 0 && bob !== 0) px(ctx, x - 32, base - 3, 4, 1, "#d8f4fa");
+}
+
 export const VANCOUVER_ELEMENTS: readonly BiomeElement[] = [
   {
     id: "totem-pole",
@@ -572,5 +862,26 @@ export const VANCOUVER_ELEMENTS: readonly BiomeElement[] = [
     id: "sail-trailer",
     weights: [4, 9, 3, 6, 5],
     draw: (ctx, x, base, variant) => drawSailTrailer(ctx, x, base, variant),
+  },
+  // ---- harbour life (dynamic) ----
+  {
+    id: "orca",
+    weights: [7, 8, 6, 5, 6],
+    draw: (ctx, x, base, variant, anim) => drawOrca(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "sea_kayaker",
+    weights: [7, 6, 8, 7, 7],
+    draw: (ctx, x, base, variant, anim) => drawSeaKayaker(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "harbor_seal",
+    weights: [7, 6, 8, 8, 9],
+    draw: (ctx, x, base, variant, anim) => drawHarborSeal(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "seaplane",
+    weights: [5, 7, 6, 5, 6],
+    draw: (ctx, x, base, variant, anim) => drawSeaplane(ctx, x, base, variant, animTime(anim)),
   },
 ];

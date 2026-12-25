@@ -1,4 +1,8 @@
-import { px, wrapMod } from "../../pixel";
+// Aurora Ascent roadside catalog. Northern night life and warm camp details
+// (snowy owl, arctic fox, cross-country skier, snow lantern) receive `t` via
+// `animTime(anim)`; t = 0 is the static rest pose for previews/reduced motion.
+import { animTime } from "../kit";
+import { px, line, wrapMod } from "../../pixel";
 import type { Ctx, BiomeElement } from "../../types";
 
 // ---- Roadside elements ----------------------------------------------------
@@ -407,6 +411,271 @@ function drawSnowSignpost(ctx: Ctx, x: number, base: number, variant: number): v
   px(ctx, x + 15, base - 19, 1, 3, "#bfe3f7");
 }
 
+// ---- northern night life + camp details -----------------------------------
+
+const OWL_PALETTES = [
+  { body: "#e8eef6", shade: "#c2d2e4", wing: "#a9bcd2", bar: "#6b7f96" },
+  { body: "#f1e9d8", shade: "#cfc4ac", wing: "#b9ab90", bar: "#7a6c58" },
+  { body: "#dbe4ee", shade: "#b2c2d6", wing: "#93a7be", bar: "#5b6f88" },
+  { body: "#eef2f8", shade: "#cbd6e4", wing: "#b4c2d4", bar: "#77879c" },
+];
+
+// Snowy owl perched on a snow-capped stump (dynamic: slow head turns, blinks
+// and a tiny crest bob; t = 0 looks straight ahead with eyes open).
+function drawSnowyOwl(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = OWL_PALETTES[wrapMod(variant, OWL_PALETTES.length)];
+  const turn = t > 0 ? Math.round(Math.sin(t * 0.85 + variant * 1.3) * 2) : 0;
+  const blink = t > 0 && Math.sin(t * 1.9 + variant * 0.9) > 0.93;
+  const crest = t > 0 && Math.sin(t * 2.3 + variant) > 0.7 ? -1 : 0;
+  // Snow mound + stump rooted on the ground.
+  px(ctx, x - 9, base - 3, 19, 3, "#b9d4ea");
+  px(ctx, x - 6, base - 4, 13, 1, "#e8f4ff");
+  px(ctx, x - 3, base - 15, 6, 13, "#3b2d2b");
+  px(ctx, x - 3, base - 15, 2, 13, "#5a4640");
+  px(ctx, x + 1, base - 15, 2, 13, "#2a1f20");
+  px(ctx, x - 5, base - 17, 10, 3, "#dceeff");
+  px(ctx, x - 4, base - 18, 8, 1, "#f4faff");
+  px(ctx, x + 2, base - 19, 2, 2, "#bfe3f7");
+  px(ctx, x - 4, base - 18, 1, 3, "#bfe3f7");
+  // Plump owl body, folded wing, barred chest and feathered feet.
+  px(ctx, x - 6, base - 27, 12, 11, pal.body);
+  px(ctx, x - 6, base - 27, 12, 1, pal.body);
+  px(ctx, x + 2, base - 26, 4, 9, pal.wing);
+  px(ctx, x + 3, base - 24, 2, 1, pal.shade);
+  px(ctx, x + 3, base - 21, 2, 1, pal.shade);
+  px(ctx, x - 4, base - 23, 1, 1, pal.bar);
+  px(ctx, x - 2, base - 22, 1, 1, pal.bar);
+  px(ctx, x - 5, base - 20, 1, 1, pal.bar);
+  px(ctx, x - 1, base - 19, 1, 1, pal.bar);
+  px(ctx, x - 3, base - 17, 2, 2, "#e0a458");
+  px(ctx, x + 1, base - 17, 2, 2, "#e0a458");
+  // Big rounded head with ear tufts and facial disc.
+  px(ctx, x - 7, base - 36 + crest, 14, 10, pal.body);
+  px(ctx, x - 8, base - 34 + crest, 16, 6, pal.body);
+  px(ctx, x - 7, base - 38 + crest, 3, 3, pal.shade);
+  px(ctx, x + 4, base - 38 + crest, 3, 3, pal.shade);
+  px(ctx, x - 5, base - 34 + crest, 4, 5, pal.shade);
+  px(ctx, x + 1, base - 34 + crest, 4, 5, pal.shade);
+  // Eyes follow the head turn; blink draws a dark lid line.
+  if (blink) {
+    px(ctx, x - 5 + turn, base - 32 + crest, 3, 1, "#1d2430");
+    px(ctx, x + 2 + turn, base - 32 + crest, 3, 1, "#1d2430");
+  } else {
+    px(ctx, x - 5 + turn, base - 33 + crest, 3, 3, "#f6c85f");
+    px(ctx, x + 2 + turn, base - 33 + crest, 3, 3, "#f6c85f");
+    px(ctx, x - 4 + turn, base - 32 + crest, 1, 2, "#1d2430");
+    px(ctx, x + 3 + turn, base - 32 + crest, 1, 2, "#1d2430");
+  }
+  px(ctx, x - 1 + turn, base - 30 + crest, 2, 3, "#e0a458");
+  px(ctx, x - 1 + turn, base - 30 + crest, 1, 1, "#f6d98a");
+  // Frosty breath puff in front of the beak on cold beats.
+  if (t > 0 && Math.sin(t * 1.1 + variant) > 0.72) {
+    px(ctx, x - 6 + turn, base - 29 + crest, 2, 2, "rgba(232,244,255,0.55)");
+    px(ctx, x - 8 + turn, base - 31 + crest, 2, 2, "rgba(232,244,255,0.32)");
+  }
+}
+
+const FOX_PALETTES = [
+  { body: "#e8f1fa", shade: "#c2d2e4", hi: "#ffffff", tip: "#ffffff" },
+  { body: "#f1f5fb", shade: "#cbd8e8", hi: "#ffffff", tip: "#f6c85f" },
+  { body: "#8fa8c8", shade: "#6b86a8", hi: "#b4cae4", tip: "#e8f1fa" },
+  { body: "#dbe6f2", shade: "#b4c4d8", hi: "#f4f9ff", tip: "#ffffff" },
+];
+
+// Arctic fox crossing the snow (dynamic: sniffing head bob, tail sway, ear
+// twitch; t = 0 is a still, alert pose).
+function drawArcticFox(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = FOX_PALETTES[wrapMod(variant, FOX_PALETTES.length)];
+  const sway = t > 0 ? Math.round(Math.sin(t * 2.6 + variant) * 2) : 0;
+  const sniff = t > 0 ? Math.round(Math.sin(t * 3.6 + variant * 1.2)) : 0;
+  const ear = t > 0 && Math.sin(t * 4.4 + variant) > 0.55 ? 1 : 0;
+  // Snow mound under the paws.
+  px(ctx, x - 14, base - 2, 30, 2, "#b9d4ea");
+  px(ctx, x - 11, base - 3, 22, 1, "#e8f4ff");
+  // Bushy tail sweeping up behind the rump.
+  px(ctx, x + 7, base - 13, 5, 6, pal.body);
+  px(ctx, x + 10 + sway, base - 15, 5, 5, pal.body);
+  px(ctx, x + 13 + sway, base - 16, 4, 3, pal.hi);
+  px(ctx, x + 16 + sway, base - 17, 2, 2, pal.tip);
+  px(ctx, x + 10 + sway, base - 11, 4, 1, pal.shade);
+  // Slender body with bright back and shaded belly.
+  px(ctx, x - 7, base - 14, 16, 8, pal.body);
+  px(ctx, x - 7, base - 14, 16, 2, pal.hi);
+  px(ctx, x - 5, base - 8, 12, 1, pal.shade);
+  // Four short legs with dark pads planted in the snow.
+  px(ctx, x - 6, base - 7, 2, 6, pal.body);
+  px(ctx, x - 2, base - 7, 2, 6, pal.shade);
+  px(ctx, x + 3, base - 7, 2, 6, pal.shade);
+  px(ctx, x + 6, base - 7, 2, 6, pal.body);
+  px(ctx, x - 6, base - 2, 2, 1, "#8fa8c4");
+  px(ctx, x + 6, base - 2, 2, 1, "#8fa8c4");
+  // Head, tapered snout, black nose and dark eye.
+  px(ctx, x - 13, base - 18 + sniff, 9, 7, pal.body);
+  px(ctx, x - 13, base - 18 + sniff, 9, 1, pal.hi);
+  px(ctx, x - 16, base - 15 + sniff, 4, 3, pal.body);
+  px(ctx, x - 16, base - 15 + sniff, 4, 1, pal.hi);
+  px(ctx, x - 17, base - 14 + sniff, 2, 2, "#1d2430");
+  px(ctx, x - 10, base - 16 + sniff, 1, 1, "#1d2430");
+  px(ctx, x - 10, base - 16 + sniff, 1, 1, "#8fd4f2");
+  // Triangulated ears, the front one flicking with the breeze.
+  px(ctx, x - 12, base - 23 + sniff, 2, 5, pal.body);
+  px(ctx, x - 12, base - 23 + sniff, 1, 2, "#8fa8c4");
+  px(ctx, x - 8 + ear, base - 23 + sniff, 2, 5, pal.body);
+  px(ctx, x - 8 + ear, base - 22 + sniff, 1, 3, "#8fb8d8");
+  px(ctx, x - 7 + ear, base - 23 + sniff, 1, 2, "#8fa8c4");
+  // Cold breath wisp while sniffing.
+  if (sniff > 0) px(ctx, x - 19, base - 13, 2, 2, "rgba(232,244,255,0.5)");
+}
+
+const SKIER_PALETTES = [
+  { jacket: "#e0564b", lit: "#f47a6b", dark: "#a83a35", hat: "#2b405c" },
+  { jacket: "#3fb6c9", lit: "#7fd8e4", dark: "#1f6f74", hat: "#22344d" },
+  { jacket: "#f6c85f", lit: "#ffe7a3", dark: "#b8862a", hat: "#7c2b35" },
+  { jacket: "#8a7ae0", lit: "#b4a8f4", dark: "#54479a", hat: "#22344d" },
+];
+
+// Cross-country skier gliding along the snow (dynamic: alternating pole
+// plants, scarf streaming, gentle glide bob; t = 0 is a balanced glide pose).
+function drawAuroraSkier(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = SKIER_PALETTES[wrapMod(variant, SKIER_PALETTES.length)];
+  const glide = t > 0 ? Math.round(Math.sin(t * 3.4 + variant) * 0.8) : 0;
+  const pole = t > 0 ? Math.sin(t * 3.4 + variant) : 0;
+  px(ctx, x - 22, base - 1, 46, 2, "rgba(30, 50, 74, 0.25)");
+  // Packed snow strip + ski with upturned tip.
+  px(ctx, x - 20, base - 2, 42, 2, "#cfe5f7");
+  px(ctx, x - 18, base - 3, 36, 1, "#e8f4ff");
+  px(ctx, x - 20, base - 1, 40, 2, "#d98a3d");
+  px(ctx, x + 19, base - 3, 2, 2, "#d98a3d");
+  px(ctx, x - 16, base - 1, 30, 1, "#f0b56d");
+  // Far leg + boot.
+  px(ctx, x - 4, base - 13, 4, 5, "#1a2940");
+  px(ctx, x - 5, base - 8, 4, 6, "#1a2940");
+  // Near leg bent at the knee into the binding.
+  px(ctx, x - 1, base - 14 + glide, 4, 6, "#2b405c");
+  px(ctx, x + 1, base - 9 + glide, 4, 6, "#2b405c");
+  px(ctx, x, base - 4, 6, 3, "#1d2430");
+  px(ctx, x + 1, base - 4, 3, 1, "#f6c85f");
+  // Poles: hands rise and fall with the stride, baskets touch the snow.
+  const lhx = x - 8;
+  const lhy = base - 20 - Math.round(pole * 3);
+  const rhx = x + 8;
+  const rhy = base - 20 + Math.round(pole * 3);
+  line(ctx, lhx, lhy, lhx - 5, base - 2, "#22344d", 1);
+  line(ctx, lhx, lhy, lhx - 6, base - 3, "#9db2c7", 1);
+  px(ctx, lhx - 6, base - 4, 3, 1, "#3d5876");
+  line(ctx, rhx, rhy, rhx + 5, base - 2, "#22344d", 1);
+  line(ctx, rhx, rhy, rhx + 6, base - 3, "#9db2c7", 1);
+  px(ctx, rhx + 5, base - 4, 3, 1, "#3d5876");
+  // Torso leaning into the glide, high-vis bib and number.
+  px(ctx, x - 5, base - 27 + glide, 10, 13, pal.jacket);
+  px(ctx, x - 5, base - 27 + glide, 3, 13, pal.lit);
+  px(ctx, x + 3, base - 27 + glide, 2, 13, pal.dark);
+  px(ctx, x - 2, base - 24 + glide, 5, 5, "#f1e4cf");
+  px(ctx, x - 1, base - 23 + glide, 2, 3, pal.dark);
+  // Arms to the pole grips.
+  line(ctx, x - 3, base - 25 + glide, lhx, lhy, pal.dark, 3);
+  line(ctx, x - 3, base - 25 + glide, lhx, lhy, pal.jacket, 1);
+  line(ctx, x + 2, base - 25 + glide, rhx, rhy, pal.dark, 3);
+  line(ctx, x + 2, base - 25 + glide, rhx, rhy, pal.jacket, 1);
+  px(ctx, lhx - 1, lhy - 1, 3, 3, "#f1e4cf");
+  px(ctx, rhx - 1, rhy - 1, 3, 3, "#f1e4cf");
+  // Head with ski goggles and knitted beanie + pom-pom.
+  px(ctx, x - 3, base - 35 + glide, 7, 7, "#e8b58b");
+  px(ctx, x - 3, base - 33 + glide, 7, 3, "#f6c85f");
+  px(ctx, x - 1, base - 33 + glide, 3, 2, "#fff3c2");
+  px(ctx, x - 4, base - 33 + glide, 1, 2, "#22344d");
+  px(ctx, x - 4, base - 38 + glide, 9, 4, pal.hat);
+  px(ctx, x - 4, base - 38 + glide, 9, 1, "#3d5876");
+  px(ctx, x - 4, base - 35 + glide, 9, 1, "#f1e4cf");
+  px(ctx, x - 1, base - 40 + glide, 3, 2, "#f1e4cf");
+  // Scarf tail streaming behind in a travelling wave.
+  for (let i = 0; i < 5; i++) {
+    const wave = t > 0 ? Math.round(Math.sin(t * 7.2 - i * 0.9 + variant) * 1.4) : 0;
+    px(ctx, x - 7 - i * 3, base - 27 + glide + i + wave, 3, 2, i % 2 === 0 ? "#ffe7a3" : "#f6c85f");
+  }
+}
+
+// Snow lantern on a timber post (dynamic: warm flame glow breathes through
+// the panes, a soft halo pulses and slow snowflakes drift across the light).
+function drawSnowLantern(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const glow = t > 0 ? 0.5 + 0.5 * Math.sin(t * 2.7 + variant * 1.2) : 0.72;
+  const flame = glow > 0.62 ? "#ffe08a" : glow > 0.34 ? "#f6c85f" : "#e0a448";
+  const flameCore = glow > 0.5 ? "#fff7d6" : "#ffe7a3";
+  // Snow mound, footings and timber post.
+  px(ctx, x - 10, base - 3, 21, 3, "#b9d4ea");
+  px(ctx, x - 7, base - 4, 15, 1, "#e8f4ff");
+  px(ctx, x - 1, base - 28, 3, 25, "#3b2d2b");
+  px(ctx, x - 1, base - 28, 1, 25, "#5a4640");
+  px(ctx, x + 1, base - 28, 1, 25, "#2a1f20");
+  px(ctx, x - 6, base - 29, 13, 2, "#3b2d2b");
+  px(ctx, x - 6, base - 29, 13, 1, "#5a4640");
+  // Soft warm halo around the lamp (two layered low-alpha steps so the glow
+  // reads as a soft pool of light instead of a hard rectangle).
+  ctx.save();
+  ctx.globalAlpha = 0.05 + glow * 0.06;
+  px(ctx, x - 14, base - 39, 29, 18, "#ffd98a");
+  ctx.globalAlpha = 0.09 + glow * 0.1;
+  px(ctx, x - 10, base - 37, 21, 14, "#ffe0a0");
+  ctx.restore();
+  // Lantern housing: roof cap, frame, panes lit by the breathing flame.
+  px(ctx, x - 6, base - 38, 13, 2, "#3b2d2b");
+  px(ctx, x - 4, base - 40, 9, 2, "#2a2420");
+  px(ctx, x - 1, base - 42, 2, 2, "#5a4640");
+  px(ctx, x - 5, base - 36, 11, 9, "#22344d");
+  px(ctx, x - 4, base - 35, 3, 7, flame);
+  px(ctx, x + 1, base - 35, 4, 7, flame);
+  px(ctx, x - 4, base - 35, 3, 1, "#fff7d6");
+  px(ctx, x + 1, base - 35, 4, 1, "#fff7d6");
+  // Flame glyph inside the glass.
+  px(ctx, x - 2, base - 32, 2, 3, flameCore);
+  px(ctx, x + 2, base - 33, 2, 4, flameCore);
+  px(ctx, x, base - 34, 1, 2, flameCore);
+  // Icicles hanging off the roof cap.
+  px(ctx, x - 5, base - 27, 1, 3, "#bfe3f7");
+  px(ctx, x + 4, base - 27, 1, 2, "#bfe3f7");
+  // Variant odd: a tiny second lantern dangles from the left of the crossarm.
+  if (variant % 2 === 1) {
+    px(ctx, x - 6, base - 27, 1, 4, "#22344d");
+    px(ctx, x - 9, base - 23, 6, 7, "#22344d");
+    px(ctx, x - 8, base - 22, 4, 5, flame);
+    px(ctx, x - 8, base - 22, 4, 1, "#fff7d6");
+    px(ctx, x - 6, base - 18, 1, 3, "#bfe3f7");
+  }
+  // Snowflakes drifting through the lamplight in a slow loop.
+  for (let i = 0; i < 3; i++) {
+    const p = wrapMod(t * 0.2 + i / 3 + variant * 0.07, 1);
+    ctx.save();
+    ctx.globalAlpha = 0.85 - p * 0.45;
+    const fx = x - 10 + i * 9 + (t > 0 ? Math.round(Math.sin(t * 1.5 + i * 2.2) * 2) : 0);
+    px(ctx, fx, base - 34 + Math.round(p * 30), 1, 1, "#f4faff");
+    ctx.restore();
+  }
+}
+
 export const AURORA_ELEMENTS: readonly BiomeElement[] = [
   {
     id: "lodge",
@@ -462,5 +731,26 @@ export const AURORA_ELEMENTS: readonly BiomeElement[] = [
     id: "snow_signpost",
     weights: [6, 4, 4, 4, 6],
     draw: (ctx, x, base, variant) => drawSnowSignpost(ctx, x, base, variant),
+  },
+  // ---- northern night life + camp details (dynamic) ----
+  {
+    id: "snowy_owl",
+    weights: [7, 7, 8, 8, 8],
+    draw: (ctx, x, base, variant, anim) => drawSnowyOwl(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "arctic_fox",
+    weights: [6, 7, 7, 8, 6],
+    draw: (ctx, x, base, variant, anim) => drawArcticFox(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "skier",
+    weights: [5, 8, 6, 6, 5],
+    draw: (ctx, x, base, variant, anim) => drawAuroraSkier(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "snow_lantern",
+    weights: [6, 6, 8, 7, 8],
+    draw: (ctx, x, base, variant, anim) => drawSnowLantern(ctx, x, base, variant, animTime(anim)),
   },
 ];

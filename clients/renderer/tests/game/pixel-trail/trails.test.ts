@@ -273,6 +273,76 @@ describe("The Flatlands of Bore (dead-flat 100 km)", () => {
   });
 });
 
+describe("London maps (internal biome id stays 'city')", () => {
+  const byId = (id: string): Trail => {
+    const t = getTrail(id);
+    if (!t) throw new Error(`missing trail ${id}`);
+    return t;
+  };
+
+  it("names the 20 km map exactly London and keeps stable trail ids", () => {
+    const london = byId("city-grand-tour");
+    expect(london.name).toBe("London");
+    expect(london.biome.id).toBe("city");
+    expect(london.biome.name).toBe("London");
+    expect(london.distanceM).toBe(20_000);
+    expect(london.difficulty).toBe("Hard");
+    expect(london.tagline).toMatch(/Thames/);
+    expect(london.sections.map((s) => s.name)).toEqual([
+      "Thames Quayside",
+      "Tower Bridge Mile",
+      "Westminster",
+      "Hyde Park Loop",
+      "Buckingham Finish",
+    ]);
+    expect(london.streets?.intervalM).toBe(250);
+    expect(london.streets?.names).toContain("The Mall");
+    expect(london.streets?.names).toContain("Tower Hill");
+  });
+
+  it("renames the 8 km city route London Trail with London zones and streets", () => {
+    const short = byId("city-trail");
+    expect(short.name).toBe("London Trail");
+    expect(short.biome).toBe(byId("city-grand-tour").biome);
+    expect(short.distanceM).toBe(8_000);
+    expect(short.sections.map((s) => s.name)).toEqual([
+      "Thames Embankment",
+      "Tower Bridge Climb",
+      "Westminster",
+      "St James's Park",
+      "Buckingham Finish",
+    ]);
+    expect(short.streets?.intervalM).toBe(200);
+    expect(short.streets?.names).toContain("Whitehall");
+    expect(short.streets?.names).toContain("Victoria Embankment");
+    expect(short.streets?.names).toContain("Buckingham Palace Rd");
+  });
+
+  it("ships London's non-building and dynamic roadside cast", () => {
+    const ids = byId("city-grand-tour").biome.elements.map((el) => el.id);
+    for (const id of [
+      "london-sign",
+      "double_decker",
+      "black_cab",
+      "tube_station",
+      "telephone_box",
+      "royal_guard",
+      "london_pigeons",
+      "thames_swan",
+      "thames_barge",
+      "bus_stop",
+      "street_musician",
+    ]) {
+      expect(ids).toContain(id);
+    }
+    // The gateway sign is start-only and never joins the scatter rotation.
+    const startIds = byId("city-grand-tour").biome.elements
+      .filter((el) => el.placement === "start")
+      .map((el) => el.id);
+    expect(startIds).toEqual(["london-sign"]);
+  });
+});
+
 describe("sectionAt / nextSectionAfter boundary semantics", () => {
   const sections = [
     section("First", 0, 100),

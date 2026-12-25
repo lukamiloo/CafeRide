@@ -14,9 +14,16 @@ handcrafted routes.
 - **Free Ride: Pixel Trail** — 17 routes across 10 biome themes, from flat lakefront
   cruisers and the dead-flat prairie of **The Flatlands of Bore** to rolling
   forests and the Extreme **Mount Neverest**.
-- **Real places, pixel-perfect** — ride past Toronto's CN Tower and TTC streetcar,
-  Vancouver's Lions Gate Bridge and Stanley Park, Montreal's Mount Royal and Old
-  Port, through towering redwood groves and up snow-capped alpine switchbacks.
+- **Real places, pixel-perfect** — ride past London's Big Ben, St Paul's and the
+  turning London Eye, Toronto's CN Tower and TTC streetcar, Vancouver's Lions Gate
+  Bridge and Stanley Park, Montreal's Mount Royal and Old Port, through towering
+  redwood groves and up snow-capped alpine switchbacks.
+- **Living, breathing worlds** — every biome is animated: red double-decker buses,
+  black cabs and King's Guard sentries in London, raccoons and Canada geese in
+  Toronto, orcas and floatplanes in Vancouver, deer, owls and campfires in the
+  forests, mountain goats and skiers in the Alps, and tractors, pumpjacks and
+  crop-dusters on the Flatlands. Watch Big Ben's hands tick, the London Eye turn
+  and tumbleweeds roll.
 - **Every grade counts** — from the completely flat 0.0% prairie of The Flatlands
   of Bore and 0.3% rail trails to 13.7% summit walls, including the 100 km Lake
   Ontario Century and the 60 km Redwood Rail Trail.
@@ -74,6 +81,18 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-25
 
+- **London, and a world that moves** — the golden-hour city routes are now
+  **London Trail** (8 km) and **London** (20 km) across the Thames, Tower Bridge,
+  Westminster, Hyde Park and Buckingham, with a LONDON gateway sign, red
+  double-decker buses, black cabs, Underground roundels, the King's Guard, Thames
+  swans and sailing barges — plus St Paul's, the London Eye, Big Ben and Tower
+  Bridge on the skyline.
+- **Livelier trails everywhere** — every biome now has animals, boats, vehicles
+  and playful props that animate: crabs, gulls and kites on Brew Bay; deer, owls
+  and campfires in the forests; raccoons, Canada geese and street hockey in
+  Toronto; orcas, sea kayakers and floatplanes in Vancouver; calèches, jazz
+  players and squirrels in Montreal; mountain goats, eagles and skiers in the
+  Alps; and tractors, pumpjacks, crop-dusters and laundry lines on the Flatlands.
 - **New worlds to ride** — Toronto, Vancouver and Montreal city routes, Redwood
   Forest and High Alpine, plus the Extreme **Mount Neverest** (20 km, +1,218 m,
   13.7% max).

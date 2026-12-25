@@ -20,7 +20,7 @@ import {
   type SceneStreetSign,
   type SceneZoneSign,
 } from "./scene-planner";
-import type { Biome, Ctx, VisualState, WorldInfo } from "./types";
+import type { Biome, Ctx, ElementAnim, VisualState, WorldInfo } from "./types";
 import { effortColorForPower } from "./world";
 
 export { BIKE_X, ROAD_Y, TRAIL_HEIGHT, TRAIL_WIDTH };
@@ -131,24 +131,34 @@ export function drawSky(
   }
 }
 
-function drawProps(ctx: Ctx, b: Biome, props: SceneProp[]): void {
+function drawProps(
+  ctx: Ctx,
+  b: Biome,
+  props: SceneProp[],
+  anim: ElementAnim,
+): void {
   for (const prop of props) {
     ctx.save();
     ctx.translate(prop.x, prop.baseY);
     ctx.scale(prop.scale, prop.scale);
-    drawBiomeProp(ctx, b, prop.index, prop.zone);
+    drawBiomeProp(ctx, b, prop.index, prop.zone, anim);
     ctx.restore();
   }
 }
 
 // Start-only gateway signs (e.g. the city-name board) drawn with the scenery
 // layer, so they sit behind the road/verge and obey the same grounding.
-function drawStartProps(ctx: Ctx, b: Biome, props: SceneStartProp[]): void {
+function drawStartProps(
+  ctx: Ctx,
+  b: Biome,
+  props: SceneStartProp[],
+  anim: ElementAnim,
+): void {
   for (const prop of props) {
     ctx.save();
     ctx.translate(prop.x, prop.baseY);
     ctx.scale(prop.scale, prop.scale);
-    drawBiomeElement(ctx, b, prop.id, 0, 0, prop.variant);
+    drawBiomeElement(ctx, b, prop.id, 0, 0, prop.variant, 0, anim);
     ctx.restore();
   }
 }
@@ -874,14 +884,22 @@ export function drawScene(
   // All layers use the zoomed-out camera speed; the backdrop keeps its size so
   // the smaller rider/props read as a further-back view of the same world.
   drawSky(ctx, b, t, visual.reducedMotion, layout.scrollScaledPx);
+  // One animation context drives every animated scenery painter (landmarks,
+  // roadside elements, gateway signs). Elements receive no context in
+  // reduced-motion mode so they hold their deterministic rest pose.
+  const anim: ElementAnim = {
+    t,
+    scrollPx: layout.scrollScaledPx,
+    reducedMotion: visual.reducedMotion,
+  };
   // Side-view backdrop: terrain sits behind the taller sky and the ground.
   ctx.save();
   ctx.translate(0, layout.farShift);
-  b.drawFar(ctx, layout.scrollScaledPx, ROAD_Y - 74);
+  b.drawFar(ctx, layout.scrollScaledPx, ROAD_Y - 74, t, visual.reducedMotion);
   ctx.restore();
   px(ctx, 0, layout.farBase, viewWidth, viewHeight - layout.farBase, b.far2);
-  drawProps(ctx, b, layout.props);
-  drawStartProps(ctx, b, layout.startProps);
+  drawProps(ctx, b, layout.props, anim);
+  drawStartProps(ctx, b, layout.startProps, anim);
   drawLandmarkSign(ctx, b, layout.landmark, t, visual.reducedMotion);
   drawGround(ctx, b, layout, layout.slope);
   drawZoneSigns(ctx, b, layout.zoneSigns, layout.slope);

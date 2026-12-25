@@ -1,4 +1,8 @@
-import { drawPixelWord } from "../kit";
+// Pinewood Pump roadside catalog. Woodland wildlife and camp life (deer,
+// rabbit, pecking woodpecker, butterflies, flickering campfire) receive `t`
+// via `animTime(anim)`; t = 0 holds the static rest pose used by previews and
+// reduced-motion riders.
+import { animTime, drawPixelWord } from "../kit";
 import { px, line, pixelCircle, wrapMod } from "../../pixel";
 import type { Ctx, BiomeElement } from "../../types";
 import { PineTone, PINE_TONES, drawPineTier } from "./shared";
@@ -353,6 +357,334 @@ function drawTrailCairn(ctx: Ctx, x: number, base: number, variant: number): voi
     px(ctx, x + 6, base - 20, 2, 2, ribbon);
   }
 }
+// ---- woodland wildlife + camp life ----------------------------------------
+
+const DEER_PALETTES = [
+  { coat: "#a9703f", dark: "#7a4c2a", hi: "#c98f5a", belly: "#f1e4cf" },
+  { coat: "#b97f4c", dark: "#855630", hi: "#d9a670", belly: "#f6ead6" },
+  { coat: "#9a663a", dark: "#6f4526", hi: "#bd8552", belly: "#efe0c8" },
+  { coat: "#c08a58", dark: "#8f6038", hi: "#e0b07e", belly: "#f7ecd8" },
+];
+
+// Woodland deer: does/fawns graze and periodically lift their heads; stags
+// (variants 1/3) stand alert with antlers, flicking ears and tails (dynamic).
+function drawDeer(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = DEER_PALETTES[wrapMod(variant, DEER_PALETTES.length)];
+  const stag = variant % 2 === 1;
+  const grazing =
+    !stag && !(t > 0 && Math.sin(t * 0.95 + variant * 1.4) > 0.25);
+  const flick = t > 0 && Math.sin(t * 3.2 + variant * 1.1) > 0.55 ? -1 : 0;
+  const earFlick = t > 0 && Math.sin(t * 3.9 + variant * 0.6) > 0.5 ? 1 : 0;
+  px(ctx, x - 17, base - 1, 37, 2, "rgba(36, 30, 22, 0.25)");
+  // Slender legs with dark hooves, far pair shaded.
+  px(ctx, x + 10, base - 16, 2, 16, pal.dark);
+  px(ctx, x + 7, base - 17, 2, 17, pal.coat);
+  px(ctx, x - 11, base - 16, 2, 16, pal.dark);
+  px(ctx, x - 7, base - 17, 2, 17, pal.coat);
+  for (const hx of [x + 10, x + 7, x - 11, x - 7]) px(ctx, hx, base - 2, 2, 2, "#3a2b22");
+  // Barrel body, sunlit back, cream belly and rump patch.
+  px(ctx, x - 11, base - 27, 25, 11, pal.coat);
+  px(ctx, x - 8, base - 29, 20, 13, pal.coat);
+  px(ctx, x - 8, base - 29, 20, 2, pal.hi);
+  px(ctx, x - 8, base - 19, 19, 2, pal.belly);
+  px(ctx, x + 8, base - 26, 5, 4, pal.belly);
+  // Tail with a white flag that flicks up when startled.
+  px(ctx, x + 13, base - 27 + flick, 3, 4, pal.belly);
+  px(ctx, x + 13, base - 27 + flick, 3, 1, "#ffffff");
+  // Spots on fawns (variant 2).
+  if (variant === 2) {
+    for (const [sx, sy] of [[-3, -26], [2, -24], [5, -26], [-5, -23]]) {
+      px(ctx, x + sx, base + sy, 2, 2, "#f6ead6");
+    }
+  }
+  if (grazing) {
+    // Neck slopes down to the grass; head lowered beside the front hooves.
+    line(ctx, x - 6, base - 25, x - 15, base - 14, pal.coat, 5);
+    line(ctx, x - 5, base - 25, x - 14, base - 14, pal.hi, 1);
+    px(ctx, x - 21, base - 15, 10, 8, pal.coat);
+    px(ctx, x - 21, base - 15, 10, 1, pal.hi);
+    px(ctx, x - 25, base - 11, 5, 4, pal.belly);
+    px(ctx, x - 25, base - 10, 2, 2, "#2a1f1a");
+    px(ctx, x - 18, base - 13, 1, 1, "#1a1410");
+    px(ctx, x - 15, base - 17, 3, 3, pal.dark);
+    // A cropped tuft of grass under the muzzle.
+    px(ctx, x - 25, base - 2, 1, 2, "#3f7a5a");
+    px(ctx, x - 23, base - 3, 1, 3, "#4f8a6a");
+  } else {
+    // Upright neck and alert head.
+    line(ctx, x - 6, base - 26, x - 10, base - 36, pal.coat, 5);
+    line(ctx, x - 5, base - 26, x - 9, base - 36, pal.hi, 1);
+    px(ctx, x - 17, base - 41, 11, 9, pal.coat);
+    px(ctx, x - 17, base - 41, 11, 1, pal.hi);
+    px(ctx, x - 21, base - 36, 5, 4, pal.belly);
+    px(ctx, x - 21, base - 35, 2, 2, "#2a1f1a");
+    px(ctx, x - 11, base - 38, 1, 1, "#1a1410");
+    px(ctx, x - 10, base - 38, 1, 1, "#ffffff");
+    // Ears: one cocked, one flicking outward on the beat.
+    px(ctx, x - 11, base - 45, 3, 5, pal.coat);
+    px(ctx, x - 11, base - 45, 1, 4, pal.dark);
+    px(ctx, x - 8 + earFlick, base - 45, 3, 5, pal.coat);
+    px(ctx, x - 7 + earFlick, base - 44, 1, 4, pal.belly);
+    if (stag) {
+      // Branched antlers sweeping up and back.
+      const antler = "#8a6a48";
+      line(ctx, x - 10, base - 44, x - 14, base - 54, antler, 1);
+      line(ctx, x - 12, base - 49, x - 18, base - 52, antler, 1);
+      line(ctx, x - 13, base - 52, x - 8, base - 56, antler, 1);
+      line(ctx, x - 7, base - 44, x - 4, base - 55, antler, 1);
+      line(ctx, x - 5, base - 50, x + 1, base - 53, antler, 1);
+      line(ctx, x - 4, base - 54, x - 7, base - 58, antler, 1);
+    }
+  }
+}
+
+const RABBIT_PALETTES = [
+  { fur: "#a98a68", dark: "#7d6448", hi: "#cdb08c", belly: "#f1e4cf" },
+  { fur: "#8c8c8c", dark: "#666a6e", hi: "#b2b2b0", belly: "#f1efe8" },
+  { fur: "#e8e0d0", dark: "#c2b8a4", hi: "#fbf6ea", belly: "#ffffff" },
+  { fur: "#b0703f", dark: "#875231", hi: "#d99a63", belly: "#f6e4c8" },
+];
+
+// Cottontail rabbit nibbling grass (dynamic: ear twitch, nibbling head bob,
+// a little hop every few seconds; t = 0 is a calm nibble pose).
+function drawRabbit(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = RABBIT_PALETTES[wrapMod(variant, RABBIT_PALETTES.length)];
+  const hop = t > 0 && Math.sin(t * 1.7 + variant * 2.1) > 0.8 ? -2 : 0;
+  const twitch = t > 0 && Math.sin(t * 4.3 + variant * 1.7) > 0.5 ? -1 : 0;
+  const nib = t > 0 && Math.sin(t * 8 + variant) > 0 ? 1 : 0;
+  const y = base + hop;
+  px(ctx, x - 9, base - 1, 20 - (hop ? 3 : 0), 2, "rgba(36, 30, 22, 0.22)");
+  // Grass under the muzzle.
+  px(ctx, x - 11, base - 3, 1, 3, "#4f8a6a");
+  px(ctx, x - 9, base - 2, 1, 2, "#3f7a5a");
+  px(ctx, x - 12, base - 2, 1, 2, "#6aa87a");
+  // Round haunch + body, flank highlight, white belly and cotton tail.
+  pixelCircle(ctx, x + 2, y - 5, 5, pal.fur);
+  px(ctx, x - 5, y - 10, 11, 8, pal.fur);
+  px(ctx, x - 4, y - 10, 8, 1, pal.hi);
+  px(ctx, x - 4, y - 4, 9, 2, pal.belly);
+  pixelCircle(ctx, x + 7, y - 7, 2, "#ffffff");
+  px(ctx, x + 8, y - 7, 1, 2, pal.dark);
+  // Front paws tucked under the chest.
+  px(ctx, x - 6, y - 3, 3, 2, pal.hi);
+  px(ctx, x - 2, y - 3, 3, 2, pal.dark);
+  // Head with nibbling jaw, eye and nose.
+  const hy = y - 12 + nib;
+  px(ctx, x - 10, hy, 7, 6, pal.fur);
+  px(ctx, x - 10, hy, 7, 1, pal.hi);
+  px(ctx, x - 8, hy + 3, 3, 2, pal.dark);
+  px(ctx, x - 11, hy + 2, 1, 2, "#e8a0a0");
+  px(ctx, x - 7, hy + 2, 1, 1, "#1a1410");
+  // Two long ears, the back one twitching on the beat.
+  px(ctx, x - 8, hy - 6, 2, 7, pal.fur);
+  px(ctx, x - 8, hy - 5, 1, 5, pal.dark);
+  px(ctx, x - 5, hy - 7, 2, 8, pal.fur);
+  px(ctx, x - 4, hy - 6, 1, 6, pal.belly);
+  px(ctx, x - 5 + twitch, hy - 9, 2, 3, pal.fur);
+}
+
+// Woodpecker on a dead snag (dynamic: bursts of drumming blur the beak and
+// kick up wood chips; between bursts it pauses and cocks its head).
+function drawWoodpecker(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  // Dead snag rooted on the forest floor.
+  px(ctx, x + 2, base - 36, 8, 36, "#6b4a2f");
+  px(ctx, x + 2, base - 36, 2, 36, "#8a6243");
+  px(ctx, x + 8, base - 36, 2, 36, "#4a3322");
+  px(ctx, x + 3, base - 38, 4, 2, "#6b4a2f");
+  px(ctx, x + 9, base - 25, 6, 2, "#4a3322");
+  px(ctx, x + 13, base - 28, 2, 4, "#4a3322");
+  px(ctx, x, base - 3, 13, 3, "#4a3322");
+  px(ctx, x + 1, base - 4, 3, 2, "#6b4a2f");
+  // Dark oval nest hollow in the trunk.
+  px(ctx, x + 5, base - 31, 3, 5, "#2a1f1a");
+  px(ctx, x + 5, base - 31, 1, 4, "#1a1410");
+  // Drumming burst: fast peck for ~1 s, rest ~2 s; t = 0 rests.
+  const active = t > 0 && Math.sin(t * 1.6 + variant * 1.3) > 0.15;
+  const peck = active ? Math.round(Math.max(0, Math.sin(t * 27)) * 2) : 0;
+  const bob = active ? Math.round(Math.sin(t * 27 + 1) * 0.6) : 0;
+  // Long stiff tail bracing against the trunk.
+  px(ctx, x - 9, base - 21, 3, 7, "#1d2430");
+  px(ctx, x - 7, base - 16, 3, 4, "#1d2430");
+  px(ctx, x - 5, base - 13, 4, 2, "#1d2430");
+  px(ctx, x - 2, base - 12, 4, 2, "#1d2430");
+  // Body clinging to the left flank of the snag: black back, white belly.
+  px(ctx, x - 8, base - 27 + bob, 8, 12, "#1d2430");
+  px(ctx, x - 7, base - 25 + bob, 4, 8, "#f1e4cf");
+  px(ctx, x - 6, base - 24 + bob, 3, 1, "#1d2430");
+  px(ctx, x - 6, base - 21 + bob, 3, 1, "#1d2430");
+  px(ctx, x + 1, base - 25 + bob, 2, 7, "#f1e4cf");
+  // Clawed feet gripping the bark.
+  px(ctx, x + 1, base - 22 + bob, 3, 1, "#5b6a78");
+  px(ctx, x + 1, base - 19 + bob, 3, 1, "#5b6a78");
+  // Head with red cap, white cheek, bright eye and chisel beak.
+  const hx = x - 9 + peck;
+  px(ctx, hx, base - 32 + bob, 7, 6, "#1d2430");
+  px(ctx, hx + 1, base - 33 + bob, 5, 2, "#d6493f");
+  px(ctx, hx + 1, base - 31 + bob, 3, 1, "#f47a6b");
+  px(ctx, hx + 2, base - 29 + bob, 4, 3, "#f1e4cf");
+  px(ctx, hx + 3, base - 30 + bob, 1, 1, "#f6c85f");
+  px(ctx, hx + 1, base - 30 + bob, 1, 1, "#141a26");
+  px(ctx, hx + 7, base - 29 + bob, 3, 2, "#5b6a78");
+  px(ctx, hx + 7, base - 30 + bob, 2, 1, "#8b9aab");
+  // Wood chips and a tiny impact puff while drumming.
+  if (active) {
+    const chip = wrapMod(t * 1.3 + variant * 0.4, 1);
+    px(ctx, x + 3 - Math.round(chip * 7), base - 23 + Math.round(chip * 9), 1, 1, "#d9b65f");
+    px(ctx, x + 4 - Math.round(chip * 5), base - 26 + Math.round(chip * 12), 1, 1, "#f0d27a");
+    if (peck >= 2) px(ctx, x + 1, base - 29 + bob, 2, 2, "#f6e2b0");
+  }
+}
+
+const BUTTERFLY_PALETTES = [
+  { wing: "#f6c85f", inner: "#fb7185" },
+  { wing: "#4fd1c5", inner: "#f1e4cf" },
+  { wing: "#c98bb0", inner: "#ffe7a3" },
+  { wing: "#fb7185", inner: "#f1e4cf" },
+];
+
+// Wildflower patch with butterflies (dynamic: wings fold and open at their
+// own rhythm while the pair flutters around the blooms).
+function drawButterflies(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = BUTTERFLY_PALETTES[wrapMod(variant, BUTTERFLY_PALETTES.length)];
+  px(ctx, x - 12, base - 1, 25, 2, "rgba(36, 30, 22, 0.2)");
+  // Blooms + stems rooted on the forest floor.
+  px(ctx, x - 5, base - 10, 1, 10, "#3f8a5a");
+  px(ctx, x - 7, base - 8, 3, 1, "#4fa86a");
+  px(ctx, x - 7, base - 13, 5, 3, pal.inner);
+  px(ctx, x - 6, base - 14, 3, 2, pal.wing);
+  px(ctx, x - 5, base - 13, 1, 1, "#fff3c2");
+  px(ctx, x + 4, base - 8, 1, 8, "#3f8a5a");
+  px(ctx, x + 2, base - 6, 3, 1, "#4fa86a");
+  px(ctx, x + 2, base - 11, 5, 3, pal.wing);
+  px(ctx, x + 3, base - 12, 3, 2, pal.inner);
+  px(ctx, x + 1, base - 3, 1, 3, "#3f8a5a");
+  px(ctx, x - 1, base - 4, 1, 4, "#4fa86a");
+  px(ctx, x + 7, base - 2, 1, 2, "#3f8a5a");
+  // Two butterflies (the second one only on odd variants as a little friend).
+  const count = variant % 2 === 1 ? 2 : 1;
+  for (let i = 0; i < count; i++) {
+    const bx =
+      x + (i === 0 ? -2 : 6) + (t > 0 ? Math.round(Math.sin(t * 1.7 + i * 2.1) * 4) : 0);
+    const by =
+      base - 18 - i * 5 + (t > 0 ? Math.round(Math.sin(t * 3.1 + i * 1.2) * 2) : 0);
+    const open = t > 0 ? Math.sin(t * 14 + i * 2.4 + variant) > -0.15 : true;
+    const wing = i === 0 ? pal.wing : pal.inner;
+    const inner = i === 0 ? pal.inner : pal.wing;
+    // Body + antennae.
+    px(ctx, bx, by - 2, 1, 5, "#2a2420");
+    px(ctx, bx - 1, by - 4, 1, 2, "#2a2420");
+    px(ctx, bx + 1, by - 4, 1, 2, "#2a2420");
+    if (open) {
+      px(ctx, bx - 4, by - 3, 4, 2, wing);
+      px(ctx, bx + 1, by - 3, 4, 2, wing);
+      px(ctx, bx - 3, by - 1, 3, 3, wing);
+      px(ctx, bx + 1, by - 1, 3, 3, wing);
+      px(ctx, bx - 3, by - 2, 2, 2, inner);
+      px(ctx, bx + 2, by - 2, 2, 2, inner);
+    } else {
+      px(ctx, bx - 2, by - 3, 1, 5, wing);
+      px(ctx, bx + 2, by - 3, 1, 5, wing);
+      px(ctx, bx - 2, by - 1, 1, 2, inner);
+      px(ctx, bx + 2, by - 1, 1, 2, inner);
+    }
+  }
+}
+
+// Campfire with stone ring (dynamic: layered flames flicker, embers and
+// smoke curls rise; t = 0 shows the calm, low flame + first smoke puff).
+function drawCampfire(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  px(ctx, x - 14, base - 1, 29, 2, "rgba(30, 24, 16, 0.28)");
+  // Ring of stones and ash bed.
+  pixelCircle(ctx, x, base - 4, 9, "#4f5a68");
+  pixelCircle(ctx, x, base - 4, 7, "#3a4352");
+  px(ctx, x - 8, base - 2, 17, 2, "#5a6472");
+  // Crossed logs inside the ring.
+  line(ctx, x - 9, base - 4, x + 8, base - 9, "#4a3322", 3);
+  line(ctx, x - 9, base - 5, x + 8, base - 10, "#6b4a2f", 1);
+  line(ctx, x - 8, base - 9, x + 9, base - 4, "#3a2b22", 3);
+  line(ctx, x - 7, base - 10, x + 8, base - 5, "#5b4030", 1);
+  // Flame tongues: three layers, each column wobbling independently.
+  const f1 = t > 0 ? Math.round(Math.sin(t * 9.1 + variant * 0.7) * 2) : 0;
+  const f2 = t > 0 ? Math.round(Math.sin(t * 11.3 + 1.7 + variant) * 2) : 0;
+  const f3 = t > 0 ? Math.round(Math.sin(t * 7.7 + 3.1 + variant) * 1) : 0;
+  px(ctx, x - 6, base - 12, 12, 8, "#f97316");
+  px(ctx, x - 4, base - 16 - f1, 8, 5, "#f97316");
+  px(ctx, x - 2 + f2, base - 20 - f1, 4, 5, "#f97316");
+  px(ctx, x + 1 + f3, base - 23 - f2, 2, 4, "#f97316");
+  px(ctx, x - 4, base - 11, 8, 7, "#ffd34d");
+  px(ctx, x - 2, base - 15 - f2, 5, 5, "#ffd34d");
+  px(ctx, x + f1, base - 18 - f2, 2, 4, "#ffd34d");
+  px(ctx, x - 2, base - 10, 4, 5, "#fff3c2");
+  px(ctx, x - 1, base - 13 + f1, 3, 4, "#fff3c2");
+  // Front stones overlapping the ash so the fire pit sits in the ring.
+  for (const [sx, sw, col] of [
+    [-10, 5, "#7b8494"],
+    [-4, 4, "#8b94a4"],
+    [2, 4, "#6f7b8a"],
+    [7, 4, "#7b8494"],
+  ] as const) {
+    px(ctx, x + sx, base - 3, sw, 3, col);
+    px(ctx, x + sx, base - 3, sw, 1, "#a8b2c0");
+  }
+  if (variant % 2 === 1) {
+    // Toasted marshmallow stick propped on the stones.
+    line(ctx, x + 9, base - 3, x + 16, base - 15, "#6b4a2f", 1);
+    px(ctx, x + 15, base - 18, 3, 3, "#f6e2b0");
+    px(ctx, x + 16, base - 19, 2, 1, "#d9a05a");
+  }
+  // Rising embers + smoke curls (fade with height; deterministic phases).
+  const embers = [
+    [-3, 0.0],
+    [2, 0.4],
+    [5, 0.75],
+  ] as const;
+  for (const [ox, phase] of embers) {
+    const p = wrapMod(t * 0.5 + phase + variant * 0.13, 1);
+    ctx.save();
+    ctx.globalAlpha = 0.9 - p * 0.7;
+    px(ctx, x + ox + Math.round(Math.sin(t * 4 + phase * 9) * 1.5), base - 16 - Math.round(p * 20), 1, 1, "#ffd34d");
+    ctx.restore();
+  }
+  for (let i = 0; i < 3; i++) {
+    const p = wrapMod(t * 0.26 + i / 3 + variant * 0.11, 1);
+    ctx.save();
+    ctx.globalAlpha = 0.42 * (1 - p);
+    const sx = x + Math.round(Math.sin(t * 1.6 + i * 2.1) * 2.5) + (i - 1);
+    px(ctx, sx, base - 23 - Math.round(p * 22), 3 + Math.round(p * 2), 3, "#d8dde4");
+    ctx.restore();
+  }
+}
+
 export const PINEWOOD_ELEMENTS: readonly BiomeElement[] = [
   {
     id: "log_cabin",
@@ -418,5 +750,31 @@ export const PINEWOOD_ELEMENTS: readonly BiomeElement[] = [
     id: "trail_cairn",
     weights: [6, 4, 8, 10, 10],
     draw: (ctx, x, base, variant) => drawTrailCairn(ctx, x, base, variant),
+  },
+  // ---- woodland wildlife + camp life (dynamic) ----
+  {
+    id: "deer",
+    weights: [5, 7, 8, 6, 7],
+    draw: (ctx, x, base, variant, anim) => drawDeer(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "rabbit",
+    weights: [7, 6, 8, 8, 7],
+    draw: (ctx, x, base, variant, anim) => drawRabbit(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "woodpecker",
+    weights: [6, 5, 8, 7, 5],
+    draw: (ctx, x, base, variant, anim) => drawWoodpecker(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "butterfly",
+    weights: [8, 6, 7, 9, 8],
+    draw: (ctx, x, base, variant, anim) => drawButterflies(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "campfire",
+    weights: [4, 4, 6, 5, 8],
+    draw: (ctx, x, base, variant, anim) => drawCampfire(ctx, x, base, variant, animTime(anim)),
   },
 ];

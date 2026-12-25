@@ -129,7 +129,7 @@ export function trailTemplate(): string {
       <div class="trail-finish" id="trail-finish" hidden>
         <div class="trail-finish-card" role="dialog" aria-modal="true" aria-labelledby="trail-finish-name">
           <div class="trail-finish-kicker">TRAIL COMPLETE</div>
-          <h2 id="trail-finish-name">City Trail</h2>
+          <h2 id="trail-finish-name">London Trail</h2>
           <p class="trail-finish-tagline" id="trail-finish-tagline"></p>
           <div class="trail-finish-stats">
             <div><span>Distance</span><b id="trail-finish-dist">0 km</b></div>
