@@ -174,7 +174,10 @@ State that clearly and never claim physical-hardware validation.
   deterministic grade/section/difficulty-aware schedule (rare on flats/descents,
   dense on steep/hard climbs) shared by visuals and reward count.
 - Infinite looping accumulates distance/postcards/beans/XP. Free Ride supports the
-  loop toggle and `Loop forever` at the finish.
+  loop toggle and `Loop forever` at the finish. Trails loop indefinitely only while
+  the rider continues the ride; if the rider closes/leaves the Free Ride, the loop
+  stops and the pop-out HUD's Free Ride state/display must stop and clear rather than
+  continuing in the background.
 - The workout creator keeps synced `Data entry` and `Drag & drop map` tabs and
   supports mixed ERG watts / SIM grade intervals. Start asks No-nonsense mode vs
   Game mode (with any-map choice). Workout UI/HUD targets show ERG watts or SIM grade
