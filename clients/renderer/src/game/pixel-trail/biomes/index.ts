@@ -1,15 +1,14 @@
 import { AURORA_ASCENT } from "./aurora-ascent";
 import { BREW_BAY } from "./brew-bay";
-import { NEON_ESPRESSO } from "./neon-espresso";
+import { CITY_TRAIL } from "./city-trail";
 import { PINEWOOD_PUMP } from "./pinewood-pump";
 import type { Biome } from "../types";
 
-// World loop order. Add a new biome by creating a file with palette + hooks
-// and inserting it here.
+// Active trail biomes. Neon Espresso is parked (neon theme pass comes later).
 export const BIOMES: readonly Biome[] = [
   BREW_BAY,
   PINEWOOD_PUMP,
-  NEON_ESPRESSO,
+  CITY_TRAIL,
   AURORA_ASCENT,
 ];
 

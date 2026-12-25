@@ -43,11 +43,8 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center;
-}
-/* The side-view rider sits left of center; anchor the crop so portrait/tall
-   windows keep the rider in frame instead of slicing them at the edge. */
-#screen-ride.free-ride .trail-card[data-camera="side"] .trail-canvas {
+  /* The rider sits left of center; anchor the crop so portrait/tall windows
+     keep the rider in frame instead of slicing them at the edge. */
   object-position: 25% center;
 }
 

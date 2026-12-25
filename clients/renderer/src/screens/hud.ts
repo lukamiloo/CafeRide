@@ -8,6 +8,8 @@ import {
   TRAINER_MODE_ERG,
   WORKOUT_STATUS_RUNNING,
   WORKOUT_STATUS_PAUSED,
+  WORKOUT_STATUS_FINISHED,
+  WORKOUT_STATUS_IDLE,
   effortColor,
   workoutPeakPower,
   powerRatio,
@@ -15,14 +17,18 @@ import {
   type WorkoutState,
 } from "@caferide/core";
 import { formatClock, formatPowerRange } from "../app/format";
+import { parseHudRideState, type HudRideState } from "../app/hud-state";
 import {
   displayedDistance,
   displayedSpeed,
+  distanceUnitLabel,
+  elevationUnitLabel,
+  formatDistanceValue,
+  formatElevationValue,
   formatSpeedValue,
   loadPreferences,
   parsePreferencesJson,
   speedUnitLabel,
-  distanceUnitLabel,
   type Units,
   type UserPreferences,
 } from "../app/preferences";
@@ -33,6 +39,7 @@ import {
   HUD_CADE_HEIGHT,
   HUD_CADE_WIDTH,
 } from "../game/pixel-trail/hud-scene";
+import { TRAILS, getTrail } from "../game/pixel-trail/trails";
 import type { VisualState } from "../game/pixel-trail/types";
 import {
   CHARACTER_NAME,
@@ -40,7 +47,6 @@ import {
   PEDAL_ANIM_FACTOR,
   VISUAL_PX_PER_M,
   WHEEL_SPIN_PER_MPS,
-  worldInfo,
 } from "../game/pixel-trail/world";
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -78,7 +84,14 @@ export class HudScreen {
   private readonly cadeEl: HTMLElement;
   private readonly speedUnitEl: HTMLElement;
   private readonly distUnitEl: HTMLElement;
+  private readonly hudEndedEl: HTMLElement;
+  private readonly endedKickerEl: HTMLElement;
+  private readonly endedTitleEl: HTMLElement;
+  private readonly endedMetaEl: HTMLElement;
   private prefs: UserPreferences = loadPreferences();
+  private routeInclinePct: number | null = null;
+  private routeTrailId: string | null = null;
+  private routeRide: HudRideState | null = null;
   private latestCadence: number | null = null;
   private latestPower: number | null = null;
   private latestHeartRate: number | null = null;
@@ -150,6 +163,11 @@ export class HudScreen {
         <span id="elapsed">0:00</span>
         <span id="erg-status">connecting…</span>
       </div>
+      <div class="hud-ended" id="hud-ended" hidden>
+        <div class="hud-ended-kicker" id="hud-ended-kicker"></div>
+        <div class="hud-ended-title" id="hud-ended-title"></div>
+        <div class="hud-ended-meta" id="hud-ended-meta"></div>
+      </div>
     `;
 
     const q = (sel: string): HTMLElement => this.el.querySelector(sel) as HTMLElement;
@@ -190,10 +208,22 @@ export class HudScreen {
     this.cadeEl = q(".hud-cade");
     this.speedUnitEl = q("#v-speed-unit");
     this.distUnitEl = q("#v-dist-unit");
+    this.hudEndedEl = q("#hud-ended");
+    this.endedKickerEl = q("#hud-ended-kicker");
+    this.endedTitleEl = q("#hud-ended-title");
+    this.endedMetaEl = q("#hud-ended-meta");
     this.applyPreferences(this.prefs);
     window.caferideHud?.onPreferences((json) => {
       const next = parsePreferencesJson(json);
       if (next) this.applyPreferences(next);
+    });
+    window.caferideHud?.onIncline((pct, trailId) => {
+      this.routeInclinePct = pct;
+      this.routeTrailId = trailId;
+    });
+    window.caferideHud?.onRideState((json) => {
+      this.routeRide = parseHudRideState(json);
+      this.render();
     });
 
     this.reducedQuery.addEventListener("change", (ev) => {
@@ -224,6 +254,7 @@ export class HudScreen {
     const dist = this.valueEls[METRIC_DISTANCE];
     if (spd) spd.textContent = "--";
     if (dist) dist.textContent = "--";
+    if (!this.hudEndedEl.hidden) this.paint();
   }
 
   private startFrame(): void {
@@ -265,7 +296,7 @@ export class HudScreen {
       this.smoothSpeedMps += (0 - this.smoothSpeedMps) * relax;
     }
 
-    const inclinePct = inclinePercentAt(this.hudDistanceM);
+    const inclinePct = this.routeInclinePct ?? inclinePercentAt(this.hudDistanceM);
     this.updateInclineUi(inclinePct);
 
     const visual: VisualState = {
@@ -282,10 +313,9 @@ export class HudScreen {
       wheelAngle: this.wheelAngle,
       moving: online && (this.smoothSpeedMps > 0.12 || this.smoothCadenceRpm > 2),
       reducedMotion: this.reducedMotion,
-      lookX: 0,
     };
     if (!this.cadeEl.hidden) {
-      const biome = worldInfo(this.hudDistanceM).biome;
+      const biome = (this.routeTrailId ? getTrail(this.routeTrailId)?.biome : null) ?? TRAILS[0].biome;
       drawHudCadeScene(
         this.cadeCtx,
         biome,
@@ -347,21 +377,49 @@ export class HudScreen {
   private paint(): void {
     const state = this.store.state;
     const workoutState = state.workoutState;
+    const status = workoutState?.status ?? WORKOUT_STATUS_IDLE;
     const active =
       workoutState !== null &&
-      (workoutState.status === WORKOUT_STATUS_RUNNING ||
-        workoutState.status === WORKOUT_STATUS_PAUSED);
+      (status === WORKOUT_STATUS_RUNNING || status === WORKOUT_STATUS_PAUSED);
+    const finishedWorkout = !active && workoutState !== null && status === WORKOUT_STATUS_FINISHED;
+    const finishedRide = !active && !finishedWorkout && this.routeRide?.status === "finished";
 
     this.statusDotEl.classList.toggle("on", state.sourceConnected);
     this.workoutBlockEl.hidden = !active;
-    this.progressEl.hidden = active;
+    this.progressEl.hidden = active || finishedWorkout || finishedRide;
+    this.hudEndedEl.hidden = !(finishedWorkout || finishedRide);
 
     if (active && workoutState) {
       this.paintWorkout(workoutState);
       return;
     }
 
-    // Idle / finished: simple elapsed + free-ride/ERG status line.
+    if (finishedWorkout && workoutState) {
+      const steps = workoutState.stepCount;
+      this.endedKickerEl.textContent = "WORKOUT COMPLETE";
+      this.endedTitleEl.textContent = workoutState.workoutName || "Workout";
+      this.endedMetaEl.textContent = `TIME ${formatClock(
+        workoutState.totalElapsedS,
+      )}${steps > 0 ? ` · ${steps} STEP${steps === 1 ? "" : "S"}` : ""}`;
+      return;
+    }
+
+    if (finishedRide && this.routeRide) {
+      const r = this.routeRide;
+      const units = this.prefs.units;
+      this.endedKickerEl.textContent = "TRAIL COMPLETE";
+      this.endedTitleEl.textContent = r.trailName || "Trail";
+      const parts = [
+        `${formatDistanceValue(r.distanceM, units, 1)} ${distanceUnitLabel(units).toUpperCase()}`,
+        `+${formatElevationValue(r.climbM, units, 0)} ${elevationUnitLabel(units).toUpperCase()}`,
+        formatClock(r.elapsedS),
+      ];
+      if (r.postcards > 0) parts.push(`${r.postcards} POSTCARD${r.postcards === 1 ? "" : "S"}`);
+      this.endedMetaEl.textContent = parts.join(" · ");
+      return;
+    }
+
+    // Idle: simple elapsed + free-ride/ERG status line.
     this.elapsedEl.textContent = formatClock(state.uptimeS);
     if (!state.sourceConnected) {
       this.ergStatusEl.textContent = "no trainer";
@@ -370,7 +428,8 @@ export class HudScreen {
     }
     const trainerState = state.trainerState;
     if (!trainerState || trainerState.mode !== TRAINER_MODE_ERG) {
-      this.ergStatusEl.textContent = "free ride";
+      const trailName = this.routeRide?.trailName;
+      this.ergStatusEl.textContent = trailName ? `free ride · ${trailName}` : "free ride";
       this.ergStatusEl.classList.remove("on");
       return;
     }

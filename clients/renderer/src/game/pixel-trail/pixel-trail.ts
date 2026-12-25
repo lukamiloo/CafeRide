@@ -1,31 +1,33 @@
 import {
   METRIC_CADENCE,
-  METRIC_DISTANCE,
   METRIC_HEART_RATE,
   METRIC_POWER,
-  METRIC_SPEED,
   TRAINER_MODE_ERG,
   type SensorSample,
 } from "@caferide/core";
+import { formatClock } from "../../app/format";
+import type { HudRideState } from "../../app/hud-state";
 import {
   distanceUnitLabel,
+  elevationUnitLabel,
   formatDistanceValue,
+  formatElevationValue,
   formatSpeedValue,
   loadPreferences,
   onPreferencesChange,
   speedUnitLabel,
-  updatePreferences,
   type UserPreferences,
 } from "../../app/preferences";
 import { connectionStatusText } from "../../app/status";
 import type { AppStore } from "../../app/store";
-import { BIOMES, stampSvg } from "./biomes";
+import { stampSvg } from "./biomes";
 import "./pixel-trail.css";
 import { drawScene, TRAIL_HEIGHT, TRAIL_WIDTH } from "./renderer";
-import { drawChaseScene } from "./renderer-chase";
-import type { Ctx, TrailCamera, VisualState, WorldInfo } from "./types";
+import { TRAILS } from "./trails";
+import { drawElevationProfile } from "./trail-profile";
+import type { Ctx, Trail, VisualState, WorldInfo } from "./types";
 import {
-  BIOME_LENGTH_M,
+  advanceRideSpeed,
   CHARACTER_NAME,
   effortColorForPower,
   estimatedSpeedMps,
@@ -54,6 +56,9 @@ export class PixelTrail {
   // In-frame Free Ride menu pieces wired by RideScreen: back to Home and the
   // slot where the pop-out HUD button mounts.
   readonly homeBtn: HTMLButtonElement;
+  readonly trailsBtn: HTMLButtonElement;
+  readonly finishTrailsBtn: HTMLButtonElement;
+  readonly finishHomeBtn: HTMLButtonElement;
   readonly hudSlot: HTMLElement;
 
   private readonly canvas: HTMLCanvasElement;
@@ -69,7 +74,6 @@ export class PixelTrail {
   private readonly mugEl: HTMLElement;
   private readonly mugFillEl: HTMLElement;
   private readonly nextLandmarkEl: HTMLElement;
-  private readonly nextBiomeEl: HTMLElement;
   private readonly postcardCountEl: HTMLElement;
   private readonly stampRowEl: HTMLElement;
   private readonly biomeFillEl: HTMLElement;
@@ -88,17 +92,39 @@ export class PixelTrail {
   private readonly barCadenceEl: HTMLElement;
   private readonly barSpeedEl: HTMLElement;
   private readonly barDistEl: HTMLElement;
-  private readonly viewToggleEl: HTMLButtonElement;
+  private readonly statGradeEl: HTMLElement;
+  private readonly barGradeEl: HTMLElement;
+  private readonly gradeStatEl: HTMLElement;
   private readonly telemetryEl: HTMLElement;
   private readonly powerStatEl: HTMLElement;
   private readonly hrStatEl: HTMLElement;
   private readonly targetMarkerEl: HTMLElement;
   private readonly connDotEl: HTMLElement;
   private readonly connTextEl: HTMLElement;
+  private readonly finishChipEl: HTMLElement;
+  private readonly elevNameEl: HTMLElement;
+  private readonly elevKmEl: HTMLElement;
+  private readonly elevGainEl: HTMLElement;
+  private readonly elevGradeEl: HTMLElement;
+  private readonly elevNextEl: HTMLElement;
+  private readonly elevCanvas: HTMLCanvasElement;
+  private resizeObserver: ResizeObserver | null = null;
+  private readonly finishEl: HTMLElement;
+  private readonly finishNameEl: HTMLElement;
+  private readonly finishTaglineEl: HTMLElement;
+  private readonly finishDistEl: HTMLElement;
+  private readonly finishClimbEl: HTMLElement;
+  private readonly finishTimeEl: HTMLElement;
+  private readonly finishPostcardsEl: HTMLElement;
+  private readonly finishAgainBtn: HTMLButtonElement;
 
-  private camera: TrailCamera = "chase";
-  private lookTargetX = 0;
-  private lookX = 0;
+  private trail: Trail = TRAILS[0];
+  private finished = false;
+  private elapsedS = 0;
+  private lastTrailKey = "";
+  private lastHudIncline: number | null = null;
+  private lastHudTrailId: string | null = null;
+
   private prefs: UserPreferences = loadPreferences();
 
   private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -111,19 +137,15 @@ export class PixelTrail {
   private animTimeS = 0;
   private pedalAngle = 0;
   private wheelAngle = 0;
-  private sessionDistanceM = 0;
   private lastMilestoneCount = 0;
-  private lastBiomeSlot = -1;
   private lastStampKey = "";
+  private lastSectionKey = "";
   private toastTimer: number | undefined;
 
   private latestPowerW = 0;
   private latestCadenceRpm = 0;
-  private latestSpeedMps = 0;
   private latestHeartRateBpm: number | null = null;
-  private latestDistanceM: number | null = null;
-  private baseDistanceM: number | null = null;
-  private hasBackendDistance = false;
+  private hasPowerSignal = false;
 
   // Smoothed simulation values: telemetry arrives in steps, but motion, the
   // telemetry HUD and metric-driven visuals are all driven from these so the
@@ -143,9 +165,11 @@ export class PixelTrail {
     this.el.innerHTML = `
       <div class="trail-stage">
         <canvas id="trail-canvas" class="trail-canvas" width="${TRAIL_WIDTH}" height="${TRAIL_HEIGHT}"
-          aria-label="${CHARACTER_NAME}, the coffee-cup rider, pedalling along an endless pixel café trail"></canvas>
+          aria-label="${CHARACTER_NAME}, the coffee-cup rider, pedalling along a pixel trail"></canvas>
         <div class="trail-menubar">
           <button class="trail-menu-btn" id="trail-home-btn" type="button" aria-label="Back to Home">‹ Home</button>
+          <button class="trail-menu-btn trail-menu-trails" id="trail-trails-btn" type="button"
+            aria-label="Choose another trail">Trails</button>
           <span class="trail-conn" aria-live="polite">
             <i class="trail-conn-dot" id="trail-conn-dot"></i>
             <span class="trail-conn-text" id="trail-conn-text">connecting…</span>
@@ -157,15 +181,10 @@ export class PixelTrail {
           <div class="trail-chip trail-biome-chip">
             <span class="trail-biome-icon" id="trail-biome-icon"></span>
             <div>
-              <div class="trail-chip-kicker" id="trail-biome-kicker">CADE RIDES · LOOP 1</div>
-              <div class="trail-chip-title" id="trail-biome-name">BREW BAY</div>
+              <div class="trail-chip-kicker" id="trail-biome-kicker">CADE RIDES · MODERATE</div>
+              <div class="trail-chip-title" id="trail-biome-name">CITY TRAIL</div>
               <div class="trail-chip-sub">GOLDEN BEANS <span class="trail-bean-count" id="trail-bean-count">0</span></div>
             </div>
-          </div>
-          <div class="trail-chip trail-next-chip">
-            <div class="trail-chip-kicker">NEXT POSTCARD</div>
-            <div class="trail-chip-title"><b id="trail-next-landmark">1.0 km</b></div>
-            <div class="trail-chip-sub trail-next-biome-line" id="trail-next-biome">NEXT BIOME IN 4.0 KM</div>
           </div>
           <div class="trail-chip trail-pass-chip">
             <div class="trail-pass-layout">
@@ -187,6 +206,21 @@ export class PixelTrail {
         </div>
         <div class="trail-toast" id="trail-toast" hidden></div>
         <div class="trail-offline" id="trail-offline" hidden>WAITING FOR TRAINER…</div>
+        <div class="trail-elevation" id="trail-elevation" aria-label="Route elevation profile">
+          <div class="trail-elev-head">
+            <span class="trail-elev-name" id="trail-elev-name">CITY TRAIL</span>
+            <span class="trail-elev-meta">
+              <b id="trail-elev-km">0.0 / 8.0 KM</b>
+              <i id="trail-elev-gain">↑ 0 M</i>
+            </span>
+          </div>
+          <canvas class="trail-elev-canvas" id="trail-elev-canvas" width="320" height="78"
+            role="img" aria-label="Elevation profile of the whole route"></canvas>
+          <div class="trail-elev-foot">
+            <span class="trail-elev-grade" id="trail-elev-grade">FLAT 0.0%</span>
+            <span class="trail-elev-next" id="trail-elev-next">NEXT: RIVERSIDE WARM-UP</span>
+          </div>
+        </div>
         <div class="trail-hud-bottom">
           <div class="trail-erg-slot" id="trail-erg-slot"></div>
           <div class="trail-telemetry" id="trail-telemetry" aria-label="Ride stats">
@@ -218,24 +252,51 @@ export class PixelTrail {
               <div class="trail-stat-read"><b id="trail-stat-dist">0.00</b><i id="trail-dist-unit">km</i></div>
               <div class="trail-stat-bar"><span id="trail-bar-dist"></span></div>
             </div>
+            <div class="trail-stat grade">
+              <span class="trail-stat-label">Grade</span>
+              <div class="trail-stat-read"><b id="trail-stat-grade">0.0%</b></div>
+              <div class="trail-stat-bar"><span id="trail-bar-grade"></span></div>
+            </div>
           </div>
-          <div class="trail-chip trail-stamps-chip">
-            <div class="trail-stamps-label">RIDE POSTCARDS · <b id="trail-postcard-count">0</b></div>
-            <div class="trail-stamp-row" id="trail-stamp-row"></div>
+          <div class="trail-postcards-stack">
+            <div class="trail-chip trail-stamps-chip">
+              <div class="trail-stamps-label">RIDE POSTCARDS · <b id="trail-postcard-count">0</b></div>
+              <div class="trail-stamp-row" id="trail-stamp-row"></div>
+            </div>
+            <div class="trail-chip trail-next-chip">
+              <div class="trail-chip-kicker">NEXT POSTCARD</div>
+              <div class="trail-chip-title"><b id="trail-next-landmark">1.0 km</b></div>
+            </div>
           </div>
         </div>
       </div>
       <div class="trail-caption">
         <div class="trail-legend-item"><span class="trail-legend-dot amber"></span>Golden bean +25 XP</div>
         <div class="trail-legend-item"><span class="trail-legend-dot teal"></span>1 km landmark → postcard</div>
-        <div class="trail-legend-item"><span class="trail-legend-dot coral"></span>New biome every 4 km</div>
+        <div class="trail-legend-item"><span class="trail-legend-dot coral"></span><span id="trail-finish-chip">FINISH AT 8.0 KM</span></div>
         <span class="trail-legend-spacer"></span>
-        <button class="trail-view-toggle" id="trail-view-toggle" type="button"
-          aria-label="Toggle camera view">VIEW: CHASE</button>
         <div class="trail-biome-progress">
-          <span>BIOME</span>
+          <span>TRAIL</span>
           <div class="trail-biome-bar"><div id="trail-biome-fill"></div></div>
           <span id="trail-biome-pct">0%</span>
+        </div>
+      </div>
+      <div class="trail-finish" id="trail-finish" hidden>
+        <div class="trail-finish-card" role="dialog" aria-modal="true" aria-labelledby="trail-finish-name">
+          <div class="trail-finish-kicker">TRAIL COMPLETE</div>
+          <h2 id="trail-finish-name">City Trail</h2>
+          <p class="trail-finish-tagline" id="trail-finish-tagline"></p>
+          <div class="trail-finish-stats">
+            <div><span>Distance</span><b id="trail-finish-dist">0 km</b></div>
+            <div><span>Climbed</span><b id="trail-finish-climb">0 m</b></div>
+            <div><span>Time</span><b id="trail-finish-time">0:00</b></div>
+            <div><span>Postcards</span><b id="trail-finish-postcards">0</b></div>
+          </div>
+          <div class="trail-finish-actions">
+            <button class="trail-finish-btn primary" id="trail-finish-again" type="button">Ride again</button>
+            <button class="trail-finish-btn" id="trail-finish-trails" type="button">Choose trail</button>
+            <button class="trail-finish-btn" id="trail-finish-home" type="button">Home</button>
+          </div>
         </div>
       </div>
     `;
@@ -247,6 +308,13 @@ export class PixelTrail {
     if (!context) throw new Error("2d canvas context unavailable");
     this.ctx = context;
     this.ctx.imageSmoothingEnabled = false;
+    this.resizeCanvas();
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
+      this.resizeObserver.observe(this.canvas);
+    } else {
+      window.addEventListener("resize", () => this.resizeCanvas());
+    }
 
     this.biomeIconEl = q("#trail-biome-icon");
     this.biomeKickerEl = q("#trail-biome-kicker");
@@ -259,7 +327,6 @@ export class PixelTrail {
     this.mugEl = q("#trail-mug");
     this.mugFillEl = q("#trail-mug-fill");
     this.nextLandmarkEl = q("#trail-next-landmark");
-    this.nextBiomeEl = q("#trail-next-biome");
     this.postcardCountEl = q("#trail-postcard-count");
     this.stampRowEl = q("#trail-stamp-row");
     this.biomeFillEl = q("#trail-biome-fill");
@@ -279,7 +346,9 @@ export class PixelTrail {
     this.barCadenceEl = q("#trail-bar-cadence");
     this.barSpeedEl = q("#trail-bar-speed");
     this.barDistEl = q("#trail-bar-dist");
-    this.viewToggleEl = q<HTMLButtonElement>("#trail-view-toggle");
+    this.statGradeEl = q("#trail-stat-grade");
+    this.barGradeEl = q("#trail-bar-grade");
+    this.gradeStatEl = q(".trail-stat.grade");
     this.telemetryEl = q("#trail-telemetry");
     this.powerStatEl = q(".trail-stat.power");
     this.hrStatEl = q(".trail-stat.hr");
@@ -288,24 +357,28 @@ export class PixelTrail {
     this.connTextEl = q("#trail-conn-text");
     this.homeBtn = q<HTMLButtonElement>("#trail-home-btn");
     this.hudSlot = q("#trail-hud-slot");
+    this.trailsBtn = q<HTMLButtonElement>("#trail-trails-btn");
+    this.finishChipEl = q("#trail-finish-chip");
+    this.elevNameEl = q("#trail-elev-name");
+    this.elevKmEl = q("#trail-elev-km");
+    this.elevGainEl = q("#trail-elev-gain");
+    this.elevGradeEl = q("#trail-elev-grade");
+    this.elevNextEl = q("#trail-elev-next");
+    this.elevCanvas = q<HTMLCanvasElement>("#trail-elev-canvas");
+    this.finishEl = q("#trail-finish");
+    this.finishNameEl = q("#trail-finish-name");
+    this.finishTaglineEl = q("#trail-finish-tagline");
+    this.finishDistEl = q("#trail-finish-dist");
+    this.finishClimbEl = q("#trail-finish-climb");
+    this.finishTimeEl = q("#trail-finish-time");
+    this.finishPostcardsEl = q("#trail-finish-postcards");
+    this.finishAgainBtn = q<HTMLButtonElement>("#trail-finish-again");
+    this.finishTrailsBtn = q<HTMLButtonElement>("#trail-finish-trails");
+    this.finishHomeBtn = q<HTMLButtonElement>("#trail-finish-home");
+    this.finishAgainBtn.addEventListener("click", () => this.startTrail(this.trail));
 
     this.prefs = loadPreferences();
-    this.camera = this.prefs.camera;
-    this.applyCameraLabel();
     this.applyUnits();
-
-    this.viewToggleEl.addEventListener("click", () => {
-      this.setCamera(this.camera === "chase" ? "side" : "chase");
-    });
-    this.canvas.addEventListener("pointermove", (ev) => {
-      const rect = this.canvas.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-      this.lookTargetX = Math.max(-1, Math.min(1, x));
-    });
-    this.canvas.addEventListener("pointerleave", () => {
-      this.lookTargetX = 0;
-    });
 
     this.reducedQuery.addEventListener("change", (ev) => {
       this.reducedMotion = ev.matches;
@@ -316,7 +389,6 @@ export class PixelTrail {
     onPreferencesChange((prefs) => {
       this.prefs = prefs;
       this.applyUnits();
-      if (this.camera !== prefs.camera) this.setCamera(prefs.camera, false);
       this.updateHud(this.worldInfo());
     });
 
@@ -329,6 +401,41 @@ export class PixelTrail {
     this.statDistUnitEl.textContent = distanceUnitLabel(this.prefs.units);
   }
 
+  // Render into a backing store sized to the displayed canvas so pixel art
+  // stays crisp at the native device resolution instead of being upscaled with
+  // nearest-neighbour blocks (which shimmers/blurs while scrolling). All
+  // drawing keeps using the 480x270 logical coordinate space.
+  private resizeCanvas(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetAspect = TRAIL_WIDTH / TRAIL_HEIGHT;
+    let w: number;
+    let h: number;
+    if (rect.width / rect.height > targetAspect) {
+      w = Math.round(rect.width * dpr);
+      h = Math.round(w / targetAspect);
+    } else {
+      h = Math.round(rect.height * dpr);
+      w = Math.round(h * targetAspect);
+    }
+    const maxDim = 2880;
+    const largest = Math.max(w, h);
+    if (largest > maxDim) {
+      const k = maxDim / largest;
+      w = Math.round(w * k);
+      h = Math.round(h * k);
+    }
+    w = Math.max(TRAIL_WIDTH, w);
+    h = Math.max(TRAIL_HEIGHT, h);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    this.ctx.setTransform(w / TRAIL_WIDTH, 0, 0, h / TRAIL_HEIGHT, 0, 0);
+    this.ctx.imageSmoothingEnabled = false;
+  }
+
   private updateConnection(): void {
     const state = this.store.state;
     const online = state.connected && state.sourceConnected;
@@ -337,35 +444,28 @@ export class PixelTrail {
     this.connDotEl.classList.toggle("offline", !online);
   }
 
-  private setCamera(camera: TrailCamera, persist = true): void {
-    this.camera = camera;
-    this.lookTargetX = 0;
-    this.lookX = 0;
-    this.applyCameraLabel();
-    if (persist) {
-      this.prefs = updatePreferences({ camera });
-    } else {
-      try {
-        window.localStorage.setItem("caferide.trail.camera", camera);
-      } catch {
-        // ignore persistence failure
-      }
-    }
+  // Called by RideScreen when a trail is chosen from the trail picker.
+  startTrail(trail: Trail): void {
+    this.trail = trail;
+    this.finished = false;
+    this.finishEl.hidden = true;
+    this.el.classList.remove("trail-card-finished");
+    this.el.hidden = false;
+    this.resizeCanvas();
+    this.sessionActive = true;
+    this.resetSession();
+    this.lastNow = performance.now();
+    this.syncLoop();
   }
 
-  private applyCameraLabel(): void {
-    this.viewToggleEl.textContent = `VIEW: ${this.camera.toUpperCase()}`;
-    this.viewToggleEl.title = "Toggle side-scroller / third-person chase camera";
-    // Lets the full-screen canvas crop keep the side-view rider in frame.
-    this.el.dataset.camera = this.camera;
-  }
-
-  // Called by RideScreen when Free Ride is visible and no workout is active.
+  // Called by RideScreen when the game is shown/hidden (Free Ride active).
   setActive(active: boolean): void {
     this.el.hidden = !active;
+    if (this.finished && active) return; // keep finish summary, do not restart
     if (this.sessionActive === active) return;
     this.sessionActive = active;
     if (active) {
+      this.resizeCanvas();
       this.resetSession();
       this.lastNow = performance.now();
       this.syncLoop();
@@ -376,26 +476,42 @@ export class PixelTrail {
   }
 
   private resetSession(): void {
-    this.sessionDistanceM = 0;
     this.visualDistanceM = 0;
+    this.elapsedS = 0;
     this.animTimeS = 0;
     this.pedalAngle = 0;
     this.wheelAngle = 0;
     this.lastMilestoneCount = 0;
-    this.baseDistanceM = this.latestDistanceM;
-    this.hasBackendDistance = this.latestDistanceM !== null;
-    this.lastBiomeSlot = -1;
+    this.lastTrailKey = "";
     this.lastStampKey = "";
+    this.lastSectionKey = "";
     this.lastHud = 0;
+    this.finished = false;
+    this.finishEl.hidden = true;
+    this.el.classList.remove("trail-card-finished");
     this.smoothPowerW = Math.max(0, this.latestPowerW);
     this.smoothCadenceRpm = Math.max(0, this.latestCadenceRpm);
-    this.smoothSpeedMps =
-      this.latestSpeedMps > 0.05
-        ? this.latestSpeedMps
-        : estimatedSpeedMps(this.latestPowerW, this.latestCadenceRpm);
+    // The route starts from a standstill and accelerates under the rider's
+    // watts against the grade; trainer-reported speed is not used for the ride.
+    this.smoothSpeedMps = 0;
     this.smoothHrBpm = this.latestHeartRateBpm;
     this.hideToast();
+    this.pushHudRideState("riding");
     this.updateHud(this.worldInfo());
+  }
+
+  private pushHudRideState(status: HudRideState["status"]): void {
+    const d = Math.min(this.visualDistanceM, this.trail.distanceM);
+    const state: HudRideState = {
+      status,
+      trailName: this.trail.name,
+      distanceM: d,
+      totalDistanceM: this.trail.distanceM,
+      climbM: this.trail.elevationGainM,
+      elapsedS: this.elapsedS,
+      postcards: Math.floor(d / LANDMARK_M),
+    };
+    window.caferide?.setHudRideState(JSON.stringify(state));
   }
 
   private syncLoop(): void {
@@ -419,27 +535,13 @@ export class PixelTrail {
       switch (s.metric) {
         case METRIC_POWER:
           this.latestPowerW = s.value;
+          this.hasPowerSignal = true;
           break;
         case METRIC_CADENCE:
           this.latestCadenceRpm = s.value;
           break;
-        case METRIC_SPEED:
-          this.latestSpeedMps = s.value;
-          break;
         case METRIC_HEART_RATE:
           this.latestHeartRateBpm = s.value;
-          break;
-        case METRIC_DISTANCE:
-          this.latestDistanceM = s.value;
-          if (!this.sessionActive) break;
-          if (this.baseDistanceM === null) {
-            this.baseDistanceM = s.value;
-          } else if (s.value < this.baseDistanceM) {
-            // The backend/source restarted its distance integrator.
-            this.baseDistanceM = 0;
-          }
-          this.hasBackendDistance = true;
-          this.sessionDistanceM = Math.max(0, s.value - this.baseDistanceM);
           break;
         default:
           break;
@@ -448,16 +550,18 @@ export class PixelTrail {
   }
 
   private worldInfo(): WorldInfo {
-    return computeWorldInfo(this.visualDistanceM);
+    return computeWorldInfo(this.trail, this.visualDistanceM);
   }
 
   private updateHud(info: WorldInfo): void {
     const b = info.biome;
-    this.biomeKickerEl.textContent = `${CHARACTER_NAME.toUpperCase()} RIDES · LOOP ${info.loop}`;
-    this.biomeNameEl.textContent = b.name.toUpperCase();
-    if (this.lastBiomeSlot !== info.biomeSlot) {
-      this.lastBiomeSlot = info.biomeSlot;
+    const trail = info.trail;
+    this.biomeKickerEl.textContent = `${CHARACTER_NAME.toUpperCase()} RIDES · ${trail.difficulty.toUpperCase()}`;
+    this.biomeNameEl.textContent = trail.name.toUpperCase();
+    if (this.lastTrailKey !== trail.id) {
+      this.lastTrailKey = trail.id;
       this.biomeIconEl.innerHTML = stampSvg(b);
+      this.lastStampKey = "";
     }
     this.beanCountEl.textContent = String(info.beans);
 
@@ -474,15 +578,25 @@ export class PixelTrail {
     this.mugEl.classList.toggle("trail-mug-full", levelPct >= 96);
     this.passNextEl.textContent = `NEXT: ${rewardForLevel(info.level).toUpperCase()}`;
 
+    const units = this.prefs.units;
+    const distUnit = distanceUnitLabel(units);
     const lm = Math.ceil(info.nextLandmarkM);
-    this.nextLandmarkEl.textContent = lm >= 1000 ? "1.0 KM" : `${lm} m`;
-    const nb = Math.ceil(info.nextBiomeM);
-    this.nextBiomeEl.innerHTML = `<b>${info.nextBiome.name.toUpperCase()}</b> IN ${
-      nb >= 1000 ? `${(nb / 1000).toFixed(1)} KM` : `${nb} m`
-    }`;
+    this.nextLandmarkEl.textContent =
+      info.remainingM <= 0.01 ? "FINISH" : lm >= 1000 ? "1.0 KM" : `${lm} M`;
 
     this.postcardCountEl.textContent = String(info.postcardCount);
-    const stampKey = String(info.postcardCount);
+
+    // District/section transitions: announce the new area as the rider reaches
+    // it, reinforcing that the route is a finite map of places.
+    const secIdx = trail.sections.indexOf(info.section);
+    const secKey = `${trail.id}:${secIdx}`;
+    if (this.lastSectionKey !== secKey) {
+      const hadSection = this.lastSectionKey !== "";
+      this.lastSectionKey = secKey;
+      if (hadSection) this.showToast(`NOW ENTERING · ${info.section.name.toUpperCase()}`);
+    }
+
+    const stampKey = `${trail.id}:${info.postcardCount}`;
     if (stampKey !== this.lastStampKey) {
       this.lastStampKey = stampKey;
       let html = "";
@@ -490,12 +604,8 @@ export class PixelTrail {
       for (let i = 0; i < STAMP_SLOTS; i++) {
         const idx = startIdx + i;
         if (idx < info.postcardCount) {
-          const metersBefore = Math.max(0, idx * LANDMARK_M - 1);
-          const stampSlot =
-            ((Math.floor(metersBefore / BIOME_LENGTH_M) % BIOMES.length) + BIOMES.length) %
-            BIOMES.length;
           html += `<span class="trail-stamp filled" title="Postcard #${idx + 1}">${stampSvg(
-            BIOMES[stampSlot],
+            b,
           )}</span>`;
         } else {
           html += '<span class="trail-stamp empty"></span>';
@@ -506,6 +616,12 @@ export class PixelTrail {
 
     this.biomeFillEl.style.width = `${(info.p * 100).toFixed(1)}%`;
     this.biomePctEl.textContent = `${Math.round(info.p * 100)}%`;
+    this.finishChipEl.textContent = `FINISH AT ${formatDistanceValue(
+      trail.distanceM,
+      units,
+      1,
+    )} ${distUnit}`.toUpperCase();
+    this.updateElevationPanel(info);
 
     // In-world telemetry stats (smoothed values, transform-scaled bars).
     const hr = this.smoothHrBpm;
@@ -530,6 +646,12 @@ export class PixelTrail {
     this.barSpeedEl.style.transform = `scaleX(${clamp01(this.smoothSpeedMps / 15).toFixed(3)})`;
     this.statDistEl.textContent = formatDistanceValue(this.visualDistanceM, this.prefs.units, 2);
     this.barDistEl.style.transform = `scaleX(${clamp01(1 - info.nextLandmarkM / LANDMARK_M).toFixed(3)})`;
+    const grade = info.gradePct;
+    const gradeAbs = Math.abs(grade);
+    this.statGradeEl.textContent = `${grade > 0.05 ? "+" : grade < -0.05 ? "-" : ""}${gradeAbs.toFixed(1)}%`;
+    this.gradeStatEl.classList.toggle("up", grade > 0.35);
+    this.gradeStatEl.classList.toggle("down", grade < -0.35);
+    this.barGradeEl.style.transform = `scaleX(${clamp01(gradeAbs / 6).toFixed(3)})`;
 
     // ERG target tick on the power bar + on-target highlight.
     const trainer = this.store.state.trainerState;
@@ -547,8 +669,91 @@ export class PixelTrail {
 
     if (info.postcardCount > this.lastMilestoneCount) {
       this.lastMilestoneCount = info.postcardCount;
-      this.showToast(milestoneMessage(info.postcardCount * LANDMARK_M));
+      this.showToast(milestoneMessage(info.trail, info.postcardCount * LANDMARK_M));
     }
+  }
+
+  private updateElevationPanel(info: WorldInfo): void {
+    const trail = info.trail;
+    const units = this.prefs.units;
+    const distUnit = distanceUnitLabel(units);
+    this.elevNameEl.textContent = trail.name.toUpperCase();
+    this.elevKmEl.textContent = `${formatDistanceValue(
+      this.visualDistanceM,
+      units,
+      1,
+    )} / ${formatDistanceValue(trail.distanceM, units, 1)} ${distUnit}`.toUpperCase();
+    // Live altitude above the trailhead (total route climb is shown in the
+    // picker and finish summary); paired with the sloped terrain in the scene.
+    const altArrow = info.elevationM < -0.05 ? "▼" : "▲";
+    this.elevGainEl.textContent =
+      `${altArrow} ${formatElevationValue(Math.abs(info.elevationM), units, 0)} ${elevationUnitLabel(units)}`.toUpperCase();
+    this.elevGainEl.title = `Current elevation · route total climb ${formatElevationValue(
+      trail.elevationGainM,
+      units,
+      0,
+    )} ${elevationUnitLabel(units)}`;
+
+    const grade = info.gradePct;
+    const abs = Math.abs(grade);
+    const label = grade > 0.35 ? "CLIMB" : grade < -0.35 ? "DESCENT" : "FLAT";
+    const sign = grade > 0.35 ? "+" : grade < -0.35 ? "-" : "";
+    this.elevGradeEl.textContent = `${label} ${sign}${abs.toFixed(1)}%`;
+    this.elevGradeEl.classList.toggle("up", grade > 0.35);
+    this.elevGradeEl.classList.toggle("down", grade < -0.35);
+
+    if (info.nextSection) {
+      const s = info.nextSection;
+      const inText = `${formatDistanceValue(Math.max(0, s.startM - this.visualDistanceM), units, 1)} ${distUnit}`;
+      this.elevNextEl.textContent = `NEXT: ${s.name.toUpperCase()} IN ${inText}`.toUpperCase();
+    } else {
+      const left = `${formatDistanceValue(info.remainingM, units, 1)} ${distUnit}`;
+      this.elevNextEl.textContent = `FINAL STRETCH · ${left.toUpperCase()} TO FINISH`;
+    }
+
+    drawElevationProfile(this.elevCanvas, trail, {
+      distanceM: this.visualDistanceM,
+      showSections: true,
+    });
+    this.elevCanvas.setAttribute(
+      "aria-label",
+      `${trail.name} elevation profile: ${Math.round(info.p * 100)}% complete, elevation ${formatElevationValue(
+        info.elevationM,
+        units,
+        0,
+      )} ${elevationUnitLabel(units)} above start, ${label.toLowerCase()} ${abs.toFixed(1)} percent`,
+    );
+
+    // Push the real trail grade to the pop-out HUD (falls back gracefully in browser).
+    const rounded = Math.round(grade * 10) / 10;
+    if (
+      this.lastHudIncline === null ||
+      Math.abs(rounded - this.lastHudIncline) >= 0.05 ||
+      this.lastHudTrailId !== trail.id
+    ) {
+      this.lastHudIncline = rounded;
+      this.lastHudTrailId = trail.id;
+      window.caferide?.setHudIncline(rounded, trail.id);
+    }
+  }
+
+  private completeTrail(info: WorldInfo): void {
+    this.finished = true;
+    this.sessionActive = false;
+    this.stopLoop();
+    const trail = info.trail;
+    const units = this.prefs.units;
+    this.finishNameEl.textContent = trail.name;
+    this.finishTaglineEl.textContent = trail.tagline;
+    this.finishDistEl.textContent = `${formatDistanceValue(trail.distanceM, units, 1)} ${distanceUnitLabel(units)}`;
+    this.finishClimbEl.textContent = `+${formatElevationValue(trail.elevationGainM, units, 0)} ${elevationUnitLabel(units)}`;
+    this.finishTimeEl.textContent = formatClock(this.elapsedS);
+    this.finishPostcardsEl.textContent = String(info.postcardCount);
+    this.pushHudRideState("finished");
+    this.hideToast();
+    this.finishEl.hidden = false;
+    this.el.classList.add("trail-card-finished");
+    this.finishAgainBtn.focus();
   }
 
   private showToast(text: string): void {
@@ -578,18 +783,30 @@ export class PixelTrail {
     const ease = (rate: number): number => 1 - Math.exp(-rate * dt);
     if (online) {
       this.animTimeS += dt;
+      this.elapsedS += dt;
       const targetPower = Math.max(0, this.latestPowerW);
       const targetCadence = Math.max(0, this.latestCadenceRpm);
-      const measuredSpeed = Math.max(0, this.latestSpeedMps);
-      const targetSpeed =
-        measuredSpeed > 0.05
-          ? measuredSpeed
-          : estimatedSpeedMps(this.latestPowerW, this.latestCadenceRpm);
       this.smoothPowerW += (targetPower - this.smoothPowerW) * ease(4.0);
       // Cadence follows almost immediately so the crank/legs never lag the
       // number shown in the HUD.
       this.smoothCadenceRpm += (targetCadence - this.smoothCadenceRpm) * ease(10.0);
-      this.smoothSpeedMps += (targetSpeed - this.smoothSpeedMps) * ease(4.6);
+      if (this.hasPowerSignal) {
+        // Route physics: watts must overcome rolling + aero drag + gravity from
+        // the live trail grade. Climbs slow the rider, descents accelerate even
+        // when freewheeling, and more power always produces more speed.
+        const gradePct = this.trail.gradePctAt(this.visualDistanceM);
+        this.smoothSpeedMps = advanceRideSpeed(
+          this.smoothSpeedMps,
+          this.smoothPowerW,
+          this.prefs.weightKg,
+          gradePct,
+          dt,
+        );
+      } else {
+        // No power meter (e.g. cadence-only sensor): keep a graceful fallback.
+        const targetSpeed = estimatedSpeedMps(this.latestPowerW, this.latestCadenceRpm);
+        this.smoothSpeedMps += (targetSpeed - this.smoothSpeedMps) * ease(4.6);
+      }
       if (this.latestHeartRateBpm !== null) {
         if (this.smoothHrBpm === null) this.smoothHrBpm = this.latestHeartRateBpm;
         else this.smoothHrBpm += (this.latestHeartRateBpm - this.smoothHrBpm) * ease(1.4);
@@ -603,21 +820,11 @@ export class PixelTrail {
       this.pedalAngle += dt * (this.smoothCadenceRpm / 60) * PEDAL_ANIM_FACTOR;
       this.wheelAngle += dt * this.smoothSpeedMps * WHEEL_SPIN_PER_MPS;
 
-      // Advance the visual odometer continuously from smoothed speed and
-      // reconcile with backend distance samples, so scrolling never steps
-      // when DISTANCE arrives in chunks.
-      if (this.hasBackendDistance) {
-        this.visualDistanceM += this.smoothSpeedMps * dt;
-        const err = this.sessionDistanceM - this.visualDistanceM;
-        if (Math.abs(err) > 80) {
-          this.visualDistanceM = this.sessionDistanceM;
-        } else {
-          this.visualDistanceM += err * Math.min(1, dt * 3.2);
-        }
-        if (this.visualDistanceM < 0) this.visualDistanceM = 0;
-      } else {
-        this.sessionDistanceM += this.smoothSpeedMps * dt;
-        this.visualDistanceM = this.sessionDistanceM;
+      // Route progress comes straight from modelled ride speed, so distance,
+      // postcard timing and finish time all respond to watts, weight and grade.
+      this.visualDistanceM += this.smoothSpeedMps * dt;
+      if (this.visualDistanceM > this.trail.distanceM) {
+        this.visualDistanceM = this.trail.distanceM;
       }
     } else {
       // Ease telemetry down while disconnected so the scene settles softly.
@@ -626,8 +833,6 @@ export class PixelTrail {
       this.smoothCadenceRpm += (0 - this.smoothCadenceRpm) * relax;
       this.smoothSpeedMps += (0 - this.smoothSpeedMps) * relax;
     }
-
-    this.lookX += (this.lookTargetX - this.lookX) * Math.min(1, dt * 5);
 
     const info = this.worldInfo();
     const visual: VisualState = {
@@ -643,18 +848,29 @@ export class PixelTrail {
       wheelAngle: this.wheelAngle,
       moving: online && (this.smoothSpeedMps > 0.12 || this.smoothCadenceRpm > 2),
       reducedMotion: this.reducedMotion,
-      lookX: this.lookX,
     };
     const scrollPx = this.visualDistanceM * VISUAL_PX_PER_M;
-    if (this.camera === "chase") {
-      drawChaseScene(this.ctx, info, visual, this.animTimeS, scrollPx);
-    } else {
-      drawScene(this.ctx, info, visual, this.animTimeS, scrollPx);
-    }
+    // Keep the logical 480x270 transform in sync with the backing store size.
+    this.ctx.setTransform(
+      this.canvas.width / TRAIL_WIDTH,
+      0,
+      0,
+      this.canvas.height / TRAIL_HEIGHT,
+      0,
+      0,
+    );
+    drawScene(this.ctx, info, visual, this.animTimeS, scrollPx);
 
     if (now - this.lastHud > 80 || this.lastHud === 0) {
       this.lastHud = now;
       this.updateHud(info);
+    }
+    if (online && this.visualDistanceM >= this.trail.distanceM - 0.0005) {
+      this.visualDistanceM = this.trail.distanceM;
+      const finalInfo = this.worldInfo();
+      this.updateHud(finalInfo);
+      this.completeTrail(finalInfo);
+      return;
     }
     this.rafId = requestAnimationFrame(this.frame);
   };

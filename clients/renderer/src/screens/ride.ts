@@ -30,6 +30,8 @@ import { cadenceGuidance, powerGuidance } from "../app/targets";
 import { MetricCard } from "../components/metric-card";
 import { drawPowerProfile } from "../components/power-profile";
 import { PixelTrail } from "../game/pixel-trail";
+import type { Trail } from "../game/pixel-trail/types";
+import { TrailPicker } from "./trail-picker";
 
 export interface RideCallbacks {
   onHome(): void;
@@ -75,7 +77,9 @@ export class RideScreen {
   private readonly metricsGridEl: HTMLElement;
   private readonly hudBtnEl: HTMLButtonElement;
   private readonly trailHudBtnEl: HTMLButtonElement;
+  private readonly trailPicker: TrailPicker;
   private readonly pixelTrail: PixelTrail;
+  private trailMode: "picker" | "riding" = "picker";
   private screenVisible = false;
 
   private readonly cards = new Map<number, MetricCard>();
@@ -87,6 +91,7 @@ export class RideScreen {
   private pendingTarget: number | null = null;
   private targetTimer: number | undefined;
   private hudVisible = false;
+  private hudContext: "workout" | "freeride" | null = null;
 
   constructor(
     private readonly store: AppStore,
@@ -207,6 +212,11 @@ export class RideScreen {
     this.hudBtnEl = this.q("#hud-btn") as HTMLButtonElement;
 
     this.pixelTrail = new PixelTrail(store);
+    this.trailPicker = new TrailPicker({
+      onHome: () => this.callbacks.onHome(),
+      onSelect: (trail) => this.startTrail(trail),
+    });
+    this.el.insertBefore(this.trailPicker.el, this.metricsGridEl);
     this.el.insertBefore(this.pixelTrail.el, this.metricsGridEl);
     // ERG controls live inside the game frame in Free Ride (and the slot can
     // later host workout controls when workouts are rendered in-game).
@@ -223,6 +233,9 @@ export class RideScreen {
     this.trailHudBtnEl.hidden = true;
     this.pixelTrail.hudSlot.appendChild(this.trailHudBtnEl);
     this.pixelTrail.homeBtn.addEventListener("click", () => this.callbacks.onHome());
+    this.pixelTrail.trailsBtn.addEventListener("click", () => this.openTrailPicker());
+    this.pixelTrail.finishTrailsBtn.addEventListener("click", () => this.openTrailPicker());
+    this.pixelTrail.finishHomeBtn.addEventListener("click", () => this.callbacks.onHome());
 
     this.bindEvents();
     store.subscribe(() => this.syncFromStore());
@@ -230,17 +243,48 @@ export class RideScreen {
     onPreferencesChange((prefs) => {
       this.prefs = prefs;
       for (const card of this.cards.values()) card.setUnits(prefs.units);
+      this.trailPicker.refresh();
     });
     this.syncFromStore();
   }
 
-  onShow(): void {
-    this.screenVisible = true;
+  private openTrailPicker(): void {
+    const trainer = this.store.state.trainerState;
+    if (trainer && trainer.mode === TRAINER_MODE_ERG) {
+      this.client.sendSetTargetPower(TRAINER_MODE_OFF, 0);
+    }
+    this.hideHud();
+    window.caferide?.setHudRideState(null);
+    window.caferide?.setHudIncline(null, null);
+    this.trailMode = "picker";
+    this.pixelTrail.setActive(false);
     this.syncTrailVisibility();
   }
 
+  private startTrail(trail: Trail): void {
+    this.trailMode = "riding";
+    this.trailPicker.hide();
+    this.pixelTrail.startTrail(trail);
+    this.syncTrailVisibility();
+  }
+
+  onShow(): void {
+    this.screenVisible = true;
+    const st = this.store.state.workoutState;
+    const activeWorkout = st !== null && st.status !== WORKOUT_STATUS_IDLE;
+    if (!activeWorkout) {
+      this.openTrailPicker();
+    } else {
+      this.syncTrailVisibility(true);
+    }
+  }
+
   onHide(): void {
+    this.hideHud();
+    window.caferide?.setHudRideState(null);
+    window.caferide?.setHudIncline(null, null);
     this.screenVisible = false;
+    this.pixelTrail.setActive(false);
     this.syncTrailVisibility();
   }
 
@@ -248,7 +292,25 @@ export class RideScreen {
     const st = this.store.state.workoutState;
     const activeWorkout =
       known ?? (st !== null && st.status !== WORKOUT_STATUS_IDLE);
-    this.pixelTrail.setActive(this.screenVisible && !activeWorkout);
+    this.el.classList.toggle("free-ride", !activeWorkout);
+    this.el.classList.toggle(
+      "trail-picking",
+      !activeWorkout && this.trailMode === "picker",
+    );
+    if (activeWorkout) {
+      this.trailPicker.hide();
+      this.pixelTrail.setActive(false);
+    } else if (this.trailMode === "picker") {
+      this.pixelTrail.setActive(false);
+      if (this.screenVisible) this.trailPicker.show();
+      else this.trailPicker.hide();
+    } else if (this.screenVisible) {
+      this.trailPicker.hide();
+      this.pixelTrail.setActive(true);
+    } else {
+      this.trailPicker.hide();
+      this.pixelTrail.setActive(false);
+    }
   }
 
   private q(selector: string): HTMLElement {
@@ -312,14 +374,44 @@ export class RideScreen {
 
   private toggleHud(): void {
     if (!window.caferide) return;
-    this.hudVisible = !this.hudVisible;
-    if (this.hudVisible) window.caferide.showHud(preferencesJson());
-    else window.caferide.hideHud();
+    if (this.hudVisible) {
+      this.hideHud();
+      return;
+    }
+    const st = this.store.state.workoutState;
+    const activeWorkout = st !== null && st.status !== WORKOUT_STATUS_IDLE;
+    this.hudVisible = true;
+    this.hudContext = activeWorkout ? "workout" : "freeride";
+    window.caferide.showHud(preferencesJson());
+    this.syncHudButtons();
+  }
+
+  private hideHud(): void {
+    if (!this.hudVisible) return;
+    this.hudVisible = false;
+    this.hudContext = null;
+    window.caferide?.hideHud();
+    this.syncHudButtons();
+  }
+
+  private syncHudButtons(): void {
     const label = this.hudVisible ? "Hide HUD" : "Pop out HUD";
     this.hudBtnEl.textContent = label;
     this.trailHudBtnEl.textContent = label;
     this.trailHudBtnEl.classList.toggle("on", this.hudVisible);
     this.trailHudBtnEl.setAttribute("aria-pressed", String(this.hudVisible));
+  }
+
+  // Close the pop-out HUD when a workout/ride ends without a completion state
+  // (e.g. Stop). Finished workouts and finished trails keep it open so the HUD
+  // can show WORKOUT COMPLETE / TRAIL COMPLETE until the rider leaves the ride.
+  private syncHudLifecycle(): void {
+    if (!this.hudVisible || this.hudContext !== "workout") return;
+    const st = this.store.state.workoutState;
+    const status = st?.status ?? WORKOUT_STATUS_IDLE;
+    if (status === WORKOUT_STATUS_IDLE || st === null) {
+      this.hideHud();
+    }
   }
 
   // ---- State sync ----------------------------------------------------------
@@ -330,6 +422,7 @@ export class RideScreen {
     this.updateStatus();
     this.updateErgUi();
     this.updateWorkoutPanel();
+    this.syncHudLifecycle();
   }
 
   private updateStatus(): void {

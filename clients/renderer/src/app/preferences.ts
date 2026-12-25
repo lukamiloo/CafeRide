@@ -1,22 +1,19 @@
-// User preferences (rider profile, units, ride view, HUD options).
+// User preferences (rider profile, units, HUD options).
 // Stored in localStorage on this computer; the dashboard mirrors updates to the
 // pop-out HUD through Electron IPC so both windows stay in sync in dev and
 // packaged builds. Sensor selections remain owned by the backend prefs file.
 
 export type Units = "metric" | "imperial";
-export type CameraPreference = "chase" | "side";
 
 export interface UserPreferences {
   riderName: string;
   units: Units;
   weightKg: number;
   ftpW: number;
-  camera: CameraPreference;
   hudCadeCam: boolean;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
-export const LEGACY_CAMERA_KEY = "caferide.trail.camera";
 export const PREFERENCES_EVENT = "caferide:preferences";
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -24,13 +21,13 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   units: "metric",
   weightKg: 75,
   ftpW: 200,
-  camera: "chase",
   hudCadeCam: true,
 };
 
 const KM_PER_MILE = 1.609344;
 const KG_PER_LB = 0.45359237;
 const MPS_TO_MPH = 2.2369362920544;
+const FEET_PER_METER = 3.28084;
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
@@ -54,7 +51,6 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     units: r.units === "imperial" ? "imperial" : "metric",
     weightKg: Math.round(weight * 10) / 10,
     ftpW: ftp,
-    camera: r.camera === "side" ? "side" : "chase",
     hudCadeCam: r.hudCadeCam !== false,
   };
 }
@@ -67,15 +63,6 @@ export function loadPreferences(): UserPreferences {
   } catch {
     // localStorage unavailable or corrupt — fall through to defaults.
   }
-  // Migrate the older standalone trail camera key if no camera pref exists yet.
-  if (raw.camera !== "chase" && raw.camera !== "side") {
-    try {
-      const legacy = window.localStorage.getItem(LEGACY_CAMERA_KEY);
-      if (legacy === "chase" || legacy === "side") raw = { ...raw, camera: legacy };
-    } catch {
-      // ignore
-    }
-  }
   return normalizePreferences(raw);
 }
 
@@ -84,7 +71,6 @@ export function savePreferences(prefs: UserPreferences): UserPreferences {
   const json = JSON.stringify(normalized);
   try {
     window.localStorage.setItem(PREFERENCES_STORAGE_KEY, json);
-    window.localStorage.setItem(LEGACY_CAMERA_KEY, normalized.camera);
   } catch {
     // Persisting is best-effort; still apply the change in memory.
   }
@@ -147,6 +133,19 @@ export function formatSpeedValue(mps: number, units: Units, digits = 1): string 
 
 export function formatDistanceValue(meters: number, units: Units, digits = 2): string {
   return displayedDistance(Math.max(0, meters), units).toFixed(digits);
+}
+
+export function elevationUnitLabel(units: Units): string {
+  return units === "imperial" ? "ft" : "m";
+}
+
+export function formatElevationValue(meters: number, units: Units, digits = 0): string {
+  const value = units === "imperial" ? meters * FEET_PER_METER : meters;
+  return value.toFixed(digits);
+}
+
+export function formatElevation(meters: number, units: Units, digits = 0): string {
+  return `${formatElevationValue(meters, units, digits)} ${elevationUnitLabel(units)}`;
 }
 
 export function weightUnitLabel(units: Units): string {

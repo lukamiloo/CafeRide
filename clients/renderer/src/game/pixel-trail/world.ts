@@ -1,8 +1,7 @@
-import { BIOMES } from "./biomes";
-import type { WorldInfo } from "./types";
+import { sectionAt, nextSectionAfter } from "./trails";
+import type { Trail, WorldInfo } from "./types";
 
 // ---- Tunables (one place for pacing / reward tuning) -----------------------
-export const BIOME_LENGTH_M = 4000; // ~10 min at 24 km/h
 export const LANDMARK_M = 1000; // postcard every ~2.5 min
 export const XP_PER_M = 0.1; // 1 km = 100 XP
 export const XP_PER_LEVEL = 250;
@@ -23,14 +22,56 @@ export const VISUAL_PX_PER_M = 34;
 export const PEDAL_ANIM_FACTOR = Math.PI * 2;
 export const WHEEL_SPIN_PER_MPS = 3.0;
 
-// Fallback speed estimate when the trainer/source does not report SPEED:
-// keeps the world tied to rider effort (power/cadence) instead of freezing.
+// Fallback speed estimate when the trainer/source does not report POWER:
+// keeps the world tied to cadence instead of freezing.
 export function estimatedSpeedMps(powerW: number, cadenceRpm: number): number {
   const p = Math.max(0, powerW);
   const c = Math.max(0, cadenceRpm);
   if (p > 5) return Math.min(16, (12 + p * 0.075) / 3.6);
   if (c > 5) return Math.min(12, (c * 0.24) / 3.6);
   return 0;
+}
+
+// ---- Route physics ---------------------------------------------------------
+// Rider speed is modelled from watts vs. resistance: rolling, aerodynamic drag
+// and gravity along the trail's live grade. Climbs slow the ride; descents let
+// gravity pull the rider faster (even freewheeling at 0 W); more power always
+// means more speed. Weight comes from the rider profile, so a heavier rider
+// climbs slower and descends faster.
+export const BIKE_MASS_KG = 8;
+export const MAX_RIDE_SPEED_MPS = 16.7; // ~60 km/h cap
+const GRAVITY_MPS2 = 9.81;
+const ROLLING_CRR = 0.005;
+const AERO_DRAG_K = 0.5 * 1.225 * 0.35; // ½ · air density · CdA
+const DRIVE_EFFICIENCY = 0.97;
+
+export function advanceRideSpeed(
+  speedMps: number,
+  powerW: number,
+  weightKg: number,
+  gradePct: number,
+  dt: number,
+): number {
+  if (!(dt > 0)) return Math.max(0, speedMps);
+  const mass = Math.max(35, weightKg) + BIKE_MASS_KG;
+  const grade = Math.max(-20, Math.min(20, gradePct)) / 100;
+  const gravityForce = mass * GRAVITY_MPS2 * (ROLLING_CRR + Math.sin(Math.atan(grade)));
+  const drivePower = Math.max(0, powerW) * DRIVE_EFFICIENCY;
+  let v = Math.max(0, Math.min(MAX_RIDE_SPEED_MPS, speedMps));
+  const steps = Math.max(1, Math.ceil(dt / 0.02));
+  const h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    // Cap effective speed near standstill so thrust stays finite when starting.
+    const vEff = Math.max(v, 1.2);
+    const driveForce = drivePower / vEff;
+    const dragForce = AERO_DRAG_K * v * v;
+    let accel = (driveForce - gravityForce - dragForce) / mass;
+    // Stopped on flat/uphill with no drive: stay put rather than rolling back.
+    if (v <= 0 && accel < 0) accel = 0;
+    accel = Math.max(-4, Math.min(3, accel));
+    v = Math.max(0, Math.min(MAX_RIDE_SPEED_MPS, v + accel * h));
+  }
+  return v;
 }
 
 // Rider character name. The app itself is still CafeRide; this is the mascot.
@@ -42,17 +83,15 @@ export const REWARDS = [
   "Sunset jersey",
   "Golden tires",
   "Trail flag",
-  "Neon frame",
+  "City lights",
 ];
 
 export function rewardForLevel(level: number): string {
   return REWARDS[(level - 1) % REWARDS.length];
 }
 
-// Placeholder rolling terrain for the HUD incline readout / Cade's tilt.
-// Returns a grade in percent (-5..+5); smooth over distance so it changes
-// every few seconds at riding speed. Incline rules are still undecided — swap
-// this curve for workout gradients / route data when that design lands.
+// Fallback rolling terrain for the HUD incline tile when no trail grade has
+// been pushed from the dashboard yet (e.g. standalone HUD preview).
 export function inclinePercentAt(distanceM: number): number {
   const m = Math.max(0, distanceM);
   const pct =
@@ -78,45 +117,36 @@ export function hrColorForBpm(bpm: number | null): string {
   return "#fb7185";
 }
 
-export function worldInfo(distanceM: number): WorldInfo {
-  const d = Math.max(0, distanceM);
-  const biomeTotal = Math.floor(d / BIOME_LENGTH_M);
-  const biomeSlot = ((biomeTotal % BIOMES.length) + BIOMES.length) % BIOMES.length;
-  const loop = Math.floor(biomeTotal / BIOMES.length) + 1;
-  const localM = d - biomeTotal * BIOME_LENGTH_M;
-  const p = Math.min(1, Math.max(0, localM / BIOME_LENGTH_M));
-  const nextBiome = BIOMES[(biomeSlot + 1) % BIOMES.length];
-  const nextBiomeM = BIOME_LENGTH_M - localM;
-  const nextLandmarkM = (Math.floor(d / LANDMARK_M) + 1) * LANDMARK_M - d;
+export function worldInfo(trail: Trail, distanceM: number): WorldInfo {
+  const d = Math.max(0, Math.min(distanceM, trail.distanceM));
+  const p = trail.distanceM > 0 ? d / trail.distanceM : 0;
+  const remainingM = Math.max(0, trail.distanceM - d);
+  const nextLandmarkM =
+    remainingM <= 0.001
+      ? 0
+      : Math.min((Math.floor(d / LANDMARK_M) + 1) * LANDMARK_M - d, remainingM);
   const postcardCount = Math.floor(d / LANDMARK_M);
   const beans = Math.floor(d / BEANS_EVERY_M);
   const xp = Math.floor(d * XP_PER_M) + beans * BEAN_BONUS_XP;
   const level = Math.floor(xp / XP_PER_LEVEL) + 1;
   const xpInLevel = xp % XP_PER_LEVEL;
   return {
-    biomeSlot,
-    loop,
-    localM,
+    trail,
+    biome: trail.biome,
     p,
-    biome: BIOMES[biomeSlot],
-    nextBiome,
-    nextBiomeM,
+    remainingM,
     nextLandmarkM,
     postcardCount,
     beans,
     xpInLevel,
     level,
+    elevationM: trail.elevationAt(d),
+    gradePct: trail.gradePctAt(d),
+    section: sectionAt(trail, d),
+    nextSection: nextSectionAfter(trail, d),
   };
 }
 
-export function milestoneMessage(meters: number): string {
-  const biomeIdx =
-    ((Math.floor(Math.max(0, meters - 1) / BIOME_LENGTH_M) % BIOMES.length) +
-      BIOMES.length) %
-    BIOMES.length;
-  const biomeName = BIOMES[biomeIdx].name.toUpperCase();
-  if (meters > 0 && meters % BIOME_LENGTH_M === 0) {
-    return `WORLD CLEAR! ${biomeName} POSTCARD`;
-  }
-  return `POSTCARD FOUND · LANDMARK #${Math.floor(meters / LANDMARK_M)} · ${biomeName}`;
+export function milestoneMessage(trail: Trail, meters: number): string {
+  return `POSTCARD FOUND · LANDMARK #${Math.max(1, Math.round(meters / LANDMARK_M))} · ${trail.name.toUpperCase()}`;
 }

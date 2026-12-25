@@ -1,6 +1,5 @@
 export type Ctx = CanvasRenderingContext2D;
-export type BiomeId = "brew" | "pine" | "neon" | "aurora";
-export type TrailCamera = "side" | "chase";
+export type BiomeId = "brew" | "pine" | "neon" | "city" | "aurora";
 
 export interface Biome {
   id: BiomeId;
@@ -29,23 +28,51 @@ export interface Biome {
   // Scenery hooks (world pixels -> screen pixels are handled by renderer).
   // baseY is the local horizon/ground baseline inside the canvas.
   drawFar(ctx: Ctx, offPx: number, baseY: number): void;
-  drawProp(ctx: Ctx, x: number, base: number, index: number): void;
+  drawProp(ctx: Ctx, x: number, base: number, index: number, zone?: number): void;
   drawVerge(ctx: Ctx, x: number, topY: number, variant: number): void;
 }
 
-export interface WorldInfo {
-  biomeSlot: number;
-  loop: number;
-  localM: number;
-  p: number;
+export interface TrailSection {
+  name: string;
+  startM: number;
+  endM: number;
+  gainM: number; // climbing within the section
+  maxGradePct: number;
+  minGradePct: number;
+}
+
+// A finite Free Ride route: one scenery biome, a fixed distance and an
+// elevation profile riders can pick by distance / climbing.
+export interface Trail {
+  id: string;
+  name: string;
+  tagline: string;
+  difficulty: "Easy" | "Moderate" | "Hard";
   biome: Biome;
-  nextBiome: Biome;
-  nextBiomeM: number;
-  nextLandmarkM: number;
+  distanceM: number;
+  elevationGainM: number;
+  maxGradePct: number;
+  estimatedMin: number;
+  accent: string;
+  sections: TrailSection[];
+  elevationAt(distanceM: number): number; // metres above trailhead
+  gradePctAt(distanceM: number): number; // signed grade at this point
+}
+
+export interface WorldInfo {
+  trail: Trail;
+  biome: Biome;
+  p: number; // 0..1 overall trail progress
+  remainingM: number; // metres to the trail finish
+  nextLandmarkM: number; // distance to next 1 km postcard (or finish)
   postcardCount: number;
   beans: number;
   xpInLevel: number;
   level: number;
+  elevationM: number;
+  gradePct: number;
+  section: TrailSection;
+  nextSection: TrailSection | null;
 }
 
 export interface VisualState {
@@ -61,5 +88,4 @@ export interface VisualState {
   wheelAngle: number;
   moving: boolean;
   reducedMotion: boolean;
-  lookX: number; // -1..1 pointer-driven camera look
 }

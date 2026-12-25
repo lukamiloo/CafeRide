@@ -4,6 +4,7 @@ import "./styles/home.css";
 import "./styles/ride.css";
 import "./styles/workouts.css";
 import "./styles/settings.css";
+import "./styles/trail-picker.css";
 
 import {
   TelemetryClient,

@@ -61,6 +61,11 @@ milestones, [`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) for the
 user workout flow/experience design, and [`docs/protocol.md`](docs/protocol.md)
 for the wire protocol.
 
+Free Ride trails are data-driven: `clients/renderer/src/game/pixel-trail/trails.json`
+defines each route's finite distance, elevation profile, sections and difficulty so a
+future sandbox trail builder can edit or re-author the catalog. See
+[`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) for the trail/elevation design.
+
 ## License
 
 CafeRide is free software: you can redistribute it and/or modify it under the
