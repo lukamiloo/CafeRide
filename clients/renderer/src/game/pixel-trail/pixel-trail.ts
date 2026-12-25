@@ -15,11 +15,22 @@ import { TRAILS } from "./trails";
 import type { Ctx, Trail, WorldInfo } from "./types";
 import { LANDMARK_M, VISUAL_PX_PER_M } from "./world";
 
+export type PixelTrailRideStatus = "idle" | "riding" | "finished";
+
+export interface PixelTrailRideSignal {
+  status: PixelTrailRideStatus;
+  // Live trail grade in percent, sourced from trail.gradePctAt(distanceM).
+  gradePct: number;
+}
+
 export interface PixelTrailOptions {
   // Shared telemetry instance fed by its owner (e.g. RideScreen feeds one for
   // both the game and workout live guidance). When omitted PixelTrail creates
   // and feeds its own instance from the store sample stream.
   telemetry?: RiderTelemetry;
+  // Live ride status/grade changes for an owner that mirrors resistance (e.g.
+  // the trainer simulation coordinator). PixelTrail stays transport-agnostic.
+  onRideSignal?: (signal: PixelTrailRideSignal) => void;
 }
 
 // Free Ride pixel trail module: lifecycle/controller glue. Route state lives in
@@ -44,6 +55,8 @@ export class PixelTrail {
   private reducedMotion = this.reducedQuery.matches;
 
   private sessionActive = false;
+  private rideState: PixelTrailRideStatus = "idle";
+  private readonly onRideSignal: PixelTrailOptions["onRideSignal"];
   private rafId = 0;
   private lastNow = 0;
   private lastHud = 0;
@@ -79,6 +92,14 @@ export class PixelTrail {
     return this.hud.hudSlot;
   }
 
+  get rideStatus(): PixelTrailRideStatus {
+    return this.rideState;
+  }
+
+  get currentGradePct(): number {
+    return this.session.trail.gradePctAt(this.session.distanceM);
+  }
+
   private readonly onVisibilityChange = (): void => {
     this.syncLoop();
   };
@@ -94,6 +115,7 @@ export class PixelTrail {
   constructor(private readonly store: AppStore, options: PixelTrailOptions = {}) {
     this.hud = new TrailHudView();
     this.session = new RideSession(TRAILS[0]);
+    this.onRideSignal = options.onRideSignal;
     const sharedTelemetry = options.telemetry;
     this.telemetry = sharedTelemetry ?? new RiderTelemetry();
     this.canvas = this.hud.canvas;
@@ -222,7 +244,16 @@ export class PixelTrail {
     } else {
       this.stopLoop();
       this.hud.hideToast();
+      this.emitRideSignal("idle");
     }
+  }
+
+  private emitRideSignal(status: PixelTrailRideStatus): void {
+    this.rideState = status;
+    this.onRideSignal?.({
+      status,
+      gradePct: this.session.trail.gradePctAt(this.session.distanceM),
+    });
   }
 
   private resetSession(): void {
@@ -232,7 +263,9 @@ export class PixelTrail {
     this.lastHud = 0;
     this.hud.hideFinish();
     this.hud.resetRideState();
+    this.rideState = "riding";
     this.pushHudRideState("riding");
+    // updateHud emits the riding signal with the fresh starting grade.
     this.updateHud(this.session.info);
   }
 
@@ -301,12 +334,16 @@ export class PixelTrail {
       ergTarget,
     );
     this.hud.announceMilestone(info);
+    if (this.rideState === "riding" && this.sessionActive) {
+      this.emitRideSignal("riding");
+    }
   }
 
   private completeTrail(info: WorldInfo): void {
     this.sessionActive = false;
     this.stopLoop();
     this.pushHudRideState("finished");
+    this.emitRideSignal("finished");
     this.hud.showFinish(this.session.trail, info, this.session.elapsedS, this.prefs);
   }
 

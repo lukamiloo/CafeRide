@@ -62,6 +62,9 @@ public:
     bool erg_active() const override;
     int target_power() const override;
     bool set_target_power(int watts) override;
+    bool sim_active() const override;
+    int sim_grade_centi_pct() const override;
+    bool set_simulation(int grade_centi_pct) override;
     void release_control() override;
 
     std::vector<DeviceInfo> devices() const override;
@@ -79,6 +82,8 @@ private:
     double energy_ = 0.0;      // kJ
     int target_power_ = 0;     // W; 0 means ERG off
     bool erg_active_ = false;
+    bool sim_active_ = false;
+    int sim_grade_centi_pct_ = 0; // 0.01 % units, ±2000
     std::vector<DeviceInfo> devices_; // fake trainer + HR for switching tests
     std::chrono::steady_clock::time_point last_update_;
     std::mt19937 rng_{12345};

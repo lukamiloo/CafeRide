@@ -15,7 +15,7 @@ enum : uint8_t {
     MSG_HEARTBEAT = 0x03, // server->client: Server uptime in seconds (uptime_s:u32).
     MSG_ERROR = 0x04, // server->client: Error report (code:u16, msg_len:u16, UTF-8 message).
     MSG_SET_TARGET_POWER = 0x05, // client->server: Manual ERG control (mode:u8, target_w:i16). Rejected while a workout is active.
-    MSG_TRAINER_STATE = 0x06, // server->client: Current resistance mode, target and control state (mode:u8, target_w:i16, control:u8).
+    MSG_TRAINER_STATE = 0x06, // server->client: Current resistance mode, target and control state (mode:u8, target_w:i16, control:u8, sim_grade_centi_pct:i16).
     MSG_DEVICE_LIST = 0x07, // server->client: Discovered BLE devices (count:u8, repeated device records).
     MSG_SCAN = 0x08, // client->server: Request a fresh one-shot BLE scan (no payload).
     MSG_SELECT_DEVICE = 0x09, // client->server: Connect a device slot to a discovered id (kind:u8, id_len:u8, id bytes).
@@ -26,6 +26,7 @@ enum : uint8_t {
     MSG_SET_WORKOUT_PAUSED = 0x0E, // client->server: Manually pause or resume the active workout (paused:u8, 0=resume, 1=pause).
     MSG_WORKOUT_LIST = 0x0F, // server->client: Full workout library snapshot (count:u8, repeated id/name/step records).
     MSG_WORKOUT_STATE = 0x10, // server->client: Progress snapshot for the active workout (status, pause reason, step progress, targets, timers).
+    MSG_SET_TRAINER_SIM = 0x11, // client->server: Virtual grade simulation (grade_centi_pct:i16, 0.01% units, clamped to +-2000). Rejected while a workout is active.
 };
 
 // ---- Error codes (ERROR payload code:u16) ------------------------------
@@ -34,16 +35,17 @@ enum : uint16_t {
     ERR_UNKNOWN_METRIC = 2, // Unknown metric code.
     ERR_BLE_UNAVAILABLE = 3, // BLE unavailable (no adapter, permission denied, or device switching unsupported).
     ERR_BLE_CONNECT = 4, // BLE connect failure / unknown device.
-    ERR_TRAINER_CONTROL = 5, // Trainer ERG control unavailable or rejected.
+    ERR_TRAINER_CONTROL = 5, // Trainer ERG/simulation control unavailable or rejected.
     ERR_WORKOUT_INVALID = 6, // Invalid or malformed workout definition.
     ERR_WORKOUT_NOT_FOUND = 7, // Saved workout not found.
-    ERR_WORKOUT_ACTIVE = 8, // Workout active; manual ERG control blocked.
+    ERR_WORKOUT_ACTIVE = 8, // Workout active; manual ERG/simulation control blocked.
 };
 
 // ---- Trainer modes -----------------------------------------------------
 enum : uint8_t {
     TRAINER_MODE_OFF = 0, // Off / free ride (resistance released).
     TRAINER_MODE_ERG = 1, // ERG mode at target power.
+    TRAINER_MODE_SIM = 2, // Simulation mode at the requested grade (FTMS 0x11).
 };
 
 // ---- Trainer control states --------------------------------------------

@@ -55,6 +55,7 @@ Every WebSocket message (binary opcode) is exactly one frame:
 | `0x0E` | `0e` | client → server | `SET_WORKOUT_PAUSED` |
 | `0x0F` | `0f` | server → client | `WORKOUT_LIST` |
 | `0x10` | `10` | server → client | `WORKOUT_STATE` |
+| `0x11` | `11` | client → server | `SET_TRAINER_SIM` |
 
 ## Metric codes
 
@@ -110,10 +111,10 @@ Error codes:
 | `2` | unknown metric |
 | `3` | BLE unavailable |
 | `4` | BLE connect failure |
-| `5` | trainer control unavailable |
+| `5` | trainer control unavailable or rejected (ERG / simulation) |
 | `6` | invalid workout definition |
 | `7` | workout not found |
-| `8` | workout active (manual ERG blocked) |
+| `8` | workout active (manual ERG and simulation blocked) |
 
 ## `SET_TARGET_POWER` payload (client → server)
 
@@ -124,19 +125,50 @@ target_w : i16  (watts)
 
 Setting `mode = 1` enters ERG at the given target. `mode = 0` (or target ≤ 0)
 releases the effort by targeting `0 W`; the Hammer rejects FTMS `Reset`, so we
-keep control and leave ERG idle instead.
+keep control and leave ERG idle instead. Entering ERG also switches the trainer
+out of simulation mode; OFF/release sends `0x05 00 00` so a simulated grade is
+not left behind.
+
+## `SET_TRAINER_SIM` payload (client → server)
+
+```
+grade_centi_pct : i16  (signed little-endian, 0.01 % units; +3.90 % = 390)
+```
+
+Requests virtual grade simulation mode (`TRAINER_MODE_SIM`) for free rides.
+The backend clamps out-of-range grades to `[-2000, +2000]` (±20 %) and enters
+simulation via the FTMS Set Indoor Bike Simulation Parameters control point
+(`0x11`, with fixed concrete wind `0`, `Crr` `0.005`, `Cw` `0.21`; only grade
+is dynamic). Sending this command switches the trainer from OFF or manual ERG
+into SIM; a later manual ERG (`SET_TARGET_POWER`) or release (`mode = 0`)
+switches back to ERG/OFF.
+
+Rejections:
+
+- While a workout is active (running or paused), the request is rejected with
+  `ERROR` code `8` (`workout active; stop the workout to control trainer
+  resistance`); the workout owns the ERG target.
+- Missing control point / unavailable trainer control returns `ERROR` code `5`
+  with the same wording as manual ERG control.
 
 ## `TRAINER_STATE` payload (server → client)
 
 ```
-mode     : u8   (0 = off, 1 = ERG)
-target_w : i16  (last requested target)
-control  : u8   (0 = unavailable, 1 = available, 2 = acquired)
+mode                : u8   (0 = off, 1 = ERG, 2 = SIM)
+target_w            : i16  (last requested target; 0 unless mode = ERG)
+control             : u8   (0 = unavailable, 1 = available, 2 = acquired)
+sim_grade_centi_pct : i16  (0.01 % units; 0 unless mode = SIM)
 ```
+
+`mode` values: `0` off/free ride (resistance released), `1` ERG at target power,
+`2` simulation at `sim_grade_centi_pct`. Old clients that read only the first
+four payload bytes remain compatible; the trailing `sim_grade_centi_pct` field
+is additive (payload length 6, 9-byte frame) and defaults to `0` when absent.
+ERG takes precedence over SIM when reporting state.
 
 `control` distinguishes three states:
 
-- `0` — no writable control point discovered (ERG disabled).
+- `0` — no writable control point discovered (ERG/simulation disabled).
 - `1` — control point present but `Request Control` not yet granted.
 - `2` — control granted.
 
@@ -241,8 +273,12 @@ paused : u8  (0 = resume, 1 = pause)
 Manual pause/resume. The workout also auto-pauses while the trainer is
 disconnected or ERG control is unavailable, and resumes when ready.
 
-While a workout is active (running or paused), `SET_TARGET_POWER` is rejected
-with `ERROR` code 8 — the workout owns the ERG target.
+While a workout is active (running or paused), `SET_TARGET_POWER` and
+`SET_TRAINER_SIM` are rejected with `ERROR` code 8 — the workout owns the ERG
+target and sim requests are ignored until it stops or finishes. Manual ERG is
+rejected with `workout active; stop the workout to control ERG manually`; sim
+is rejected with `workout active; stop the workout to control trainer
+resistance`.
 
 ### `WORKOUT_LIST` payload (server → client)
 

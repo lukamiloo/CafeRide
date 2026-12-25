@@ -4,14 +4,28 @@
 // and hooks picker opening to release ERG and clear pop-out HUD state.
 import type { AppStore } from "../../app/store";
 import type { RiderTelemetry } from "../../game/pixel-trail/rider-telemetry";
-import { PixelTrail } from "../../game/pixel-trail/pixel-trail";
+import {
+  PixelTrail,
+  type PixelTrailRideSignal,
+  type PixelTrailRideStatus,
+} from "../../game/pixel-trail/pixel-trail";
 import type { Trail } from "../../game/pixel-trail/types";
 import { TrailPicker } from "../trail-picker";
 
+// Live Free Ride trail state surfaced to the Ride screen for trainer
+// simulation orchestration (grade is the raw trail grade in percent).
+export interface FreeRideRideState {
+  riding: boolean;
+  finished: boolean;
+  gradePct: number;
+}
+
 export interface FreeRideCallbacks {
   onHome(): void;
-  // Invoked before the trail picker opens (release manual ERG, clear HUD).
+  // Invoked before the trail picker opens (release manual ERG/simulation, clear HUD).
   onOpenPicker(): void;
+  // Trail start/grade tick/finish/idle changes for resistance mirroring.
+  onRideState?(state: FreeRideRideState): void;
 }
 
 export class FreeRideFlow {
@@ -20,6 +34,8 @@ export class FreeRideFlow {
   private trailMode: "picker" | "riding" = "picker";
   private screenVisible = false;
   private workoutActive = false;
+  private rideStatus: PixelTrailRideStatus = "idle";
+  private gradePct = 0;
 
   private readonly onHomeClick = (): void => this.callbacks.onHome();
   private readonly onPickerClick = (): void => this.openPicker();
@@ -30,7 +46,10 @@ export class FreeRideFlow {
     private readonly callbacks: FreeRideCallbacks,
     telemetry?: RiderTelemetry,
   ) {
-    this.pixelTrail = new PixelTrail(store, telemetry ? { telemetry } : undefined);
+    this.pixelTrail = new PixelTrail(store, {
+      ...(telemetry ? { telemetry } : {}),
+      onRideSignal: (signal) => this.handleRideSignal(signal),
+    });
     this.trailPicker = new TrailPicker({
       onHome: () => this.callbacks.onHome(),
       onSelect: (trail) => this.startTrail(trail),
@@ -50,6 +69,28 @@ export class FreeRideFlow {
     return this.pixelTrail.hudSlot;
   }
 
+  get currentGradePct(): number {
+    return this.gradePct;
+  }
+
+  get isRiding(): boolean {
+    return this.trailMode === "riding" && this.rideStatus === "riding";
+  }
+
+  get isFinished(): boolean {
+    return this.rideStatus === "finished";
+  }
+
+  private handleRideSignal(signal: PixelTrailRideSignal): void {
+    this.rideStatus = signal.status;
+    this.gradePct = signal.gradePct;
+    this.callbacks.onRideState?.({
+      riding: signal.status === "riding",
+      finished: signal.status === "finished",
+      gradePct: signal.gradePct,
+    });
+  }
+
   // Insert the picker and game stage into the Ride screen before the metrics
   // grid (same DOM position as the Free Ride panes always had).
   mount(before: HTMLElement): void {
@@ -61,12 +102,15 @@ export class FreeRideFlow {
     this.trailPicker.refresh();
   }
 
-  // Show the trail picker from anywhere in Free Ride, releasing manual ERG
-  // and clearing pop-out HUD route state through the orchestrator hook.
+  // Show the trail picker from anywhere in Free Ride, releasing manual ERG /
+  // simulation and clearing pop-out HUD route state through the orchestrator
+  // hook. Picker mode is set and the game deactivated first (emitting an idle
+  // signal) so the orchestrator's eligibility sync can never resend a grade
+  // during the release.
   openPicker(): void {
-    this.callbacks.onOpenPicker();
     this.trailMode = "picker";
     this.pixelTrail.setActive(false);
+    this.callbacks.onOpenPicker();
     this.syncTrailVisibility();
   }
 

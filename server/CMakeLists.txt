@@ -62,6 +62,7 @@ endif()
 #      no hardware, no SimpleBLE) ----
 add_executable(caferide-tests
     tests/unit_tests.cpp
+    src/sensors.cpp
     src/ble_parsers.cpp
     src/ble_control.cpp
     src/ftms_codec.cpp

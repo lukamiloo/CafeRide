@@ -37,6 +37,7 @@ private:
     // Inbound message handlers. Each reads its payload via ByteReader; malformed
     // or truncated payloads return early without side effects.
     void on_set_target_power(ByteReader& in);
+    void on_set_trainer_sim(ByteReader& in);
     void on_scan(ByteReader& in);
     void on_select_device(ByteReader& in);
     void on_save_workout(ByteReader& in);

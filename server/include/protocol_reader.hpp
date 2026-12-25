@@ -142,6 +142,7 @@ inline bool is_known_message_type(uint8_t type) {
         case MSG_SET_WORKOUT_PAUSED:
         case MSG_WORKOUT_LIST:
         case MSG_WORKOUT_STATE:
+        case MSG_SET_TRAINER_SIM:
             return true;
         default:
             return false;

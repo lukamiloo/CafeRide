@@ -27,6 +27,7 @@ import {
   MSG_SET_WORKOUT_PAUSED,
   MSG_WORKOUT_LIST,
   MSG_WORKOUT_STATE,
+  MSG_SET_TRAINER_SIM,
 } from "./protocol.generated";
 
 export * from "./protocol.generated";
@@ -49,9 +50,10 @@ export interface ServerError {
 }
 
 export interface TrainerState {
-  mode: number; // 0 = off, 1 = ERG
+  mode: number; // 0 = off, 1 = ERG, 2 = SIM
   targetW: number;
   controlState: number; // 0 unavailable, 1 acquiring, 2 acquired
+  simGradeCentiPct: number; // 0.01 % units; 0 unless mode = SIM
 }
 
 export interface DeviceInfo {
@@ -175,12 +177,14 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
     }
 
     case MSG_TRAINER_STATE: {
-      // payload: mode:u8, target_w:i16, control:u8
+      // payload: mode:u8, target_w:i16, control:u8, [sim_grade_centi_pct:i16]
+      // The trailing sim grade is additive: 4-byte payloads decode as 0.
       if (len >= 4) {
         msg.trainerState = {
           mode: view.getUint8(3),
           targetW: view.getInt16(4, true),
           controlState: view.getUint8(6),
+          simGradeCentiPct: len >= 6 ? view.getInt16(7, true) : 0,
         };
       }
       break;
@@ -211,11 +215,13 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
         const rssi = view.getInt8(offset + 1);
         const connected = view.getUint8(offset + 2) !== 0;
         offset += 3;
+        if (offset + 1 > end) break;
         const idLen = view.getUint8(offset);
         offset += 1;
         if (offset + idLen > end) break;
         const id = textDecoder.decode(new Uint8Array(bytes, offset, idLen));
         offset += idLen;
+        if (offset + 1 > end) break;
         const nameLen = view.getUint8(offset);
         offset += 1;
         if (offset + nameLen > end) break;
@@ -334,6 +340,20 @@ export function encodeSetTargetPower(mode: number, watts: number): Uint8Array {
   out[4] = watts & 0xff;
   out[5] = (watts >> 8) & 0xff;
   out[6] = 0;
+  return out;
+}
+
+// Build a SET_TRAINER_SIM frame: grade_centi_pct:i16 LE (0.01 % units).
+// Payload is exactly 2 bytes (no trailing pad), clamped to [-2000, +2000].
+export function encodeSetTrainerSimGrade(gradeCentiPct: number): Uint8Array {
+  const clamped = Math.max(-2000, Math.min(2000, Math.trunc(gradeCentiPct)));
+  const raw = clamped & 0xffff;
+  const out = new Uint8Array(5);
+  out[0] = MSG_SET_TRAINER_SIM;
+  out[1] = 2; // payload length (little-endian u16)
+  out[2] = 0;
+  out[3] = raw & 0xff;
+  out[4] = (raw >> 8) & 0xff;
   return out;
 }
 

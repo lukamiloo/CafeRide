@@ -6,11 +6,21 @@ import {
   TRAINER_CONTROL_AVAILABLE,
   TRAINER_CONTROL_UNAVAILABLE,
   TRAINER_MODE_ERG,
+  TRAINER_MODE_SIM,
 } from "@caferide/core";
 import type { AppState } from "../../app/store";
 import type { TrainerClient } from "../../app/trainer-client";
 
 type ErgUiState = Pick<AppState, "connected" | "sourceConnected" | "trainerState">;
+
+// Format a simulation grade (0.01 % units) like the in-game/HUD grade label:
+// signed one decimal, e.g. 390 -> "+3.9%", -250 -> "-2.5%", 0 -> "0.0%".
+export function formatSimGrade(centiPct: number): string {
+  const grade = centiPct / 100;
+  const abs = Math.abs(grade).toFixed(1);
+  const sign = grade > 0.05 ? "+" : grade < -0.05 ? "-" : "";
+  return `${sign}${abs}%`;
+}
 
 export class ErgPodView {
   readonly el: HTMLElement;
@@ -125,12 +135,17 @@ export class ErgPodView {
     } else if (!trainerState) {
       this.statusEl.textContent = "waiting for trainer…";
     } else {
+      const sim = trainerState.mode === TRAINER_MODE_SIM;
       switch (trainerState.controlState) {
         case TRAINER_CONTROL_ACQUIRED:
-          this.statusEl.textContent = on ? `ERG on · ${trainerState.targetW} W` : "ERG off";
+          this.statusEl.textContent = on
+            ? `ERG on · ${trainerState.targetW} W`
+            : sim
+              ? `SIM · ${formatSimGrade(trainerState.simGradeCentiPct)}`
+              : "ERG off";
           break;
         case TRAINER_CONTROL_AVAILABLE:
-          this.statusEl.textContent = on ? "requesting control…" : "ERG off";
+          this.statusEl.textContent = on || sim ? "requesting control…" : "ERG off";
           break;
         default:
           this.statusEl.textContent = sourceConnected

@@ -71,6 +71,8 @@ private:
                          const std::string& chr);
     bool send_target_power(SimpleBLE::Peripheral& trainer, const std::string& svc,
                            const std::string& chr, int watts);
+    bool send_simulation_params(SimpleBLE::Peripheral& trainer, const std::string& svc,
+                                const std::string& chr, int grade_centi_pct);
     static int8_t clamp_rssi(SimpleBLE::Peripheral& p);
     static ParsedAdvert classify(SimpleBLE::Peripheral& p);
 
@@ -94,7 +96,7 @@ private:
     void handle_link_health(Clock::time_point now);
     void handle_selection_changes(Clock::time_point now, const uint32_t gens[3],
                                   const std::string overrides[3]);
-    void apply_erg_targets();
+    void apply_trainer_targets();
     void begin_session();
     void cleanup_session(SimpleBLE::Adapter* adapter);
     void step_session(SimpleBLE::Adapter& adapter);
@@ -119,6 +121,7 @@ private:
     std::string hr_svc_, hr_chr_;
     std::string csc_svc_, csc_chr_;
     bool ctl_write_request_ = false;
+    bool sim_unsupported_ = false; // FTMS 0x11 rejected with 0x02/0x03
     bool scanning_ = false;
     Clock::time_point scan_deadline_{};
     uint32_t scan_seen_ = 0;

@@ -15,6 +15,7 @@ import {
   MSG_SENSOR_DATA,
   MSG_SENSOR_LIST,
   MSG_SET_TARGET_POWER,
+  MSG_SET_TRAINER_SIM,
   MSG_SET_WORKOUT_PAUSED,
   MSG_START_WORKOUT,
   MSG_STOP_WORKOUT,
@@ -23,6 +24,7 @@ import {
   MSG_WORKOUT_STATE,
   TRAINER_CONTROL_ACQUIRED,
   TRAINER_MODE_ERG,
+  TRAINER_MODE_SIM,
   WORKOUT_PAUSE_USER,
   WORKOUT_STATUS_PAUSED,
   decodeFrame,
@@ -31,6 +33,7 @@ import {
   encodeScan,
   encodeSelectDevice,
   encodeSetTargetPower,
+  encodeSetTrainerSimGrade,
   encodeSetWorkoutPaused,
   encodeStartWorkout,
   encodeStopWorkout,
@@ -92,6 +95,9 @@ const PAUSE_WORKOUT_HEX = "0e010001";
 const WORKOUT_LIST_HEX = `0f2600${WORKOUT_PAYLOAD_HEX}`;
 const WORKOUT_STATE_HEX =
   "102b0002010277310a53776565742053706f740103095468726573686f6c642c017800f5005abc020000d2040000";
+const SET_TRAINER_SIM_HEX = "1102008601";
+// TRAINER_STATE with trailing sim_grade_centi_pct = 390 (0x86 0x01), mode SIM.
+const TRAINER_STATE_SIM_HEX = "060600020000028601";
 
 const GOLDEN_WORKOUT: Workout = {
   id: "",
@@ -119,10 +125,11 @@ const ALL_GOLDENS: Array<{ type: number; name: string; hex: string }> = [
   { type: MSG_SET_WORKOUT_PAUSED, name: "SET_WORKOUT_PAUSED", hex: PAUSE_WORKOUT_HEX },
   { type: MSG_WORKOUT_LIST, name: "WORKOUT_LIST", hex: WORKOUT_LIST_HEX },
   { type: MSG_WORKOUT_STATE, name: "WORKOUT_STATE", hex: WORKOUT_STATE_HEX },
+  { type: MSG_SET_TRAINER_SIM, name: "SET_TRAINER_SIM", hex: SET_TRAINER_SIM_HEX },
 ];
 
 describe("protocol constants", () => {
-  it("maps the 16 message types to 0x01..0x10", () => {
+  it("maps the 17 message types to 0x01..0x11", () => {
     expect([
       MSG_SENSOR_DATA,
       MSG_SENSOR_LIST,
@@ -140,12 +147,14 @@ describe("protocol constants", () => {
       MSG_SET_WORKOUT_PAUSED,
       MSG_WORKOUT_LIST,
       MSG_WORKOUT_STATE,
-    ]).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+      MSG_SET_TRAINER_SIM,
+    ]).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
   });
 
   it("pins the enum values used by the golden vectors", () => {
     expect(ERR_BLE_CONNECT).toBe(4);
     expect(TRAINER_MODE_ERG).toBe(1);
+    expect(TRAINER_MODE_SIM).toBe(2);
     expect(TRAINER_CONTROL_ACQUIRED).toBe(2);
     expect(DEVICE_KIND_TRAINER).toBe(0);
     expect(DEVICE_KIND_HR).toBe(1);
@@ -157,8 +166,8 @@ describe("protocol constants", () => {
 });
 
 describe("golden vectors decode for every message type", () => {
-  it("covers 0x01..0x10 with well-formed frames", () => {
-    expect(ALL_GOLDENS).toHaveLength(16);
+  it("covers 0x01..0x11 with well-formed frames", () => {
+    expect(ALL_GOLDENS).toHaveLength(17);
     for (const golden of ALL_GOLDENS) {
       const bytes = bytesFromHex(golden.hex);
       expect(bytes[0]).toBe(golden.type);
@@ -214,12 +223,40 @@ describe("golden vectors decode for every message type", () => {
       mode: 1,
       targetW: 250,
       controlState: 2,
+      simGradeCentiPct: 0,
     });
     // Same frame with target_w = -100 (0xff9c -> 9c ff).
     expect(decodeHex("060400019cff02")?.trainerState).toEqual({
       mode: 1,
       targetW: -100,
       controlState: 2,
+      simGradeCentiPct: 0,
+    });
+  });
+
+  it("decodes trailing TRAINER_STATE sim_grade_centi_pct and defaults old frames to 0", () => {
+    expect(decodeHex(TRAINER_STATE_SIM_HEX)?.trainerState).toEqual({
+      mode: TRAINER_MODE_SIM,
+      targetW: 0,
+      controlState: 2,
+      simGradeCentiPct: 390,
+    });
+    // Negative grade: -250 centi-percent = 0xff06 -> 06 ff.
+    expect(decodeHex("0606000200000206ff")?.trainerState).toEqual({
+      mode: TRAINER_MODE_SIM,
+      targetW: 0,
+      controlState: 2,
+      simGradeCentiPct: -250,
+    });
+    // A 4-byte payload (no trailing field) still decodes with sim grade 0.
+    expect(decodeHex(TRAINER_STATE_HEX)?.trainerState?.simGradeCentiPct).toBe(0);
+    // A 5-byte payload (partial trailing field) defaults to 0 as well.
+    const partial = new Uint8Array([MSG_TRAINER_STATE, 5, 0, 1, 0xfa, 0x00, 2, 0x86]);
+    expect(decodeFrame(toBuffer(partial))?.trainerState).toEqual({
+      mode: 1,
+      targetW: 250,
+      controlState: 2,
+      simGradeCentiPct: 0,
     });
   });
 
@@ -271,6 +308,17 @@ describe("client-to-server encoders", () => {
     expectFrame(encodeSetTargetPower(1, 250), SET_TARGET_POWER_HEX, MSG_SET_TARGET_POWER);
     expectFrame(encodeSetTargetPower(0, 0), "05040000000000", MSG_SET_TARGET_POWER);
     expectFrame(encodeSetTargetPower(1, 300), "050400012c0100", MSG_SET_TARGET_POWER);
+  });
+
+  it("encodeSetTrainerSimGrade: exact 2-byte signed i16 LE payload, clamped ±2000", () => {
+    expectFrame(encodeSetTrainerSimGrade(390), SET_TRAINER_SIM_HEX, MSG_SET_TRAINER_SIM);
+    expect(hexOf(encodeSetTrainerSimGrade(390))).toBe("1102008601");
+    expect(hexOf(encodeSetTrainerSimGrade(390))).toHaveLength(10); // 5 bytes = 3 header + 2 payload
+    // Zero, negative, and clamps at ±20 % ([-2000, +2000] centi-percent).
+    expectFrame(encodeSetTrainerSimGrade(0), "1102000000", MSG_SET_TRAINER_SIM);
+    expectFrame(encodeSetTrainerSimGrade(-250), "11020006ff", MSG_SET_TRAINER_SIM);
+    expectFrame(encodeSetTrainerSimGrade(2500), "110200d007", MSG_SET_TRAINER_SIM);
+    expectFrame(encodeSetTrainerSimGrade(-2500), "11020030f8", MSG_SET_TRAINER_SIM);
   });
 
   it("encodeScan is an empty payload frame", () => {
@@ -363,7 +411,7 @@ describe("decodeFrame truncation and prefix budget safety", () => {
   });
 
   it("decodes an empty payload for every message type without throwing", () => {
-    for (let type = 1; type <= 16; type++) {
+    for (let type = 1; type <= 17; type++) {
       const frame = new Uint8Array([type, 0, 0]);
       const msg = decodeFrame(toBuffer(frame));
       expect(msg, `type ${type}`).not.toBeNull();
@@ -426,6 +474,48 @@ describe("decodeFrame malformed payload resilience", () => {
       toBuffer(frameBytes(MSG_ERROR, [4, 0, 20, 0, 0x61, 0x62, 0x63])),
     );
     expect(msg?.error).toEqual({ code: 4, message: "abc" });
+  });
+
+  it("stops parsing DEVICE_LIST when a record is truncated at exact budget boundaries", () => {
+    // Record truncated right after the 3-byte kind/rssi/connected prefix:
+    // the old decoder read id_len past the declared payload end (threw when
+    // the frame ended there, or read trailing bytes when extra data existed).
+    expect(() =>
+      decodeFrame(toBuffer(frameBytes(MSG_DEVICE_LIST, [1, 0, 0xce, 1]))),
+    ).not.toThrow();
+    expect(
+      decodeFrame(toBuffer(frameBytes(MSG_DEVICE_LIST, [1, 0, 0xce, 1])))?.devices,
+    ).toEqual([]);
+
+    // Truncated right after the id bytes (missing name_len).
+    const idOnly = [1, 0, 0xce, 1, 2, 0x54, 0x31];
+    expect(() => decodeFrame(toBuffer(frameBytes(MSG_DEVICE_LIST, idOnly)))).not.toThrow();
+    expect(decodeFrame(toBuffer(frameBytes(MSG_DEVICE_LIST, idOnly)))?.devices).toEqual([]);
+
+    // Truncated mid-id: id_len claims 5 bytes but only 2 are present.
+    const midId = [1, 0, 0xce, 1, 5, 0x54, 0x31];
+    expect(decodeFrame(toBuffer(frameBytes(MSG_DEVICE_LIST, midId)))?.devices).toEqual([]);
+
+    // Truncated name bytes: valid id then name_len claims more than remains.
+    const midName = [1, 0, 0xce, 1, 2, 0x54, 0x31, 9, 0x48];
+    expect(decodeFrame(toBuffer(frameBytes(MSG_DEVICE_LIST, midName)))?.devices).toEqual([]);
+
+    // Trailing bytes beyond the declared length must not be consumed as a
+    // id_len/name_len continuation of a truncated record.
+    const truncated = frameBytes(MSG_DEVICE_LIST, [1, 0, 0xce, 1]);
+    const padded = new Uint8Array([...truncated, 2, 0x54, 0x31, 2, 0x48, 0x49]);
+    expect(() => decodeFrame(toBuffer(padded))).not.toThrow();
+    expect(decodeFrame(toBuffer(padded))?.devices).toEqual([]);
+
+    // A complete record followed by a truncated second record keeps the first.
+    const mixed = [
+      2,
+      0, 0xce, 1, 2, 0x54, 0x31, 6, 0x48, 0x61, 0x6d, 0x6d, 0x65, 0x72,
+      0, 0xc4, 0, 5, 0x48,
+    ];
+    expect(decodeFrame(toBuffer(frameBytes(MSG_DEVICE_LIST, mixed)))?.devices).toEqual([
+      { kind: 0, rssi: -50, connected: true, id: "T1", name: "Hammer" },
+    ]);
   });
 
   it("stops parsing DEVICE_LIST/WORKOUT_LIST when records run out", () => {

@@ -94,6 +94,15 @@ public:
         return true;
     }
 
+    bool sim_active() const override { return ctrl_.sim_active(); }
+    int sim_grade_centi_pct() const override { return ctrl_.sim_grade_centi_pct(); }
+
+    bool set_simulation(int grade_centi_pct) override {
+        if (!trainer_connected_.load()) return false;
+        ctrl_.post_simulation(grade_centi_pct);
+        return true;
+    }
+
     void release_control() override {
         ctrl_.release();
     }

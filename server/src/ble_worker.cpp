@@ -160,6 +160,31 @@ bool BleWorker::send_target_power(Peripheral& trainer, const std::string& svc,
            ble::ControlPoint::Result::Ok;
 }
 
+bool BleWorker::send_simulation_params(Peripheral& trainer, const std::string& svc,
+                                       const std::string& chr, int grade_centi_pct) {
+    const int grade =
+        ble::FtmsCommandCodec::clamp_sim_grade_centi_pct(grade_centi_pct);
+    const ByteArray data(ble::FtmsCommandCodec::simulation_params(grade));
+    ctrl_.clear_response();
+    std::printf("[ble] set simulation grade %d (0.01%%)\n", grade);
+    if (!write_control(trainer, svc, chr, data)) return false;
+    const auto result =
+        ctrl_.await_response(ble::FtmsCommandCodec::kOpcodeSetSimulationParams);
+    if (result == ble::ControlPoint::Result::Ok) return true;
+    if (result == ble::ControlPoint::Result::Rejected) {
+        const uint8_t code = ctrl_.last_result_code();
+        if (code == ble::FtmsCommandCodec::kResultOpNotSupported ||
+            code == ble::FtmsCommandCodec::kResultInvalidParameter) {
+            sim_unsupported_ = true;
+            std::printf(
+                "[ble] trainer rejected simulation parameters (result 0x%02x); "
+                "disabling simulation writes for this connection\n",
+                code);
+        }
+    }
+    return false;
+}
+
 int8_t BleWorker::clamp_rssi(Peripheral& p) {
     try {
         const int16_t r = p.rssi();
@@ -229,6 +254,7 @@ void BleWorker::disconnect_trainer_link() {
     trainer_cps_chr_.clear();
     trainer_ctl_chr_.clear();
     ctl_write_request_ = false;
+    sim_unsupported_ = false;
     ctrl_.reset();
     trainer_connected_.store(false);
 }
@@ -299,6 +325,7 @@ bool BleWorker::connect_trainer(Peripheral& candidate) {
         trainer_cps_chr_.clear();
         trainer_ctl_chr_.clear();
         ctl_write_request_ = false;
+        sim_unsupported_ = false;
         ctrl_.reset();
         std::printf("[ble] connecting to trainer %s (%s)\n",
                     candidate.identifier().c_str(), candidate.address().c_str());
@@ -687,20 +714,60 @@ void BleWorker::handle_selection_changes(Clock::time_point now, const uint32_t g
     }
 }
 
-void BleWorker::apply_erg_targets() {
-    int watts = -1;
-    if (!ctrl_.take_desired(watts)) return;
-    const bool redundant = ctrl_.has_control() &&
-                           watts == ctrl_.target_w() &&
-                           ctrl_.erg_active() == (watts > 0);
+void BleWorker::apply_trainer_targets() {
+    ble::ControlPoint::DesiredCommand cmd;
+    if (!ctrl_.take_desired(cmd)) return;
+
+    // Skip writes that would not change the confirmed trainer state. Compare
+    // the full desired command (mode + value), so leaving SIM for OFF still
+    // sends 0x05 00 00 even though the wattage is already 0.
+    const bool redundant = ctrl_.has_control() && [&] {
+        using Mode = ble::ControlPoint::DesiredMode;
+        switch (cmd.mode) {
+            case Mode::Erg:
+                return ctrl_.erg_active() && !ctrl_.sim_active() &&
+                       cmd.watts == ctrl_.target_w();
+            case Mode::Off:
+                return !ctrl_.erg_active() && !ctrl_.sim_active() &&
+                       ctrl_.target_w() == 0;
+            case Mode::Sim:
+                return ctrl_.sim_active() && !ctrl_.erg_active() &&
+                       cmd.grade_centi_pct == ctrl_.sim_grade_centi_pct();
+        }
+        return false;
+    }();
     if (redundant) return;
+
     Peripheral& trainer = links_[kTrainer].peripheral;
     if (trainer_ftms_svc_.empty() || trainer_ctl_chr_.empty()) {
         std::printf("[ble] ERG ignored: trainer has no control point\n");
-    } else if (!ctrl_.has_control() &&
-               !request_control(trainer, trainer_ftms_svc_, trainer_ctl_chr_)) {
+        return;
+    }
+
+    if (cmd.mode == ble::ControlPoint::DesiredMode::Sim) {
+        if (sim_unsupported_) return; // rejected once; don't retry every tick
+        if (!ctrl_.has_control() &&
+            !request_control(trainer, trainer_ftms_svc_, trainer_ctl_chr_)) {
+            std::printf("[ble] simulation ignored: control not granted\n");
+            return;
+        }
+        if (send_simulation_params(trainer, trainer_ftms_svc_, trainer_ctl_chr_,
+                                   cmd.grade_centi_pct)) {
+            ctrl_.apply_simulation(cmd.grade_centi_pct);
+        }
+        return;
+    }
+
+    // Off / Erg: existing Set Target Power path. Off always writes 0 W so a
+    // prior SIM or ERG state is released instead of leaving a lingering brake.
+    const int watts =
+        cmd.mode == ble::ControlPoint::DesiredMode::Erg ? cmd.watts : 0;
+    if (!ctrl_.has_control() &&
+        !request_control(trainer, trainer_ftms_svc_, trainer_ctl_chr_)) {
         std::printf("[ble] ERG ignored: control not granted\n");
-    } else if (send_target_power(trainer, trainer_ftms_svc_, trainer_ctl_chr_, watts)) {
+        return;
+    }
+    if (send_target_power(trainer, trainer_ftms_svc_, trainer_ctl_chr_, watts)) {
         ctrl_.apply_target(watts);
     }
 }
@@ -728,6 +795,7 @@ void BleWorker::begin_session() {
     }
     trainer_connected_.store(false);
     cadence_sensor_connected_.store(false);
+    sim_unsupported_ = false;
     ctrl_.reset();
 }
 
@@ -744,6 +812,7 @@ void BleWorker::cleanup_session(SimpleBLE::Adapter* adapter) {
     }
     trainer_connected_.store(false);
     cadence_sensor_connected_.store(false);
+    sim_unsupported_ = false;
     ctrl_.reset();
 }
 
@@ -804,8 +873,8 @@ void BleWorker::step_session(SimpleBLE::Adapter& adapter) {
         }
     }
 
-    // 4. Trainer ERG target writes (only depend on the trainer slot).
-    if (links_[kTrainer].active) apply_erg_targets();
+    // 4. Trainer control writes (only depend on the trainer slot).
+    if (links_[kTrainer].active) apply_trainer_targets();
 }
 
 void BleWorker::sleep_retry() {

@@ -5,7 +5,9 @@
 // main.ts/router stays constructor(store, client, callbacks), el, onShow,
 // onHide, setError and clearError.
 import {
+  TRAINER_CONTROL_UNAVAILABLE,
   TRAINER_MODE_ERG,
+  TRAINER_MODE_SIM,
   WORKOUT_STATUS_IDLE,
   type SensorSample,
   type TelemetryClient,
@@ -21,7 +23,7 @@ import { TrainerClient } from "../app/trainer-client";
 import { MetricCard } from "../components/metric-card";
 import { RiderTelemetry } from "../game/pixel-trail/rider-telemetry";
 import { ErgPodView } from "./ride/erg-pod-view";
-import { FreeRideFlow } from "./ride/free-ride-flow";
+import { FreeRideFlow, type FreeRideRideState } from "./ride/free-ride-flow";
 import { HudLauncher } from "./ride/hud-launcher";
 import { WorkoutRideView } from "./ride/workout-ride-view";
 
@@ -48,6 +50,7 @@ export class RideScreen {
   // latest power/cadence as the game, fed once from the sample stream.
   private readonly telemetry = new RiderTelemetry();
   private prefs: UserPreferences = loadPreferences();
+  private screenVisible = false;
   private disposed = false;
 
   constructor(
@@ -92,6 +95,7 @@ export class RideScreen {
       {
         onHome: () => this.callbacks.onHome(),
         onOpenPicker: () => this.handlePickerOpen(),
+        onRideState: (state) => this.handleRideState(state),
       },
       this.telemetry,
     );
@@ -121,18 +125,23 @@ export class RideScreen {
   }
 
   onShow(): void {
+    this.screenVisible = true;
     this.freeRide.show(true);
+    this.syncTrainerResistance();
   }
 
   onHide(): void {
+    this.screenVisible = false;
     this.hud.clearRideState();
     if (this.isWorkoutActive()) {
-      // An active workout owns the trainer; only drop any queued manual target.
-      this.trainerClient.release(this.isErgActive(), false);
+      // An active workout owns the trainer; only drop any queued manual target
+      // or simulation frame.
+      this.trainerClient.release(this.isTrainerActive(), false);
     } else {
-      this.trainerClient.release(this.isErgActive());
+      this.trainerClient.release(this.isTrainerActive());
     }
     this.freeRide.show(false);
+    this.syncTrainerResistance();
   }
 
   // ---- Errors --------------------------------------------------------------
@@ -151,9 +160,10 @@ export class RideScreen {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.screenVisible = false;
     for (const dispose of this.disposers) dispose();
     this.disposers.length = 0;
-    this.trainerClient.release(this.isErgActive(), !this.isWorkoutActive());
+    this.trainerClient.release(this.isTrainerActive(), !this.isWorkoutActive());
     this.ergPod.dispose();
     this.workoutView.dispose();
     this.freeRide.dispose();
@@ -164,8 +174,19 @@ export class RideScreen {
   // ---- Orchestration -------------------------------------------------------
 
   private handlePickerOpen(): void {
-    this.trainerClient.release(this.isErgActive());
+    // Opening the picker releases both manual ERG and active simulation.
+    this.trainerClient.release(this.isTrainerActive());
     this.hud.clearRideState();
+    this.syncTrainerResistance();
+  }
+
+  private handleRideState(state: FreeRideRideState): void {
+    if (state.finished) {
+      // Finishing a trail leaves the trainer neutral immediately; Ride again
+      // re-enters simulation once the new ride's grade signal arrives.
+      this.trainerClient.release(this.isTrainerActive());
+    }
+    this.syncTrainerResistance();
   }
 
   private isWorkoutActive(): boolean {
@@ -173,8 +194,35 @@ export class RideScreen {
     return st !== null && st.status !== WORKOUT_STATUS_IDLE;
   }
 
-  private isErgActive(): boolean {
-    return this.store.state.trainerState?.mode === TRAINER_MODE_ERG;
+  private isTrainerActive(): boolean {
+    const mode = this.store.state.trainerState?.mode;
+    return mode === TRAINER_MODE_ERG || mode === TRAINER_MODE_SIM;
+  }
+
+  // Mirror the live trail grade to the trainer while Free Ride owns it:
+  // visible Ride screen, trail riding (not picker/finished), connected with a
+  // controllable trainer, manual ERG off and no active/paused/finished workout.
+  // TrainerClient handles initial/immediate sends, throttling, retry and
+  // synchronous cancellation when ERG/workout/lifecycle takes over.
+  private syncTrainerResistance(): void {
+    if (this.disposed) return;
+    const state = this.store.state;
+    const trainerState = state.trainerState;
+    const eligible =
+      this.screenVisible &&
+      !this.isWorkoutActive() &&
+      this.freeRide.isRiding &&
+      !this.freeRide.isFinished &&
+      state.connected &&
+      state.sourceConnected &&
+      trainerState !== null &&
+      trainerState.controlState !== TRAINER_CONTROL_UNAVAILABLE &&
+      trainerState.mode !== TRAINER_MODE_ERG;
+    this.trainerClient.syncSimulationGrade({
+      eligible,
+      gradePct: this.freeRide.currentGradePct,
+      trainerState,
+    });
   }
 
   private syncFromStore(): void {
@@ -186,10 +234,12 @@ export class RideScreen {
   private syncTrainer(): void {
     if (this.isWorkoutActive()) {
       // Starting (or running) a workout takes over trainer control; cancel any
-      // stale manual ERG target without sending an OFF frame the backend rejects.
-      this.trainerClient.release(this.isErgActive(), false);
+      // stale manual ERG target or simulation frame without sending an OFF
+      // frame the backend rejects.
+      this.trainerClient.release(this.isTrainerActive(), false);
     }
     this.ergPod.update(this.store.state);
+    this.syncTrainerResistance();
   }
 
   private syncWorkout(): void {
@@ -197,11 +247,12 @@ export class RideScreen {
     // reconnects (they refresh automatically as soon as samples resume).
     const activeWorkout = this.isWorkoutActive();
     if (activeWorkout) {
-      this.trainerClient.release(this.isErgActive(), false);
+      this.trainerClient.release(this.isTrainerActive(), false);
     }
     this.applyLayout(activeWorkout);
     this.workoutView.update();
     this.hud.syncLifecycle();
+    this.syncTrainerResistance();
   }
 
   // Single place for root/layout visibility: workout panel vs Free Ride stage,
