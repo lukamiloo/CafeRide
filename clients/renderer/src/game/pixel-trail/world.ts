@@ -1,12 +1,13 @@
+import { BEAN_BONUS_XP, beansBefore, beansPerLap } from "./beans";
 import { sectionAt, nextSectionAfter } from "./trails";
 import type { Trail, WorldInfo } from "./types";
+
+export { BEAN_BONUS_XP } from "./beans";
 
 // ---- Tunables (one place for pacing / reward tuning) -----------------------
 export const LANDMARK_M = 1000; // postcard every ~2.5 min
 export const XP_PER_M = 0.1; // 1 km = 100 XP
 export const XP_PER_LEVEL = 250;
-export const BEAN_BONUS_XP = 25;
-export const BEANS_EVERY_M = 165;
 export const STAMP_SLOTS = 5;
 
 // Visual scroll scales directly with the rider's actual speed: 28 px per
@@ -126,7 +127,7 @@ export function worldInfo(trail: Trail, distanceM: number): WorldInfo {
       ? 0
       : Math.min((Math.floor(d / LANDMARK_M) + 1) * LANDMARK_M - d, remainingM);
   const postcardCount = Math.floor(d / LANDMARK_M);
-  const beans = Math.floor(d / BEANS_EVERY_M);
+  const beans = beansBefore(trail, d);
   const xp = Math.floor(d * XP_PER_M) + beans * BEAN_BONUS_XP;
   const level = Math.floor(xp / XP_PER_LEVEL) + 1;
   const xpInLevel = xp % XP_PER_LEVEL;
@@ -160,7 +161,12 @@ export function loopedWorldInfo(
   const total = Math.max(lapDistanceM, totalDistanceM);
   if (total <= lapDistanceM + 1e-9) return base;
   const postcardCount = Math.floor(total / LANDMARK_M);
-  const beans = Math.floor(total / BEANS_EVERY_M);
+  const completedLaps =
+    trail.distanceM > 0
+      ? Math.max(0, Math.floor((total - lapDistanceM) / trail.distanceM + 1e-6))
+      : 0;
+  const beans =
+    completedLaps * beansPerLap(trail) + beansBefore(trail, lapDistanceM);
   const xp = Math.floor(total * XP_PER_M) + beans * BEAN_BONUS_XP;
   const level = Math.floor(xp / XP_PER_LEVEL) + 1;
   const xpInLevel = xp % XP_PER_LEVEL;

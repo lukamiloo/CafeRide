@@ -3,6 +3,7 @@
 // headland lighthouse, drifting clouds, sea glints, sailboat and a boardwalk
 // road with palms and the striped beach café.
 import { BREW_BAY } from "../game/pixel-trail/biomes/brew-bay";
+import { drawBiomeElement } from "../game/pixel-trail/biomes/kit";
 import { pixelCircle, px, wrapMod } from "../game/pixel-trail/pixel";
 import type { Ctx } from "../game/pixel-trail/types";
 
@@ -151,10 +152,10 @@ export function drawHomeBackdrop(
   drawLaneMark(ctx, scrollPx);
 
   // Café corner props sitting on the boardwalk edge.
-  B.drawProp(ctx, 58, ROAD_Y + 4, 1);
-  B.drawProp(ctx, 118, ROAD_Y + 4, 0);
-  B.drawProp(ctx, 420, ROAD_Y + 4, 2);
-  B.drawProp(ctx, 446, ROAD_Y + 4, 0);
+  drawBiomeElement(ctx, B, "beach-shack", 58, ROAD_Y + 4, 0, 1);
+  drawBiomeElement(ctx, B, "palm", 118, ROAD_Y + 4, 0, 0);
+  drawBiomeElement(ctx, B, "palm-umbrella", 420, ROAD_Y + 4, 0, 2);
+  drawBiomeElement(ctx, B, "palm", 446, ROAD_Y + 4, 1, 0);
 
   // Soft bottom vignette so road dashes fade into the lower edge.
   ctx.save();

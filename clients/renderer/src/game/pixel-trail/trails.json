@@ -11,22 +11,22 @@
       "accent": "#4fd1c5",
       "estimatedMin": 15,
       "profile": {
-        "climbM": 18,
+        "climbM": 24,
         "waves": [
           {
-            "amplitudeM": 14,
-            "cycles": 1.15,
-            "phaseRad": 0
+            "amplitudeM": 12,
+            "cycles": 0.62,
+            "phaseRad": 0.013
           },
           {
-            "amplitudeM": 8,
-            "cycles": 2.4,
-            "phaseRad": 0.7
+            "amplitudeM": 6,
+            "cycles": 1.5,
+            "phaseRad": -0.5
           },
           {
-            "amplitudeM": 4,
-            "cycles": 4.1,
-            "phaseRad": 1.8
+            "amplitudeM": 3,
+            "cycles": 3.1,
+            "phaseRad": 0.9
           }
         ]
       },
@@ -63,22 +63,22 @@
       "accent": "#f0b56d",
       "estimatedMin": 20,
       "profile": {
-        "climbM": 28,
+        "climbM": 24,
         "waves": [
           {
-            "amplitudeM": 18,
-            "cycles": 1.0,
-            "phaseRad": 0
+            "amplitudeM": 28,
+            "cycles": 0.7,
+            "phaseRad": 0.12
           },
           {
-            "amplitudeM": 12,
-            "cycles": 2.1,
-            "phaseRad": 1.1
+            "amplitudeM": 10,
+            "cycles": 1.5,
+            "phaseRad": -0.5
           },
           {
-            "amplitudeM": 5,
-            "cycles": 3.6,
-            "phaseRad": 0.4
+            "amplitudeM": 4,
+            "cycles": 3.0,
+            "phaseRad": 2.0
           }
         ]
       },
@@ -108,7 +108,42 @@
           "startPct": 0.84,
           "endPct": 1
         }
-      ]
+      ],
+      "streets": {
+        "intervalM": 200,
+        "offsetM": 70,
+        "names": [
+          "Riverside Dr",
+          "Mill St",
+          "Bridge St",
+          "Old Town Rd",
+          "Market Sq",
+          "Station Rd",
+          "Park Ave",
+          "Cedar St",
+          "Elm St",
+          "Maple Ave",
+          "King St",
+          "Queen St",
+          "Church St",
+          "Foundry Ln",
+          "Harbor Rd",
+          "Canal St",
+          "Clock Tower Way",
+          "Orchard St",
+          "Garden Row",
+          "School St",
+          "Hillcrest Rd",
+          "Oak St",
+          "Willow Ln",
+          "Meadow Rd",
+          "Grove St",
+          "Sunset Blvd",
+          "Ridge Rd",
+          "Cedar Park Rd",
+          "Home St"
+        ]
+      }
     },
     {
       "id": "pinewood-pump",
@@ -118,24 +153,24 @@
       "biome": "pine",
       "distanceM": 9000,
       "accent": "#6bc58f",
-      "estimatedMin": 23,
+      "estimatedMin": 22,
       "profile": {
-        "climbM": 46,
+        "climbM": 50,
         "waves": [
           {
-            "amplitudeM": 20,
-            "cycles": 1.3,
-            "phaseRad": 0
+            "amplitudeM": 50,
+            "cycles": 0.6,
+            "phaseRad": -0.05
           },
           {
-            "amplitudeM": 11,
-            "cycles": 2.8,
-            "phaseRad": 0.6
+            "amplitudeM": 12,
+            "cycles": 1.5,
+            "phaseRad": 2.9
           },
           {
-            "amplitudeM": 5,
-            "cycles": 4.6,
-            "phaseRad": 1.4
+            "amplitudeM": 4,
+            "cycles": 3.1,
+            "phaseRad": 0.8
           }
         ]
       },
@@ -175,24 +210,34 @@
       "biome": "aurora",
       "distanceM": 12000,
       "accent": "#cfe5f7",
-      "estimatedMin": 33,
+      "estimatedMin": 42,
       "profile": {
-        "climbM": 210,
+        "climbM": 260,
         "waves": [
           {
-            "amplitudeM": 34,
-            "cycles": 1.2,
-            "phaseRad": 0
+            "amplitudeM": 55,
+            "cycles": 0.5,
+            "phaseRad": -0.4
+          },
+          {
+            "amplitudeM": 30,
+            "cycles": 1.5,
+            "phaseRad": 2.9
           },
           {
             "amplitudeM": 18,
-            "cycles": 2.6,
-            "phaseRad": 0.9
+            "cycles": 2.0,
+            "phaseRad": 0.2
           },
           {
-            "amplitudeM": 7,
+            "amplitudeM": 12,
+            "cycles": 2.7,
+            "phaseRad": 0.4
+          },
+          {
+            "amplitudeM": 5,
             "cycles": 4.3,
-            "phaseRad": 1.8
+            "phaseRad": 1.0
           }
         ]
       },
@@ -232,24 +277,24 @@
       "biome": "brew",
       "distanceM": 15000,
       "accent": "#f2b56b",
-      "estimatedMin": 39,
+      "estimatedMin": 38,
       "profile": {
-        "climbM": 68,
+        "climbM": 78,
         "waves": [
           {
-            "amplitudeM": 40,
-            "cycles": 1.3,
-            "phaseRad": 0.2
+            "amplitudeM": 66,
+            "cycles": 0.58,
+            "phaseRad": -0.178
           },
           {
             "amplitudeM": 20,
-            "cycles": 2.6,
-            "phaseRad": 0.9
+            "cycles": 1.5,
+            "phaseRad": -0.5
           },
           {
-            "amplitudeM": 9,
-            "cycles": 4.2,
-            "phaseRad": 1.7
+            "amplitudeM": 8,
+            "cycles": 3.2,
+            "phaseRad": 2.0
           }
         ]
       },
@@ -289,24 +334,29 @@
       "biome": "city",
       "distanceM": 20000,
       "accent": "#e07a6b",
-      "estimatedMin": 52,
+      "estimatedMin": 50,
       "profile": {
-        "climbM": 102,
+        "climbM": 130,
         "waves": [
           {
-            "amplitudeM": 56,
-            "cycles": 1.1,
-            "phaseRad": 0.3
+            "amplitudeM": 58,
+            "cycles": 0.65,
+            "phaseRad": -0.05
           },
           {
-            "amplitudeM": 28,
-            "cycles": 2.3,
-            "phaseRad": 1.0
+            "amplitudeM": 30,
+            "cycles": 1.5,
+            "phaseRad": 2.9
           },
           {
-            "amplitudeM": 11,
-            "cycles": 4.0,
-            "phaseRad": 0.5
+            "amplitudeM": 18,
+            "cycles": 2.5,
+            "phaseRad": 3.1
+          },
+          {
+            "amplitudeM": 7,
+            "cycles": 4.1,
+            "phaseRad": 0.6
           }
         ]
       },
@@ -336,7 +386,42 @@
           "startPct": 0.8,
           "endPct": 1
         }
-      ]
+      ],
+      "streets": {
+        "intervalM": 250,
+        "offsetM": 90,
+        "names": [
+          "Riverside Dr",
+          "Mill St",
+          "Bridge St",
+          "Old Town Rd",
+          "Market Sq",
+          "Station Rd",
+          "Park Ave",
+          "Cedar St",
+          "Elm St",
+          "Maple Ave",
+          "King St",
+          "Queen St",
+          "Church St",
+          "Foundry Ln",
+          "Harbor Rd",
+          "Canal St",
+          "Clock Tower Way",
+          "Orchard St",
+          "Garden Row",
+          "School St",
+          "Hillcrest Rd",
+          "Oak St",
+          "Willow Ln",
+          "Meadow Rd",
+          "Grove St",
+          "Sunset Blvd",
+          "Ridge Rd",
+          "Cedar Park Rd",
+          "Home St"
+        ]
+      }
     },
     {
       "id": "pinewood-ultra",
@@ -346,24 +431,29 @@
       "biome": "pine",
       "distanceM": 24000,
       "accent": "#4fd1c5",
-      "estimatedMin": 63,
+      "estimatedMin": 61,
       "profile": {
-        "climbM": 160,
+        "climbM": 185,
         "waves": [
           {
-            "amplitudeM": 62,
-            "cycles": 1.4,
-            "phaseRad": 0.4
+            "amplitudeM": 85,
+            "cycles": 1.5,
+            "phaseRad": 2.6
+          },
+          {
+            "amplitudeM": 45,
+            "cycles": 0.75,
+            "phaseRad": 0.5
           },
           {
             "amplitudeM": 30,
-            "cycles": 2.9,
-            "phaseRad": 0.8
+            "cycles": 2.5,
+            "phaseRad": 3.0
           },
           {
             "amplitudeM": 12,
-            "cycles": 4.7,
-            "phaseRad": 1.5
+            "cycles": 4.2,
+            "phaseRad": 1.2
           }
         ]
       },
@@ -403,24 +493,24 @@
       "biome": "aurora",
       "distanceM": 30000,
       "accent": "#7c5cff",
-      "estimatedMin": 78,
+      "estimatedMin": 89,
       "profile": {
-        "climbM": 500,
+        "climbM": 420,
         "waves": [
           {
-            "amplitudeM": 78,
-            "cycles": 1.25,
-            "phaseRad": 0.1
+            "amplitudeM": 90,
+            "cycles": 1.0,
+            "phaseRad": -0.314
           },
           {
-            "amplitudeM": 38,
-            "cycles": 2.7,
+            "amplitudeM": 35,
+            "cycles": 3.0,
             "phaseRad": 0.9
           },
           {
-            "amplitudeM": 15,
-            "cycles": 4.4,
-            "phaseRad": 1.8
+            "amplitudeM": 16,
+            "cycles": 2.0,
+            "phaseRad": 0.5
           }
         ]
       },
@@ -448,6 +538,696 @@
         {
           "name": "Treacherous Summit",
           "startPct": 0.74,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "toronto-waterfront",
+      "name": "Toronto Waterfront",
+      "tagline": "A flat lakefront spin past the CN Tower and Harbourfront",
+      "difficulty": "Easy",
+      "biome": "toronto",
+      "distanceM": 25000,
+      "accent": "#e0564b",
+      "estimatedMin": 63,
+      "profile": {
+        "climbM": 12,
+        "waves": [
+          {
+            "amplitudeM": 9,
+            "cycles": 1.1,
+            "phaseRad": 0.6
+          },
+          {
+            "amplitudeM": 5,
+            "cycles": 2.7,
+            "phaseRad": 2.4
+          },
+          {
+            "amplitudeM": 2.2,
+            "cycles": 5.3,
+            "phaseRad": 0.2
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Exhibition Place",
+          "startPct": 0,
+          "endPct": 0.18
+        },
+        {
+          "name": "Harbourfront",
+          "startPct": 0.18,
+          "endPct": 0.38
+        },
+        {
+          "name": "Queens Quay",
+          "startPct": 0.38,
+          "endPct": 0.58
+        },
+        {
+          "name": "Distillery Loop",
+          "startPct": 0.58,
+          "endPct": 0.8
+        },
+        {
+          "name": "Humber Bay",
+          "startPct": 0.8,
+          "endPct": 1
+        }
+      ],
+      "streets": {
+        "intervalM": 200,
+        "offsetM": 70,
+        "names": [
+          "Stadium Rd",
+          "Manitoba Dr",
+          "Strachan Ave",
+          "Niagara St",
+          "Bathurst St",
+          "Spadina Ave",
+          "Simcoe St",
+          "York St",
+          "Bay St",
+          "Yonge St",
+          "Church St",
+          "Jarvis St",
+          "Sherbourne St",
+          "Parliament St",
+          "Cherry St",
+          "Distillery Ln",
+          "Carlaw Ave",
+          "Leslie St",
+          "Greenwood Ave",
+          "Coxwell Ave",
+          "Woodbine Ave",
+          "Warden Ave",
+          "Birchmount Rd",
+          "Kennedy Rd",
+          "Midland Ave",
+          "Brimley Rd",
+          "McCowan Rd",
+          "Markham Rd",
+          "Morningside Ave",
+          "Meadowvale Rd",
+          "Port Union Rd",
+          "Rouge Hills Dr",
+          "Altona Rd",
+          "Whites Rd",
+          "Bayly St",
+          "West Shore Blvd",
+          "Liverpool Rd",
+          "Kingston Rd",
+          "Dundas St E",
+          "Queen St E",
+          "King St W",
+          "Front St W",
+          "Queens Quay W",
+          "Lake Shore Blvd",
+          "Harbour St",
+          "Richmond St",
+          "Adelaide St",
+          "Wellington St",
+          "Eastern Ave",
+          "Broadview Ave",
+          "Logan Ave",
+          "Pape Ave",
+          "Jones Ave",
+          "Bouchette St",
+          "Polson St",
+          "Tooker St"
+        ]
+      }
+    },
+    {
+      "id": "lake-ontario-century",
+      "name": "Lake Ontario Century",
+      "tagline": "One hundred flat lakeshore kilometres from Toronto to Niagara",
+      "difficulty": "Moderate",
+      "biome": "toronto",
+      "distanceM": 100000,
+      "accent": "#3f9bc9",
+      "estimatedMin": 250,
+      "profile": {
+        "climbM": 150,
+        "waves": [
+          {
+            "amplitudeM": 45,
+            "cycles": 1.35,
+            "phaseRad": 0.3
+          },
+          {
+            "amplitudeM": 22,
+            "cycles": 2.8,
+            "phaseRad": 2.2
+          },
+          {
+            "amplitudeM": 9,
+            "cycles": 5.6,
+            "phaseRad": 0.7
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Toronto Harbour",
+          "startPct": 0,
+          "endPct": 0.12
+        },
+        {
+          "name": "Humber Bay",
+          "startPct": 0.12,
+          "endPct": 0.28
+        },
+        {
+          "name": "Port Credit",
+          "startPct": 0.28,
+          "endPct": 0.44
+        },
+        {
+          "name": "Oakville Shore",
+          "startPct": 0.44,
+          "endPct": 0.6
+        },
+        {
+          "name": "Burlington Lift Bridge",
+          "startPct": 0.6,
+          "endPct": 0.76
+        },
+        {
+          "name": "Niagara Wineway",
+          "startPct": 0.76,
+          "endPct": 1
+        }
+      ],
+      "streets": {
+        "intervalM": 500,
+        "offsetM": 140,
+        "names": [
+          "Lake Shore Blvd W",
+          "Parkside Dr",
+          "Ellis Ave",
+          "Colborne Lodge Dr",
+          "Windermere Ave",
+          "Riverside Dr",
+          "Royal York Rd",
+          "Mimico Ave",
+          "Kipling Ave",
+          "Islington Ave",
+          "Royal Windsor Dr",
+          "Southdown Rd",
+          "Erin Mills Pkwy",
+          "Creditview Rd",
+          "Mississauga Rd",
+          "Hurontario St",
+          "Cawthra Rd",
+          "Dixie Rd",
+          "Tomken Rd",
+          "Kennedy Rd",
+          "McLaughlin Rd",
+          "Mavis Rd",
+          "Winston Churchill Blvd",
+          "Trafalgar Rd",
+          "Dorval Dr",
+          "Kerr St",
+          "Bronte Rd",
+          "Third Line",
+          "Fourth Line",
+          "Burloak Dr",
+          "Appleby Line",
+          "Walkers Line",
+          "Guelph Line",
+          "Brant St",
+          "Maple Ave",
+          "Waterdown Rd",
+          "Plains Rd E",
+          "King Rd",
+          "Dundurn St",
+          "Locke St",
+          "Queen St S",
+          "Main St W",
+          "Gage Ave",
+          "Kenilworth Ave N",
+          "Woodward Ave",
+          "Parkdale Ave N",
+          "Nash Rd N",
+          "Centennial Pkwy N",
+          "Lake St",
+          "Geneva St",
+          "Bunting Rd",
+          "Welland Ave",
+          "Vine St",
+          "Ontario St",
+          "Carlton St",
+          "Read Rd",
+          "Niagara St",
+          "Lakeshore Rd",
+          "Mississauga St",
+          "Queen St"
+        ]
+      }
+    },
+    {
+      "id": "vancouver-seawall",
+      "name": "Vancouver Seawall",
+      "tagline": "Sea-to-sky views from English Bay around Stanley Park",
+      "difficulty": "Moderate",
+      "biome": "vancouver",
+      "distanceM": 22000,
+      "accent": "#3fb6c9",
+      "estimatedMin": 55,
+      "profile": {
+        "climbM": 56,
+        "waves": [
+          {
+            "amplitudeM": 95,
+            "cycles": 1.0,
+            "phaseRad": 2.9
+          },
+          {
+            "amplitudeM": 24,
+            "cycles": 2.3,
+            "phaseRad": 0.6
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "English Bay",
+          "startPct": 0,
+          "endPct": 0.16
+        },
+        {
+          "name": "Stanley Park",
+          "startPct": 0.16,
+          "endPct": 0.4
+        },
+        {
+          "name": "Prospect Point",
+          "startPct": 0.4,
+          "endPct": 0.62
+        },
+        {
+          "name": "Coal Harbour",
+          "startPct": 0.62,
+          "endPct": 0.82
+        },
+        {
+          "name": "False Creek",
+          "startPct": 0.82,
+          "endPct": 1
+        }
+      ],
+      "streets": {
+        "intervalM": 200,
+        "offsetM": 60,
+        "names": [
+          "Pacific Blvd",
+          "Beach Ave",
+          "Davie St",
+          "Denman St",
+          "Robson St",
+          "Georgia St",
+          "Alberni St",
+          "Bute St",
+          "Thurlow St",
+          "Burrard St",
+          "Pipeline Rd",
+          "Stanley Park Dr",
+          "Lagoon Dr",
+          "Avison Way",
+          "Prospect Point Rd",
+          "Tatlow Walk",
+          "N Lagoon Dr",
+          "Coal Harbour Dr",
+          "Hastings St",
+          "Cordova St",
+          "Granville St",
+          "Seymour St",
+          "Homer St",
+          "Cambie St",
+          "Abbott St",
+          "Carrall St",
+          "Main St",
+          "Terminal Ave",
+          "Quebec St",
+          "Columbia St",
+          "Ontario St",
+          "Manitoba St",
+          "Athletes Way",
+          "Salt St",
+          "Fountain Way",
+          "Drake St",
+          "Davie St",
+          "Pacific St",
+          "Beach Ave",
+          "Denman St"
+        ]
+      }
+    },
+    {
+      "id": "sea-to-sky-gran-fondo",
+      "name": "Sea to Sky Gran Fondo",
+      "tagline": "A steep 40 km mountain epic from Lions Gate to Whistler",
+      "difficulty": "Hard",
+      "biome": "vancouver",
+      "distanceM": 40000,
+      "accent": "#3d8fd1",
+      "estimatedMin": 145,
+      "profile": {
+        "climbM": 800,
+        "waves": [
+          {
+            "amplitudeM": 520,
+            "cycles": 0.5,
+            "phaseRad": 0.0
+          },
+          {
+            "amplitudeM": 140,
+            "cycles": 1.5,
+            "phaseRad": 2.85
+          },
+          {
+            "amplitudeM": 42,
+            "cycles": 2.4,
+            "phaseRad": 0.3
+          },
+          {
+            "amplitudeM": 16,
+            "cycles": 4.1,
+            "phaseRad": 0.8
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Lions Gate Bridge",
+          "startPct": 0,
+          "endPct": 0.14
+        },
+        {
+          "name": "Horseshoe Bay",
+          "startPct": 0.14,
+          "endPct": 0.34
+        },
+        {
+          "name": "Furry Creek Climb",
+          "startPct": 0.34,
+          "endPct": 0.56
+        },
+        {
+          "name": "Stawamus Chief Descent",
+          "startPct": 0.56,
+          "endPct": 0.78
+        },
+        {
+          "name": "Whistler Valley Finish",
+          "startPct": 0.78,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "montreal-canal-run",
+      "name": "Montreal Canal Run",
+      "tagline": "A flat spin along the Lachine Canal into Old Montreal",
+      "difficulty": "Easy",
+      "biome": "montreal",
+      "distanceM": 18000,
+      "accent": "#d98a3d",
+      "estimatedMin": 45,
+      "profile": {
+        "climbM": 12,
+        "waves": [
+          {
+            "amplitudeM": 7,
+            "cycles": 1.2,
+            "phaseRad": 0.4
+          },
+          {
+            "amplitudeM": 3.5,
+            "cycles": 2.8,
+            "phaseRad": 1.2
+          },
+          {
+            "amplitudeM": 1.5,
+            "cycles": 5.0,
+            "phaseRad": 2.2
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Old Port",
+          "startPct": 0,
+          "endPct": 0.2
+        },
+        {
+          "name": "Lachine Canal",
+          "startPct": 0.2,
+          "endPct": 0.45
+        },
+        {
+          "name": "Atwater Market",
+          "startPct": 0.45,
+          "endPct": 0.65
+        },
+        {
+          "name": "Griffintown",
+          "startPct": 0.65,
+          "endPct": 0.85
+        },
+        {
+          "name": "Mount Royal Foothills",
+          "startPct": 0.85,
+          "endPct": 1
+        }
+      ],
+      "streets": {
+        "intervalM": 200,
+        "offsetM": 60,
+        "names": [
+          "Rue de la Commune",
+          "Rue Saint-Paul",
+          "Rue Notre-Dame O",
+          "Rue McGill",
+          "Rue William",
+          "Rue Wellington",
+          "Rue Peel",
+          "Rue de la Montagne",
+          "Rue Drummond",
+          "Rue Crescent",
+          "Rue Guy",
+          "Rue Lucien-L'Allier",
+          "Rue Atwater",
+          "Rue Charlevoix",
+          "Rue Lionel-Groulx",
+          "Rue des Seigneurs",
+          "Rue Saint-Patrick",
+          "Rue Workman",
+          "Rue Saint-Ambroise",
+          "Rue de Courcelle",
+          "Rue de l'\u00c9glise",
+          "Rue Galt",
+          "Rue Alexandra",
+          "Rue Saint-Ferdinand",
+          "Rue de Li\u00e8ge",
+          "Rue de Ch\u00e2teaubriand",
+          "Rue Beaumont",
+          "Rue de l'Acadie",
+          "Rue de l'Esplanade",
+          "Rue du Parc",
+          "Rue Hutchison",
+          "Rue Jeanne-Mance",
+          "Rue Saint-Urbain",
+          "Rue Clark",
+          "Rue Saint-Laurent",
+          "Rue Saint-Denis",
+          "Rue Berri",
+          "Rue Saint-Hubert",
+          "Rue de Bullion",
+          "Rue Drolet",
+          "Rue Henri-Julien",
+          "Rue Marie-Anne",
+          "Rue Gilford",
+          "Rue Mont-Royal"
+        ]
+      }
+    },
+    {
+      "id": "mount-royal-grind",
+      "name": "Mount Royal Grind",
+      "tagline": "A short, sharp climb up Mount Royal and a fast descent home",
+      "difficulty": "Hard",
+      "biome": "montreal",
+      "distanceM": 12000,
+      "accent": "#c2453d",
+      "estimatedMin": 53,
+      "profile": {
+        "climbM": 300,
+        "waves": [
+          {
+            "amplitudeM": 120,
+            "cycles": 0.8,
+            "phaseRad": -1.545
+          },
+          {
+            "amplitudeM": 25,
+            "cycles": 1.5,
+            "phaseRad": -0.5
+          },
+          {
+            "amplitudeM": 10,
+            "cycles": 3.0,
+            "phaseRad": 0.9
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "The Plateau",
+          "startPct": 0,
+          "endPct": 0.14
+        },
+        {
+          "name": "Peel Street Steps",
+          "startPct": 0.14,
+          "endPct": 0.32
+        },
+        {
+          "name": "Mount Royal Summit",
+          "startPct": 0.32,
+          "endPct": 0.62
+        },
+        {
+          "name": "Camillien Houde Descent",
+          "startPct": 0.62,
+          "endPct": 0.82
+        },
+        {
+          "name": "Outremont Finish",
+          "startPct": 0.82,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "redwood-rail-trail",
+      "name": "Redwood Rail Trail",
+      "tagline": "A long, nearly flat rail-trail beneath towering redwoods",
+      "difficulty": "Easy",
+      "biome": "forest",
+      "distanceM": 60000,
+      "accent": "#e0a458",
+      "estimatedMin": 150,
+      "profile": {
+        "climbM": 24,
+        "waves": [
+          {
+            "amplitudeM": 14,
+            "cycles": 0.9,
+            "phaseRad": 0.4
+          },
+          {
+            "amplitudeM": 6,
+            "cycles": 2.3,
+            "phaseRad": 1.2
+          },
+          {
+            "amplitudeM": 2.6,
+            "cycles": 4.7,
+            "phaseRad": 0.5
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Fern Hollow",
+          "startPct": 0,
+          "endPct": 0.18
+        },
+        {
+          "name": "Redwood Cathedral",
+          "startPct": 0.18,
+          "endPct": 0.4
+        },
+        {
+          "name": "Trestle Creek",
+          "startPct": 0.4,
+          "endPct": 0.6
+        },
+        {
+          "name": "Shady Mile",
+          "startPct": 0.6,
+          "endPct": 0.8
+        },
+        {
+          "name": "Mill Town",
+          "startPct": 0.8,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "mount-neverest",
+      "name": "Mount Neverest",
+      "tagline": "Twenty relentless kilometres of steep summit switchbacks",
+      "difficulty": "Extreme",
+      "biome": "alpine",
+      "distanceM": 20000,
+      "accent": "#fb923c",
+      "estimatedMin": 122,
+      "profile": {
+        "climbM": 1240,
+        "waves": [
+          {
+            "amplitudeM": 60,
+            "cycles": 1.0,
+            "phaseRad": 0.8
+          },
+          {
+            "amplitudeM": 45,
+            "cycles": 1.5,
+            "phaseRad": 2.9
+          },
+          {
+            "amplitudeM": 38,
+            "cycles": 2.0,
+            "phaseRad": 0.2
+          },
+          {
+            "amplitudeM": 18,
+            "cycles": 3.0,
+            "phaseRad": 0.5
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Base Camp",
+          "startPct": 0,
+          "endPct": 0.14
+        },
+        {
+          "name": "The Ramparts",
+          "startPct": 0.14,
+          "endPct": 0.34
+        },
+        {
+          "name": "Hairpin Hell",
+          "startPct": 0.34,
+          "endPct": 0.56
+        },
+        {
+          "name": "Thin Air Ridge",
+          "startPct": 0.56,
+          "endPct": 0.78
+        },
+        {
+          "name": "Summit Wall",
+          "startPct": 0.78,
           "endPct": 1
         }
       ]

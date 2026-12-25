@@ -10,6 +10,7 @@ import {
   sectionAt,
 } from "./trails";
 import type { Trail, TrailSection } from "./types";
+import type { BiomeId } from "./types";
 
 function section(name: string, startM: number, endM: number): TrailSection {
   return { name, startM, endM, gainM: 0, maxGradePct: 0, minGradePct: 0 };
@@ -46,6 +47,14 @@ describe("trail catalog shape", () => {
       "city-grand-tour",
       "pinewood-ultra",
       "aurora-long-night",
+      "toronto-waterfront",
+      "lake-ontario-century",
+      "vancouver-seawall",
+      "sea-to-sky-gran-fondo",
+      "montreal-canal-run",
+      "mount-royal-grind",
+      "redwood-rail-trail",
+      "mount-neverest",
     ]);
     expect(new Set(TRAILS.map((t) => t.id)).size).toBe(TRAILS.length);
     expect(TRAILS.length).toBe(trailsJson.trails.length);
@@ -62,7 +71,7 @@ describe("trail catalog shape", () => {
   it("matches raw trails.json metadata and active biomes", () => {
     const biomeIds = BIOMES.map((b) => b.id);
     expect(new Set(biomeIds).size).toBe(biomeIds.length);
-    const difficultyValues = new Set(["Easy", "Moderate", "Hard"]);
+    const difficultyValues = new Set(["Easy", "Moderate", "Hard", "Extreme"]);
 
     trailsJson.trails.forEach((raw, index) => {
       const trail = TRAILS[index];
@@ -87,7 +96,9 @@ describe("trail catalog shape", () => {
       expect(trail.biome.id).toBe(raw.biome);
       expect(biomeIds).toContain(raw.biome);
       expect(typeof trail.biome.drawFar).toBe("function");
-      expect(typeof trail.biome.drawProp).toBe("function");
+      expect(Array.isArray(trail.biome.elements)).toBe(true);
+      expect(trail.biome.elements.length).toBeGreaterThan(0);
+      for (const el of trail.biome.elements) expect(typeof el.draw).toBe("function");
       expect(typeof trail.biome.drawVerge).toBe("function");
       expect(trail.biome.sky.length).toBeGreaterThan(0);
     });
@@ -240,6 +251,114 @@ describe("sectionAt / nextSectionAfter boundary semantics", () => {
           expect(nextSectionAfter(t, list[i].startM - 0.001)).toBe(list[i]);
         }
       }
+    }
+  });
+});
+
+describe("trail catalog variety", () => {
+  const byId = (id: string): Trail => {
+    const t = getTrail(id);
+    if (!t) throw new Error(`missing trail ${id}`);
+    return t;
+  };
+  const endGrade = (t: Trail): number => t.gradePctAt(t.distanceM - 0.001);
+
+  it("offers very flat cruisers, steep climbs, a brutal mountain and 100 km routes", () => {
+    const flats = TRAILS.filter((t) => t.maxGradePct <= 1.0);
+    expect(flats.map((t) => t.id)).toEqual(
+      expect.arrayContaining([
+        "toronto-waterfront",
+        "lake-ontario-century",
+        "montreal-canal-run",
+        "redwood-rail-trail",
+      ]),
+    );
+    for (const id of ["toronto-waterfront", "lake-ontario-century", "montreal-canal-run", "redwood-rail-trail"]) {
+      expect(byId(id).maxGradePct).toBeLessThanOrEqual(1.0);
+    }
+
+    const steep = TRAILS.filter((t) => t.maxGradePct >= 7.5);
+    for (const id of ["aurora-ascent", "sea-to-sky-gran-fondo", "mount-royal-grind", "mount-neverest"]) {
+      expect(steep.map((t) => t.id)).toContain(id);
+    }
+
+    const neverest = byId("mount-neverest");
+    expect(neverest.difficulty).toBe("Extreme");
+    expect(neverest.biome.id).toBe("alpine");
+    expect(neverest.maxGradePct).toBeGreaterThanOrEqual(12);
+    expect(neverest.elevationGainM).toBeGreaterThan(1000);
+    expect(neverest.gradePctAt(0)).toBeGreaterThan(5);
+    expect(endGrade(neverest)).toBeGreaterThan(10);
+
+    const centuries = TRAILS.filter((t) => t.distanceM === 100_000);
+    expect(centuries.map((t) => t.id)).toEqual(["lake-ontario-century"]);
+    for (const t of TRAILS) expect(t.distanceM % 1000).toBe(0);
+
+    const forest = byId("redwood-rail-trail");
+    expect(forest.biome.id).toBe("forest");
+    expect(forest.distanceM).toBe(60_000);
+    expect(forest.maxGradePct).toBeLessThanOrEqual(0.5);
+  });
+
+  it("mixes grade profiles and finish types instead of climbing at every finish", () => {
+    const endsDescending = TRAILS.filter((t) => endGrade(t) <= -0.7);
+    const endsClimbing = TRAILS.filter((t) => endGrade(t) >= 2.5);
+    const endsFlat = TRAILS.filter((t) => Math.abs(endGrade(t)) <= 0.5);
+    expect(endsDescending.length).toBeGreaterThanOrEqual(5);
+    expect(endsClimbing.length).toBeGreaterThanOrEqual(4);
+    expect(endsFlat.length).toBeGreaterThanOrEqual(4);
+    // Climb-to-summit classics finish uphill.
+    for (const id of ["aurora-ascent", "city-grand-tour", "pinewood-ultra", "aurora-long-night", "mount-neverest"]) {
+      expect(endGrade(byId(id))).toBeGreaterThanOrEqual(2.5);
+    }
+    // Downhill run-outs (harbour/lighthouse, seawall, Mount Royal descent) exist.
+    for (const id of ["brew-bay", "city-trail", "brew-bay-grand-tour", "vancouver-seawall", "mount-royal-grind"]) {
+      expect(endGrade(byId(id))).toBeLessThanOrEqual(-0.7);
+    }
+    // Flat finishes: rail trails, canal path, lakeshore century, valley run-in.
+    for (const id of ["redwood-rail-trail", "lake-ontario-century", "montreal-canal-run", "toronto-waterfront", "pinewood-pump", "sea-to-sky-gran-fondo"]) {
+      expect(Math.abs(endGrade(byId(id)))).toBeLessThanOrEqual(0.5);
+    }
+    // All routes keep their finish at or above trailhead elevation.
+    for (const t of TRAILS) expect(t.elevationAt(t.distanceM)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("covers forest, alpine, Toronto, Vancouver and Montreal with landmarks and street grids", () => {
+    const biomeIds = new Set(TRAILS.map((t) => t.biome.id));
+    for (const id of ["toronto", "vancouver", "montreal", "forest", "alpine"]) {
+      expect(biomeIds.has(id as BiomeId)).toBe(true);
+    }
+    for (const biome of BIOMES) {
+      expect(biome.elements.length).toBeGreaterThanOrEqual(8);
+      const ids = biome.elements.map((e) => e.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const el of biome.elements) {
+        expect(el.weights.length).toBeGreaterThan(0);
+        expect(el.weights.some((w) => w > 0)).toBe(true);
+        expect(typeof el.draw).toBe("function");
+      }
+      if (biome.propSpacing != null) expect(biome.propSpacing).toBeGreaterThanOrEqual(190);
+    }
+    // Street signs sit on whole/declared street grids with real ordered names.
+    const toronto = byId("toronto-waterfront");
+    expect(toronto.streets?.intervalM).toBe(200);
+    expect(toronto.streets?.names).toContain("Yonge St");
+    expect(toronto.streets?.names.length).toBeGreaterThan(30);
+    expect(byId("lake-ontario-century").streets?.names).toContain("Lake Shore Blvd W");
+    expect(byId("vancouver-seawall").streets?.names).toContain("Beach Ave");
+    expect(byId("montreal-canal-run").streets?.names).toContain("Rue Peel");
+    expect(byId("city-trail").streets?.intervalM).toBe(200);
+    for (const t of TRAILS) {
+      if (!t.streets) continue;
+      const { intervalM, offsetM, names } = t.streets;
+      expect(intervalM).toBeGreaterThanOrEqual(100);
+      expect(Number.isInteger(intervalM)).toBe(true);
+      expect(offsetM).toBeGreaterThanOrEqual(0);
+      expect(offsetM).toBeLessThan(intervalM);
+      expect(names.length).toBeGreaterThanOrEqual(20);
+      for (const n of names) expect(n.length).toBeGreaterThan(2);
+      // Real street signs only on city biomes.
+      expect(["city", "toronto", "vancouver", "montreal"]).toContain(t.biome.id);
     }
   });
 });

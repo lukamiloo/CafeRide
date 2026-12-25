@@ -3,7 +3,7 @@
 // validates the JSON into Trail objects and derives grade/gain/section stats.
 import trailsJson from "./trails.json";
 import { BIOMES } from "./biomes";
-import type { Biome, Trail, TrailSection } from "./types";
+import type { Biome, Difficulty, StreetGrid, Trail, TrailSection } from "./types";
 
 interface RawWave {
   amplitudeM: number;
@@ -17,17 +17,24 @@ interface RawSection {
   endPct: number;
 }
 
+interface RawStreets {
+  intervalM?: unknown;
+  offsetM?: unknown;
+  names?: unknown;
+}
+
 interface RawTrail {
   id: string;
   name: string;
   tagline: string;
-  difficulty: Trail["difficulty"];
+  difficulty: Difficulty;
   biome: string;
   distanceM: number;
   accent: string;
   estimatedMin: number;
   profile: { climbM: number; waves: RawWave[] };
   sections: RawSection[];
+  streets?: RawStreets;
 }
 
 interface RawCatalog {
@@ -36,7 +43,12 @@ interface RawCatalog {
 }
 
 const BIOME_BY_ID = new Map<string, Biome>(BIOMES.map((b) => [b.id, b]));
-const DIFFICULTIES = new Set<Trail["difficulty"]>(["Easy", "Moderate", "Hard"]);
+const DIFFICULTIES = new Set<Trail["difficulty"]>([
+  "Easy",
+  "Moderate",
+  "Hard",
+  "Extreme",
+]);
 const TAU = Math.PI * 2;
 
 const clamp = (v: number, min: number, max: number): number =>
@@ -44,6 +56,22 @@ const clamp = (v: number, min: number, max: number): number =>
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
+}
+
+// Optional city street grid: signs every intervalM metres from offsetM,
+// labelled from names in order (cycling when a long route outruns the list).
+function parseStreets(raw: RawStreets | undefined): StreetGrid | undefined {
+  if (!raw || !isFiniteNumber(raw.intervalM) || raw.intervalM <= 0) return undefined;
+  const names = Array.isArray(raw.names)
+    ? raw.names
+        .filter((n): n is string => typeof n === "string")
+        .map((n) => n.trim())
+        .filter((n) => n.length > 0)
+    : [];
+  if (names.length === 0) return undefined;
+  const offsetM =
+    isFiniteNumber(raw.offsetM) && raw.offsetM >= 0 ? raw.offsetM : 0;
+  return { intervalM: raw.intervalM, offsetM, names };
 }
 
 function buildTrail(raw: RawTrail): Trail {
@@ -138,6 +166,7 @@ function buildTrail(raw: RawTrail): Trail {
     });
   }
 
+  const streets = parseStreets(raw.streets);
   return {
     id: raw.id,
     name: raw.name,
@@ -150,6 +179,7 @@ function buildTrail(raw: RawTrail): Trail {
     estimatedMin: Math.max(1, Math.round(raw.estimatedMin)),
     accent: raw.accent,
     sections,
+    ...(streets ? { streets } : {}),
     elevationAt,
     gradePctAt,
   };

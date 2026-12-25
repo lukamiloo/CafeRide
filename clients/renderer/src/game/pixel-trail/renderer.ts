@@ -1,9 +1,9 @@
 import { hash, line, pixelCircle, px } from "./pixel";
 import { drawHeartbeatVignette } from "./feedback";
+import { drawBiomeProp } from "./biomes/kit";
 import {
   BEAN_SCALE,
   BIKE_X,
-  LANDMARK_SCALE,
   planScene,
   RIDER_SCALE,
   ROAD_Y,
@@ -16,6 +16,7 @@ import {
   type SceneLandmark,
   type SceneLayout,
   type SceneProp,
+  type SceneStreetSign,
   type SceneZoneSign,
 } from "./scene-planner";
 import type { Biome, Ctx, VisualState, WorldInfo } from "./types";
@@ -86,7 +87,8 @@ export function drawSky(
     }
   }
 
-  const cloudMode = b.id === "neon" ? "none" : b.id === "aurora" ? "thin" : "puff";
+  const cloudMode =
+    b.id === "neon" ? "none" : b.id === "aurora" || b.id === "forest" ? "thin" : "puff";
   if (cloudMode !== "none") {
     // World-indexed cloud slots: each slot keeps its own y/identity while it
     // scrolls across, so the layer never jumps or flashes when a loop wraps.
@@ -133,10 +135,12 @@ function drawProps(ctx: Ctx, b: Biome, props: SceneProp[]): void {
     ctx.save();
     ctx.translate(prop.x, prop.baseY);
     ctx.scale(prop.scale, prop.scale);
-    b.drawProp(ctx, 0, 0, prop.index, prop.zone);
+    drawBiomeProp(ctx, b, prop.index, prop.zone);
     ctx.restore();
   }
 }
+
+const LANDMARK_KM_FONT = '800 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
 
 function drawLandmarkSign(
   ctx: Ctx,
@@ -146,20 +150,38 @@ function drawLandmarkSign(
   reduced: boolean,
 ): void {
   if (!landmark) return;
-  const post = b.id === "aurora" ? "#cfe5f7" : b.id === "neon" ? "#40306f" : "#6b4a2f";
+  const post =
+    b.id === "aurora" || b.id === "alpine"
+      ? "#cfe5f7"
+      : b.id === "neon"
+        ? "#40306f"
+        : "#6b4a2f";
+  const label = `KM ${landmark.km}`;
   ctx.save();
   ctx.translate(landmark.x, landmark.baseY);
-  ctx.scale(LANDMARK_SCALE, LANDMARK_SCALE);
-  px(ctx, 0, -24, 3, 24, post);
-  px(ctx, -10, -35, 23, 12, "#1a2236");
-  px(ctx, -10, -35, 23, 2, b.accent);
-  px(ctx, -10, -25, 23, 2, b.accent);
-  // Pixel "postcard" stamp motif.
-  px(ctx, -5, -31, 4, 3, b.warm);
-  px(ctx, 1, -31, 6, 3, b.accent);
-  px(ctx, -1, -33, 6, 1, "rgba(255,244,194,0.7)");
+  ctx.font = LANDMARK_KM_FONT;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const labelW = ctx.measureText(label).width;
+  const bw = Math.max(30, Math.ceil(labelW) + 15);
+  const left = -Math.round(bw / 2);
+  const top = -38;
+  // Post anchored on the terrain line.
+  px(ctx, -1, -26, 3, 26, post);
+  px(ctx, -1, -26, 1, 26, "rgba(255,255,255,0.18)");
+  px(ctx, -3, -2, 7, 2, "rgba(10,14,22,0.35)");
+  // Board with postcard stamp motif and readable kilometre text.
+  px(ctx, left - 1, top - 1, bw + 2, 14, "#0a0e16");
+  px(ctx, left, top, bw, 12, "#1a2236");
+  px(ctx, left, top, bw, 2, b.accent);
+  px(ctx, left, top + 10, bw, 2, b.accent);
+  px(ctx, left + 3, top + 4, 5, 5, "#f1e4cf");
+  px(ctx, left + 4, top + 5, 3, 3, b.warm);
+  px(ctx, left + 4, top + 6, 1, 1, b.accent);
+  ctx.fillStyle = "#f1e4cf";
+  ctx.fillText(label, left + 10, top + 6.5);
   const glow = reduced ? 0.45 : 0.35 + 0.25 * Math.sin(t * 5);
-  px(ctx, -12, -37, 27, 1, `rgba(246,200,95,${glow.toFixed(2)})`);
+  px(ctx, left, top - 2, bw, 1, `rgba(246,200,95,${glow.toFixed(2)})`);
   ctx.restore();
 }
 
@@ -329,6 +351,68 @@ function drawZoneSigns(
   ctx.restore();
 }
 
+const STREET_SIGN_FONT = '800 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const STREET_SIGN_MICRO_FONT = '800 5px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const STREET_SIGN_FALLBACK = {
+  board: "#1c6b4a",
+  edge: "#f4f8f2",
+  text: "#f7faf5",
+  post: "#202b36",
+};
+
+// City street-name blades at real-world street intervals. Drawn on a slim
+// pole anchored to the terrain, green/blue city blade palette per biome.
+function drawStreetSigns(
+  ctx: Ctx,
+  b: Biome,
+  signs: SceneStreetSign[],
+  slope: number,
+): void {
+  if (signs.length === 0) return;
+  const style = b.streetSign ?? STREET_SIGN_FALLBACK;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const sign of signs) {
+    const label = sign.name.toUpperCase();
+    let font = STREET_SIGN_FONT;
+    ctx.font = font;
+    let tw = ctx.measureText(label).width;
+    if (tw > 95) {
+      font = STREET_SIGN_MICRO_FONT;
+      ctx.font = font;
+      tw = ctx.measureText(label).width;
+    }
+    const bw = Math.min(112, Math.ceil(tw) + 10);
+    const bh = 11;
+    const groundY = terrainY(sign.x, slope);
+    ctx.save();
+    ctx.translate(sign.x, groundY);
+    // Slim post embedded into the terrain and a small base plate.
+    px(ctx, -2, -24, 4, 25, "#0a0e16");
+    px(ctx, -1, -23, 2, 24, style.post);
+    px(ctx, -1, -23, 1, 24, "rgba(255,255,255,0.16)");
+    px(ctx, -3, -2, 6, 2, "#0a0e16");
+    // Blade board with white border and readable street name.
+    const left = -Math.round(bw / 2);
+    const top = -23 - bh;
+    px(ctx, left - 1, top - 1, bw + 2, bh + 2, "#0a0e16");
+    px(ctx, left, top, bw, bh, style.board);
+    px(ctx, left, top, bw, 1, style.edge);
+    px(ctx, left, top + bh - 1, bw, 1, style.edge);
+    px(ctx, left, top, 1, bh, style.edge);
+    px(ctx, left + bw - 1, top, 1, bh, style.edge);
+    // Small cross-street notch at the top.
+    px(ctx, -3, top - 3, 6, 3, "#0a0e16");
+    px(ctx, -2, top - 2, 4, 2, style.board);
+    ctx.font = font;
+    ctx.fillStyle = style.text;
+    ctx.fillText(label, 0, top + bh / 2 + 0.5);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawRouteGates(
   ctx: Ctx,
   b: Biome,
@@ -441,6 +525,39 @@ function drawGround(
   }
 }
 
+// Roasted coffee bean pickup: a plump, clearly brown oval with a thick dark
+// outline and a curved centre crease. Drawn per pixel so the crease and
+// shading stay crisp at the logical canvas resolution.
+function drawCoffeeBean(ctx: Ctx, centerY: number): void {
+  const outline = "#2e1a0e";
+  const crease = "#3a1f10";
+  const shade = "#6b3f1d";
+  const body = "#9a5b2a";
+  const light = "#b9773a";
+  const glint = "#e2a55e";
+  const hw = 6.4;
+  const hh = 8.4;
+  const cy0 = Math.round(centerY);
+  for (let dy = -9; dy <= 8; dy++) {
+    for (let dx = -7; dx <= 6; dx++) {
+      const cx = dx + 0.5;
+      const cy = dy + 0.5;
+      const e = (cx / hw) ** 2 + (cy / hh) ** 2;
+      if (e > 1) continue;
+      const creaseX = Math.sin(cy * 0.4 + 0.3) * 2.1;
+      let col = body;
+      if (e > 0.68) col = outline;
+      else if (Math.abs(cx - creaseX) < 0.8 && e < 0.9) col = crease;
+      else if (cx + cy * 0.55 > 2.3) col = shade;
+      else if (cx < -1 && cy < -0.5 && cx * 0.5 + cy < -3) col = light;
+      px(ctx, dx, cy0 + dy, 1, 1, col);
+    }
+  }
+  // Small warm highlight on the upper-left shoulder.
+  px(ctx, -3, cy0 - 5, 2, 1, glint);
+  px(ctx, -4, cy0 - 4, 1, 1, glint);
+}
+
 function drawBeans(
   ctx: Ctx,
   beans: SceneBean[],
@@ -452,28 +569,11 @@ function drawBeans(
     ctx.save();
     ctx.translate(bean.x, bean.baseY);
     ctx.scale(BEAN_SCALE, BEAN_SCALE);
-    const y = -21 + bob;
-    // XP rewards are unmistakably coffee beans: an outlined golden-roast oval
-    // with a curved dark center crease and a soft highlight (no star sparkle).
-    const outline = "#3d2413";
-    px(ctx, -2, y - 4, 4, 1, outline);
-    px(ctx, -4, y - 3, 8, 2, outline);
-    px(ctx, -5, y - 1, 10, 5, outline);
-    px(ctx, -4, y + 4, 8, 1, outline);
-    px(ctx, -2, y + 5, 4, 1, outline);
-    // Roasted body with lighter top-left and darker bottom-right.
-    px(ctx, -3, y - 2, 6, 1, "#f6c85f");
-    px(ctx, -4, y - 1, 8, 4, "#d99336");
-    px(ctx, -4, y + 3, 8, 1, "#b77a20");
-    px(ctx, -3, y + 4, 6, 1, "#9c631b");
-    // Curved center crease running down the bean.
-    px(ctx, 2, y - 2, 1, 2, outline);
-    px(ctx, 1, y, 1, 2, outline);
-    px(ctx, 0, y + 2, 1, 2, outline);
-    px(ctx, -1, y + 4, 1, 1, outline);
-    // Soft glint on the upper-left shoulder.
-    px(ctx, -3, y - 2, 2, 1, "#fff4c2");
-    px(ctx, -3, y - 1, 1, 1, "#ffe7a3");
+    // Soft shadow on the road keeps the pickup visually grounded.
+    ctx.globalAlpha = 0.22;
+    px(ctx, -5, -2, 10, 2, "#0a0e16");
+    ctx.globalAlpha = 1;
+    drawCoffeeBean(ctx, -22 + bob);
     ctx.restore();
   }
 }
@@ -771,6 +871,7 @@ export function drawScene(
   drawLandmarkSign(ctx, b, layout.landmark, t, visual.reducedMotion);
   drawGround(ctx, b, layout, layout.slope);
   drawZoneSigns(ctx, b, layout.zoneSigns, layout.slope);
+  drawStreetSigns(ctx, b, layout.streetSigns, layout.slope);
   drawRouteGates(ctx, b, layout.gates, layout.slope);
   drawBeans(ctx, layout.beans, t, visual.reducedMotion);
   drawCadeRider(ctx, b, visual, t, BIKE_X, ROAD_Y, layout.slope, RIDER_SCALE);

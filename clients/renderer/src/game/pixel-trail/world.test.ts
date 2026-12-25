@@ -3,7 +3,12 @@ import { TRAILS } from "./trails";
 import type { Trail, TrailSection } from "./types";
 import {
   BEAN_BONUS_XP,
-  BEANS_EVERY_M,
+  BEAN_OFFSET_M,
+  beanSlotsInRange,
+  beansBefore,
+  beansPerLap,
+} from "./beans";
+import {
   LANDMARK_M,
   MAX_RIDE_SPEED_MPS,
   REWARDS,
@@ -18,7 +23,9 @@ import {
   worldInfo,
 } from "./world";
 
-function makeTrail(overrides: Partial<Trail> = {}): Trail {
+function makeTrail(overrides: Partial<Trail> & { gradePct?: number } = {}): Trail {
+  const { gradePct, ...trailOverrides } = overrides;
+  const grade = gradePct ?? 2.5;
   const sections: TrailSection[] = [
     { name: "Start", startM: 0, endM: 1000, gainM: 0, maxGradePct: 2.5, minGradePct: 2.5 },
     { name: "Middle", startM: 1000, endM: 2000, gainM: 0, maxGradePct: 2.5, minGradePct: 2.5 },
@@ -36,9 +43,9 @@ function makeTrail(overrides: Partial<Trail> = {}): Trail {
     estimatedMin: 6,
     accent: "#ffffff",
     sections,
-    elevationAt: (m) => Math.max(0, Math.min(m, 2500)) * 0.025,
-    gradePctAt: () => 2.5,
-    ...overrides,
+    elevationAt: (m) => Math.max(0, Math.min(m, 2500)) * (grade / 100),
+    gradePctAt: () => grade,
+    ...trailOverrides,
   };
 }
 
@@ -223,7 +230,8 @@ describe("worldInfo", () => {
     expect(after.p).toBe(1);
     expect(after.remainingM).toBe(0);
     expect(after.nextLandmarkM).toBe(0);
-    expect(after.beans).toBe(Math.floor(2500 / BEANS_EVERY_M));
+    expect(after.beans).toBe(beansPerLap(trail));
+    expect(after.beans).toBe(beansBefore(trail, 2500));
     expect(after.section).toBe(trail.sections[2]);
     expect(after.nextSection).toBeNull();
   });
@@ -247,38 +255,50 @@ describe("worldInfo", () => {
     expect(worldInfo(trail, 2499.9995).nextLandmarkM).toBe(0);
   });
 
-  it("derives beans, XP, levels, and boundaries from distance", () => {
-    expect(worldInfo(trail, 164.9).beans).toBe(0);
-    expect(worldInfo(trail, 165).beans).toBe(1);
-    expect(worldInfo(trail, 330).beans).toBe(2);
-    const at165 = worldInfo(trail, 165);
-    expect(at165.xpInLevel).toBe(Math.floor(16.5) + BEAN_BONUS_XP);
-    expect(at165.level).toBe(1);
+  it("derives grade-aware beans, XP, levels, and boundaries from distance", () => {
+    const slots = beanSlotsInRange(trail, 0, 2500);
+    expect(slots.length).toBeGreaterThan(0);
+    const first = slots[0];
+    expect(first.m).toBeGreaterThanOrEqual(BEAN_OFFSET_M);
+    expect(first.m).toBeLessThan(100);
+    expect(worldInfo(trail, first.m - 0.001).beans).toBe(0);
+    expect(worldInfo(trail, 0).beans).toBe(0);
+
+    const atFirst = worldInfo(trail, first.m);
+    const firstXp = Math.floor(first.m * 0.1) + BEAN_BONUS_XP;
+    expect(atFirst.beans).toBe(1);
+    expect(atFirst.xpInLevel).toBe(firstXp % 250);
+    expect(atFirst.level).toBe(Math.floor(firstXp / 250) + 1);
+
+    // Every sampled distance agrees with the deterministic bean schedule and
+    // XP/level bookkeeping, including at 1 km postcard boundaries.
+    for (const d of [0, 9, 165, 999, 1000, 1234.5, 1999, 2000, 2499, 2500]) {
+      const info = worldInfo(trail, d);
+      const beans = beansBefore(trail, d);
+      const xp = Math.floor(d * 0.1) + beans * BEAN_BONUS_XP;
+      expect(info.beans).toBe(beans);
+      expect(info.level).toBe(Math.floor(xp / 250) + 1);
+      expect(info.xpInLevel).toBe(xp % 250);
+    }
 
     const at999 = worldInfo(trail, 999);
-    expect(at999.beans).toBe(6);
-    expect(at999.xpInLevel).toBe(249);
-    expect(at999.level).toBe(1);
+    expect(at999.level).toBe(Math.floor((Math.floor(999 * 0.1) + at999.beans * BEAN_BONUS_XP) / 250) + 1);
+    const atFinish = worldInfo(trail, 2500);
+    expect(atFinish.beans).toBe(beansPerLap(trail));
+    const finishXp = Math.floor(2500 * 0.1) + atFinish.beans * BEAN_BONUS_XP;
+    expect(atFinish.xpInLevel).toBe(finishXp % 250);
+    expect(atFinish.level).toBe(Math.floor(finishXp / 250) + 1);
+  });
 
-    const at1000 = worldInfo(trail, 1000);
-    expect(at1000.beans).toBe(6);
-    expect(at1000.xpInLevel).toBe(0);
-    expect(at1000.level).toBe(2);
-
-    const at1999 = worldInfo(trail, 1999);
-    expect(at1999.beans).toBe(12);
-    expect(at1999.xpInLevel).toBe(249);
-    expect(at1999.level).toBe(2);
-
-    const at2000 = worldInfo(trail, 2000);
-    expect(at2000.beans).toBe(12);
-    expect(at2000.xpInLevel).toBe(0);
-    expect(at2000.level).toBe(3);
-
-    const at2500 = worldInfo(trail, 2500);
-    expect(at2500.beans).toBe(15);
-    expect(at2500.xpInLevel).toBe(125);
-    expect(at2500.level).toBe(3);
+  it("showers beans on steep climbs and rations them on flats/descents", () => {
+    const flat = makeTrail({ distanceM: 3000, gradePct: 0 });
+    const steep = makeTrail({ distanceM: 3000, gradePct: 6 });
+    const descent = makeTrail({ distanceM: 3000, gradePct: -3 });
+    const perKm = (t: Trail): number => beansPerLap(t) / (t.distanceM / 1000);
+    expect(perKm(steep)).toBeGreaterThan(perKm(flat) * 5);
+    expect(perKm(steep)).toBeGreaterThan(perKm(descent) * 8);
+    expect(perKm(flat)).toBeLessThan(6); // rarer than the old fixed 1 per 165 m
+    expect(perKm(steep)).toBeGreaterThan(25);
   });
 
   it("works with the real catalog trail sections", () => {
@@ -374,7 +394,7 @@ describe("loopedWorldInfo", () => {
     expect(info.section).toBe(base.section);
     expect(info.remainingM).toBeCloseTo(base.remainingM, 12);
     expect(info.postcardCount).toBe(2);
-    expect(info.beans).toBe(Math.floor(2200 / BEANS_EVERY_M));
+    expect(info.beans).toBe(beansPerLap(trail) + beansBefore(trail, 200));
     const xp = Math.floor(2200 * 0.1) + info.beans * BEAN_BONUS_XP;
     expect(info.level).toBe(Math.floor(xp / 250) + 1);
     expect(info.xpInLevel).toBe(xp % 250);

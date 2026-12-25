@@ -148,6 +148,11 @@
 .trail-diff-easy { color: #86d9a8; border-color: rgba(134, 217, 168, 0.65); }
 .trail-diff-moderate { color: #f6c85f; border-color: rgba(246, 200, 95, 0.65); }
 .trail-diff-hard { color: #fb9a8f; border-color: rgba(251, 154, 143, 0.65); }
+.trail-diff-extreme {
+  color: #ffe1d6;
+  border-color: rgba(255, 106, 85, 0.9);
+  background: rgba(126, 26, 18, 0.82);
+}
 
 .trail-choice-body {
   flex: 1;

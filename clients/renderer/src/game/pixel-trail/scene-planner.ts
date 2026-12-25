@@ -3,6 +3,7 @@
 // consumed by renderer.ts (which only paints). Terrain slope, prop slots,
 // landmark sign, route gates, golden beans and road marks all keep their
 // original deterministic hash seeds/offsets so visuals stay identical.
+import { beanSlotsInRange } from "./beans";
 import { hash, wrapMod } from "./pixel";
 import type { BiomeId, WorldInfo } from "./types";
 import { VISUAL_PX_PER_M } from "./world";
@@ -17,8 +18,9 @@ export const BIKE_X = 158;
 // Side-view terrain tilts with the route's real grade: screen slope (dy/dx)
 // per percent. Pivot is Cade's wheel contact, so the ground rises ahead on
 // climbs and falls away on descents while the rider stays anchored on screen.
+// The cap is raised so steep mountain grades (7-10%+) visibly pitch the road.
 const SLOPE_PER_PCT = 0.024;
-const MAX_SLOPE = 0.13;
+const MAX_SLOPE = 0.18;
 
 // Pulled-back side camera: world spacing and scroll scale by VIEW_SCALE so
 // more of the route fits on screen. Cade is drawn smaller (RIDER_SCALE) while
@@ -28,18 +30,23 @@ const VIEW_SCALE = 0.8;
 export const RIDER_SCALE = 0.64;
 export const BEAN_SCALE = 0.9;
 export const LANDMARK_SCALE = 1;
-const SCENERY_SPACING = 168;
-const SCENERY_GAP_CHANCE = 0.06;
+// Default scenery cadence; each biome may override with propSpacing to open
+// up its own rhythm (more air between elements).
+const SCENERY_SPACING = 204;
+const SCENERY_GAP_CHANCE = 0.12;
 const PROP_SCALE_BY_BIOME: Record<BiomeId, number> = {
   city: 1.35,
   brew: 1.5,
   pine: 1.6,
   aurora: 1.65,
   neon: 1.4,
+  toronto: 1.35,
+  vancouver: 1.4,
+  montreal: 1.35,
+  forest: 1.6,
+  alpine: 1.65,
 };
 
-const BEAN_SPACING = 148;
-const BEAN_OFFSET = 58;
 const DASH_SPACING = 84 * VIEW_SCALE;
 const DASH_STEP = Math.round(5 * VIEW_SCALE);
 const DASH_OFFSET = 18 * VIEW_SCALE;
@@ -83,6 +90,14 @@ export interface SceneBean {
 export interface SceneLandmark {
   x: number;
   baseY: number;
+  km: number;
+}
+
+export interface SceneStreetSign {
+  x: number;
+  baseY: number;
+  name: string;
+  index: number;
 }
 
 export type ZoneSignStyle = "climb" | "descent" | "zone";
@@ -123,6 +138,7 @@ export interface SceneLayout {
   farBase: number;
   landmark: SceneLandmark | null;
   zoneSigns: SceneZoneSign[];
+  streetSigns: SceneStreetSign[];
   gates: SceneGate[];
   props: SceneProp[];
   beans: SceneBean[];
@@ -155,7 +171,7 @@ function planProps(
   slope: number,
 ): SceneProp[] {
   const b = info.biome;
-  const spacing = SCENERY_SPACING;
+  const spacing = b.propSpacing ?? SCENERY_SPACING;
   const margin = 110;
   const baseScale = PROP_SCALE_BY_BIOME[b.id] ?? 1.4;
   const currentM = scrollPx / VISUAL_PX_PER_M;
@@ -199,7 +215,11 @@ function planLandmark(
   if (sx < -30 || sx > viewWidth + 30) return null;
   // Keep the projected x fractional: the renderer translates sprites
   // subpixel-smoothly so signs glance past instead of stepping one pixel.
-  return { x: sx, baseY: terrainY(sx + 1.5, slope) };
+  return {
+    x: sx,
+    baseY: terrainY(sx + 1.5, slope),
+    km: info.postcardCount + 1,
+  };
 }
 
 // Map-style route markers drawn in the world: a start arch, a district arch at
@@ -240,21 +260,33 @@ function planZoneSigns(
     const signM = section.startM <= 0.01 ? 4 : Math.max(0, section.startM - leadM);
     const x = BIKE_X + (signM - curM) * pxPerM;
     if (x < -110 || x > viewWidth + 110) continue;
-    const climb = section.maxGradePct >= 1.2 || section.gainM >= 8;
-    const descent = !climb && section.minGradePct <= -1.2;
-    if (climb) {
+    const climbScore = section.maxGradePct + (section.gainM >= 8 ? 0.5 : 0);
+    const descentScore = -section.minGradePct;
+    const climbing = section.maxGradePct >= 1.2 || section.gainM >= 8;
+    const descending = section.minGradePct <= -1.2;
+    const style: ZoneSignStyle =
+      climbing && descending
+        ? descentScore > climbScore
+          ? "descent"
+          : "climb"
+        : climbing
+          ? "climb"
+          : descending
+            ? "descent"
+            : "zone";
+    if (style === "climb") {
       signs.push({
         x,
         baseY: terrainY(x, slope),
-        style: "climb",
+        style,
         title: section.name,
         detail: `CLIMB UP TO ${section.maxGradePct.toFixed(1)}%`,
       });
-    } else if (descent) {
+    } else if (style === "descent") {
       signs.push({
         x,
         baseY: terrainY(x, slope),
-        style: "descent",
+        style,
         title: section.name,
         detail: `DOWN TO ${Math.abs(section.minGradePct).toFixed(1)}%`,
       });
@@ -262,7 +294,7 @@ function planZoneSigns(
       signs.push({
         x,
         baseY: terrainY(x, slope),
-        style: "zone",
+        style,
         title: section.name,
         detail: "ZONE AHEAD",
       });
@@ -271,15 +303,60 @@ function planZoneSigns(
   return signs;
 }
 
-function planBeans(scrollPx: number, viewWidth: number, slope: number): SceneBean[] {
-  const kMin = Math.floor((scrollPx - (BIKE_X + 20) / VIEW_SCALE) / BEAN_SPACING);
-  const kMax =
-    Math.ceil((scrollPx + (viewWidth - BIKE_X + 10) / VIEW_SCALE) / BEAN_SPACING);
-  const beans: SceneBean[] = [];
+// Street-name blades for city trails, placed on the trail's real street grid
+// (every intervalM metres from offsetM) so signage passes at believable,
+// consistent intervals instead of arbitrary decoration.
+function planStreetSigns(
+  info: WorldInfo,
+  scrollPx: number,
+  viewWidth: number,
+  slope: number,
+): SceneStreetSign[] {
+  const streets = info.trail.streets;
+  if (!streets || streets.names.length === 0) return [];
+  const pxPerM = VISUAL_PX_PER_M * VIEW_SCALE;
+  const curM = scrollPx / VISUAL_PX_PER_M;
+  const dMin = curM - (BIKE_X + 90) / pxPerM;
+  const dMax = curM + (viewWidth + 90 - BIKE_X) / pxPerM;
+  const { intervalM, offsetM, names } = streets;
+  const lastM = info.trail.distanceM - 0.01;
+  const kMin = Math.max(0, Math.ceil((dMin - offsetM) / intervalM));
+  const kMax = Math.min(
+    Math.floor((lastM - offsetM) / intervalM),
+    Math.floor((dMax - offsetM) / intervalM),
+  );
+  const signs: SceneStreetSign[] = [];
   for (let k = kMin; k <= kMax; k++) {
-    const x = BIKE_X + (k * BEAN_SPACING + BEAN_OFFSET - scrollPx) * VIEW_SCALE;
+    const m = offsetM + k * intervalM;
+    const x = BIKE_X + (m - curM) * pxPerM;
+    if (x < -90 || x > viewWidth + 90) continue;
+    signs.push({
+      x,
+      baseY: terrainY(x, slope),
+      name: names[wrapMod(k, names.length)],
+      index: k,
+    });
+  }
+  return signs;
+}
+
+// Coffee-bean pickups arrive on the trail's grade-aware bean schedule: sparse
+// on flats/descents, thick strings on steep and hard climbing sections.
+function planBeans(
+  info: WorldInfo,
+  scrollPx: number,
+  viewWidth: number,
+  slope: number,
+): SceneBean[] {
+  const pxPerM = VISUAL_PX_PER_M * VIEW_SCALE;
+  const curM = scrollPx / VISUAL_PX_PER_M;
+  const fromM = curM + 12 / pxPerM;
+  const toM = curM + (viewWidth + 10 - BIKE_X) / pxPerM;
+  const beans: SceneBean[] = [];
+  for (const slot of beanSlotsInRange(info.trail, fromM, toM)) {
+    const x = BIKE_X + (slot.m - curM) * pxPerM;
     if (x <= BIKE_X + 12 || x > viewWidth + 10) continue;
-    beans.push({ x, baseY: terrainY(x, slope), index: k });
+    beans.push({ x, baseY: terrainY(x, slope), index: slot.index });
   }
   return beans;
 }
@@ -360,9 +437,10 @@ export function planScene(
     farBase,
     landmark: planLandmark(info, viewWidth, slope),
     zoneSigns: planZoneSigns(info, scrollPx, viewWidth, slope),
+    streetSigns: planStreetSigns(info, scrollPx, viewWidth, slope),
     gates: planGates(info, scrollPx, viewWidth),
     props: planProps(info, scrollPx, viewWidth, slope),
-    beans: planBeans(scrollPx, viewWidth, slope),
+    beans: planBeans(info, scrollPx, viewWidth, slope),
     roadDashes,
     verges,
   };

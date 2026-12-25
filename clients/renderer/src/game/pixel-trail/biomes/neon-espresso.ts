@@ -1,5 +1,5 @@
-import { hash, px, wrapMod } from "../pixel";
-import type { Biome, Ctx } from "../types";
+import { hash, px } from "../pixel";
+import type { Biome, BiomeElement, Ctx } from "../types";
 
 function drawCityLayer(
   ctx: Ctx,
@@ -83,20 +83,29 @@ function drawFar(ctx: Ctx, offPx: number, baseY: number): void {
   drawCityLayer(ctx, offPx, 0.055, 29, "#120f2f", 108, true, 77, baseY);
 }
 
-function drawProp(ctx: Ctx, x: number, base: number, index: number): void {
-  const type = wrapMod(index, 3);
-  if (type === 0) {
-    drawBillboard(ctx, x, base, index + 10);
-  } else if (type === 1) {
-    drawNeonLamp(ctx, x, base);
-  } else {
-    drawNeonLamp(ctx, x - 10, base);
-    px(ctx, x + 5, base - 20, 14, 20, "#161638");
-    px(ctx, x + 7, base - 18, 10, 8, "#4fd1c5");
-    px(ctx, x + 8, base - 16, 8, 2, "#fb7185");
-    px(ctx, x + 9, base - 10, 6, 5, "#f6c85f");
-  }
-}
+const NEON_ELEMENTS: readonly BiomeElement[] = [
+  {
+    id: "billboard",
+    weights: [34, 34, 34],
+    draw: (ctx, x, base, variant) => drawBillboard(ctx, x, base, variant + 10),
+  },
+  {
+    id: "neon-lamp",
+    weights: [33, 33, 33],
+    draw: (ctx, x, base) => drawNeonLamp(ctx, x, base),
+  },
+  {
+    id: "neon-kiosk",
+    weights: [33, 33, 33],
+    draw: (ctx, x, base) => {
+      drawNeonLamp(ctx, x - 10, base);
+      px(ctx, x + 5, base - 20, 14, 20, "#161638");
+      px(ctx, x + 7, base - 18, 10, 8, "#4fd1c5");
+      px(ctx, x + 8, base - 16, 8, 2, "#fb7185");
+      px(ctx, x + 9, base - 10, 6, 5, "#f6c85f");
+    },
+  },
+];
 
 function drawVerge(ctx: Ctx, x: number, topY: number, variant: number): void {
   if (variant === 0) {
@@ -143,7 +152,7 @@ export const NEON_ESPRESSO: Biome = {
     "........",
   ],
   stampColors: { b: "#fb7185", w: "#4fd1c5", p: "#f6c85f", c: "#7c5cff" },
+  elements: NEON_ELEMENTS,
   drawFar,
-  drawProp,
   drawVerge,
 };

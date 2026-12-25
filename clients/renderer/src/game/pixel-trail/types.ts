@@ -1,5 +1,37 @@
 export type Ctx = CanvasRenderingContext2D;
-export type BiomeId = "brew" | "pine" | "neon" | "city" | "aurora";
+
+export type BiomeId =
+  | "brew"
+  | "pine"
+  | "neon"
+  | "city"
+  | "toronto"
+  | "vancouver"
+  | "montreal"
+  | "forest"
+  | "alpine"
+  | "aurora";
+
+export type Difficulty = "Easy" | "Moderate" | "Hard" | "Extreme";
+
+// One roadside scenery element. Biomes own their element catalogs so new
+// props can be added per biome without touching the scene planner/renderer.
+export interface BiomeElement {
+  id: string;
+  // Relative selection weight per route zone (section). A zone index past
+  // the end wraps, so every zone always has a valid mix.
+  weights: readonly number[];
+  // Paint the element relative to its terrain contact point (0, 0): negative
+  // y rises above the road, variant is a stable 0..3 style/pose seed.
+  draw(ctx: Ctx, x: number, base: number, variant: number): void;
+}
+
+export interface StreetSignStyle {
+  board: string;
+  edge: string;
+  text: string;
+  post: string;
+}
 
 export interface Biome {
   id: BiomeId;
@@ -25,11 +57,23 @@ export interface Biome {
   cloudTint: string;
   stampArt: string[];
   stampColors: Record<string, string>;
+  // Scenery cadence: world slot spacing (px before VIEW_SCALE) for roadside
+  // elements. Larger = more open space between elements.
+  propSpacing?: number;
+  // Street-name blade palette for city trails that carry a street grid.
+  streetSign?: StreetSignStyle;
+  // Roadside element catalog picked deterministically per zone + slot.
+  elements: readonly BiomeElement[];
   // Scenery hooks (world pixels -> screen pixels are handled by renderer).
   // baseY is the local horizon/ground baseline inside the canvas.
   drawFar(ctx: Ctx, offPx: number, baseY: number): void;
-  drawProp(ctx: Ctx, x: number, base: number, index: number, zone?: number): void;
   drawVerge(ctx: Ctx, x: number, topY: number, variant: number): void;
+}
+
+export interface StreetGrid {
+  intervalM: number;
+  offsetM: number;
+  names: string[];
 }
 
 export interface TrailSection {
@@ -41,13 +85,13 @@ export interface TrailSection {
   minGradePct: number;
 }
 
-// A finite Free Ride route: one scenery biome, a fixed distance and an
-// elevation profile riders can pick by distance / climbing.
+// A Free Ride route: one scenery biome, a fixed distance, an elevation
+// profile riders can pick by distance/climbing, and optional street signage.
 export interface Trail {
   id: string;
   name: string;
   tagline: string;
-  difficulty: "Easy" | "Moderate" | "Hard";
+  difficulty: Difficulty;
   biome: Biome;
   distanceM: number;
   elevationGainM: number;
@@ -55,6 +99,7 @@ export interface Trail {
   estimatedMin: number;
   accent: string;
   sections: TrailSection[];
+  streets?: StreetGrid;
   elevationAt(distanceM: number): number; // metres above trailhead
   gradePctAt(distanceM: number): number; // signed grade at this point
 }
