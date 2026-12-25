@@ -1,82 +1,35 @@
-// CafeRide binary wire protocol (v1) — TypeScript mirror of server/include/protocol.hpp.
+// CafeRide binary wire protocol (v1) — TypeScript decoder / encoders.
 //
 // Every WebSocket message is one frame:
 //   [type:u8][len:u16][payload: len bytes]
 //
 // All integers are little-endian (matches BLE FTMS byte order).
+//
+// Wire constants (message types, error codes, trainer modes/control states,
+// device kinds, metric codes/metadata, workout statuses/pause reasons) are
+// generated from protocol/spec.json into protocol.generated.ts. Edit the spec
+// and run `npm run protocol:gen`; do not hand-edit those values here.
 
-// ---- Error codes (ERROR message) ------------------------------------------
-export const ERR_SENSOR_DISCONNECTED = 1;
-export const ERR_UNKNOWN_METRIC = 2;
-export const ERR_BLE_UNAVAILABLE = 3;
-export const ERR_BLE_CONNECT = 4;
-export const ERR_TRAINER_CONTROL = 5;
-export const ERR_WORKOUT_INVALID = 6;
-export const ERR_WORKOUT_NOT_FOUND = 7;
-export const ERR_WORKOUT_ACTIVE = 8;
+import {
+  MSG_SENSOR_DATA,
+  MSG_SENSOR_LIST,
+  MSG_HEARTBEAT,
+  MSG_ERROR,
+  MSG_SET_TARGET_POWER,
+  MSG_TRAINER_STATE,
+  MSG_DEVICE_LIST,
+  MSG_SCAN,
+  MSG_SELECT_DEVICE,
+  MSG_SAVE_WORKOUT,
+  MSG_DELETE_WORKOUT,
+  MSG_START_WORKOUT,
+  MSG_STOP_WORKOUT,
+  MSG_SET_WORKOUT_PAUSED,
+  MSG_WORKOUT_LIST,
+  MSG_WORKOUT_STATE,
+} from "./protocol.generated";
 
-export const MSG_SENSOR_DATA = 0x01;
-export const MSG_SENSOR_LIST = 0x02;
-export const MSG_HEARTBEAT = 0x03;
-export const MSG_ERROR = 0x04;
-export const MSG_SET_TARGET_POWER = 0x05; // client -> server
-export const MSG_TRAINER_STATE = 0x06; // server -> client
-export const MSG_DEVICE_LIST = 0x07; // server -> client
-export const MSG_SCAN = 0x08; // client -> server
-export const MSG_SELECT_DEVICE = 0x09; // client -> server
-export const MSG_SAVE_WORKOUT = 0x0a; // client -> server
-export const MSG_DELETE_WORKOUT = 0x0b; // client -> server
-export const MSG_START_WORKOUT = 0x0c; // client -> server
-export const MSG_STOP_WORKOUT = 0x0d; // client -> server
-export const MSG_SET_WORKOUT_PAUSED = 0x0e; // client -> server
-export const MSG_WORKOUT_LIST = 0x0f; // server -> client
-export const MSG_WORKOUT_STATE = 0x10; // server -> client
-
-export const WORKOUT_STATUS_IDLE = 0;
-export const WORKOUT_STATUS_RUNNING = 1;
-export const WORKOUT_STATUS_PAUSED = 2;
-export const WORKOUT_STATUS_FINISHED = 3;
-
-export const WORKOUT_PAUSE_NONE = 0;
-export const WORKOUT_PAUSE_USER = 1;
-export const WORKOUT_PAUSE_TRAINER = 2;
-
-export const DEVICE_KIND_TRAINER = 0;
-export const DEVICE_KIND_HR = 1;
-export const DEVICE_KIND_CADENCE = 2;
-
-export const TRAINER_MODE_OFF = 0;
-export const TRAINER_MODE_ERG = 1;
-
-export const TRAINER_CONTROL_UNAVAILABLE = 0;
-export const TRAINER_CONTROL_AVAILABLE = 1;
-export const TRAINER_CONTROL_ACQUIRED = 2;
-
-export const METRIC_POWER = 0;
-export const METRIC_HEART_RATE = 1;
-export const METRIC_CADENCE = 2;
-export const METRIC_SPEED = 3;
-export const METRIC_DISTANCE = 4;
-export const METRIC_ENERGY = 5;
-
-export const METRIC_NAMES: Record<number, string> = {
-  [METRIC_POWER]: "Power",
-  [METRIC_HEART_RATE]: "Heart Rate",
-  [METRIC_CADENCE]: "Cadence",
-  [METRIC_SPEED]: "Speed",
-  [METRIC_DISTANCE]: "Distance",
-  [METRIC_ENERGY]: "Energy",
-};
-
-// Display units. Wire values are SI (m/s, m, kJ); the renderer converts.
-export const METRIC_UNITS: Record<number, string> = {
-  [METRIC_POWER]: "W",
-  [METRIC_HEART_RATE]: "bpm",
-  [METRIC_CADENCE]: "rpm",
-  [METRIC_SPEED]: "km/h",
-  [METRIC_DISTANCE]: "km",
-  [METRIC_ENERGY]: "kJ",
-};
+export * from "./protocol.generated";
 
 export interface SensorSample {
   sensorId: number;

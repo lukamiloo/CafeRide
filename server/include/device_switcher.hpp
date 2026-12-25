@@ -10,12 +10,14 @@
 #include <string>
 #include <vector>
 
+#include "protocol_generated.hpp"
+
 namespace caferide {
 
 enum class DeviceKind : uint8_t {
-    Trainer = 0,    // smart trainer (FTMS) or standalone power meter (CPS)
-    HeartRate = 1,  // heart-rate strap (0x180D)
-    Cadence = 2,    // standalone cadence sensor (CSC 0x1816)
+    Trainer = DEVICE_KIND_TRAINER,     // smart trainer (FTMS) or standalone power meter (CPS)
+    HeartRate = DEVICE_KIND_HR,        // heart-rate strap (0x180D)
+    Cadence = DEVICE_KIND_CADENCE,     // standalone cadence sensor (CSC 0x1816)
 };
 
 struct DeviceInfo {

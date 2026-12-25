@@ -7,5 +7,9 @@
   "workspaces": [
     "packages/*",
     "clients/*"
-  ]
+  ],
+  "scripts": {
+    "protocol:gen": "node scripts/gen_protocol.mjs",
+    "protocol:check": "node scripts/gen_protocol.mjs --check"
+  }
 }

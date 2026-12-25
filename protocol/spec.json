@@ -1,0 +1,258 @@
+{
+  "protocolVersion": 1,
+  "frame": {
+    "headerBytes": 3,
+    "type": "u8",
+    "length": "u16 little-endian",
+    "byteOrder": "little-endian",
+    "notes": "Every WebSocket binary message is exactly one frame: [type:u8][len:u16][payload: len bytes]. The length field counts payload bytes only."
+  },
+  "messageTypes": {
+    "MSG_SENSOR_DATA": {
+      "value": 1,
+      "name": "SENSOR_DATA",
+      "direction": "server->client",
+      "description": "Repeated sensor sample records (sensor_id:u16, metric:u8, value:f32, timestamp_ms:u32)."
+    },
+    "MSG_SENSOR_LIST": {
+      "value": 2,
+      "name": "SENSOR_LIST",
+      "direction": "server->client",
+      "description": "Repeated sensor records (sensor_id:u16, name_len:u8, UTF-8 name)."
+    },
+    "MSG_HEARTBEAT": {
+      "value": 3,
+      "name": "HEARTBEAT",
+      "direction": "server->client",
+      "description": "Server uptime in seconds (uptime_s:u32)."
+    },
+    "MSG_ERROR": {
+      "value": 4,
+      "name": "ERROR",
+      "direction": "server->client",
+      "description": "Error report (code:u16, msg_len:u16, UTF-8 message)."
+    },
+    "MSG_SET_TARGET_POWER": {
+      "value": 5,
+      "name": "SET_TARGET_POWER",
+      "direction": "client->server",
+      "description": "Manual ERG control (mode:u8, target_w:i16). Rejected while a workout is active."
+    },
+    "MSG_TRAINER_STATE": {
+      "value": 6,
+      "name": "TRAINER_STATE",
+      "direction": "server->client",
+      "description": "Current resistance mode, target and control state (mode:u8, target_w:i16, control:u8)."
+    },
+    "MSG_DEVICE_LIST": {
+      "value": 7,
+      "name": "DEVICE_LIST",
+      "direction": "server->client",
+      "description": "Discovered BLE devices (count:u8, repeated device records)."
+    },
+    "MSG_SCAN": {
+      "value": 8,
+      "name": "SCAN",
+      "direction": "client->server",
+      "description": "Request a fresh one-shot BLE scan (no payload)."
+    },
+    "MSG_SELECT_DEVICE": {
+      "value": 9,
+      "name": "SELECT_DEVICE",
+      "direction": "client->server",
+      "description": "Connect a device slot to a discovered id (kind:u8, id_len:u8, id bytes)."
+    },
+    "MSG_SAVE_WORKOUT": {
+      "value": 10,
+      "name": "SAVE_WORKOUT",
+      "direction": "client->server",
+      "description": "Create (empty id) or update a workout (id string, name string, step_count:u8, steps)."
+    },
+    "MSG_DELETE_WORKOUT": {
+      "value": 11,
+      "name": "DELETE_WORKOUT",
+      "direction": "client->server",
+      "description": "Delete a saved workout by id (id string)."
+    },
+    "MSG_START_WORKOUT": {
+      "value": 12,
+      "name": "START_WORKOUT",
+      "direction": "client->server",
+      "description": "Start a saved workout by id (id string), replacing any active workout."
+    },
+    "MSG_STOP_WORKOUT": {
+      "value": 13,
+      "name": "STOP_WORKOUT",
+      "direction": "client->server",
+      "description": "Stop the active workout and release resistance (no payload)."
+    },
+    "MSG_SET_WORKOUT_PAUSED": {
+      "value": 14,
+      "name": "SET_WORKOUT_PAUSED",
+      "direction": "client->server",
+      "description": "Manually pause or resume the active workout (paused:u8, 0=resume, 1=pause)."
+    },
+    "MSG_WORKOUT_LIST": {
+      "value": 15,
+      "name": "WORKOUT_LIST",
+      "direction": "server->client",
+      "description": "Full workout library snapshot (count:u8, repeated id/name/step records)."
+    },
+    "MSG_WORKOUT_STATE": {
+      "value": 16,
+      "name": "WORKOUT_STATE",
+      "direction": "server->client",
+      "description": "Progress snapshot for the active workout (status, pause reason, step progress, targets, timers)."
+    }
+  },
+  "enums": {
+    "errorCodes": {
+      "ERR_SENSOR_DISCONNECTED": {
+        "value": 1,
+        "description": "Sensor source disconnected."
+      },
+      "ERR_UNKNOWN_METRIC": {
+        "value": 2,
+        "description": "Unknown metric code."
+      },
+      "ERR_BLE_UNAVAILABLE": {
+        "value": 3,
+        "description": "BLE unavailable (no adapter, permission denied, or device switching unsupported)."
+      },
+      "ERR_BLE_CONNECT": {
+        "value": 4,
+        "description": "BLE connect failure / unknown device."
+      },
+      "ERR_TRAINER_CONTROL": {
+        "value": 5,
+        "description": "Trainer ERG control unavailable or rejected."
+      },
+      "ERR_WORKOUT_INVALID": {
+        "value": 6,
+        "description": "Invalid or malformed workout definition."
+      },
+      "ERR_WORKOUT_NOT_FOUND": {
+        "value": 7,
+        "description": "Saved workout not found."
+      },
+      "ERR_WORKOUT_ACTIVE": {
+        "value": 8,
+        "description": "Workout active; manual ERG control blocked."
+      }
+    },
+    "trainerModes": {
+      "TRAINER_MODE_OFF": {
+        "value": 0,
+        "description": "Off / free ride (resistance released)."
+      },
+      "TRAINER_MODE_ERG": {
+        "value": 1,
+        "description": "ERG mode at target power."
+      }
+    },
+    "trainerControlStates": {
+      "TRAINER_CONTROL_UNAVAILABLE": {
+        "value": 0,
+        "description": "No writable control point discovered."
+      },
+      "TRAINER_CONTROL_AVAILABLE": {
+        "value": 1,
+        "description": "Control point present, control not granted."
+      },
+      "TRAINER_CONTROL_ACQUIRED": {
+        "value": 2,
+        "description": "Control granted."
+      }
+    },
+    "deviceKinds": {
+      "DEVICE_KIND_TRAINER": {
+        "value": 0,
+        "description": "Smart trainer (FTMS) or standalone power meter (CPS)."
+      },
+      "DEVICE_KIND_HR": {
+        "value": 1,
+        "description": "Heart-rate strap."
+      },
+      "DEVICE_KIND_CADENCE": {
+        "value": 2,
+        "description": "Standalone cadence sensor."
+      }
+    },
+    "metrics": {
+      "METRIC_POWER": {
+        "value": 0,
+        "name": "Power",
+        "unit": "W",
+        "wireUnit": "W",
+        "description": "Instantaneous power in watts."
+      },
+      "METRIC_HEART_RATE": {
+        "value": 1,
+        "name": "Heart Rate",
+        "unit": "bpm",
+        "wireUnit": "bpm",
+        "description": "Heart rate in beats per minute."
+      },
+      "METRIC_CADENCE": {
+        "value": 2,
+        "name": "Cadence",
+        "unit": "rpm",
+        "wireUnit": "rpm",
+        "description": "Pedal cadence in revolutions per minute."
+      },
+      "METRIC_SPEED": {
+        "value": 3,
+        "name": "Speed",
+        "unit": "km/h",
+        "wireUnit": "m/s",
+        "description": "Speed; wire value is metres per second, displayed as km/h."
+      },
+      "METRIC_DISTANCE": {
+        "value": 4,
+        "name": "Distance",
+        "unit": "km",
+        "wireUnit": "m",
+        "description": "Distance; wire value is metres, displayed as km."
+      },
+      "METRIC_ENERGY": {
+        "value": 5,
+        "name": "Energy",
+        "unit": "kJ",
+        "wireUnit": "kJ",
+        "description": "Accumulated energy in kilojoules."
+      }
+    },
+    "workoutStatuses": {
+      "WORKOUT_STATUS_IDLE": {
+        "value": 0,
+        "description": "No workout active."
+      },
+      "WORKOUT_STATUS_RUNNING": {
+        "value": 1,
+        "description": "Workout running."
+      },
+      "WORKOUT_STATUS_PAUSED": {
+        "value": 2,
+        "description": "Workout paused (user or auto-pause)."
+      },
+      "WORKOUT_STATUS_FINISHED": {
+        "value": 3,
+        "description": "Workout completed naturally; resistance released."
+      }
+    },
+    "workoutPauseReasons": {
+      "WORKOUT_PAUSE_NONE": {
+        "value": 0,
+        "description": "Not paused."
+      },
+      "WORKOUT_PAUSE_USER": {
+        "value": 1,
+        "description": "Paused by the user."
+      },
+      "WORKOUT_PAUSE_TRAINER": {
+        "value": 2,
+        "description": "Auto-paused because the trainer is disconnected or ERG control is unavailable."
+      }
+    }
+  }
+}
