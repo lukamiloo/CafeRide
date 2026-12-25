@@ -1,0 +1,124 @@
+// Pop-out HUD launcher and lifecycle owner for the Ride screen: owns the
+// top-bar #hud-btn and in-frame #trail-hud-btn, contextual pop-out visibility,
+// button labels/aria and ride HUD state/incline resets. Context is recomputed
+// from store state on every sync so it can't drift if a workout starts/stops
+// while the HUD is already open.
+import { WORKOUT_STATUS_IDLE } from "@caferide/core";
+import { preferencesJson } from "../../app/preferences";
+import type { AppStore } from "../../app/store";
+
+type HudContext = "workout" | "freeride" | null;
+
+export class HudLauncher {
+  private readonly topBtn: HTMLButtonElement;
+  private readonly trailBtn: HTMLButtonElement;
+  private hudVisible = false;
+  private hudContext: HudContext = null;
+  private bound = false;
+
+  private readonly onToggleClick = (): void => {
+    this.show(!this.hudVisible);
+  };
+
+  constructor(
+    private readonly store: AppStore,
+    barEl: HTMLElement,
+    hudSlot: HTMLElement,
+  ) {
+    this.topBtn = document.createElement("button");
+    this.topBtn.id = "hud-btn";
+    this.topBtn.type = "button";
+    this.topBtn.hidden = true;
+    this.topBtn.textContent = "Pop out HUD";
+    barEl.appendChild(this.topBtn);
+
+    // Pop-out HUD button inside the game frame's menu bar (Free Ride only;
+    // workouts keep the version in the top bar).
+    this.trailBtn = document.createElement("button");
+    this.trailBtn.type = "button";
+    this.trailBtn.id = "trail-hud-btn";
+    this.trailBtn.className = "trail-menu-btn trail-menu-hud";
+    this.trailBtn.textContent = "Pop out HUD";
+    this.trailBtn.setAttribute("aria-pressed", "false");
+    this.trailBtn.hidden = true;
+    hudSlot.appendChild(this.trailBtn);
+
+    // HUD pop-out buttons only exist inside the Electron shell.
+    if (window.caferide) {
+      this.topBtn.hidden = false;
+      this.trailBtn.hidden = false;
+      this.topBtn.addEventListener("click", this.onToggleClick);
+      this.trailBtn.addEventListener("click", this.onToggleClick);
+      this.bound = true;
+    }
+  }
+
+  // Open/close the pop-out HUD. Opening snapshots the current context; later
+  // store updates keep it fresh via syncLifecycle().
+  show(visible: boolean): void {
+    if (visible === this.hudVisible) return;
+    if (!visible) {
+      this.hideHud();
+      return;
+    }
+    if (!window.caferide) return;
+    this.hudVisible = true;
+    this.hudContext = this.currentContext();
+    window.caferide.showHud(preferencesJson());
+    this.syncHudButtons();
+  }
+
+  // Close the pop-out HUD when a workout ends without a completion state
+  // (e.g. Stop). Finished workouts keep it open so the HUD can show WORKOUT
+  // COMPLETE until the rider leaves the ride. Also tracks freeride -> workout
+  // transitions while the HUD is already open.
+  syncLifecycle(): void {
+    if (!this.hudVisible) return;
+    const activeWorkout = this.isWorkoutActive();
+    if (this.hudContext === "workout" && !activeWorkout) {
+      this.hideHud();
+      return;
+    }
+    this.hudContext = activeWorkout ? "workout" : "freeride";
+  }
+
+  // Clear pop-out HUD route state when leaving Free Ride or the Ride screen.
+  clearRideState(): void {
+    this.hideHud();
+    window.caferide?.setHudRideState(null);
+    window.caferide?.setHudIncline(null, null);
+  }
+
+  dispose(): void {
+    if (this.hudVisible) this.hideHud();
+    if (this.bound) {
+      this.topBtn.removeEventListener("click", this.onToggleClick);
+      this.trailBtn.removeEventListener("click", this.onToggleClick);
+    }
+  }
+
+  private hideHud(): void {
+    if (!this.hudVisible) return;
+    this.hudVisible = false;
+    this.hudContext = null;
+    window.caferide?.hideHud();
+    this.syncHudButtons();
+  }
+
+  private currentContext(): Exclude<HudContext, null> {
+    return this.isWorkoutActive() ? "workout" : "freeride";
+  }
+
+  private isWorkoutActive(): boolean {
+    const st = this.store.state.workoutState;
+    return st !== null && st.status !== WORKOUT_STATUS_IDLE;
+  }
+
+  private syncHudButtons(): void {
+    const label = this.hudVisible ? "Hide HUD" : "Pop out HUD";
+    this.topBtn.textContent = label;
+    this.trailBtn.textContent = label;
+    this.trailBtn.classList.toggle("on", this.hudVisible);
+    this.trailBtn.setAttribute("aria-pressed", String(this.hudVisible));
+  }
+}
