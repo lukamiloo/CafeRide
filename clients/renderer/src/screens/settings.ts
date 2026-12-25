@@ -59,7 +59,6 @@ export class SettingsScreen {
   private readonly weightInput: HTMLInputElement;
   private readonly weightUnitEl: HTMLElement;
   private readonly ftpInput: HTMLInputElement;
-  private readonly cameraButtons: HTMLButtonElement[];
   private readonly hudCadeInput: HTMLInputElement;
 
   private prefs: UserPreferences = loadPreferences();
@@ -89,7 +88,7 @@ export class SettingsScreen {
           <button class="settings-tab" type="button" role="tab" id="settings-tab-ride"
             aria-controls="settings-panel-ride" aria-selected="false" data-tab="ride" tabindex="-1">
             <span class="settings-tab-title">Ride</span>
-            <small>Camera &amp; HUD</small>
+            <small>HUD options</small>
           </button>
           <button class="settings-tab" type="button" role="tab" id="settings-tab-sensors"
             aria-controls="settings-panel-sensors" aria-selected="false" data-tab="sensors" tabindex="-1">
@@ -152,18 +151,8 @@ export class SettingsScreen {
             <div class="settings-card">
               <header class="settings-card-head">
                 <h2>Ride feel</h2>
-                <p>Your default view and what appears in the pop-out HUD.</p>
+                <p>What appears in the pop-out HUD.</p>
               </header>
-              <div class="settings-row">
-                <div class="settings-row-label">
-                  <label>Ride view</label>
-                  <span>Default camera in Pixel Trail</span>
-                </div>
-                <div class="segmented" id="set-camera" role="group" aria-label="Default ride view">
-                  <button type="button" data-camera="chase">Chase</button>
-                  <button type="button" data-camera="side">Side</button>
-                </div>
-              </div>
               <div class="settings-row">
                 <div class="settings-row-label">
                   <label for="set-hud-cade">Cade in the pop-out HUD</label>
@@ -199,7 +188,6 @@ export class SettingsScreen {
     this.weightInput = q("#set-weight") as HTMLInputElement;
     this.weightUnitEl = q("#set-weight-unit");
     this.ftpInput = q("#set-ftp") as HTMLInputElement;
-    this.cameraButtons = [...this.el.querySelectorAll<HTMLButtonElement>("[data-camera]")];
     this.hudCadeInput = q("#set-hud-cade") as HTMLInputElement;
 
     this.buildTabs();
@@ -285,13 +273,6 @@ export class SettingsScreen {
     });
     this.ftpInput.addEventListener("change", () => this.syncFromPrefs(true));
 
-    for (const btn of this.cameraButtons) {
-      btn.addEventListener("click", () => {
-        const camera = btn.dataset.camera === "side" ? "side" : "chase";
-        this.prefs = updatePreferences({ camera });
-      });
-    }
-
     this.hudCadeInput.addEventListener("change", () => {
       this.prefs = updatePreferences({ hudCadeCam: this.hudCadeInput.checked });
     });
@@ -317,11 +298,6 @@ export class SettingsScreen {
 
     for (const btn of this.unitsButtons) {
       const active = btn.dataset.units === prefs.units;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-pressed", String(active));
-    }
-    for (const btn of this.cameraButtons) {
-      const active = btn.dataset.camera === prefs.camera;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     }

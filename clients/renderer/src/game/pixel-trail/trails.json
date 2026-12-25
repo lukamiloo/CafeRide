@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 1,
+  "trails": [
+    {
+      "id": "brew-bay",
+      "name": "Brew Bay",
+      "tagline": "Sunrise laps along the café coast",
+      "difficulty": "Easy",
+      "biome": "brew",
+      "distanceM": 6000,
+      "accent": "#4fd1c5",
+      "estimatedMin": 15,
+      "profile": {
+        "climbM": 18,
+        "waves": [
+          {
+            "amplitudeM": 14,
+            "cycles": 1.15,
+            "phaseRad": 0
+          },
+          {
+            "amplitudeM": 8,
+            "cycles": 2.4,
+            "phaseRad": 0.7
+          },
+          {
+            "amplitudeM": 4,
+            "cycles": 4.1,
+            "phaseRad": 1.8
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Harbor Lane",
+          "startPct": 0,
+          "endPct": 0.2
+        },
+        {
+          "name": "Lighthouse Rise",
+          "startPct": 0.2,
+          "endPct": 0.45
+        },
+        {
+          "name": "Café Coast",
+          "startPct": 0.45,
+          "endPct": 0.72
+        },
+        {
+          "name": "Sunset Finish",
+          "startPct": 0.72,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "city-trail",
+      "name": "City Trail",
+      "tagline": "A golden-hour loop through town",
+      "difficulty": "Moderate",
+      "biome": "city",
+      "distanceM": 8000,
+      "accent": "#f0b56d",
+      "estimatedMin": 20,
+      "profile": {
+        "climbM": 28,
+        "waves": [
+          {
+            "amplitudeM": 18,
+            "cycles": 1.0,
+            "phaseRad": 0
+          },
+          {
+            "amplitudeM": 12,
+            "cycles": 2.1,
+            "phaseRad": 1.1
+          },
+          {
+            "amplitudeM": 5,
+            "cycles": 3.6,
+            "phaseRad": 0.4
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Riverside Warm-up",
+          "startPct": 0,
+          "endPct": 0.2
+        },
+        {
+          "name": "Bridge Rise",
+          "startPct": 0.2,
+          "endPct": 0.42
+        },
+        {
+          "name": "Old Town",
+          "startPct": 0.42,
+          "endPct": 0.64
+        },
+        {
+          "name": "Park Loop",
+          "startPct": 0.64,
+          "endPct": 0.84
+        },
+        {
+          "name": "Home Stretch",
+          "startPct": 0.84,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "pinewood-pump",
+      "name": "Pinewood Pump",
+      "tagline": "Rolling forest lanes and cabin climbs",
+      "difficulty": "Moderate",
+      "biome": "pine",
+      "distanceM": 9000,
+      "accent": "#6bc58f",
+      "estimatedMin": 23,
+      "profile": {
+        "climbM": 46,
+        "waves": [
+          {
+            "amplitudeM": 20,
+            "cycles": 1.3,
+            "phaseRad": 0
+          },
+          {
+            "amplitudeM": 11,
+            "cycles": 2.8,
+            "phaseRad": 0.6
+          },
+          {
+            "amplitudeM": 5,
+            "cycles": 4.6,
+            "phaseRad": 1.4
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Trailhead",
+          "startPct": 0,
+          "endPct": 0.18
+        },
+        {
+          "name": "Cabin Climb",
+          "startPct": 0.18,
+          "endPct": 0.42
+        },
+        {
+          "name": "Pine Ridge",
+          "startPct": 0.42,
+          "endPct": 0.64
+        },
+        {
+          "name": "Creek Descent",
+          "startPct": 0.64,
+          "endPct": 0.85
+        },
+        {
+          "name": "Pump Finish",
+          "startPct": 0.85,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "aurora-ascent",
+      "name": "Aurora Ascent",
+      "tagline": "A long snowy climb to the summit",
+      "difficulty": "Hard",
+      "biome": "aurora",
+      "distanceM": 12000,
+      "accent": "#cfe5f7",
+      "estimatedMin": 33,
+      "profile": {
+        "climbM": 210,
+        "waves": [
+          {
+            "amplitudeM": 34,
+            "cycles": 1.2,
+            "phaseRad": 0
+          },
+          {
+            "amplitudeM": 18,
+            "cycles": 2.6,
+            "phaseRad": 0.9
+          },
+          {
+            "amplitudeM": 7,
+            "cycles": 4.3,
+            "phaseRad": 1.8
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Timberline",
+          "startPct": 0,
+          "endPct": 0.18
+        },
+        {
+          "name": "Switchbacks",
+          "startPct": 0.18,
+          "endPct": 0.45
+        },
+        {
+          "name": "Frozen Lake",
+          "startPct": 0.45,
+          "endPct": 0.68
+        },
+        {
+          "name": "Ridge Push",
+          "startPct": 0.68,
+          "endPct": 0.9
+        },
+        {
+          "name": "Summit",
+          "startPct": 0.9,
+          "endPct": 1
+        }
+      ]
+    }
+  ]
+}

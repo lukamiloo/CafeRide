@@ -10,6 +10,9 @@ let mainWindow: MainWindow | null = null;
 let hud: HudWindow | null = null;
 let hudBounds: Rectangle | null = null;
 let hudPreferencesJson: string | null = null;
+let hudInclinePct: number | null = null;
+let hudTrailId: string | null = null;
+let hudRideStateJson: string | null = null;
 
 function createMainWindow(): MainWindow {
   const main = new MainWindow();
@@ -32,6 +35,8 @@ function showHud(): void {
   });
   created.load();
   if (hudPreferencesJson !== null) created.sendPreferences(hudPreferencesJson);
+  if (hudInclinePct !== null) created.sendIncline(hudInclinePct, hudTrailId);
+  if (hudRideStateJson !== null) created.sendRideState(hudRideStateJson);
   created.onClosed(() => {
     if (hud === created) hud = null;
   });
@@ -131,6 +136,15 @@ ipcMain.on("hud:preferences", (_event, preferencesJson: unknown) => {
   if (typeof preferencesJson !== "string") return;
   hudPreferencesJson = preferencesJson;
   hud?.sendPreferences(preferencesJson);
+});
+ipcMain.on("hud:incline", (_event, pct: unknown, trailId: unknown) => {
+  hudInclinePct = typeof pct === "number" && Number.isFinite(pct) ? pct : null;
+  hudTrailId = typeof trailId === "string" ? trailId : null;
+  hud?.sendIncline(hudInclinePct, hudTrailId);
+});
+ipcMain.on("hud:ride-state", (_event, stateJson: unknown) => {
+  hudRideStateJson = typeof stateJson === "string" ? stateJson : null;
+  hud?.sendRideState(hudRideStateJson);
 });
 ipcMain.on("hud:height", (_event, height: unknown) => {
   if (typeof height === "number" && Number.isFinite(height)) {

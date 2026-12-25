@@ -1,12 +1,46 @@
 import { hash, line, pixelCircle, px, wrapMod } from "./pixel";
 import { drawHeartbeatVignette } from "./feedback";
-import type { Biome, Ctx, VisualState, WorldInfo } from "./types";
+import type { Biome, BiomeId, Ctx, VisualState, WorldInfo } from "./types";
 import { effortColorForPower, VISUAL_PX_PER_M } from "./world";
 
 export const TRAIL_WIDTH = 480;
 export const TRAIL_HEIGHT = 270;
-export const ROAD_Y = 224;
+// Road sits a little higher than mid-canvas so the foreground owns more of the
+// frame (less sky/backdrop) and taller roadside buildings have room to rise.
+export const ROAD_Y = 188;
 const BIKE_X = 158;
+
+// Side-view terrain tilts with the route's real grade: screen slope (dy/dx)
+// per percent. Pivot is Cade's wheel contact, so the ground rises ahead on
+// climbs and falls away on descents while the rider stays anchored on screen.
+const SLOPE_PER_PCT = 0.024;
+const MAX_SLOPE = 0.13;
+
+// Pulled-back side camera: world spacing and scroll scale by VIEW_SCALE so
+// more of the route fits on screen. Cade is drawn smaller (RIDER_SCALE) while
+// roadside buildings/trees are drawn larger (per-biome prop scale) so houses
+// read at a believable scale relative to the rider.
+const VIEW_SCALE = 0.8;
+const RIDER_SCALE = 0.64;
+const BEAN_SCALE = 0.9;
+const LANDMARK_SCALE = 1;
+const SCENERY_SPACING = 168;
+const SCENERY_GAP_CHANCE = 0.1;
+const PROP_SCALE_BY_BIOME: Record<BiomeId, number> = {
+  city: 1.35,
+  brew: 1.5,
+  pine: 1.6,
+  aurora: 1.65,
+  neon: 1.4,
+};
+
+function terrainSlope(gradePct: number): number {
+  return Math.max(-MAX_SLOPE, Math.min(MAX_SLOPE, gradePct * SLOPE_PER_PCT));
+}
+
+function terrainY(x: number, slope: number): number {
+  return ROAD_Y - slope * (x - BIKE_X);
+}
 
 export function drawSky(
   ctx: Ctx,
@@ -92,15 +126,52 @@ export function drawSky(
   }
 }
 
-function drawProps(ctx: Ctx, b: Biome, scrollPx: number): void {
-  const spacing = 190;
-  const firstK = Math.floor((scrollPx - BIKE_X - 80) / spacing);
-  for (let j = 0; j < 12; j++) {
-    const k = firstK + j;
-    const worldX = k * spacing + 66;
-    const x = BIKE_X + worldX - scrollPx;
-    if (x < -60 || x > TRAIL_WIDTH + 60) continue;
-    b.drawProp(ctx, Math.round(x), ROAD_Y, k);
+// Which route section a world distance falls in (0-based). Used to theme the
+// roadside scenery per district so the route reads as distinct places on a map.
+function zoneAt(info: WorldInfo, worldM: number): number {
+  const sections = info.trail.sections;
+  for (let i = 0; i < sections.length; i++) {
+    if (worldM >= sections[i].startM && worldM < sections[i].endM) return i;
+  }
+  return Math.max(0, sections.length - 1);
+}
+
+function drawProps(
+  ctx: Ctx,
+  b: Biome,
+  info: WorldInfo,
+  scrollPx: number,
+  slope: number,
+): void {
+  const spacing = SCENERY_SPACING;
+  const margin = 110;
+  const baseScale = PROP_SCALE_BY_BIOME[b.id] ?? 1.4;
+  const currentM = scrollPx / VISUAL_PX_PER_M;
+  const kMin = Math.floor((scrollPx - (BIKE_X + margin) / VIEW_SCALE) / spacing) - 1;
+  const kMax = Math.ceil((scrollPx + (TRAIL_WIDTH - BIKE_X + margin) / VIEW_SCALE) / spacing) + 1;
+  for (let k = kMin; k <= kMax; k++) {
+    const worldBase = k * spacing + 70;
+    const slotM = currentM + (worldBase - scrollPx) / VISUAL_PX_PER_M;
+    const zone = zoneAt(info, Math.max(0, Math.min(info.trail.distanceM, slotM)));
+    const seed = k * 12.9898 + zone * 3.17 + b.id.length * 1.93 + 0.5;
+    const h1 = hash(seed);
+    const h3 = hash(seed + 97.1);
+    const h4 = hash(seed + 141.7);
+    // Occasional empty slot creates breathing gaps / open views instead of a
+    // metronomic prop every N pixels.
+    if (h3 < SCENERY_GAP_CHANCE) continue;
+    const worldX = worldBase + h1 * spacing * 0.5;
+    const x = BIKE_X + (worldX - scrollPx) * VIEW_SCALE;
+    if (x < -95 || x > TRAIL_WIDTH + 95) continue;
+    // Slot index drives the biome's zone mix and variants; a gentle per-slot
+    // size variation adds skyline/roof variety on top.
+    const scale = baseScale * (0.9 + h4 * 0.22);
+    const base = terrainY(x, slope);
+    ctx.save();
+    ctx.translate(x, base);
+    ctx.scale(scale, scale);
+    b.drawProp(ctx, 0, 0, k, zone);
+    ctx.restore();
   }
 }
 
@@ -110,69 +181,214 @@ function drawLandmarkSign(
   info: WorldInfo,
   t: number,
   reduced: boolean,
+  slope: number,
 ): void {
-  const sx = Math.round(BIKE_X + info.nextLandmarkM * VISUAL_PX_PER_M);
+  if (info.remainingM <= 0.01 || info.nextLandmarkM <= 0) return;
+  const sx = BIKE_X + info.nextLandmarkM * VISUAL_PX_PER_M * VIEW_SCALE;
   if (sx < -30 || sx > TRAIL_WIDTH + 30) return;
+  const base = terrainY(sx + 1, slope);
   const post = b.id === "aurora" ? "#cfe5f7" : b.id === "neon" ? "#40306f" : "#6b4a2f";
-  px(ctx, sx, ROAD_Y - 24, 3, 24, post);
-  px(ctx, sx - 10, ROAD_Y - 35, 23, 12, "#1a2236");
-  px(ctx, sx - 10, ROAD_Y - 35, 23, 2, b.accent);
-  px(ctx, sx - 10, ROAD_Y - 25, 23, 2, b.accent);
+  ctx.save();
+  ctx.translate(Math.round(sx), base);
+  ctx.scale(LANDMARK_SCALE, LANDMARK_SCALE);
+  px(ctx, 0, -24, 3, 24, post);
+  px(ctx, -10, -35, 23, 12, "#1a2236");
+  px(ctx, -10, -35, 23, 2, b.accent);
+  px(ctx, -10, -25, 23, 2, b.accent);
   // Pixel "postcard" stamp motif.
-  px(ctx, sx - 5, ROAD_Y - 31, 4, 3, b.warm);
-  px(ctx, sx + 1, ROAD_Y - 31, 6, 3, b.accent);
-  px(ctx, sx - 1, ROAD_Y - 33, 6, 1, "rgba(255,244,194,0.7)");
+  px(ctx, -5, -31, 4, 3, b.warm);
+  px(ctx, 1, -31, 6, 3, b.accent);
+  px(ctx, -1, -33, 6, 1, "rgba(255,244,194,0.7)");
   const glow = reduced ? 0.45 : 0.35 + 0.25 * Math.sin(t * 5);
-  px(ctx, sx - 12, ROAD_Y - 37, 27, 1, `rgba(246,200,95,${glow.toFixed(2)})`);
+  px(ctx, -12, -37, 27, 1, `rgba(246,200,95,${glow.toFixed(2)})`);
+  ctx.restore();
 }
 
-function drawGround(ctx: Ctx, b: Biome, scrollPx: number): void {
-  px(ctx, 0, ROAD_Y, TRAIL_WIDTH, TRAIL_HEIGHT - ROAD_Y, b.groundBody);
-  px(ctx, 0, ROAD_Y, TRAIL_WIDTH, 2, b.groundTop);
-  px(ctx, 0, ROAD_Y + 2, TRAIL_WIDTH, 2, b.groundEdge);
-  px(ctx, 0, ROAD_Y + 4, TRAIL_WIDTH, 2, b.verge);
+// Map-style route markers drawn in the world: a start arch, a district arch at
+// every section boundary, and a checkered finish gantry (with finish strip).
+function drawGate(
+  ctx: Ctx,
+  b: Biome,
+  x: number,
+  slope: number,
+  style: "start" | "section" | "finish",
+): void {
+  const halfW = 33;
+  const height = 58;
+  const bannerH = 12;
+  const postW = 3;
+  const cx = Math.round(x);
+  const lx = Math.round(x - halfW);
+  const rx = Math.round(x + halfW) - postW;
+  const baseL = Math.round(terrainY(lx + postW / 2, slope));
+  const baseR = Math.round(terrainY(rx + postW / 2, slope));
+  const baseC = Math.round(terrainY(cx, slope));
+  const topY = Math.round((baseL + baseR) / 2) - height;
 
-  const dashSpacing = 84;
-  const firstDash = Math.floor((scrollPx - BIKE_X - 18) / dashSpacing);
-  for (let j = 0; j < 12; j++) {
+  // Checkered strip across the road surface (finish only).
+  if (style === "finish") {
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 2; col++) {
+        px(
+          ctx,
+          cx - 4 + col * 4,
+          baseC + 2 + row * 4,
+          4,
+          4,
+          (row + col) % 2 === 0 ? "#f1e4cf" : "#101624",
+        );
+      }
+    }
+  }
+
+  // Posts anchored on the sloped ground.
+  const stripe = style === "finish" ? "#f1e4cf" : style === "start" ? "#f6c85f" : b.accent;
+  px(ctx, lx, topY, postW, baseL - topY, "#101624");
+  px(ctx, rx, topY, postW, baseR - topY, "#101624");
+  px(ctx, lx + 1, topY + 3, 1, Math.max(0, baseL - topY - 4), stripe);
+  px(ctx, rx + 1, topY + 3, 1, Math.max(0, baseR - topY - 4), stripe);
+  px(ctx, lx - 3, baseL - 2, 9, 2, "#0b1019");
+  px(ctx, rx - 3, baseR - 2, 9, 2, "#0b1019");
+
+  // Banner board.
+  const bx = lx - 1;
+  const bw = rx + postW + 1 - bx;
+  if (style === "finish") {
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col * 4 < bw; col++) {
+        px(
+          ctx,
+          bx + col * 4,
+          topY + row * 4,
+          Math.min(4, bw - col * 4),
+          4,
+          (row + col) % 2 === 0 ? "#f1e4cf" : "#101624",
+        );
+      }
+    }
+    px(ctx, bx, topY - 2, bw, 2, "#f6c85f");
+    px(ctx, bx, topY + bannerH, bw, 1, "#101624");
+  } else {
+    px(ctx, bx, topY, bw, bannerH, "#1a2236");
+    px(ctx, bx, topY, bw, 2, stripe);
+    px(ctx, bx, topY + bannerH - 2, bw, 2, style === "start" ? "#f6c85f" : b.accent);
+    px(ctx, bx - 1, topY, 2, bannerH, "#101624");
+    px(ctx, bx + bw - 1, topY, 2, bannerH, "#101624");
+    // Bunting pennants under start / section arches.
+    if (style === "start" || style === "section") {
+      for (let i = 3; i < bw - 4; i += 7) {
+        const col =
+          style === "start"
+            ? ((i / 7) | 0) % 2 === 0
+              ? "#f6c85f"
+              : "#4fd1c5"
+            : ((i / 7) | 0) % 2 === 0
+              ? b.warm
+              : b.coral;
+        px(ctx, bx + i, topY + bannerH, 5, 2, col);
+        px(ctx, bx + i + 1, topY + bannerH + 2, 3, 2, col);
+        px(ctx, bx + i + 2, topY + bannerH + 4, 1, 1, col);
+      }
+    }
+  }
+}
+
+function drawRouteGates(
+  ctx: Ctx,
+  b: Biome,
+  info: WorldInfo,
+  scrollPx: number,
+  slope: number,
+): void {
+  const curM = scrollPx / VISUAL_PX_PER_M;
+  const pxPerM = VISUAL_PX_PER_M * VIEW_SCALE;
+  const drawAt = (dM: number, style: "start" | "section" | "finish"): void => {
+    const x = BIKE_X + (dM - curM) * pxPerM;
+    if (x < -60 || x > TRAIL_WIDTH + 60) return;
+    drawGate(ctx, b, x, slope, style);
+  };
+  drawAt(0, "start");
+  const sections = info.trail.sections;
+  for (let i = 1; i < sections.length; i++) {
+    const startM = sections[i].startM;
+    if (startM > 0 && startM < info.trail.distanceM - 1) drawAt(startM, "section");
+  }
+  drawAt(info.trail.distanceM, "finish");
+}
+
+function drawGround(ctx: Ctx, b: Biome, scrollPx: number, slope: number): void {
+  // Pixel-stepped sloped road: 2px columns keep the surface edge crisp (no
+  // anti-aliased diagonal) while following terrainY().
+  const colW = 2;
+  for (let x = 0; x < TRAIL_WIDTH; x += colW) {
+    const y = Math.round(terrainY(x + colW / 2, slope));
+    px(ctx, x, y, colW, TRAIL_HEIGHT - y, b.groundBody);
+    px(ctx, x, y, colW, 2, b.groundTop);
+    px(ctx, x, y + 2, colW, 2, b.groundEdge);
+    px(ctx, x, y + 4, colW, 2, b.verge);
+  }
+
+  // Road markings scroll at the zoomed-out camera speed (scrollPx * VIEW_SCALE).
+  const sc = scrollPx * VIEW_SCALE;
+  const dashSpacing = 84 * VIEW_SCALE;
+  const dashStep = Math.round(5 * VIEW_SCALE);
+  const dashOff = 18 * VIEW_SCALE;
+  const firstDash = Math.floor((sc - BIKE_X - dashOff - dashStep * 3) / dashSpacing) - 1;
+  for (let j = 0; j < 14; j++) {
     const k = firstDash + j;
-    const x = Math.round(BIKE_X + k * dashSpacing + 18 - scrollPx);
-    if (x < -24 || x > TRAIL_WIDTH + 24) continue;
-    px(ctx, x, ROAD_Y + 12, 15, 2, b.pathDot);
-    px(ctx, x + 34, ROAD_Y + 22, 8, 1, "rgba(255,255,255,0.12)");
-    px(ctx, x + 4, ROAD_Y + 28, 19, 1, "rgba(0,0,0,0.2)");
+    const x = Math.round(BIKE_X + k * dashSpacing + dashOff - sc);
+    if (x < -30 || x > TRAIL_WIDTH + 30) continue;
+    // Lane dashes are laid along the grade in small pixel steps.
+    for (let i = 0; i < 3; i++) {
+      const dx = x + i * dashStep;
+      px(ctx, dx, terrainY(dx + dashStep / 2, slope) + 10, dashStep, 2, b.pathDot);
+    }
+    px(ctx, x + Math.round(34 * VIEW_SCALE), terrainY(x + 38 * VIEW_SCALE, slope) + 18, 6, 1, "rgba(255,255,255,0.12)");
+    px(ctx, x + Math.round(4 * VIEW_SCALE), terrainY(x + 13 * VIEW_SCALE, slope) + 23, 15, 1, "rgba(0,0,0,0.2)");
   }
 
-  const vergeSpacing = 64;
-  const firstVerge = Math.floor((scrollPx - BIKE_X - 12) / vergeSpacing);
-  for (let j = 0; j < 16; j++) {
+  const vergeSpacing = 64 * VIEW_SCALE;
+  const vergeOff = 12 * VIEW_SCALE;
+  const firstVerge = Math.floor((sc - BIKE_X - vergeOff) / vergeSpacing) - 1;
+  for (let j = 0; j < 20; j++) {
     const k = firstVerge + j;
-    const x = Math.round(BIKE_X + k * vergeSpacing + 12 - scrollPx);
+    const x = Math.round(BIKE_X + k * vergeSpacing + vergeOff - sc);
     if (x < -8 || x > TRAIL_WIDTH + 8) continue;
-    b.drawVerge(ctx, x, ROAD_Y, wrapMod(k, 4));
+    b.drawVerge(ctx, x, Math.round(terrainY(x, slope)), wrapMod(k, 4));
   }
 }
 
-function drawBeans(ctx: Ctx, scrollPx: number, t: number, reduced: boolean): void {
+function drawBeans(
+  ctx: Ctx,
+  scrollPx: number,
+  t: number,
+  reduced: boolean,
+  slope: number,
+): void {
   const spacing = 148;
-  const firstK = Math.floor((scrollPx - BIKE_X - 20) / spacing);
-  for (let j = 0; j < 8; j++) {
-    const k = firstK + j;
-    const x = Math.round(BIKE_X + k * spacing + 58 - scrollPx);
+  const kMin = Math.floor((scrollPx - (BIKE_X + 20) / VIEW_SCALE) / spacing);
+  const kMax = Math.ceil((scrollPx + (TRAIL_WIDTH - BIKE_X + 10) / VIEW_SCALE) / spacing);
+  for (let k = kMin; k <= kMax; k++) {
+    const x = BIKE_X + (k * spacing + 58 - scrollPx) * VIEW_SCALE;
     if (x <= BIKE_X + 12 || x > TRAIL_WIDTH + 10) continue;
-    const bob = reduced ? 0 : Math.round(Math.sin(t * 3.2 + k * 1.4) * 1.6);
-    const y = ROAD_Y - 20 + bob;
+    const bob = reduced ? 0 : Math.sin(t * 3.2 + k * 1.4) * 1.6;
+    const base = terrainY(x, slope);
+    ctx.save();
+    ctx.translate(x, base);
+    ctx.scale(BEAN_SCALE, BEAN_SCALE);
+    const y = -20 + bob;
     // Coffee bean pickups (golden-roast beans with center crease).
-    px(ctx, x - 1, y, 3, 1, "#fff4c2");
-    px(ctx, x - 3, y + 1, 7, 1, "#f6c85f");
-    px(ctx, x - 2, y + 2, 5, 1, "#f6c85f");
-    px(ctx, x - 2, y + 3, 5, 2, "#d89b2a");
-    px(ctx, x - 2, y + 5, 5, 1, "#b77a20");
-    px(ctx, x + 1, y + 2, 1, 1, "#6f4520");
-    px(ctx, x, y + 3, 1, 2, "#6f4520");
-    px(ctx, x + 1, y + 5, 1, 1, "#6f4520");
-    px(ctx, x - 1, y + 2, 1, 2, "#fff4c2");
-    if (!reduced && Math.sin(t * 6 + k) > 0.78) px(ctx, x + 4, y - 2, 1, 1, "#fff4c2");
+    px(ctx, -1, y, 3, 1, "#fff4c2");
+    px(ctx, -3, y + 1, 7, 1, "#f6c85f");
+    px(ctx, -2, y + 2, 5, 1, "#f6c85f");
+    px(ctx, -2, y + 3, 5, 2, "#d89b2a");
+    px(ctx, -2, y + 5, 5, 1, "#b77a20");
+    px(ctx, 1, y + 2, 1, 1, "#6f4520");
+    px(ctx, 0, y + 3, 1, 2, "#6f4520");
+    px(ctx, 1, y + 5, 1, 1, "#6f4520");
+    px(ctx, -1, y + 2, 1, 2, "#fff4c2");
+    if (!reduced && Math.sin(t * 6 + k) > 0.78) px(ctx, 4, y - 2, 1, 1, "#fff4c2");
+    ctx.restore();
   }
 }
 
@@ -247,11 +463,25 @@ export function drawCadeRider(
   t: number,
   x = BIKE_X,
   ground = ROAD_Y,
+  slope = 0,
+  scale = 1,
 ): void {
   const reduced = visual.reducedMotion;
   const moving = visual.moving;
   const wheelCenterY = ground - 8;
   const bob = moving && !reduced && Math.cos(visual.pedalAngle * 2) < -0.55 ? 1 : 0;
+
+  // Lean the rider with the terrain slope and apply the pulled-back camera
+  // scale around the tire contact point.
+  const tilt = slope !== 0 ? -Math.atan(slope) : 0;
+  const transform = tilt !== 0 || scale !== 1;
+  if (transform) {
+    ctx.save();
+    ctx.translate(x, ground);
+    if (tilt !== 0) ctx.rotate(tilt);
+    if (scale !== 1) ctx.scale(scale, scale);
+    ctx.translate(-x, -ground);
+  }
 
   // Ground shadow.
   ctx.globalAlpha = 0.28;
@@ -427,6 +657,8 @@ export function drawCadeRider(
       px(ctx, lx - 4, wheelCenterY - 30, 12, 1, "rgba(232,236,244,0.3)");
     }
   }
+
+  if (transform) ctx.restore();
 }
 
 export function drawScene(
@@ -437,19 +669,29 @@ export function drawScene(
   scrollPx: number,
 ): void {
   const b = info.biome;
+  const slope = terrainSlope(info.gradePct);
   ctx.clearRect(0, 0, TRAIL_WIDTH, TRAIL_HEIGHT);
-  drawSky(ctx, b, t, visual.reducedMotion, scrollPx);
+  // All layers use the zoomed-out camera speed; the backdrop keeps its size so
+  // the smaller rider/props read as a further-back view of the same world.
+  const sc = scrollPx * VIEW_SCALE;
+  drawSky(ctx, b, t, visual.reducedMotion, sc);
   // Side-view backdrop: terrain sits behind the taller sky and the ground.
-  const farShift = 74;
+  // Climbing pitches the far backdrop down slightly (more open sky ahead);
+  // descending lifts it (skyline rises as the road drops away).
+  const farShift = 74 + Math.round(slope * 72);
   ctx.save();
   ctx.translate(0, farShift);
-  b.drawFar(ctx, scrollPx, ROAD_Y - farShift);
+  b.drawFar(ctx, sc, ROAD_Y - 74);
   ctx.restore();
-  drawProps(ctx, b, scrollPx);
-  drawLandmarkSign(ctx, b, info, t, visual.reducedMotion);
-  drawGround(ctx, b, scrollPx);
-  drawBeans(ctx, scrollPx, t, visual.reducedMotion);
-  drawCadeRider(ctx, b, visual, t);
+  // Distant ground plane behind the slope so dips reveal land/haze, not sky.
+  const farBase = ROAD_Y + (farShift - 74);
+  px(ctx, 0, farBase, TRAIL_WIDTH, TRAIL_HEIGHT - farBase, b.far2);
+  drawProps(ctx, b, info, scrollPx, slope);
+  drawLandmarkSign(ctx, b, info, t, visual.reducedMotion, slope);
+  drawGround(ctx, b, scrollPx, slope);
+  drawRouteGates(ctx, b, info, scrollPx, slope);
+  drawBeans(ctx, scrollPx, t, visual.reducedMotion, slope);
+  drawCadeRider(ctx, b, visual, t, BIKE_X, ROAD_Y, slope, RIDER_SCALE);
   drawHeartbeatVignette(ctx, visual, t, TRAIL_WIDTH, TRAIL_HEIGHT);
 }
 

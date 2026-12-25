@@ -159,7 +159,7 @@
   text-transform: uppercase;
 }
 
-/* Segmented controls (units, camera). */
+/* Segmented controls (units). */
 .segmented {
   display: inline-flex;
   padding: 2px;

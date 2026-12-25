@@ -25,10 +25,24 @@ function drawMountainRidge(
 }
 
 function drawFar(ctx: Ctx, offPx: number, baseY: number): void {
-  drawMountainRidge(ctx, offPx, 0.02, 22, 92, "#1d3656", true);
-  drawMountainRidge(ctx, offPx, 0.055, 30, 104, "#142944", false);
+  drawMountainRidge(ctx, offPx, 0.012, 16, 86, "#294968", true);
+  drawMountainRidge(ctx, offPx, 0.028, 24, 96, "#1d3656", true);
+  drawMountainRidge(ctx, offPx, 0.058, 30, 108, "#142944", false);
   // Fill any extra depth below the ridges down to the ground baseline.
-  px(ctx, 0, 104, 480, Math.max(0, baseY - 104), "#142944");
+  px(ctx, 0, 108, 480, Math.max(0, baseY - 108), "#142944");
+  // Drifting snow over the high ridge.
+  for (let i = 0; i < 18; i++) {
+    const fx = Math.round(wrapMod(i * 67 + offPx * 0.05, 480));
+    const fy = 14 + ((i * 29) % 62);
+    px(ctx, fx, fy, 1, 1, i % 3 === 0 ? "#e8f4ff" : "rgba(220,238,255,0.55)");
+  }
+  // Tiny summit marker on the far ridge.
+  const sx = Math.round(wrapMod(118 - offPx * 0.02, 520)) - 20;
+  if (sx > -10 && sx < 490) {
+    px(ctx, sx, 64, 1, 9, "#d8efff");
+    px(ctx, sx + 1, 64, 6, 4, "#fb7185");
+    px(ctx, sx + 1, 68, 4, 1, "#fb7185");
+  }
 }
 
 function drawPine(ctx: Ctx, x: number, base: number, h: number): void {
@@ -69,17 +83,62 @@ function drawCrystal(ctx: Ctx, x: number, base: number): void {
   px(ctx, x, base - 16, 2, 3, "#e8f8ff");
 }
 
-function drawProp(ctx: Ctx, x: number, base: number, index: number): void {
-  const type = wrapMod(index, 4);
+function drawCairn(ctx: Ctx, x: number, base: number): void {
+  px(ctx, x - 9, base - 5, 18, 5, "#4b647e");
+  px(ctx, x - 7, base - 5, 9, 1, "#7f9bb5");
+  px(ctx, x - 6, base - 10, 12, 5, "#3b526b");
+  px(ctx, x - 4, base - 10, 6, 1, "#8fa8c0");
+  px(ctx, x - 2, base - 15, 5, 5, "#2e435a");
+  px(ctx, x - 1, base - 15, 3, 1, "#cfe5f7");
+  px(ctx, x - 1, base - 19, 2, 4, "#fb7185");
+}
+
+// District prop mix by route section: Timberline, Switchbacks, Frozen Lake,
+// Ridge Push, Summit.
+function propTypeFor(zone: number, index: number): number {
+  const r = wrapMod(index * 37 + 19, 100);
+  // 0 lodge, 1 pine, 2 crystal, 3 pine + crystal, 4 cairn
+  switch (zone) {
+    case 0:
+      if (r < 34) return 0;
+      if (r < 78) return r < 56 ? 1 : 3;
+      return 4;
+    case 1:
+      if (r < 50) return 1;
+      if (r < 76) return 2;
+      if (r < 90) return 3;
+      return 0;
+    case 2:
+      if (r < 48) return 2;
+      if (r < 66) return 4;
+      if (r < 82) return 3;
+      return 0;
+    case 3:
+      if (r < 38) return 2;
+      if (r < 72) return 1;
+      if (r < 88) return 4;
+      return 0;
+    default:
+      if (r < 38) return 0;
+      if (r < 66) return 2;
+      if (r < 86) return 4;
+      return 1;
+  }
+}
+
+function drawProp(ctx: Ctx, x: number, base: number, index: number, zone = 0): void {
+  const type = propTypeFor(zone, index);
   if (type === 0) {
     drawLodge(ctx, x, base);
   } else if (type === 1) {
     drawPine(ctx, x, base, 34);
   } else if (type === 2) {
     drawCrystal(ctx, x, base);
-  } else {
+  } else if (type === 3) {
     drawPine(ctx, x - 8, base, 26);
     drawCrystal(ctx, x + 9, base);
+  } else {
+    drawCairn(ctx, x, base);
   }
 }
 

@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld("caferide", {
   hideHud: (): void => ipcRenderer.send("hud:hide"),
   syncHudPreferences: (preferencesJson: string): void =>
     ipcRenderer.send("hud:preferences", preferencesJson),
+  setHudIncline: (pct: number | null, trailId: string | null): void =>
+    ipcRenderer.send("hud:incline", pct, trailId),
+  setHudRideState: (stateJson: string | null): void =>
+    ipcRenderer.send("hud:ride-state", stateJson),
   toggleFullscreen: (): void => ipcRenderer.send("window:toggle-fullscreen"),
   exitFullscreen: (): void => ipcRenderer.send("window:exit-fullscreen"),
 });

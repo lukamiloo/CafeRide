@@ -32,7 +32,27 @@ function drawLogCabin(ctx: Ctx, x: number, base: number): void {
   px(ctx, x + 12, base - 44, 2, 4, "rgba(230,240,250,0.22)");
 }
 
+function drawSignpost(ctx: Ctx, x: number, base: number): void {
+  px(ctx, x - 1, base - 18, 2, 18, "#5b3d2a");
+  px(ctx, x - 10, base - 24, 20, 7, "#8a6243");
+  px(ctx, x - 10, base - 24, 20, 2, "#b07a4d");
+  px(ctx, x - 8, base - 20, 13, 1, "#3a2b22");
+  px(ctx, x + 4, base - 22, 3, 3, "#f6c85f");
+  px(ctx, x + 5, base - 22, 1, 3, "#6b452d");
+  px(ctx, x - 8, base - 23, 2, 2, "#4fd1c5");
+}
+
 function drawFar(ctx: Ctx, offPx: number, baseY: number): void {
+  // Distant blue-green ridge behind the nearer forest hills.
+  for (let x = 0; x < 480; x += 2) {
+    const y0 =
+      79 +
+      Math.round(
+        Math.sin((x + offPx * 0.016) * 0.026 + 1.1) * 5 +
+          Math.sin((x + 14) * 0.06) * 2,
+      );
+    px(ctx, x, y0, 2, baseY - y0, "#2d6a6d");
+  }
   for (let x = 0; x < 480; x += 2) {
     const y1 =
       89 +
@@ -45,10 +65,67 @@ function drawFar(ctx: Ctx, offPx: number, baseY: number): void {
     const y2 = 99 + Math.round(Math.sin((x + offPx * 0.06 + 55) * 0.05) * 6);
     px(ctx, x, y2, 2, baseY - y2, "#1a4247");
   }
+  // Small birds crossing the sky.
+  const birdShift = (offPx * 0.14) % 280;
+  for (let i = 0; i < 3; i++) {
+    const gx = Math.round(wrapMod(i * 93 + 40 - birdShift, 500)) - 10;
+    const gy = 42 + ((i * 7) % 12);
+    px(ctx, gx, gy, 1, 1, "#f4f7ef");
+    px(ctx, gx - 1, gy - 1, 1, 1, "#f4f7ef");
+    px(ctx, gx + 1, gy - 1, 1, 1, "#f4f7ef");
+  }
 }
 
-function drawProp(ctx: Ctx, x: number, base: number, index: number): void {
-  const type = wrapMod(index, 4);
+function drawFence(ctx: Ctx, x: number, base: number): void {
+  px(ctx, x - 16, base - 9, 32, 2, "#8a6243");
+  px(ctx, x - 16, base - 4, 32, 2, "#6b4a2f");
+  for (let i = -14; i <= 14; i += 7) {
+    px(ctx, x + i, base - 12, 2, 12, "#5b3d2a");
+    px(ctx, x + i, base - 12, 2, 1, "#b07a4d");
+  }
+}
+
+function drawStump(ctx: Ctx, x: number, base: number): void {
+  px(ctx, x - 6, base - 6, 12, 6, "#5b3d2a");
+  px(ctx, x - 6, base - 6, 12, 1, "#8a6243");
+  px(ctx, x - 2, base - 4, 2, 4, "#3a2b22");
+  px(ctx, x + 3, base - 2, 3, 2, "#4a3125");
+  px(ctx, x + 8, base - 3, 4, 3, "#a56b45");
+}
+
+// District prop mix by route section: Trailhead, Cabin Climb, Pine Ridge,
+// Creek Descent, Pump Finish.
+function propTypeFor(zone: number, index: number): number {
+  const r = wrapMod(index * 37 + 13, 100);
+  // 0 cabin, 1 pine36, 2 twin pines, 3 tall pine, 4 signpost, 5 fence, 6 stump
+  switch (zone) {
+    case 0:
+      if (r < 22) return 4;
+      if (r < 46) return 0;
+      if (r < 60) return 5;
+      return 1;
+    case 1:
+      if (r < 42) return 0;
+      if (r < 82) return r < 62 ? 1 : 3;
+      return 4;
+    case 2:
+      if (r < 74) return r < 42 ? 3 : 2;
+      return r < 88 ? 0 : 5;
+    case 3:
+      if (r < 42) return 1;
+      if (r < 66) return 6;
+      if (r < 80) return 5;
+      return 0;
+    default:
+      if (r < 30) return 0;
+      if (r < 54) return 4;
+      if (r < 86) return r < 70 ? 2 : 3;
+      return 5;
+  }
+}
+
+function drawProp(ctx: Ctx, x: number, base: number, index: number, zone = 0): void {
+  const type = propTypeFor(zone, index);
   if (type === 0) {
     drawLogCabin(ctx, x, base);
   } else if (type === 1) {
@@ -56,10 +133,16 @@ function drawProp(ctx: Ctx, x: number, base: number, index: number): void {
   } else if (type === 2) {
     drawPine(ctx, x - 9, base, 25);
     drawPine(ctx, x + 10, base, 32);
-  } else {
+  } else if (type === 3) {
     drawPine(ctx, x, base, 42);
     px(ctx, x - 16, base - 4, 8, 4, "#285c4b");
     px(ctx, x + 12, base - 3, 9, 3, "#3a7a58");
+  } else if (type === 4) {
+    drawSignpost(ctx, x, base);
+  } else if (type === 5) {
+    drawFence(ctx, x, base);
+  } else {
+    drawStump(ctx, x, base);
   }
 }
 

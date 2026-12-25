@@ -11,4 +11,17 @@ contextBridge.exposeInMainWorld("caferideHud", {
       if (typeof preferencesJson === "string") callback(preferencesJson);
     });
   },
+  onIncline: (callback: (pct: number | null, trailId: string | null) => void): void => {
+    ipcRenderer.on("hud:incline", (_event, pct: unknown, trailId: unknown) => {
+      callback(
+        typeof pct === "number" && Number.isFinite(pct) ? pct : null,
+        typeof trailId === "string" ? trailId : null,
+      );
+    });
+  },
+  onRideState: (callback: (stateJson: string | null) => void): void => {
+    ipcRenderer.on("hud:ride-state", (_event, stateJson: unknown) => {
+      callback(typeof stateJson === "string" ? stateJson : null);
+    });
+  },
 });

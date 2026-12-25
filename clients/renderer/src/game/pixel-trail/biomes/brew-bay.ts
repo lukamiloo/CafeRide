@@ -55,20 +55,85 @@ function drawFar(ctx: Ctx, offPx: number, baseY: number): void {
   px(ctx, 62, 57, 5, 5, "#fb7185");
   px(ctx, 60, 49, 9, 3, "#26344d");
   px(ctx, 63, 47, 3, 2, "#f6c85f");
+
+  // Gulls gliding over the bay.
+  const gullShift = (offPx * 0.12) % 300;
+  for (let i = 0; i < 3; i++) {
+    const gx = Math.round(wrapMod(i * 97 + 30 - gullShift, 520)) - 20;
+    const gy = 56 + ((i * 9) % 14);
+    px(ctx, gx, gy + 1, 1, 1, "#e8ecf4");
+    px(ctx, gx - 1, gy, 1, 1, "#e8ecf4");
+    px(ctx, gx + 1, gy, 1, 1, "#e8ecf4");
+    px(ctx, gx + 2, gy + 1, 1, 1, "#c7d4e2");
+  }
+
+  // A small sailboat drifting along the horizon.
+  const boatX = Math.round(wrapMod(210 - offPx * 0.045, 720)) - 70;
+  if (boatX > -30 && boatX < 500) {
+    px(ctx, boatX, 97, 18, 2, "#162a3d");
+    px(ctx, boatX + 2, 96, 14, 1, "#dfe9f2");
+    px(ctx, boatX + 8, 82, 2, 15, "#e8ecf4");
+    px(ctx, boatX + 10, 84, 7, 5, "#f1e4cf");
+    px(ctx, boatX + 10, 89, 9, 5, "#e3d2b8");
+    px(ctx, boatX + 2, 99, 14, 1, "rgba(45,125,143,0.55)");
+  }
 }
 
-function drawProp(ctx: Ctx, x: number, base: number, index: number): void {
-  const type = wrapMod(index, 3);
+function drawRowboat(ctx: Ctx, x: number, base: number): void {
+  // Wooden rowboat on a stand, with a little sunset pennant.
+  px(ctx, x - 16, base - 5, 2, 5, "#2a3a4e");
+  px(ctx, x + 14, base - 5, 2, 5, "#2a3a4e");
+  px(ctx, x - 17, base - 11, 34, 5, "#7a5436");
+  px(ctx, x - 17, base - 11, 34, 1, "#e8926c");
+  px(ctx, x - 14, base - 6, 28, 2, "#5b3d2a");
+  px(ctx, x - 12, base - 9, 24, 1, "#f1e4cf");
+  px(ctx, x - 1, base - 22, 2, 11, "#f1e4cf");
+  px(ctx, x + 1, base - 21, 8, 4, "#fb7185");
+  px(ctx, x + 6, base - 17, 3, 2, "#fb7185");
+}
+
+// District prop mix by route section: Harbor, Lighthouse, Café Coast, Sunset.
+function propTypeFor(zone: number, index: number): number {
+  const r = wrapMod(index * 37 + 7, 100);
+  // 0 palm, 1 beach shack, 2 palm + umbrella, 3 rowboat
+  switch (zone) {
+    case 0:
+      if (r < 28) return 1;
+      if (r < 48) return 3;
+      if (r < 78) return 0;
+      return 2;
+    case 1:
+      if (r < 32) return 0;
+      if (r < 58) return 2;
+      if (r < 82) return 1;
+      return 3;
+    case 2:
+      if (r < 42) return 1;
+      if (r < 72) return 2;
+      if (r < 88) return 0;
+      return 3;
+    default:
+      if (r < 32) return 0;
+      if (r < 58) return 2;
+      if (r < 78) return 3;
+      return 1;
+  }
+}
+
+function drawProp(ctx: Ctx, x: number, base: number, index: number, zone = 0): void {
+  const type = propTypeFor(zone, index);
   if (type === 0) {
     drawPalm(ctx, x, base);
   } else if (type === 1) {
     drawBeachShack(ctx, x, base);
-  } else {
+  } else if (type === 2) {
     drawPalm(ctx, x - 8, base);
     px(ctx, x + 8, base - 15, 2, 15, "#f6c85f");
     px(ctx, x, base - 19, 18, 3, "#fb7185");
     px(ctx, x + 3, base - 22, 12, 3, "#f6c85f");
     px(ctx, x + 7, base - 24, 4, 2, "#fb7185");
+  } else {
+    drawRowboat(ctx, x, base);
   }
 }
 

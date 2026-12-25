@@ -1,4 +1,4 @@
-// Live telemetry feedback overlays shared by both camera renderers.
+// Live telemetry feedback overlays shared by the ride view and HUD cam.
 // Keeps metric-driven effects (heart-rate pulse, effort colours) in one place.
 import { px } from "./pixel";
 import type { Ctx, VisualState } from "./types";

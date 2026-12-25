@@ -47,8 +47,7 @@ Use explicit labels while this is still being designed:
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
-  - **Ride:** default Pixel Trail camera (Chase / Side) and a toggle for Cade in the
-    pop-out HUD.
+  - **Ride:** a toggle for Cade in the pop-out HUD.
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
@@ -56,12 +55,16 @@ Use explicit labels while this is still being designed:
   strips, Start / Edit / Delete.
 - **Inline workout editor** — name plus a vertical list of step rows (label, duration,
   start/end power, ramp toggle, cadence), validation and Save/Cancel.
-- **Ride screen** — Free Ride is now a **full-frame 16:9 Pixel Trail game stage**: the
-  stage spans the full content width, live stats (Power, HR, Cadence, Speed, Distance)
-  sit inside the game window as an in-world pixel HUD, and the manual **ERG pod is
-  integrated into the stage** (bottom-left). The external metric cards below the stage
-  are hidden in Free Ride. Active workouts hide the game stage and use the workout
-  panel: step/countdown, live power/cadence with target guidance (±5 tolerance),
+- **Ride screen** — Free Ride starts with a full-viewport **trail picker** ("Choose a
+  trail") showing a pixel-art preview, difficulty/time, distance/climb/max grade and the
+  full elevation profile for each finite route. After choosing, the **full-frame 16:9
+  Pixel Trail game stage** fills the viewport: live stats (Power, HR, Cadence, Speed,
+  Distance) sit inside the game window as an in-world pixel HUD, the **ERG pod is
+  integrated into the stage** (bottom-left), and a **route elevation panel** (profile,
+  current position, grade, next section) sits above it. A finish line ends the route
+  with a TRAIL COMPLETE summary (Ride again / Choose trail / Home). The external metric
+  cards are hidden in Free Ride. Active workouts hide the picker/game stage and use the
+  workout panel: step/countdown, live power/cadence with target guidance (±5 tolerance),
   progress bar, colored profile with per-set labels + power/cadence/time, Next card,
   Pause/Stop, with the live metric cards shown below. The stage's control slot is
   structured to host workout controls when workouts move into the game frame.
@@ -70,8 +73,9 @@ Use explicit labels while this is still being designed:
   `saveRidePlaceholder()` no-op).
 - **HUD** — compact always-on-top overlay with active workout step, countdown, live
   targets, next set, a **Cade live cam** (pixel canvas: 1:1 cadence pedaling, speed
-  wheel/ground motion, incline slope + rider tilt), a six-tile metrics grid (Power,
-  HR, Cadence, Speed, Dist, Incline) and idle status/free-ride line.
+  wheel/ground motion, active trail biome + incline slope/rider tilt), a six-tile
+  metrics grid (Power, HR, Cadence, Speed, Dist, Incline — real route grade when riding)
+  and idle status/free-ride line.
 - **Windowed dashboard** — content scales fluidly with viewport; Free Ride takes the
   full frame with the Pixel Trail game (16:9 stage, in-world stats, integrated ERG);
   active workout mode has no progress companion yet.
@@ -329,41 +333,108 @@ Companion** visual area that adapts by state:
 **Non-goals for v1:** full 3D world, multiplayer, complex game economy. Start with a
 clear, beautiful 2D progress stage that is easy to maintain inside the renderer.
 
-### 5.6 Free Ride sample: "Pixel Trail" endless pixel progress [Implemented — v1]
+### 5.6 Free Ride mode: "Pixel Trail" trails, elevation & Cade [Implemented — v1]
 
-**Status update (2026-12-21):** wired into the renderer's Free Ride view.
+**Status update (2026-12-24):** Free Ride is now a **trail picker → finite route with
+elevation profile, finish line and route-elevation GUI** instead of the earlier endless
+biome loop. Neon Espresso is parked for a later neon pass; the first city route is a
+basic golden-hour City Trail.
+
+- **Trail catalog (`trails.json`) — data-driven maps for a future sandbox builder:**
+  `clients/renderer/src/game/pixel-trail/trails.json` (schemaVersion 1) is the source of
+  truth for every map/trail. Each entry stores `id`, `name`, `tagline`, `difficulty`
+  (`Easy | Moderate | Hard`), `biome` id, `distanceM`, `accent`, `estimatedMin`, an
+  elevation `profile` (`climbM` + sine `waves[{ amplitudeM, cycles, phaseRad }]`) and
+  ordered `sections[{ name, startPct, endPct }]`. `trails.ts` validates the JSON, builds
+  `elevationAt(m)` / `gradePctAt(m)` and derives `elevationGainM`, `maxGradePct`, and
+  per-section gain/max/min grade so menu numbers always match the route. Editing or
+  round-tripping this JSON is the intended integration point for a sandbox trail builder.
+  - **Brew Bay** — 6.0 km · +61 m · 3.7% max · Easy · ~15 min
+  - **City Trail** — 8.0 km · +75 m · 4.1% max · Moderate · ~20 min
+  - **Pinewood Pump** — 9.0 km · +94 m · 4.3% max · Moderate · ~23 min
+  - **Aurora Ascent** — 12.0 km · +242 m · 5.1% max · Hard · ~33 min
+- **Pre-ride trail picker (`screens/trail-picker.ts`, `styles/trail-picker.css`):**
+  entering Free Ride from Home opens a full-viewport **"Choose a trail"** menu before the
+  ride starts. Cards show a live pixel-art preview rendered from the real game renderer
+  (`trail-preview.ts`), difficulty badge, estimated time, distance/climb/max grade in the
+  rider's units, and the whole-route elevation profile with section ticks
+  (`trail-profile.ts`). Choosing a card starts the ride; a Home button returns to the
+  menu; the in-game `Trails` button returns to the picker mid-ride (and turns ERG off).
+- **Finite route, finish line & completion:** each ride is a single trail, clamped at
+  `trail.distanceM`; `worldInfo(trail, distanceM)` reports overall progress `p`,
+  `remainingM`, next 1 km postcard/finish, elevation, grade, current section and next
+  section. Reaching the end freezes the loop and shows a **TRAIL COMPLETE** card
+  (distance, climbed elevation, session time, postcards) with **Ride again** / **Choose
+  trail** / **Home**.
+- **In-game route elevation GUI:** a pixel-styled **elevation panel** sits bottom-left
+  above the ERG pod: trail name, `progress / total` distance, live altitude above the
+  trailhead (`▲ 142 M` / `▼ -3 M`, tooltip shows total route climb), the full-route
+  elevation chart with a moving Cade marker/playhead (climbs amber, descents teal, flat
+  neutral, section ticks, start/finish posts), current `CLIMB / DESCENT / FLAT` grade,
+  and `NEXT: <section> IN <distance>` (or final-stretch countdown). Updates at HUD cadence
+  (~12 Hz) and respects metric/imperial units.
+- **Landscape follows the grade [implemented]:** the world itself now shows climbs and
+  descents. Side-view terrain tilts with `gradePctAt` around Cade's wheel contact
+  (`SLOPE_PER_PCT = 0.024`, clamped ±0.13, so a 4% grade is ~5.5°): the road surface is a
+  crisp pixel-stepped slope, and lane dashes, verge tufts, props, golden beans and the
+  landmark sign are all pinned to `terrainY(x)` while staying upright. Cade rotates with
+  the slope around the tire contact; the far backdrop pitches slightly down on climbs
+  (more open sky) and lifts on descents (skyline rises as the road drops away), with a
+  distant-ground fill behind the slope so dips reveal land, not sky. Trail-picker
+  thumbnails use the same renderer, so previews inherit the slope too.
+- **Pop-out HUD incline is now real:** the dashboard pushes the current trail grade and
+  trail id over IPC (`setHudIncline(pct, trailId)` → `hud:incline`), so the HUD's Incline
+  tile and Cade cam tilt show the actual route grade and selected trail biome; the old
+  rolling `inclinePercentAt` curve remains only as a fallback when no route data has been
+  sent yet.
 
 - **User preferences module [new]:** `clients/renderer/src/app/preferences.ts` owns the
-  typed profile/preferences (`riderName`, `units`, `weightKg`, `ftpW`, `camera`,
-  `hudCadeCam`), validation/normalization, unit conversion helpers, change events and
-  HUD sync. Settings edits apply live: the in-game telemetry HUD, workout metric cards
-  and pop-out HUD switch to mph/mi when Imperial is chosen; changing the default camera
-  updates an open game; toggling Cade in the HUD hides/shows the live cam (HUD shrinks
-  to just the metrics grid). The legacy `caferide.trail.camera` key still mirrors the
-  camera preference.
+  typed profile/preferences (`riderName`, `units`, `weightKg`, `ftpW`, `hudCadeCam`),
+  validation/normalization, unit conversion helpers, change events and HUD sync. Settings
+  edits apply live: the in-game telemetry HUD, workout metric cards and pop-out HUD
+  switch to mph/mi when Imperial is chosen; toggling Cade in the HUD hides/shows the
+  live cam (HUD shrinks to just the metrics grid).
 - **Pixel Trail module:** `clients/renderer/src/game/pixel-trail/` (self-contained game section):
-  - `pixel-trail.ts` — DOM/HUD controller, telemetry bridge, session lifecycle, RAF
-  - `world.ts` — pacing/XP tunables, `worldInfo()`, reward/milestone helpers
-  - `renderer.ts` — canvas scene orchestration, sky/ground/beans/landmark/rider
-  - `biomes/` — one module per biome (`brew-bay.ts`, `pinewood-pump.ts`,
-    `neon-espresso.ts`, `aurora-ascent.ts`) + loop/registry `index.ts`; each owns its
-    palette, pixel stamp and `drawFar`/`drawProp`/`drawVerge` hooks
-  - `types.ts` — shared types (`BiomeId`, `TrailCamera`, `VisualState` incl. `lookX`)
-  - `renderer.ts` — side-scroller scene + shared sky/parallax (480×270 logical canvas)
-  - `renderer-chase.ts` — third-person chase-camera scene (new default view)
+  - `pixel-trail.ts` — DOM/HUD controller, route elevation panel, trail start/finish,
+    telemetry bridge, session lifecycle, RAF
+  - `trails.json` / `trails.ts` — data-driven trail catalog + validated `Trail` objects
+    (distance, elevation profile, derived stats, sections)
+  - `trail-profile.ts` — reusable elevation-profile chart (picker cards + in-game panel)
+  - `trail-preview.ts` — real-renderer pixel scene thumbnails for picker cards
+  - `hud-scene.ts` — mini Cade cam for the pop-out HUD
+  - `world.ts` — pacing/XP tunables, trail-aware `worldInfo(trail, distance)`,
+    reward/milestone helpers, fallback incline curve
+  - `renderer.ts` — side-scroller scene + shared sky/parallax/Cade sprite (480×270)
   - `feedback.ts` — shared metric-driven overlays (heart-rate vignette, zone colours)
+  - `biomes/` — one module per biome (`brew-bay.ts`, `pinewood-pump.ts`,
+    `city-trail.ts`, `aurora-ascent.ts`; `neon-espresso.ts` parked for a later neon
+    pass) + registry `index.ts`; each owns its palette, pixel stamp and
+    `drawFar`/`drawProp`/`drawVerge` hooks
+  - `types.ts` — shared types (`BiomeId`, `Trail`, `TrailSection`, `VisualState`,
+    `WorldInfo`)
   - `pixel.ts`, `index.ts`, `pixel-trail.css`
-- **Placement (edge-to-edge Free Ride):** `RideScreen` mounts the game card as the ride's
-  main content. In Free Ride the screen becomes a fixed **full-viewport layer** — the
-  canvas covers the entire window/app area (no body padding, card chrome or scrollbars)
-  and uses `object-fit: cover` with a camera-aware crop (centre for chase, 25% for side
-  view so the rider stays in frame in tall windows). **Free Ride hides the external top
-  bar** so the game frame owns the whole view below the window chrome and replaces the
+- **Background elements per trail [new]:** each biome has its own layered scenery:
+  Brew Bay (headland lighthouse, gulls, drifting sailboat, sea glints, palms, striped
+  beach shack, planter flag); Pinewood Pump (distant blue-green ridge, rolling hills,
+  layered pines, log cabin with smoke, trail signpost, birds); **City Trail** (golden-hour
+  non-neon city: three parallax skyline layers with roof tanks/antennas, clock tower,
+  park tree line, birds, brick café with striped awning + smoke, street lamps, green or
+  autumn park trees, townhouses with flower boxes, curb/leaf verge); Aurora Ascent
+  (extra far ridge, snow-capped peaks, drifting snow, summit marker, aurora bands, pines
+  with snow, lodge, ice crystals).
+- **Placement (edge-to-edge Free Ride):** `RideScreen` owns both the trail picker and
+  the game card. In Free Ride the screen becomes a fixed **full-viewport layer**:
+  `trail-picking` shows the picker; choosing a trail swaps to the game, where the canvas
+  covers the entire window/app area (no body padding, card chrome or scrollbars) and
+  uses `object-fit: cover` with a 25% horizontal crop anchor so the rider stays in frame
+  in tall windows. **Free Ride hides the external top bar**
+  so the picker/game owns the whole view below the window chrome and replaces the
   previous ERG-panel + trail + metric-cards stack.
   - **Menu + pop-out HUD are inside the game frame:** a slim pixel menu bar at the top
-    of the stage holds `‹ Home`, live connection status (dot + text), and the
-    `Pop out HUD / Hide HUD` action (`PixelTrail.homeBtn` / `PixelTrail.hudSlot`, wired
-    by `RideScreen`). Workouts keep the top-bar Home/status/HUD buttons.
+    of the stage holds `‹ Home`, `Trails` (back to the picker), live connection status
+    (dot + text), and the `Pop out HUD / Hide HUD` action (`PixelTrail.homeBtn`,
+    `trailsBtn`, `hudSlot`, wired by `RideScreen`). Workouts keep the top-bar
+    Home/status/HUD buttons.
   - **Screen-wide arcade theme [new]:** the rest of the dashboard (Home cards, Workouts
     library + editor, Settings sensor groups, active workout panel + metric cards, modal
     dialogs, and the pop-out HUD) shares the game's dark-navy / amber / teal / coral
@@ -378,30 +449,44 @@ clear, beautiful 2D progress stage that is easy to maintain inside the renderer.
     workouts, which still show the dedicated workout panel and hide the game stage.
   - `RideScreen.onShow/onHide` pause/resume the game loop; visibility is gated to the
     Ride screen and Free Ride mode.
-- **Live data & adaptive motion:** uses telemetry `POWER`, `CADENCE`, `SPEED`,
-  `DISTANCE` samples. Each Free Ride entry starts a fresh local session with the current
-  backend distance as baseline; elapsed/trail progress advances only while the source is
-  connected. If no distance sample is available, it integrates live speed as a fallback.
-  **World scroll is driven by the rider's real speed at `34 px per meter`** (tuned in
-  `world.ts`): ~283 px/s at 30 km/h (≈2.8× faster than the original 12 px/m pace),
-  ~142 px/s at 15 km/h and ~425 px/s at 45 km/h, so every km/h change visibly changes
-  the pace of the road, props, pickups and wind streaks, and coasting/stopping freezes
-  it. If the trainer reports no `SPEED` sample, speed is estimated from live power
-  (12 + 0.075 W km/h) or cadence (0.24 km/h per rpm) so the world still follows rider
-  effort. **Pedal strokes are synced 1:1 with cadence** (one full crank
+- **Live data & route physics [implemented]:** Free Ride consumes `POWER`, `CADENCE`
+  and `HEART_RATE` samples; speed and route progress are modelled from the rider's
+  watts against resistance. Each ride starts from a standstill and integrates
+  `advanceRideSpeed` (`world.ts`) in ≤20 ms substeps:
+  - **Drive force** = `power × 0.97 / max(v, 1.2)` (97% drivetrain efficiency, thrust
+    capped near zero speed so starts are finite).
+  - **Resistance** = rolling (`m·g·0.005`) + gravity along the live trail grade
+    (`m·g·sin(atan(grade/100))`) + aerodynamic drag (`0.5·1.225·0.35·v²`), with
+    `m = rider weight (profile, live) + 8 kg bike`, speed capped at 16.7 m/s (~60 km/h).
+  - **Result:** climbs slow the rider (e.g. 180 W @ 75 kg: ~31 km/h flat, ~15.5 km/h
+    at +4%, ~23 km/h at 300 W on +4%), descents accelerate even while freewheeling
+    (0 W on −4% ≈ 41 km/h), a heavier rider climbs slower and descends faster, and
+    more watts always mean more speed. Trainer-reported `SPEED`/`DISTANCE` samples are
+    ignored for the virtual trail, so route progress, postcard timing, section arches,
+    finish time and displayed speed are all physically consistent with the grade.
+  - **Planned — physical trainer grade resistance:** send the live grade to the
+    trainer via FTMS Set Indoor Bike Simulation Parameters (`0x11`) with wind `0`,
+    fixed concrete `Crr = 0.005` and `Cw = 0.21`; only grade is dynamic. ERG keeps
+    priority; Free Ride with ERG off drives simulation mode. Full plan:
+    [`plans/TRAINER_GRADE_RESISTANCE.md`](plans/TRAINER_GRADE_RESISTANCE.md).
+  - If no `POWER` sample has arrived (e.g. cadence-only sensor), the old fallback
+    speed estimate from cadence is used so the world still moves.
+  **World scroll is driven by that ride speed at `34 px per meter`** (tuned in
+  `world.ts`): ~283 px/s at 30 km/h, ~142 px/s at 15 km/h and ~425 px/s at 45 km/h, so
+  every km/h change visibly changes the pace of the road, props, pickups and wind
+  streaks, and coasting/stopping slows or freezes it. **Pedal strokes are synced 1:1 with
+  cadence** (one full crank
   revolution per pedal revolution; `PEDAL_ANIM_FACTOR = 2π` radians per crank
   revolution, cadence eased quickly at 10/s so the legs never lag the HUD number),
   and wheels spin in proportion to road speed. Legs, crank arms and wheels always
   animate while online — even under
   `prefers-reduced-motion` — because they are direct effort feedback (reduced motion
-  only strips decorative bob, dust, steam, wind lines and the HR vignette). The chase
-  view now draws a chainring, two 180°-apart crank arms and pedals so every stroke is
-  unmistakable from behind. Prop/bean/dash spacing was widened to keep composition
+  only strips decorative bob, dust, steam, wind lines and the HR vignette). Prop/bean/dash spacing was widened to keep composition
   readable at the faster scroll. Network/trainer disconnect freezes progression and
   shows a `WAITING FOR TRAINER…` overlay.
 - **Smooth simulation & metric-driven feedback [new]:** raw sensor samples are eased
-  (power, cadence, speed, HR) each RAF frame; the visual odometer advances continuously
-  from smoothed speed and gently reconciles with backend `DISTANCE` samples, so scroll,
+  (power, cadence, HR) each RAF frame; speed comes from the continuous physics
+  integration above and the visual odometer advances from it every frame, so scroll,
   wheel/pedal animation, HUD numbers and progress bars glide instead of stepping at
   sample rate. Live metrics now drive the scene:
   - **Power → effort colour** (blue <100 W, teal <180 W, amber <260 W, coral above):
@@ -422,38 +507,74 @@ clear, beautiful 2D progress stage that is easy to maintain inside the renderer.
   app is still named **CafeRide** for now — Cade is the character name, and a future app
   rename to "Cade" remains possible.
 - **In-world telemetry HUD [implemented]:** the stage shows live **Power, Heart Rate,
-  Cadence, Speed and Distance** inside the game window as a pixel instrument bar
-  (colour-coded values + mini progress bars, anchored bottom-center). Distance bar tracks
+  Cadence, Speed, Distance and Grade** inside the game window as a larger pixel
+  instrument bar (colour-coded values + mini progress bars) anchored bottom-center in a
+  3-column HUD grid so it is exactly centered regardless of the ERG pod / postcard stack
+  widths. Grade shows signed percent (`+3.9%`) with a center-origin mini bar (grows
+  right/amber on climbs, left/blue on descents, neutral on flats). Distance bar tracks
   progress to the next postcard; stats update at ~12 Hz. External metric cards are hidden
   in Free Ride, so the game frame is self-contained.
 - **Pop-out HUD "Cade live cam" + Incline [new]:** the HUD's metrics grid sits beside a
   192×88 pixel canvas (`hud-scene.ts`) that reuses Cade's side-view sprite over the
   current biome palette. Cade's crank/legs pedal 1:1 with live cadence (same animation
   clock as the main game), wheels spin and road dashes/wind streaks rush with live
-  speed, and the whole road + rider tilt with the incline grade. A sixth **Incline**
-  tile shows signed grade (`+1.7 %`, amber on climbs, blue on descents). Incline is
-  currently a **placeholder rolling-terrain curve** (`inclinePercentAt(distanceM)` in
-  `world.ts`, ±3–4% smooth over distance) because incline rules are still undecided;
-  replace that single function (or feed it real workout/route grades) when decided.
-- **Camera / POV [implemented]:** two views toggled with the `VIEW: CHASE / SIDE`
-  button in the stage caption (persisted in `localStorage`):
-  - **Chase (third-person behind-the-rider, default):** pseudo-3D road converging on
-    the horizon, roadside biome props/landmark sign/coffee beans projected toward the
-    camera, larger rear-view Cade (coffee-cup rider) with crank arms, pedaling legs/arms
-    and rear tire, speed lines driven by power/speed. Pointer movement over the stage
-    nudges the camera ("look"): horizon, road vanishing point, props and rider shift
-    subtly; leaving resets.
-  - **Side:** the 16-bit side-scroller (rebuilt for the 480×270 frame; enlarged terrain
-    backdrop and taller sky, same rider/biome art).
-  - Pacing/scroll speed works in both; chase view uses the same distance-driven projection.
+  speed, and the whole road + rider tilt with the grade. A sixth **Incline** tile shows
+  the signed grade (`+1.7 %`, amber on climbs, blue on descents). The grade and selected
+  trail id now come from the active Free Ride route over IPC (`hud:incline`), so the HUD
+  matches the game; `inclinePercentAt(distanceM)` is only a fallback when no route data
+  has arrived yet (e.g. standalone HUD preview).
+- **Pop-out HUD lifecycle & ride state [new]:** the dashboard now drives the HUD's ride
+  state instead of leaving stale data on screen. On entering a trail it sends
+  `setHudRideState({status:"riding", trailName, ...})`; the idle line shows
+  `free ride · <trail>`. When the trail finishes it sends `status:"finished"` with final
+  distance/climb/time/postcards, and the HUD replaces the progress line with a
+  **TRAIL COMPLETE** card (`City Trail` + summary) while staying open until the rider
+  picks another trail / goes Home. Workouts follow the runner's own state:
+  **WORKOUT COMPLETE** (workout name, total time, step count) replaces the progress line
+  when `WORKOUT_STATUS_FINISHED`. The dashboard closes the pop-out HUD automatically when
+  a workout is stopped/ends without finishing, when leaving the Ride screen, or when
+  returning to the trail picker; finishing a workout and pressing Repeat keeps it
+  following the new run. Route/incline caches are cleared on picker/leave so workout
+  HUDs never show stale trail grades. IPC channels: `hud:ride-state`, `hud:incline`
+  (grade + trail id), plus existing `hud:preferences` / `hud:show` / `hud:hide`.
+- **Camera / POV [implemented]:** the 16-bit side-scroller is the only ride view
+  (rebuilt for the 480×270 frame; enlarged terrain backdrop and taller sky, same
+  rider/biome art). The experimental third-person chase camera was retired after
+  iteration — it never matched the side-scroller's readability. Trail-picker previews
+  and the Home backdrop are rendered with the same side-view renderer, so thumbnails
+  match play. Pacing/scroll speed is distance-driven.
+  - **Pulled-back map camera:** foreground spacing/scroll use `VIEW_SCALE = 0.8`,
+    Cade uses `RIDER_SCALE = 0.64`, and the road sits higher (`ROAD_Y = 188`) so the
+    foreground/trail owns more of the frame and less is sky/backdrop. Roadside props are
+    drawn larger than the rider for realistic scale (`PROP_SCALE_BY_BIOME`: city 1.35,
+    brew 1.5, pine 1.6, aurora 1.65, neon 1.4) with a deterministic 0.9–1.12× per-slot
+    size variation; beans use 0.9. HUD Cade cam keeps its own scale.
+  - **Scenery as a map journey [implemented]:** roadside slots are jittered within
+    `SCENERY_SPACING = 168` world px with 10% gaps so objects form varied clusters and
+    open views instead of a metronome. Each route **section is a district** that themes
+    its prop mix: City (Riverside park furniture/trees/houses → Bridge Rise railings +
+    lamps → Old Town townhouses/cafés → Park Loop trees/benches → Home Stretch
+    cafés/townhouses), Brew (Harbor shacks/rowboats → Lighthouse palms/umbrellas →
+    Café Coast shacks → Sunset mix), Pinewood (Trailhead signposts/cabins/fences →
+    Cabin Climb → Pine Ridge forest → Creek stumps → Pump Finish) and Aurora
+    (Timberline lodges → Switchbacks → Frozen Lake crystals → Ridge cairns → Summit).
+    New props add variety: park benches, riveted bridge rails, rowboats, rail fences,
+    tree stumps and stone cairns; cafés vary awning colours. **In-world route markers**
+    make progress tangible: a bunting start arch, a bunting district arch at every
+    section boundary (plus a `NOW ENTERING · <section>` toast when crossed), a
+    checkered finish gantry with road strip, and the 1 km postcard signs.
 - **Pixel rider (side view):** rebuilt as a clearer cyclist sprite with outlined bike
   tubes, spoked wheels, shorts/legs/shoes, jersey stripes, and arm to the bar beneath the
   coffee-cup head.
-- **Rendering/performance:** low-res **480×270 (16:9)** canvas with pixelated scaling; HUD
-  DOM updates at ~12 Hz; RAF animation stops when the screen is hidden or document
-  hidden; honors `prefers-reduced-motion` (reduced ambient animation/static
-  stars/clouds/pedal bob); compact HUD below 760px viewport (ERG pod + telemetry share one
-  row) and stacked ERG/telemetry below 500px.
+- **Rendering/performance:** the game canvas keeps a **480×270 (16:9) logical space**
+  but renders into a device-resolution backing store sized to its display box (`DPR ≤ 2`,
+  capped at 2880px; `ResizeObserver`), with `image-rendering: auto` for 1:1 crispness —
+  no nearest-neighbour block shimmer or fractional-transform blur. Scrolling props,
+  beans, landmark and arches translate with subpixel precision; rotated/scaled sprites
+  antialias at native resolution. HUD DOM updates at ~12 Hz; RAF animation stops when
+  the screen is hidden or document hidden; honors `prefers-reduced-motion` (reduced
+  ambient animation/static stars/clouds/pedal bob); compact HUD below 760px viewport and
+  stacked ERG/telemetry below 500px.
 - **Progress state** is session-only client-side for now (not persisted; SQL progress
   layer below comes later).
 
@@ -463,11 +584,13 @@ clear, beautiful 2D progress stage that is easy to maintain inside the renderer.
 **Creative direction**
 
 A **16-bit style pixel-art journey** — gamey and stylized, explicitly not realistic.
-The default view is the third-person chase camera (optional side-scroller) with the
-rider pedaling in place while the pixel world rushes past; live effort feeds the motion
-(power → pace/scroll, cadence → pedal animation and wheel/dust). There is no fail state,
-no steering requirement, and no finish line — it is an ambient, endlessly looping journey
-for long Free Rides.
+The ride is a side-scrolling view with Cade pedaling while the pixel world rushes past;
+live effort feeds the motion (speed →
+scroll/wheel spin, cadence → 1:1 pedal animation, power/HR → zone colours and pulses).
+Every Free Ride is now a **chosen finite trail** with its own scenery, distance and
+elevation profile — there is no fail state and no steering requirement, but there is a
+satisfying finish line, a completion summary, and a clear sense of where you are and
+what climb or descent comes next.
 
 **Placement in the Ride screen [current]**
 
@@ -529,51 +652,52 @@ a separate code path:
 
 | Position | Content |
 |---|---|
-| Top in-frame menu bar | `‹ Home` · connection dot + status · `Pop out HUD / Hide HUD` |
-| Top-left chip | Pixel biome stamp icon · `NOW EXPLORING · LOOP n` · biome name · golden bean count |
-| Top-center chip | `NEXT POSTCARD · <distance to next 1 km landmark>` + next biome name and distance |
+| Top in-frame menu bar | `‹ Home` · `Trails` · connection dot + status · `Pop out HUD / Hide HUD` |
+| Top-left chip | Trail stamp icon · `CADE RIDES · <difficulty>` · trail name · golden bean count |
+| Top-center **elevation map** | Trail name · `progress / total` · `▲ current altitude` (tooltip: total climb) · full-route elevation chart with moving Cade marker · `CLIMB/DESCENT/FLAT <grade>` · `NEXT: <section> IN <distance>` (final-stretch countdown at the end) |
 | Top-right chip | `TRAIL PASS · LV n`, segmented XP bar, `NEXT: <cosmetic reward>`, coffee-mug progress meter |
 | Bottom-left in-stage control | Manual **ERG pod**: ERG mode label, Start/Stop ERG toggle, target slider (`50–600 W`), live target readout |
-| Bottom-center | **In-world telemetry bar**: Power, Heart, Cadence, Speed, Distance with mini bars |
-| Bottom-right chip | `RIDE POSTCARDS · <count>` and the last 5 collected pixel stamps |
-| Caption strip | Legend (golden beans, 1 km postcards, new biome every 4 km), `VIEW: CHASE/SIDE` toggle, biome progress bar |
-| Pixel toast | Momentary milestone banner (`POSTCARD FOUND…`, `WORLD CLEAR!…`) |
+| Bottom-center | **In-world telemetry bar (large, exact-centered)**: Power, Heart, Cadence, Speed, Distance and **Grade** (`+3.9%` amber / `-2.4%` blue) with mini bars; grade bar grows from the center |
+| Bottom-right stack | `RIDE POSTCARDS · <count>` with the last 5 collected trail stamps · directly underneath: `NEXT POSTCARD · <distance to next 1 km landmark>` |
+| Caption strip | Legend (golden beans, 1 km postcards, `FINISH AT <distance>`), `TRAIL` progress bar |
+| Pixel toast | Momentary milestone banner (`POSTCARD FOUND · LANDMARK #n · <trail>`) and district entry (`NOW ENTERING · <section>`) |
+| Finish overlay | `TRAIL COMPLETE` card: trail name/tagline, distance, climbed elevation, time, postcards, `Ride again` / `Choose trail` / `Home` |
 
 **Inside the pixel canvas**
 
-- Layered parallax pixel scene: dithered sky bands, sun/moon/stars/aurora, far terrain,
-  midground props, scrolling trail, verge tufts, landmark signposts, golden bean pickups.
-- Pixel cyclist sprite with rotating wheels, pedaling legs/torso bob, dust puffs, effort
-  speed lines at high power.
-- Four biomes loop endlessly:
+- Layered parallax pixel scene per trail: dithered sky bands, sun/moon/stars/aurora, far
+  layered terrain/skyline, midground props, scrolling trail, verge tufts, landmark
+  signposts, golden bean pickups.
+- Pixel cyclist Cade with rotating wheels, crank arms/pedals, legs synced 1:1 to
+  cadence, torso bob/sway, dust puffs, effort speed lines at high power.
+- **Four finite trail themes (no endless biome loop; Neon Espresso parked for a later
+  neon pass):**
 
-| # | Biome | Mood | Signature props |
+| Trail / biome | Distance · climb | Mood | Signature props & background |
 |---|---|---|---|
-| 1 | **Brew Bay** | Sunrise shoreline | Ocean, lighthouse headland, palms, striped beach café shack |
-| 2 | **Pinewood Pump** | Bright day forest | Rolling hills, layered pines, log cabin with chimney, stream/verge |
-| 3 | **Neon Espresso** | Night city | Skyline with lit windows, cut-line retro sun, neon coffee sign, vending booth |
-| 4 | **Aurora Ascent** | Night snowy peaks | Animated aurora bands, snowy ridges, snow pines, lodge, ice crystals |
+| **Brew Bay** (`brew`) | 6.0 km · +61 m | Sunrise shoreline | Ocean + glints, headland lighthouse, sailboat, gulls, palms, striped beach café shack |
+| **City Trail** (`city`) | 8.0 km · +75 m | Golden-hour town (non-neon) | 3-layer skyline with roof tanks/antennas, clock tower, park tree line, birds, brick café with awning + smoke, street lamps, green/autumn trees, townhouses with flower boxes |
+| **Pinewood Pump** (`pine`) | 9.0 km · +94 m | Bright day forest | Far blue-green ridge, rolling hills, layered pines, log cabin with chimney smoke, trail signpost, birds |
+| **Aurora Ascent** (`aurora`) | 12.0 km · +242 m | Night snowy peaks | Animated aurora bands, extra far ridge, snow-capped peaks, drifting snow, summit marker, snow pines, lodge, ice crystals |
 
-Then the loop starts again at Brew Bay with `LOOP n` incremented.
+**Trail progression, elevation & rewards**
 
-**Endless progression systems (tuning is placeholder)**
-
-- **1 km postcards** — every 1,000 m a roadside sign "completes", awarding a biome stamp
-  postcard, toast, and XP. At ~24 km/h this is roughly every 2.5 minutes; 60 minutes gives
-  ~24 postcards. Stamps are derived from the biome where the landmark sits; the last 5
-  show on the stage while the count keeps rising.
-- **Biome transitions** — every 4,000 m (~10 min at 24 km/h) the palette/props switch to
-  the next biome, giving a longer-ride visual payoff without an end.
-- **Golden beans** — pixel pickups along the trail (roughly every ~165 m in the sample)
-  add a small XP bonus and appear as floating pickups; purely positive, no penalty for
-  missing them.
+- **Finite trails:** each route is a fixed distance from `trails.json` (6 / 8 / 9 /
+  12 km) with its own elevation profile (±3–5% grades) — pick by desired distance and
+  climb. Reaching the end shows the TRAIL COMPLETE summary with replay/change-trail/home.
+- **1 km postcards** — every 1,000 m (and the finish line, since distances are whole km)
+  a roadside sign "completes", awarding that trail's biome stamp postcard, toast, and
+  XP; the last 5 show on the stage while the count keeps rising.
+- **Golden beans** — pixel pickups along the trail add a small XP bonus; purely
+  positive, no penalty for missing them.
 - **Trail Pass** — infinite cosmetic level track: `XP = 0.1 × meters + 25 × beans`;
-  prototype level size 250 XP (≈ every 2.5 km early). Reward ideas: mint helmet, pixel
-  bell, sunset jersey, golden tires, trail flag, neon frame, etc. Cosmetic only; no
-  performance advantage.
-- **Long-ride stamina** — because landmarks/biomes/levels cycle forever, a 15-minute,
-  60-minute, or 2-hour ride always has a "next thing" within ~2–10 minutes; the world
-  never runs out of map.
+  level size 250 XP. Rewards: mint helmet, pixel bell, sunset jersey, golden tires, trail
+  flag, city lights. Cosmetic only; no performance advantage.
+- **Elevation feel:** the chosen trail's grade drives the sloped in-game terrain,
+  Cade's lean and far-backdrop pitch, the elevation panel altitude/marker/grade/
+  next-section readout, and the pop-out HUD Incline tile + Cade tilt.
+- **Ride lengths:** ~15 min (Brew Bay) to ~33 min (Aurora Ascent) at ~24 km/h; riders
+  wanting a longer session can pick a longer trail or repeat at the finish.
 
 **Visual / technical notes**
 
@@ -593,8 +717,10 @@ Then the loop starts again at Brew Bay with `LOOP n` incremented.
   row on every bean.
 - Once real ride recording exists, avoid double-counting time: derive visual progress
   from the active ride's distance/elapsed time (paused states freeze the world too).
-- Prototype constants (4 km biome, 1 km landmark, XP/level curve, bean spacing) are
-  deliberately exposed at the top of the script for tuning.
+- Tuning constants (1 km landmark, XP/level curve, bean spacing, visual scroll scale)
+  stay in `world.ts`; per-trail distance, elevation profile, sections, difficulty and
+  estimated time are data in `trails.json` so they can be edited without touching
+  rendering code (or authored by the planned sandbox trail builder).
 
 **Open questions for this sample** — see section 8; key representatives: world/theme
 direction, passive vs active interactions, persistence of Trail Pass/postcards, pacing
@@ -923,9 +1049,9 @@ sync_state (entity, last_pulled_at / cursor)
 - [ ] **Free Ride presentation:** windowed only or also fullscreen? Compact behavior at
       small window sizes? Reduced-motion/audio preferences? Pixel font/sprites via code vs
       asset pack?
-- [x] **Camera direction:** decided — third-person chase is the default, with the
-      side-scroller kept as a `VIEW: CHASE/SIDE` toggle. Still open: whether to tune the
-      chase framing (closer/over-the-shoulder) or add more POV modes.
+- [x] **Camera direction:** decided — the 16-bit side-scroller is the only ride view.
+      The experimental third-person chase camera was removed after iteration; any future
+      POV mode should start from a new design rather than reviving it.
 - [x] **Full-frame game + in-world stats (Free Ride):** decided — the game fills the
       content frame (16:9 stage), Power/HR/Cadence/Speed/Distance live inside the game
       window, the ERG pod is integrated into the stage, and the external metric cards are
@@ -936,14 +1062,18 @@ sync_state (entity, last_pulled_at / cursor)
       boundaries are checkpoints and whose end is a finish line. Should custom workouts
       get a `Route theme` picker (or auto-assign biome), and how should rest/recovery
       steps look (café stops, descents, cooldown valleys)?
-- [ ] **Incline rules (HUD shows placeholder today):** how should incline be decided
-      — workout/route gradient from user-made or preset workouts, terrain rolling by
-      biome, reaction to power/speed, or a manual slider? HUD currently uses the
-      placeholder `inclinePercentAt(distanceM)` rolling curve (±3–4%) to tilt Cade and
-      show the Incline tile; swap that input once decided.
-- [ ] **POV interactivity:** is subtle pointer-look on the chase camera enough, or do you
-      want stronger interactions (lean/steer, camera zoom, mode-specific gestures,
-      keyboard look)?
+- [x] **Incline rules (resolved for Free Ride):** incline comes from the chosen trail's
+      elevation profile in `trails.json` (`gradePctAt`), shown in the in-game elevation
+      panel/top terrain slope and pushed to the pop-out HUD (tile + Cade tilt), **and it
+      now affects ride physics**: gravity resistance changes speed and progress for the
+      rider's watts/weight via `advanceRideSpeed`. How the sandbox trail builder authors
+      elevation profiles stays part of the trail-builder item below.
+- [ ] **Sandbox trail builder:** build an editor around `trails.json` (preview current
+      renderer, drag elevation/waves, sections, distance, difficulty, biome theme pick)
+      and decide where edited trails are stored (local library JSON, backend, import/
+      export format).
+- [ ] **POV extras:** with the side-scroller as the single view, decide whether
+      lean/steer, zoom or another camera concept are worth exploring later.
 - [ ] **Fullscreen behavior:** hide Progress Companion in fullscreen ("focus") or show
       an ambient version behind the panels? (Free Ride already uses the same full-frame
       stage windowed and fullscreen.)
@@ -990,4 +1120,21 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Settings reorganized into Rider / Ride / Sensors tabs; added user preferences (rider name, metric/imperial units, weight, FTP, default camera, Cade-in-HUD toggle) stored locally and synced to pop-out HUD via IPC | Implemented (`app/preferences.ts`, `screens/settings.ts`, `settings.css`, Electron IPC) |
 | 2026-12-24 | Cozy, lower-text Home screen with a new pixel-art Cade head logo, short card subtitles, optional rider greeting and quiet status pill | Implemented (`screens/home.ts`, `home.css`) |
 | 2026-12-24 | Home background replaced with animated pixel-art Brew Bay café-coast backdrop (cover-scaled 480×270 canvas) and menu selections enlarged into three big game-menu tiles | Implemented (`screens/home-backdrop.ts`, `home.css`) |
+| 2026-12-24 | Removed global grid-paper background; all non-Home screens use a soft grid-free navy/warm gradient | Implemented (`styles/base.css`) |
+| 2026-12-24 | Free Ride becomes pre-ride **trail picker → finite trail with elevation profile & finish**: trails catalog moved to `trails.json` (distance, sine-wave elevation profile, sections, difficulty/time) for a future sandbox builder; derived gain/max-grade/section stats | Implemented (`trails.json`, `trails.ts`, `trail-picker.ts`, `trail-profile.ts`, `trail-preview.ts`, `styles/trail-picker.css`) |
+| 2026-12-24 | Four finite trails: Brew Bay 6 km/+61 m (Easy), City Trail 8 km/+75 m (Moderate), Pinewood Pump 9 km/+94 m (Moderate), Aurora Ascent 12 km/+242 m (Hard). **City Trail** added as golden-hour non-neon city biome; Neon Espresso parked for later neon pass | Implemented (`biomes/city-trail.ts`, `trails.json`); no endless loop |
+| 2026-12-24 | Background elements enriched per trail: Brew gulls + sailboat; Pinewood far ridge + birds + trail signpost; City 3-layer skyline + clock tower + birds + brick café/lamp/trees/townhouses; Aurora extra ridge + snow + summit marker | Implemented (`biomes/*.ts`) |
+| 2026-12-24 | In-game **route elevation panel** (full profile, Cade position marker, grade status, next section) above ERG pod; trail completion overlay with stats + Ride again/Choose trail/Home; chase horizon pitches with grade; real route grade + trail id pushed to pop-out HUD over IPC (`hud:incline`) | Implemented (`pixel-trail.ts`, `renderer-chase.ts`, Electron IPC) |
+| 2026-12-24 | Chase view zoomed out (smaller 1.45× Cade, ROAD_HALF 100, depth 820), two-band surrounding props + reflector posts, seamless world-indexed City skyline (fixes tile-wrap flicker) and drifting clock tower | Implemented (`renderer-chase.ts`, `biomes/city-trail.ts`) |
+| 2026-12-24 | Chase-depth rebuild: gentler perspective curve + 1600px view depth so scenery no longer rushes in from the vanishing point and stays on screen ~2× longer; seeded ground texture bands, lane-edge wear dashes, side streaks; all props/pickups/landmarks projected across full depth | Implemented (`renderer-chase.ts`) |
+| 2026-12-24 | Chase camera pulled back and raised: 2400px depth, horizon 70 (far backdrop re-anchored, subtle ground haze), far scale 0.30 / spread 0.40 so distant scene fills a wide band, Cade down to 1.18×, denser prop rows and four texture bands | Implemented (`renderer-chase.ts`) |
+| 2026-12-24 | Retired the experimental third-person chase camera: removed `renderer-chase.ts`, the `VIEW: CHASE/SIDE` toggle, pointer-look and the camera preference; the side-scroller is now the single ride view (shared by gameplay, picker previews and Home backdrop) | Implemented (`pixel-trail.ts`, `preferences.ts`, `settings.ts`, `renderer.ts`, CSS) |
+| 2026-12-24 | Side-view landscape now reflects real elevation: terrain, lane marks, props, beans, landmark sign and Cade tilt/follow the live grade (pixel-stepped slope around wheel contact), far backdrop pitches with climb/descent, distant-ground fill behind dips; elevation panel shows live altitude `▲/▼` | Implemented (`renderer.ts`, `pixel-trail.ts`) |
+| 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
+| 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*.ts`, `pixel-trail.ts`) |
+| 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |
+| 2026-12-24 | In-game HUD layout refresh: elevation map moved top-center; NEXT POSTCARD chip moved directly beneath the Ride Postcards stack (bottom-right); telemetry enlarged and exactly centered via 3-column HUD grid; added live **Grade** stat with signed % and center-origin bar | Implemented (`pixel-trail.ts`, `pixel-trail.css`) |
+| 2026-12-24 | Route physics: speed and route progress now come from watts vs. resistance (`advanceRideSpeed` — drivetrain efficiency, rolling resistance, aero drag, gravity from live trail grade, rider weight + bike mass, 60 km/h cap, 20 ms substep integration with inertia). Grades slow/flatten speed; descents accelerate; trainer `SPEED`/`DISTANCE` no longer drive the virtual trail; cadence-only fallback kept | Implemented (`world.ts`, `pixel-trail.ts`) |
+| 2026-12-24 | **Plan only (not implemented):** physical trainer grade resistance via FTMS `0x11` Set Indoor Bike Simulation Parameters, fixed concrete wind/rolling/aero constants (`wind 0`, `Crr 0.005`, `Cw 0.21`), dynamic grade only, ERG priority, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM`, mock + BLE worker + renderer wiring and test plan | Planned — see `docs/plans/TRAINER_GRADE_RESISTANCE.md` |
+| 2026-12-24 | Pop-out HUD lifecycle: **WORKOUT COMPLETE** / **TRAIL COMPLETE** states; auto-closes on workout stop / leaving Ride / returning to trail picker; route state + incline cached/cleared over IPC (`hud:ride-state`, `hud:incline`) | Implemented (`screens/ride.ts`, `screens/hud.ts`, `app/hud-state.ts`, Electron IPC) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |

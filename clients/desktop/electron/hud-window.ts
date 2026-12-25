@@ -56,6 +56,9 @@ function initialBounds(options: HudWindowOptions): Rectangle {
 
 export class HudWindow extends Window {
   private preferencesJson: string | null = null;
+  private inclinePct: number | null = null;
+  private trailId: string | null = null;
+  private rideStateJson: string | null = null;
 
   constructor(options: HudWindowOptions = {}) {
     const bounds = initialBounds(options);
@@ -82,6 +85,12 @@ export class HudWindow extends Window {
       if (this.preferencesJson !== null) {
         this.win.webContents.send("hud:preferences", this.preferencesJson);
       }
+      if (this.inclinePct !== null) {
+        this.win.webContents.send("hud:incline", this.inclinePct, this.trailId);
+      }
+      if (this.rideStateJson !== null) {
+        this.win.webContents.send("hud:ride-state", this.rideStateJson);
+      }
     });
   }
 
@@ -91,6 +100,21 @@ export class HudWindow extends Window {
     this.preferencesJson = preferencesJson;
     if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
       this.win.webContents.send("hud:preferences", preferencesJson);
+    }
+  }
+
+  sendIncline(pct: number | null, trailId: string | null): void {
+    this.inclinePct = pct;
+    this.trailId = trailId;
+    if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
+      this.win.webContents.send("hud:incline", pct, trailId);
+    }
+  }
+
+  sendRideState(stateJson: string | null): void {
+    this.rideStateJson = stateJson;
+    if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
+      this.win.webContents.send("hud:ride-state", stateJson);
     }
   }
 
