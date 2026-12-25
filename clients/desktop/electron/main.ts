@@ -1,18 +1,22 @@
 // Desktop app entry: creates the window set and manages the app lifecycle.
 import { app, ipcMain, Menu } from "electron";
-import type { MenuItemConstructorOptions, Rectangle } from "electron";
-import { HudWindow } from "./hud-window";
+import type { IpcMainEvent, MenuItemConstructorOptions } from "electron";
+import {
+  HUD_CHANNELS,
+  asHudHeight,
+  asHudRideStateJson,
+  asPreferencesJson,
+  normalizeIncline,
+} from "./hud-contract";
+import { HudSession } from "./hud-session";
 import { MainWindow } from "./main-window";
 
 let mainWindow: MainWindow | null = null;
 // HUD is created only while popped out and destroyed on hide so no hidden
 // always-on-top panel lingers on every Space/display.
-let hud: HudWindow | null = null;
-let hudBounds: Rectangle | null = null;
-let hudPreferencesJson: string | null = null;
-let hudInclinePct: number | null = null;
-let hudTrailId: string | null = null;
-let hudRideStateJson: string | null = null;
+const hudSession = new HudSession({
+  anchorBounds: () => mainWindow?.getBounds() ?? null,
+});
 
 function createMainWindow(): MainWindow {
   const main = new MainWindow();
@@ -24,33 +28,56 @@ function createMainWindow(): MainWindow {
   return main;
 }
 
-function showHud(): void {
-  if (hud) {
-    hud.show();
-    return;
-  }
-  const created = new HudWindow({
-    restoreBounds: hudBounds,
-    anchorBounds: mainWindow?.getBounds() ?? null,
-  });
-  created.load();
-  if (hudPreferencesJson !== null) created.sendPreferences(hudPreferencesJson);
-  if (hudInclinePct !== null) created.sendIncline(hudInclinePct, hudTrailId);
-  if (hudRideStateJson !== null) created.sendRideState(hudRideStateJson);
-  created.onClosed(() => {
-    if (hud === created) hud = null;
-  });
-  hud = created;
-  created.show();
+function registerIpcHandlers(): () => void {
+  const onHudShow = (_event: IpcMainEvent, preferencesJson: unknown): void => {
+    hudSession.show(asPreferencesJson(preferencesJson));
+  };
+  const onHudHide = (_event: IpcMainEvent): void => {
+    hudSession.hide();
+  };
+  const onHudPreferences = (_event: IpcMainEvent, preferencesJson: unknown): void => {
+    const prefs = asPreferencesJson(preferencesJson);
+    if (prefs !== null) hudSession.setPreferences(prefs);
+  };
+  const onHudIncline = (_event: IpcMainEvent, pct: unknown, trailId: unknown): void => {
+    hudSession.setIncline(normalizeIncline(pct, trailId));
+  };
+  const onHudRideState = (_event: IpcMainEvent, stateJson: unknown): void => {
+    hudSession.setRideState(asHudRideStateJson(stateJson));
+  };
+  const onHudHeight = (_event: IpcMainEvent, height: unknown): void => {
+    const nextHeight = asHudHeight(height);
+    if (nextHeight !== null) hudSession.setContentHeight(nextHeight);
+  };
+  const onToggleFullscreen = (_event: IpcMainEvent): void => {
+    mainWindow?.toggleFullScreen();
+  };
+  const onExitFullscreen = (_event: IpcMainEvent): void => {
+    mainWindow?.exitFullScreen();
+  };
+
+  ipcMain.on(HUD_CHANNELS.show, onHudShow);
+  ipcMain.on(HUD_CHANNELS.hide, onHudHide);
+  ipcMain.on(HUD_CHANNELS.preferences, onHudPreferences);
+  ipcMain.on(HUD_CHANNELS.incline, onHudIncline);
+  ipcMain.on(HUD_CHANNELS.rideState, onHudRideState);
+  ipcMain.on(HUD_CHANNELS.height, onHudHeight);
+  ipcMain.on(HUD_CHANNELS.toggleFullscreen, onToggleFullscreen);
+  ipcMain.on(HUD_CHANNELS.exitFullscreen, onExitFullscreen);
+
+  return () => {
+    ipcMain.removeListener(HUD_CHANNELS.show, onHudShow);
+    ipcMain.removeListener(HUD_CHANNELS.hide, onHudHide);
+    ipcMain.removeListener(HUD_CHANNELS.preferences, onHudPreferences);
+    ipcMain.removeListener(HUD_CHANNELS.incline, onHudIncline);
+    ipcMain.removeListener(HUD_CHANNELS.rideState, onHudRideState);
+    ipcMain.removeListener(HUD_CHANNELS.height, onHudHeight);
+    ipcMain.removeListener(HUD_CHANNELS.toggleFullscreen, onToggleFullscreen);
+    ipcMain.removeListener(HUD_CHANNELS.exitFullscreen, onExitFullscreen);
+  };
 }
 
-function hideHud(): void {
-  if (!hud) return;
-  hudBounds = hud.getBounds();
-  const closing = hud;
-  hud = null;
-  closing.close();
-}
+const unregisterIpcHandlers = registerIpcHandlers();
 
 function buildApplicationMenu(): void {
   const isMac = process.platform === "darwin";
@@ -124,36 +151,6 @@ function buildApplicationMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-ipcMain.on("hud:show", (_event, preferencesJson: unknown) => {
-  if (typeof preferencesJson === "string") {
-    hudPreferencesJson = preferencesJson;
-    hud?.sendPreferences(preferencesJson);
-  }
-  showHud();
-});
-ipcMain.on("hud:hide", () => hideHud());
-ipcMain.on("hud:preferences", (_event, preferencesJson: unknown) => {
-  if (typeof preferencesJson !== "string") return;
-  hudPreferencesJson = preferencesJson;
-  hud?.sendPreferences(preferencesJson);
-});
-ipcMain.on("hud:incline", (_event, pct: unknown, trailId: unknown) => {
-  hudInclinePct = typeof pct === "number" && Number.isFinite(pct) ? pct : null;
-  hudTrailId = typeof trailId === "string" ? trailId : null;
-  hud?.sendIncline(hudInclinePct, hudTrailId);
-});
-ipcMain.on("hud:ride-state", (_event, stateJson: unknown) => {
-  hudRideStateJson = typeof stateJson === "string" ? stateJson : null;
-  hud?.sendRideState(hudRideStateJson);
-});
-ipcMain.on("hud:height", (_event, height: unknown) => {
-  if (typeof height === "number" && Number.isFinite(height)) {
-    hud?.setContentHeight(height);
-  }
-});
-ipcMain.on("window:toggle-fullscreen", () => mainWindow?.toggleFullScreen());
-ipcMain.on("window:exit-fullscreen", () => mainWindow?.exitFullScreen());
-
 app.whenReady().then(() => {
   mainWindow = createMainWindow();
   buildApplicationMenu();
@@ -165,6 +162,11 @@ app.whenReady().then(() => {
       mainWindow = createMainWindow();
     }
   });
+});
+
+app.on("before-quit", () => {
+  unregisterIpcHandlers();
+  hudSession.dispose();
 });
 
 app.on("window-all-closed", () => {

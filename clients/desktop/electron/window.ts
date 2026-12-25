@@ -106,6 +106,12 @@ export abstract class Window {
     if (!this.win.isDestroyed()) this.win.close();
   }
 
+  // Invoked before the window closes, while it is still alive (bounds are
+  // still queryable). Fires for native close (close button, Cmd+W) and close().
+  onClose(callback: () => void): void {
+    this.win.on("close", callback);
+  }
+
   // Invoked after the window has been closed (its close button, Cmd+W, etc.).
   onClosed(callback: () => void): void {
     this.win.on("closed", callback);

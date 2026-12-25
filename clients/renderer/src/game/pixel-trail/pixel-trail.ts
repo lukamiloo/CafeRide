@@ -1,5 +1,5 @@
 import { TRAINER_MODE_ERG } from "@caferide/core";
-import type { HudRideState } from "../../app/hud-state";
+import { serializeHudRideState, type HudRideState } from "../../app/hud-state";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -248,7 +248,7 @@ export class PixelTrail {
       elapsedS: this.session.elapsedS,
       postcards: Math.floor(d / LANDMARK_M),
     };
-    window.caferide?.setHudRideState(JSON.stringify(state));
+    window.caferide?.setHudRideState(serializeHudRideState(state));
   }
 
   private pushHudIncline(info: WorldInfo): void {

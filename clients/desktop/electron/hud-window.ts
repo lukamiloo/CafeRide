@@ -4,6 +4,13 @@
 import { screen } from "electron";
 import type { Rectangle } from "electron";
 import * as path from "path";
+import {
+  HUD_CHANNELS,
+  type HudIncline,
+  type HudPreferencesJson,
+  type HudRideStateJson,
+  type MainToHudChannel,
+} from "./hud-contract";
 import { Window } from "./window";
 
 const WIDTH = 580;
@@ -55,10 +62,8 @@ function initialBounds(options: HudWindowOptions): Rectangle {
 }
 
 export class HudWindow extends Window {
-  private preferencesJson: string | null = null;
-  private inclinePct: number | null = null;
-  private trailId: string | null = null;
-  private rideStateJson: string | null = null;
+  private ready = false;
+  private readonly readyCallbacks: Array<() => void> = [];
 
   constructor(options: HudWindowOptions = {}) {
     const bounds = initialBounds(options);
@@ -82,40 +87,46 @@ export class HudWindow extends Window {
 
     this.lockAboveVideo();
     this.win.webContents.on("did-finish-load", () => {
-      if (this.preferencesJson !== null) {
-        this.win.webContents.send("hud:preferences", this.preferencesJson);
-      }
-      if (this.inclinePct !== null) {
-        this.win.webContents.send("hud:incline", this.inclinePct, this.trailId);
-      }
-      if (this.rideStateJson !== null) {
-        this.win.webContents.send("hud:ride-state", this.rideStateJson);
+      this.ready = true;
+      const callbacks = this.readyCallbacks.splice(0);
+      for (const callback of callbacks) {
+        if (this.win.isDestroyed()) break;
+        callback();
       }
     });
   }
 
-  // Forward dashboard preferences to the HUD renderer; cached until the page
-  // finishes loading so the first showHud() with prefs always lands.
-  sendPreferences(preferencesJson: string): void {
-    this.preferencesJson = preferencesJson;
-    if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
-      this.win.webContents.send("hud:preferences", preferencesJson);
+  // One-shot callback for when the HUD page has finished loading; runs
+  // immediately if called after load. HudSession uses this to replay the
+  // latest state snapshot so the first show's payloads always land.
+  onReady(callback: () => void): void {
+    if (this.win.isDestroyed() || this.win.webContents.isDestroyed()) return;
+    if (this.ready) {
+      callback();
+      return;
     }
+    this.readyCallbacks.push(callback);
   }
 
-  sendIncline(pct: number | null, trailId: string | null): void {
-    this.inclinePct = pct;
-    this.trailId = trailId;
-    if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
-      this.win.webContents.send("hud:incline", pct, trailId);
-    }
+  // Forward state to the HUD renderer once its page is ready. Sends before
+  // load are dropped; HudSession replays its snapshot on ready instead.
+  sendPreferences(preferencesJson: HudPreferencesJson): void {
+    this.send(HUD_CHANNELS.preferences, preferencesJson);
   }
 
-  sendRideState(stateJson: string | null): void {
-    this.rideStateJson = stateJson;
-    if (!this.win.isDestroyed() && !this.win.webContents.isDestroyed()) {
-      this.win.webContents.send("hud:ride-state", stateJson);
+  sendIncline(incline: HudIncline): void {
+    this.send(HUD_CHANNELS.incline, incline.pct, incline.trailId);
+  }
+
+  sendRideState(stateJson: HudRideStateJson | null): void {
+    this.send(HUD_CHANNELS.rideState, stateJson);
+  }
+
+  private send(channel: MainToHudChannel, ...args: unknown[]): void {
+    if (!this.ready || this.win.isDestroyed() || this.win.webContents.isDestroyed()) {
+      return;
     }
+    this.win.webContents.send(channel, ...args);
   }
 
   load(): void {
