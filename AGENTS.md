@@ -160,6 +160,11 @@ State that clearly and never claim physical-hardware validation.
   respect spacing/gaps.
 - Time-driven animations use stable loops and freeze/rest-pose under
   `prefers-reduced-motion`.
+- Terrain grade changes are world-anchored and slide into view with the scrolling
+  route — never an instantaneous whole-world tilt/snap to the current grade. Road and
+  ground incline, static elements, gates and the rider's lean stay visually consistent
+  (a flat world must never sit under an angled rider); static scenery stays grounded
+  without vertical bounce while intentionally animated elements still animate.
 
 ### Product & UX conventions
 
