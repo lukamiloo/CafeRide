@@ -1,6 +1,6 @@
 // HudWindow — a frameless, transparent, always-on-top pop-out that floats over
-// other apps (e.g. a fullscreen video). Read-only; dragging the whole surface
-// moves it.
+// other apps (e.g. a fullscreen video). Dragging the surface moves it; the
+// workout pause/resume button stays clickable via a no-drag hit target.
 import { screen } from "electron";
 import type { Rectangle } from "electron";
 import * as path from "path";
@@ -14,10 +14,12 @@ import {
 import { Window } from "./window";
 
 const WIDTH = 580;
-const MIN_WIDTH = 420;
+// Narrow enough for the Compact HUD preset side by side with another app.
+const MIN_WIDTH = 320;
 const HEIGHT = 140;
-const MIN_HEIGHT = 84;
-const MAX_HEIGHT = 640;
+const MIN_HEIGHT = 56;
+// Large HUD + ramp target + next set can wrap taller than the old 640 cap.
+const MAX_HEIGHT = 900;
 const MARGIN = 20;
 
 export interface HudWindowOptions {

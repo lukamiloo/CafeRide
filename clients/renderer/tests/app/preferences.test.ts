@@ -75,6 +75,9 @@ describe("preference defaults", () => {
       weightKg: 75,
       ftpW: 200,
       hudCadeCam: true,
+      hudSize: "standard",
+      hudNextSet: true,
+      hudMetrics: true,
     });
   });
 });
@@ -132,11 +135,52 @@ describe("normalizePreferences", () => {
     expect(normalizePreferences({ hudCadeCam: "false" }).hudCadeCam).toBe(true);
   });
 
+  it("normalizes HUD size to compact/standard/large and defaults unknown values to standard", () => {
+    expect(normalizePreferences({ hudSize: "compact" }).hudSize).toBe("compact");
+    expect(normalizePreferences({ hudSize: "standard" }).hudSize).toBe("standard");
+    expect(normalizePreferences({ hudSize: "large" }).hudSize).toBe("large");
+    for (const bad of ["huge", "Compact", "", null, 3, undefined]) {
+      expect(normalizePreferences({ hudSize: bad }).hudSize).toBe("standard");
+    }
+  });
+
+  it("defaults HUD next-set and metrics toggles to true unless explicitly false", () => {
+    expect(normalizePreferences({ hudNextSet: false }).hudNextSet).toBe(false);
+    expect(normalizePreferences({ hudMetrics: false }).hudMetrics).toBe(false);
+    for (const bad of [undefined, 0, "false", null, true]) {
+      expect(normalizePreferences({ hudNextSet: bad }).hudNextSet).toBe(true);
+      expect(normalizePreferences({ hudMetrics: bad }).hudMetrics).toBe(true);
+    }
+  });
+
+  it("keeps existing saved preferences backward compatible with HUD defaults", () => {
+    const legacy = normalizePreferences({
+      riderName: "Ada",
+      units: "imperial",
+      weightKg: 68,
+      ftpW: 250,
+      hudCadeCam: false,
+    });
+    expect(legacy).toEqual({
+      riderName: "Ada",
+      units: "imperial",
+      weightKg: 68,
+      ftpW: 250,
+      hudCadeCam: false,
+      hudSize: "standard",
+      hudNextSet: true,
+      hudMetrics: true,
+    });
+  });
+
   it("keeps only known fields", () => {
     const normalized = normalizePreferences({ riderName: "Ada", extra: "drop me" });
     expect(Object.keys(normalized).sort()).toEqual([
       "ftpW",
       "hudCadeCam",
+      "hudMetrics",
+      "hudNextSet",
+      "hudSize",
       "riderName",
       "units",
       "weightKg",
@@ -177,6 +221,9 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       weightKg: 300,
       ftpW: 10,
       hudCadeCam: false,
+      hudSize: "large",
+      hudNextSet: false,
+      hudMetrics: false,
     });
 
     expect(saved).toEqual({
@@ -185,6 +232,9 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       weightKg: 250,
       ftpW: 50,
       hudCadeCam: false,
+      hudSize: "large",
+      hudNextSet: false,
+      hudMetrics: false,
     });
     expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(saved);
     expect(syncHudPreferences).toHaveBeenCalledTimes(1);
@@ -223,9 +273,26 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       weightKg: 68,
       ftpW: 600,
       hudCadeCam: true,
+      hudSize: "standard",
+      hudNextSet: true,
+      hudMetrics: true,
     });
     expect(loadPreferences()).toEqual(updated);
     expect(syncHudPreferences).toHaveBeenCalledWith(JSON.stringify(updated));
+  });
+
+  it("merges HUD customization patches and mirrors them to the HUD bridge", () => {
+    const { syncHudPreferences } = installWindow();
+    const updated = updatePreferences({
+      hudSize: "compact",
+      hudNextSet: false,
+      hudMetrics: false,
+    });
+    expect(updated.hudSize).toBe("compact");
+    expect(updated.hudNextSet).toBe(false);
+    expect(updated.hudMetrics).toBe(false);
+    expect(parsePreferencesJson(JSON.stringify(updated))).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
   });
 });
 

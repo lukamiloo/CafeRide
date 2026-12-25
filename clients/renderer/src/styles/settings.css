@@ -105,7 +105,8 @@
   gap: 0.16rem;
   min-width: 0;
 }
-.settings-row-label label {
+.settings-row-label label,
+.settings-row-label .settings-row-title {
   font-family: var(--font-display);
   font-size: 0.66rem;
   font-weight: 800;
@@ -184,10 +185,23 @@
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 .segmented button:hover { color: var(--text); }
+.segmented button:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
 .segmented button.active {
   background: rgba(246, 200, 95, 0.14);
   border-color: rgba(246, 200, 95, 0.4);
   color: var(--amber);
+}
+.segmented.hud-size button {
+  min-width: 4.15rem;
+  text-align: center;
+}
+.segmented.hud-size button.active {
+  background: rgba(79, 209, 197, 0.14);
+  border-color: rgba(79, 209, 197, 0.45);
+  color: var(--accent);
 }
 
 /* Toggle switch (HUD Cade cam). */
@@ -326,6 +340,8 @@
     gap: 0.45rem;
   }
   .settings-text { width: 100%; }
+  .segmented.hud-size { max-width: 100%; }
+  .segmented.hud-size button { min-width: 0; padding: 0.36rem 0.6rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

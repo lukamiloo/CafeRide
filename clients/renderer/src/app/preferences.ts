@@ -8,6 +8,7 @@ import {
 } from "../../../desktop/electron/hud-contract";
 
 export type Units = "metric" | "imperial";
+export type HudSize = "compact" | "standard" | "large";
 
 export interface UserPreferences {
   riderName: string;
@@ -15,6 +16,9 @@ export interface UserPreferences {
   weightKg: number;
   ftpW: number;
   hudCadeCam: boolean;
+  hudSize: HudSize;
+  hudNextSet: boolean;
+  hudMetrics: boolean;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -26,6 +30,9 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   weightKg: 75,
   ftpW: 200,
   hudCadeCam: true,
+  hudSize: "standard",
+  hudNextSet: true,
+  hudMetrics: true,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -50,12 +57,17 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     typeof r.ftpW === "number" && Number.isFinite(r.ftpW)
       ? Math.round(clamp(r.ftpW, 50, 600))
       : DEFAULT_PREFERENCES.ftpW;
+  const hudSize: HudSize =
+    r.hudSize === "compact" || r.hudSize === "large" ? r.hudSize : "standard";
   return {
     riderName: name,
     units: r.units === "imperial" ? "imperial" : "metric",
     weightKg: Math.round(weight * 10) / 10,
     ftpW: ftp,
     hudCadeCam: r.hudCadeCam !== false,
+    hudSize,
+    hudNextSet: r.hudNextSet !== false,
+    hudMetrics: r.hudMetrics !== false,
   };
 }
 

@@ -93,6 +93,10 @@ See [`LICENSE`](LICENSE) for license details.
   panel) or **Game mode**: choose any of the 17 maps and ride your workout inside it
   with the interval map, countdown, ERG/SIM target guidance, pause/stop and live metrics
   overlaid on the game.
+- **A smarter pop-out HUD** — pause or resume the active workout right from the floating
+  HUD, read the current target and next set as bold hero cards (mixed ERG/SIM and ramps
+  included), and customize HUD size (Compact / Standard / Large), Cade cam, next set and
+  live metrics live from **Settings → Ride**.
 - **London, and a world that moves** — the golden-hour city routes are now
   **London Trail** (8 km) and **London** (20 km) across the Thames, Tower Bridge,
   Westminster, Hyde Park and Buckingham, with a LONDON gateway sign, red

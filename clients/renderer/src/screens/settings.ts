@@ -10,6 +10,7 @@ import {
   weightFromKg,
   weightToKg,
   weightUnitLabel,
+  type HudSize,
   type Units,
   type UserPreferences,
 } from "../app/preferences";
@@ -59,7 +60,10 @@ export class SettingsScreen {
   private readonly weightInput: HTMLInputElement;
   private readonly weightUnitEl: HTMLElement;
   private readonly ftpInput: HTMLInputElement;
+  private readonly hudSizeButtons: HTMLButtonElement[];
   private readonly hudCadeInput: HTMLInputElement;
+  private readonly hudNextInput: HTMLInputElement;
+  private readonly hudMetricsInput: HTMLInputElement;
 
   private prefs: UserPreferences = loadPreferences();
   private activeTab: TabId = "rider";
@@ -152,16 +156,48 @@ export class SettingsScreen {
             aria-labelledby="settings-tab-ride" data-panel="ride" hidden>
             <div class="settings-card">
               <header class="settings-card-head">
-                <h2>Ride feel</h2>
-                <p>What appears in the pop-out HUD.</p>
+                <h2>Pop-out HUD</h2>
+                <p>Size and what appears in the floating HUD. Changes apply live.</p>
               </header>
               <div class="settings-row">
                 <div class="settings-row-label">
-                  <label for="set-hud-cade">Cade in the pop-out HUD</label>
+                  <span id="set-hud-size-label" class="settings-row-title">HUD size</span>
+                  <span>Compact fits small screens; Large makes targets easier to read</span>
+                </div>
+                <div class="segmented hud-size" id="set-hud-size" role="group"
+                  aria-labelledby="set-hud-size-label">
+                  <button type="button" data-hud-size="compact" aria-pressed="false">Compact</button>
+                  <button type="button" data-hud-size="standard" aria-pressed="true">Standard</button>
+                  <button type="button" data-hud-size="large" aria-pressed="false">Large</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-cade">Cade live cam</label>
                   <span>Animated Cade cam beside the HUD stats</span>
                 </div>
                 <label class="switch">
                   <input id="set-hud-cade" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-next">Next set</label>
+                  <span>Show the upcoming interval card with its target</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-next" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-metrics">Live metrics</label>
+                  <span>Show the Power, HR, Cadence, Speed, Dist and Incline grid</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-metrics" type="checkbox" />
                   <span class="switch-track" aria-hidden="true"></span>
                 </label>
               </div>
@@ -190,7 +226,12 @@ export class SettingsScreen {
     this.weightInput = q("#set-weight") as HTMLInputElement;
     this.weightUnitEl = q("#set-weight-unit");
     this.ftpInput = q("#set-ftp") as HTMLInputElement;
+    this.hudSizeButtons = [
+      ...this.el.querySelectorAll<HTMLButtonElement>("[data-hud-size]"),
+    ];
     this.hudCadeInput = q("#set-hud-cade") as HTMLInputElement;
+    this.hudNextInput = q("#set-hud-next") as HTMLInputElement;
+    this.hudMetricsInput = q("#set-hud-metrics") as HTMLInputElement;
 
     this.buildTabs();
     this.buildGroups(q(".sensors"));
@@ -304,12 +345,38 @@ export class SettingsScreen {
       this.ftpInput.removeEventListener("change", onFtpChange);
     });
 
+    for (const btn of this.hudSizeButtons) {
+      const onHudSizeClick = (): void => {
+        const hudSize = btn.dataset.hudSize as HudSize;
+        if (hudSize === this.prefs.hudSize) return;
+        this.prefs = updatePreferences({ hudSize });
+      };
+      btn.addEventListener("click", onHudSizeClick);
+      this.disposers.push(() => btn.removeEventListener("click", onHudSizeClick));
+    }
+
     const onHudCadeChange = (): void => {
       this.prefs = updatePreferences({ hudCadeCam: this.hudCadeInput.checked });
     };
     this.hudCadeInput.addEventListener("change", onHudCadeChange);
     this.disposers.push(() =>
       this.hudCadeInput.removeEventListener("change", onHudCadeChange),
+    );
+
+    const onHudNextChange = (): void => {
+      this.prefs = updatePreferences({ hudNextSet: this.hudNextInput.checked });
+    };
+    this.hudNextInput.addEventListener("change", onHudNextChange);
+    this.disposers.push(() =>
+      this.hudNextInput.removeEventListener("change", onHudNextChange),
+    );
+
+    const onHudMetricsChange = (): void => {
+      this.prefs = updatePreferences({ hudMetrics: this.hudMetricsInput.checked });
+    };
+    this.hudMetricsInput.addEventListener("change", onHudMetricsChange);
+    this.disposers.push(() =>
+      this.hudMetricsInput.removeEventListener("change", onHudMetricsChange),
     );
   }
 
@@ -336,7 +403,14 @@ export class SettingsScreen {
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     }
+    for (const btn of this.hudSizeButtons) {
+      const active = btn.dataset.hudSize === prefs.hudSize;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
     this.hudCadeInput.checked = prefs.hudCadeCam;
+    this.hudNextInput.checked = prefs.hudNextSet;
+    this.hudMetricsInput.checked = prefs.hudMetrics;
 
     const imperial = prefs.units === "imperial";
     this.weightUnitEl.textContent = weightUnitLabel(prefs.units);
