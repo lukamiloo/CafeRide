@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "protocol:gen": "node scripts/gen_protocol.mjs",
-    "protocol:check": "node scripts/gen_protocol.mjs --check"
+    "protocol:check": "node scripts/gen_protocol.mjs --check",
+    "test": "npm run test -w caferide-renderer"
   }
 }

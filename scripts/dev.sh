@@ -115,6 +115,9 @@ echo "==> Running unit tests"
 echo "==> Typechecking renderer"
 (cd "$ROOT/clients/renderer" && npx tsc --noEmit)
 
+echo "==> Running renderer unit tests"
+(cd "$ROOT/clients/renderer" && npm test)
+
 # ---- 3. Desktop app -------------------------------------------------------
 
 if [[ "$RUN_DESKTOP" == "1" ]]; then
