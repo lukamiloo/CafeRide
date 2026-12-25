@@ -98,20 +98,40 @@ function drawBirds(ctx: Ctx, offPx: number): void {
 
 function drawFar(ctx: Ctx, offPx: number, baseY: number): void {
   // Soft distant haze band behind the skyline.
-  px(ctx, 0, 80, 480, Math.max(0, baseY - 80), "#d6a77d");
+  px(ctx, 0, 78, 480, Math.max(0, baseY - 78), "#d6a77d");
+  // Ultra-far skyline silhouette + atmospheric sun glow for a deeper city.
+  px(ctx, 0, 82, 480, Math.max(0, baseY - 82), "rgba(255, 222, 178, 0.22)");
+  drawCityLayer(ctx, offPx, 0.009, 38, "#7c8fa5", "#72869d", baseY, 86, 16, 5, false, 0.2);
   drawCityLayer(ctx, offPx, 0.018, 33, "#55708f", "#4a6280", baseY, 82, 18, 11, false, 0.2);
   drawCityLayer(ctx, offPx, 0.042, 27, "#3d5876", "#324b67", baseY, 72, 18, 43, true, 0.2);
   const towerX = Math.round(wrapMod(170 - offPx * 0.03, 640)) - 80;
   if (towerX > -30 && towerX < 510) drawClockTower(ctx, towerX, baseY);
   drawCityLayer(ctx, offPx, 0.075, 35, "#2b405c", "#22344d", baseY, 60, 20, 87, true, 0.28);
-  // Park tree line hugging the street edge.
-  const treeShift = (offPx * 0.1) % 44;
-  for (let k = -1; k < 12; k++) {
+  // Park shrub line (slower) behind the world-indexed street tree row.
+  const bushShift = offPx * 0.085;
+  const bushStart = Math.floor((bushShift - 20) / 36) - 1;
+  const bushEnd = Math.ceil((bushShift + 500) / 36);
+  for (let k = bushStart; k <= bushEnd; k++) {
+    const tx = Math.round(k * 36 + 10 - bushShift);
+    if (tx < -12 || tx > 492) continue;
+    const r = 4 + (wrapMod(k, 3) === 0 ? 1 : 0);
+    pixelCircle(ctx, tx, baseY - 10, r, wrapMod(k, 2) ? "#3a655d" : "#365f58");
+    pixelCircle(ctx, tx - 1, baseY - 11, Math.max(2, r - 2), "#4a786b");
+  }
+  // World-indexed street tree line hugging the park edge: positions are keyed
+  // to the world slot so they glide smoothly with no wrap pop or flicker.
+  const treeShift = offPx * 0.1;
+  const treeStart = Math.floor((treeShift - 30) / 44) - 1;
+  const treeEnd = Math.ceil((treeShift + 510) / 44);
+  for (let k = treeStart; k <= treeEnd; k++) {
     const tx = Math.round(k * 44 + 18 - treeShift);
-    const ty = baseY - 15 - ((k + 20) % 3) * 2;
-    pixelCircle(ctx, tx, ty, 6, k % 2 ? "#3e6b62" : "#466f5d");
-    pixelCircle(ctx, tx - 2, ty - 2, 4, "#4f816d");
+    if (tx < -18 || tx > 498) continue;
+    const ty = baseY - 15 - wrapMod(k, 3) * 2;
+    const r = wrapMod(k, 4) === 0 ? 5 : 6;
+    pixelCircle(ctx, tx, ty, r, wrapMod(k, 2) ? "#3e6b62" : "#466f5d");
+    pixelCircle(ctx, tx - 2, ty - 2, Math.max(3, r - 2), "#4f816d");
     px(ctx, tx - 1, ty + 4, 2, 7, "#4a3a2e");
+    if (wrapMod(k, 5) === 1) px(ctx, tx + 3, ty - 3, 2, 2, "#e0ad64");
   }
   drawBirds(ctx, offPx);
 }
@@ -225,39 +245,81 @@ function drawBridgeRail(ctx: Ctx, x: number, base: number): void {
   px(ctx, x - 18, base - 2, 36, 2, "#d8a363");
 }
 
+function drawPlanter(ctx: Ctx, x: number, base: number): void {
+  // Stone planter with flowers and a low shrub.
+  px(ctx, x - 11, base - 7, 22, 7, "#6a7283");
+  px(ctx, x - 11, base - 7, 22, 2, "#8b93a3");
+  px(ctx, x - 8, base - 12, 16, 5, "#3f6d5f");
+  px(ctx, x - 5, base - 15, 5, 4, "#4f816d");
+  px(ctx, x + 2, base - 14, 5, 3, "#e07a6b");
+  px(ctx, x + 4, base - 16, 2, 2, "#f6c85f");
+  px(ctx, x - 7, base - 16, 2, 2, "#f1e4cf");
+}
+
+function drawNewsStand(ctx: Ctx, x: number, base: number): void {
+  px(ctx, x - 12, base - 18, 24, 18, "#38465c");
+  px(ctx, x - 13, base - 22, 26, 5, "#c96f5f");
+  for (let i = -11; i < 12; i += 8) px(ctx, x + i, base - 22, 4, 5, "#f1e4cf");
+  px(ctx, x - 9, base - 15, 18, 6, "#f2c879");
+  px(ctx, x - 8, base - 14, 6, 3, "#fff4c2");
+  px(ctx, x + 1, base - 14, 6, 3, "#e07a6b");
+  px(ctx, x - 7, base - 7, 14, 7, "#26344d");
+  px(ctx, x - 1, base - 7, 2, 7, "#101624");
+}
+
+function drawBikeRack(ctx: Ctx, x: number, base: number): void {
+  // Parked bicycle against a low rack.
+  px(ctx, x - 12, base - 9, 2, 6, "#8b93a3");
+  px(ctx, x + 10, base - 9, 2, 6, "#8b93a3");
+  px(ctx, x - 12, base - 10, 24, 1, "#8b93a3");
+  px(ctx, x - 9, base - 15, 9, 9, "#101624");
+  px(ctx, x - 9, base - 15, 9, 2, "#4fd1c5");
+  px(ctx, x + 2, base - 14, 8, 8, "#101624");
+  px(ctx, x + 3, base - 14, 7, 2, "#fb7185");
+  px(ctx, x - 4, base - 17, 7, 2, "#f6c85f");
+}
+
 // District prop mix: r walks the slot index through a coprime stride so every
 // screen sees a shuffled but evenly balanced sample of the district's props.
 function propTypeFor(zone: number, index: number): number {
   const r = wrapMod(index * 37 + 11, 100);
-  // 0 café, 1 lamp, 2 tree, 3 townhouse, 4 bench, 5 bridge railing
+  // 0 café, 1 lamp, 2 tree, 3 townhouse, 4 bench, 5 bridge railing,
+  // 6 planter, 7 newsstand, 8 bike rack
   switch (zone) {
-    case 0: // Riverside Warm-up — low houses, park furniture, lamps
-      if (r < 26) return 2;
-      if (r < 42) return 1;
-      if (r < 54) return 4;
-      if (r < 78) return 3;
+    case 0: // Riverside Warm-up — weather-beamed houses, park furniture, lamps
+      if (r < 20) return 2;
+      if (r < 32) return 1;
+      if (r < 44) return 4;
+      if (r < 54) return 6;
+      if (r < 80) return 3;
       return 0;
-    case 1: // Bridge Rise — railings and lamps with a few townhouses/cafés
-      if (r < 36) return 5;
-      if (r < 64) return 1;
-      if (r < 72) return 2;
+    case 1: // Bridge Rise — rails and lamps with a few shops/planters
+      if (r < 30) return 5;
+      if (r < 52) return 1;
+      if (r < 60) return 2;
+      if (r < 70) return 6;
       if (r < 86) return 3;
       return 0;
-    case 2: // Old Town — dense townhouses and cafés
-      if (r < 40) return 3;
-      if (r < 68) return 0;
-      if (r < 86) return 1;
+    case 2: // Old Town — dense townhouses, cafés and corner kiosks
+      if (r < 34) return 3;
+      if (r < 58) return 0;
+      if (r < 72) return 1;
+      if (r < 82) return 7;
+      if (r < 90) return 6;
       return 2;
-    case 3: // Park Loop — trees, benches, lamps, occasional café
-      if (r < 40) return 2;
-      if (r < 60) return 4;
-      if (r < 78) return 1;
-      if (r < 90) return 0;
+    case 3: // Park Loop — trees, bikes, benches, planters and one café
+      if (r < 30) return 2;
+      if (r < 46) return 4;
+      if (r < 60) return 6;
+      if (r < 72) return 8;
+      if (r < 82) return 1;
+      if (r < 92) return 0;
       return 3;
-    default: // Home Stretch — cafés and townhouses
-      if (r < 36) return 0;
-      if (r < 72) return 3;
-      if (r < 86) return 1;
+    default: // Home Stretch — cafés, townhouses and planters
+      if (r < 30) return 0;
+      if (r < 62) return 3;
+      if (r < 76) return 1;
+      if (r < 86) return 6;
       return 2;
   }
 }
@@ -275,8 +337,14 @@ function drawProp(ctx: Ctx, x: number, base: number, index: number, zone = 0): v
     drawTownhouse(ctx, x, base, index);
   } else if (type === 4) {
     drawParkBench(ctx, x, base);
-  } else {
+  } else if (type === 5) {
     drawBridgeRail(ctx, x, base);
+  } else if (type === 6) {
+    drawPlanter(ctx, x, base);
+  } else if (type === 7) {
+    drawNewsStand(ctx, x, base);
+  } else {
+    drawBikeRack(ctx, x, base);
   }
 }
 

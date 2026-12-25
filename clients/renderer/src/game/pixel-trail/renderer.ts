@@ -1,4 +1,4 @@
-import { hash, line, pixelCircle, px, wrapMod } from "./pixel";
+import { hash, line, pixelCircle, px } from "./pixel";
 import { drawHeartbeatVignette } from "./feedback";
 import {
   BEAN_SCALE,
@@ -16,6 +16,7 @@ import {
   type SceneLandmark,
   type SceneLayout,
   type SceneProp,
+  type SceneZoneSign,
 } from "./scene-planner";
 import type { Biome, Ctx, VisualState, WorldInfo } from "./types";
 import { effortColorForPower } from "./world";
@@ -87,22 +88,43 @@ export function drawSky(
 
   const cloudMode = b.id === "neon" ? "none" : b.id === "aurora" ? "thin" : "puff";
   if (cloudMode !== "none") {
-    const drift = reduced ? 0 : 1.5;
-    const off = wrapMod(scrollPx * 0.08 + t * drift, 190);
-    for (let k = 0; k < 6; k++) {
-      const cx = Math.floor(k * 190 + 40 - off);
-      const cy = 32 + (k % 3) * 28;
-      if (cx < -60 || cx > TRAIL_WIDTH + 60) continue;
-      const col = b.cloudTint;
-      if (cloudMode === "thin") {
+    // World-indexed cloud slots: each slot keeps its own y/identity while it
+    // scrolls across, so the layer never jumps or flashes when a loop wraps.
+    const drift = reduced ? 0 : 1.2;
+    const col = b.cloudTint;
+    const drawCloud = (cx: number, cy: number, kind: "puff" | "thin" | "wisp"): void => {
+      if (kind === "thin") {
         px(ctx, cx, cy, 26, 2, col);
         px(ctx, cx + 6, cy - 2, 15, 2, col);
+      } else if (kind === "wisp") {
+        px(ctx, cx, cy, 16, 1, col);
+        px(ctx, cx + 4, cy - 1, 9, 1, col);
       } else {
         px(ctx, cx, cy, 25, 4, col);
         px(ctx, cx + 5, cy - 3, 14, 4, col);
         px(ctx, cx + 12, cy + 4, 11, 2, col);
       }
-    }
+    };
+    const drawLayer = (
+      spacing: number,
+      shift: number,
+      baseY: number,
+      spread: number,
+      kind: "puff" | "thin" | "wisp",
+    ): void => {
+      const kMin = Math.floor((shift - 70) / spacing) - 1;
+      const kMax = Math.ceil((shift + TRAIL_WIDTH + 70) / spacing) + 1;
+      for (let k = kMin; k <= kMax; k++) {
+        const cx = Math.floor(k * spacing + 24 - shift);
+        if (cx < -70 || cx > TRAIL_WIDTH + 70) continue;
+        const cy = Math.round(baseY + hash(k * 7.13 + baseY) * spread);
+        drawCloud(cx, cy, kind);
+      }
+    };
+    // Nearer puffs (existing look, stable slots) + a slower, higher wispy row
+    // for depth across the sky.
+    drawLayer(190, scrollPx * 0.08 + t * drift, 28, 58, cloudMode === "thin" ? "thin" : "puff");
+    drawLayer(260, scrollPx * 0.035 + t * drift * 0.6, 14, 22, "wisp");
   }
 }
 
@@ -230,6 +252,83 @@ function drawGate(
   }
 }
 
+const SIGN_TITLE_FONT = '800 7px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const SIGN_SMALL_TITLE_FONT = '800 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
+const SIGN_DETAIL_FONT = '700 6px ui-monospace, "SFMono-Regular", Menlo, monospace';
+
+function drawZoneSigns(
+  ctx: Ctx,
+  b: Biome,
+  signs: SceneZoneSign[],
+  slope: number,
+): void {
+  if (signs.length === 0) return;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const sign of signs) {
+    const title = sign.title.toUpperCase();
+    const detail = sign.detail.toUpperCase();
+    let font = SIGN_TITLE_FONT;
+    ctx.font = font;
+    let titleW = ctx.measureText(title).width;
+    if (titleW > 82) {
+      font = SIGN_SMALL_TITLE_FONT;
+      ctx.font = font;
+      titleW = ctx.measureText(title).width;
+    }
+    ctx.font = SIGN_DETAIL_FONT;
+    const detailW = ctx.measureText(detail).width;
+    const bw = Math.ceil(Math.max(titleW, detailW) + 14);
+    const bh = 25;
+    const leftX = sign.x - bw / 2;
+    const rightX = sign.x + bw / 2;
+    const baseL = terrainY(leftX + 5, slope);
+    const baseR = terrainY(rightX - 5, slope);
+    const boardBottom = Math.min(baseL, baseR) - 15;
+    const boardTop = boardBottom - bh;
+    const edge = sign.style === "climb" ? "#f6c85f" : sign.style === "descent" ? "#4fd1c5" : b.accent;
+    const bg = sign.style === "climb" ? "#2a1c12" : sign.style === "descent" ? "#102634" : "#141c2b";
+    const detailColor = sign.style === "climb" ? "#ffe7a3" : sign.style === "descent" ? "#8be8de" : "#cbd5e6";
+
+    // Two wooden posts reaching down to the sloped ground (slightly embedded
+    // so neither edge floats on a climb/descent).
+    px(ctx, leftX + 5, boardBottom - 1, 2, baseL - boardBottom + 2, "#101624");
+    px(ctx, rightX - 7, boardBottom - 1, 2, baseR - boardBottom + 2, "#101624");
+    px(ctx, leftX + 5, boardBottom - 1, 1, baseL - boardBottom + 1, "#7a5436");
+    px(ctx, rightX - 7, boardBottom - 1, 1, baseR - boardBottom + 1, "#7a5436");
+
+    // Board with outline, header accent and a small pixel warning triangle.
+    px(ctx, leftX - 1, boardTop - 1, bw + 2, bh + 2, "#0a0e16");
+    px(ctx, leftX, boardTop, bw, bh, bg);
+    px(ctx, leftX, boardTop, bw, 2, edge);
+    px(ctx, leftX, boardBottom - 1, bw, 1, edge);
+    px(ctx, leftX, boardTop, 1, bh, "rgba(255,255,255,0.12)");
+    // Warning/zone glyph on the left edge.
+    if (sign.style === "climb") {
+      px(ctx, leftX + 3, boardTop + 8, 1, 1, edge);
+      px(ctx, leftX + 2, boardTop + 9, 3, 1, edge);
+      px(ctx, leftX + 1, boardTop + 10, 5, 1, edge);
+      px(ctx, leftX + 1, boardTop + 11, 1, 1, edge);
+      px(ctx, leftX + 5, boardTop + 11, 1, 1, edge);
+    } else if (sign.style === "descent") {
+      px(ctx, leftX + 1, boardTop + 9, 5, 1, edge);
+      px(ctx, leftX + 2, boardTop + 10, 3, 1, edge);
+      px(ctx, leftX + 3, boardTop + 11, 1, 1, edge);
+    } else {
+      px(ctx, leftX + 2, boardTop + 9, 3, 3, edge);
+      px(ctx, leftX + 3, boardTop + 10, 1, 1, bg);
+    }
+    ctx.font = font;
+    ctx.fillStyle = "#f1e4cf";
+    ctx.fillText(title, sign.x + 3, boardTop + 9);
+    ctx.font = SIGN_DETAIL_FONT;
+    ctx.fillStyle = detailColor;
+    ctx.fillText(detail, sign.x + 3, boardTop + 19);
+  }
+  ctx.restore();
+}
+
 function drawRouteGates(
   ctx: Ctx,
   b: Biome,
@@ -353,18 +452,28 @@ function drawBeans(
     ctx.save();
     ctx.translate(bean.x, bean.baseY);
     ctx.scale(BEAN_SCALE, BEAN_SCALE);
-    const y = -20 + bob;
-    // Coffee bean pickups (golden-roast beans with center crease).
-    px(ctx, -1, y, 3, 1, "#fff4c2");
-    px(ctx, -3, y + 1, 7, 1, "#f6c85f");
-    px(ctx, -2, y + 2, 5, 1, "#f6c85f");
-    px(ctx, -2, y + 3, 5, 2, "#d89b2a");
-    px(ctx, -2, y + 5, 5, 1, "#b77a20");
-    px(ctx, 1, y + 2, 1, 1, "#6f4520");
-    px(ctx, 0, y + 3, 1, 2, "#6f4520");
-    px(ctx, 1, y + 5, 1, 1, "#6f4520");
-    px(ctx, -1, y + 2, 1, 2, "#fff4c2");
-    if (!reduced && Math.sin(t * 6 + bean.index) > 0.78) px(ctx, 4, y - 2, 1, 1, "#fff4c2");
+    const y = -21 + bob;
+    // XP rewards are unmistakably coffee beans: an outlined golden-roast oval
+    // with a curved dark center crease and a soft highlight (no star sparkle).
+    const outline = "#3d2413";
+    px(ctx, -2, y - 4, 4, 1, outline);
+    px(ctx, -4, y - 3, 8, 2, outline);
+    px(ctx, -5, y - 1, 10, 5, outline);
+    px(ctx, -4, y + 4, 8, 1, outline);
+    px(ctx, -2, y + 5, 4, 1, outline);
+    // Roasted body with lighter top-left and darker bottom-right.
+    px(ctx, -3, y - 2, 6, 1, "#f6c85f");
+    px(ctx, -4, y - 1, 8, 4, "#d99336");
+    px(ctx, -4, y + 3, 8, 1, "#b77a20");
+    px(ctx, -3, y + 4, 6, 1, "#9c631b");
+    // Curved center crease running down the bean.
+    px(ctx, 2, y - 2, 1, 2, outline);
+    px(ctx, 1, y, 1, 2, outline);
+    px(ctx, 0, y + 2, 1, 2, outline);
+    px(ctx, -1, y + 4, 1, 1, outline);
+    // Soft glint on the upper-left shoulder.
+    px(ctx, -3, y - 2, 2, 1, "#fff4c2");
+    px(ctx, -3, y - 1, 1, 1, "#ffe7a3");
     ctx.restore();
   }
 }
@@ -661,6 +770,7 @@ export function drawScene(
   drawProps(ctx, b, layout.props);
   drawLandmarkSign(ctx, b, layout.landmark, t, visual.reducedMotion);
   drawGround(ctx, b, layout, layout.slope);
+  drawZoneSigns(ctx, b, layout.zoneSigns, layout.slope);
   drawRouteGates(ctx, b, layout.gates, layout.slope);
   drawBeans(ctx, layout.beans, t, visual.reducedMotion);
   drawCadeRider(ctx, b, visual, t, BIKE_X, ROAD_Y, layout.slope, RIDER_SCALE);

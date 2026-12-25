@@ -17,7 +17,7 @@ import type { Biome, Trail, TrailSection, WorldInfo } from "./types";
 import { worldInfo } from "./world";
 
 const VIEW_SCALE = 0.8;
-const PX_PER_M = 34 * VIEW_SCALE;
+const PX_PER_M = 28 * VIEW_SCALE;
 const PROP_SPACING = 168;
 const BEAN_SPACING = 148;
 const BEAN_OFFSET = 58;
@@ -186,7 +186,7 @@ describe("route gates", () => {
     expected: { dM: number; style: string }[],
   ) {
     expect(gates.map((g) => g.style)).toEqual(expected.map((e) => e.style));
-    const curM = scrollPx / 34;
+    const curM = scrollPx / 28;
     gates.forEach((gate, i) => {
       expect(gate.x).toBeCloseTo(BIKE_X + (expected[i].dM - curM) * PX_PER_M, 9);
     });
@@ -209,7 +209,7 @@ describe("route gates", () => {
 
     // Mid-route: the start falls offscreen, the previous arch is still in the
     // left margin, and the finish enters on the right.
-    const scrollPx = 12 * 34;
+    const scrollPx = 12 * 28;
     const mid = planScene(info, scrollPx);
     expectGateDms(mid.gates, scrollPx, [
       { dM: 6, style: "section" },
@@ -218,7 +218,7 @@ describe("route gates", () => {
     ]);
 
     // Culling boundary: at 10 m the start gate is at -114 px (< -60) and gone.
-    const scrollAt10 = 10 * 34;
+    const scrollAt10 = 10 * 28;
     expectGateDms(planScene(info, scrollAt10).gates, scrollAt10, [
       { dM: 6, style: "section" },
       { dM: 12, style: "section" },
@@ -226,7 +226,7 @@ describe("route gates", () => {
     ]);
 
     // Finish gate visible when riding through it.
-    const atFinish = 18 * 34;
+    const atFinish = 18 * 28;
     expectGateDms(planScene(info, atFinish).gates, atFinish, [
       { dM: 12, style: "section" },
       { dM: 18, style: "finish" },
@@ -264,8 +264,8 @@ describe("landmark postcard sign", () => {
     expect(info.nextLandmarkM).toBe(5);
     expect(layout.landmark).not.toBeNull();
     expect(layout.landmark?.x).toBeCloseTo(sx, 9);
-    expect(layout.landmark?.x).toBe(294);
-    expect(layout.landmark?.baseY).toBeCloseTo(terrainY(sx + 1, slope), 9);
+    expect(layout.landmark?.x).toBeCloseTo(BIKE_X + 5 * PX_PER_M, 9);
+    expect(layout.landmark?.baseY).toBeCloseTo(terrainY(sx + 1.5, slope), 9);
   });
 
   it("culls the sign outside the viewport or near/at the finish", () => {
@@ -275,9 +275,9 @@ describe("landmark postcard sign", () => {
     const narrow = planScene(infoAt(trail, 0), 0, { width: 100, height: 270 });
     expect(narrow.landmark).toBeNull();
 
-    // Width 300: sx = 294 <= 300 + 30 -> visible.
+    // Width 300: sx = 270 <= 300 + 30 -> visible.
     const wideEnough = planScene(infoAt(trail, 0), 0, { width: 300, height: 270 });
-    expect(wideEnough.landmark?.x).toBeCloseTo(294, 9);
+    expect(wideEnough.landmark?.x).toBeCloseTo(BIKE_X + 5 * PX_PER_M, 9);
 
     // remainingM <= 0.01 or nextLandmarkM <= 0 -> no sign.
     expect(planScene(infoAt(trail, 4.99), 0).landmark).toBeNull();
@@ -290,7 +290,7 @@ describe("landmark postcard sign", () => {
     const nearFinish = planScene(infoAt(trail, 4.989), 0);
     expect(nearFinish.landmark?.x).toBeCloseTo(BIKE_X + 0.011 * PX_PER_M, 9);
     expect(nearFinish.landmark?.baseY).toBeCloseTo(
-      terrainY(BIKE_X + 0.011 * PX_PER_M + 1, terrainSlope(4)),
+      terrainY(BIKE_X + 0.011 * PX_PER_M + 1.5, terrainSlope(4)),
       9,
     );
   });
@@ -316,7 +316,7 @@ describe("roadside props", () => {
     const observed = new Set<number>();
     let sawProps = false;
 
-    for (let scrollPx = 0; scrollPx <= trail.distanceM * 34; scrollPx += 40) {
+    for (let scrollPx = 0; scrollPx <= trail.distanceM * 28; scrollPx += 40) {
       const layout = planScene(info, scrollPx, { width, height: 270 });
       let prevIndex = -Infinity;
       for (const prop of layout.props) {
@@ -328,12 +328,15 @@ describe("roadside props", () => {
         expect(prop.x).toBeGreaterThanOrEqual(-95);
         expect(prop.x).toBeLessThanOrEqual(width + 95);
         expect(Number.isFinite(prop.x)).toBe(true);
-        expect(prop.baseY).toBeCloseTo(terrainY(prop.x, slope), 9);
+        expect(prop.baseY).toBeCloseTo(
+          terrainY(prop.x, slope) + Math.abs(slope) * 24 * prop.scale,
+          9,
+        );
         expect(prop.zone).toBeGreaterThanOrEqual(0);
         expect(prop.zone).toBeLessThanOrEqual(trail.sections.length - 1);
         const clampedSlotM = Math.max(
           0,
-          Math.min(trail.distanceM, (prop.index * PROP_SPACING + 70) / 34),
+          Math.min(trail.distanceM, (prop.index * PROP_SPACING + 70) / 28),
         );
         expect(prop.zone).toBe(zoneAt(info, clampedSlotM));
         const base = PROP_BASE_SCALE[trail.biome.id];
@@ -371,7 +374,7 @@ describe("roadside props", () => {
       const pb = mapB.get(k)!;
       // Scrolling 100 px moves world scenery left by 100 * VIEW_SCALE px.
       expect(pb.x).toBeCloseTo(pa.x - (scrollB - scrollA) * VIEW_SCALE, 9);
-      const slotM = (k * PROP_SPACING + 70) / 34;
+      const slotM = (k * PROP_SPACING + 70) / 28;
       expect(pa.zone).toBe(pb.zone);
       expect(pa.scale).toBe(pb.scale);
       expect(pa.zone).toBe(zoneAt(info, Math.max(0, Math.min(trail.distanceM, slotM))));
@@ -616,5 +619,50 @@ describe("TrailScenePlanner facade", () => {
     expect(TrailScenePlanner.terrainSlope(4)).toBe(terrainSlope(4));
     expect(TrailScenePlanner.terrainY(250, 0.1)).toBe(terrainY(250, 0.1));
     expect(TrailScenePlanner.zoneAt(info, 120)).toBe(zoneAt(info, 120));
+  });
+});
+
+describe("pre-zone warning signs", () => {
+  const trail = makeTrail({
+    distanceM: 400,
+    gradePct: 2,
+    sections: [
+      { name: "Lizard Hill", startM: 0, endM: 100, gainM: 12, maxGradePct: 4.6, minGradePct: 2.0 },
+      { name: "Calm Flat", startM: 100, endM: 200, gainM: 0, maxGradePct: 0.4, minGradePct: -0.3 },
+      { name: "Toad Drop", startM: 200, endM: 300, gainM: 0, maxGradePct: 0.5, minGradePct: -4.2 },
+      { name: "Home Stretch", startM: 300, endM: 400, gainM: 0, maxGradePct: 0.2, minGradePct: -0.1 },
+    ],
+  });
+  const info = infoAt(trail, 0);
+  const slope = terrainSlope(2);
+
+  it("places one zone sign per section, 6 m before each boundary (opening zone at 4 m)", () => {
+    const start = planScene(info, 0);
+    expect(start.zoneSigns).toHaveLength(1);
+    const first = start.zoneSigns[0];
+    expect(first.title).toBe("Lizard Hill");
+    expect(first.style).toBe("climb");
+    expect(first.detail).toBe("CLIMB UP TO 4.6%");
+    expect(first.x).toBeCloseTo(BIKE_X + 4 * PX_PER_M, 9);
+    expect(first.baseY).toBeCloseTo(terrainY(first.x, slope), 9);
+
+    const atBoundary = 194; // 200 - 6 m: Toad Drop sign sits right at the rider
+    const mid = planScene(info, atBoundary * 28);
+    const drop = mid.zoneSigns.find((s) => s.title === "Toad Drop");
+    expect(drop).toBeDefined();
+    expect(drop?.style).toBe("descent");
+    expect(drop?.detail).toBe("DOWN TO 4.2%");
+    expect(drop?.x).toBeCloseTo(BIKE_X, 9);
+  });
+
+  it("classifies flat zones and culls signs off screen", () => {
+    const atFlat = 94 * 28; // 100 - 6 m: Calm Flat sign at the rider
+    const layout = planScene(info, atFlat);
+    const flat = layout.zoneSigns.find((s) => s.title === "Calm Flat");
+    expect(flat?.style).toBe("zone");
+    expect(flat?.detail).toBe("ZONE AHEAD");
+    expect(flat?.x).toBeCloseTo(BIKE_X, 9);
+    expect(layout.zoneSigns.some((s) => s.title === "Lizard Hill")).toBe(false);
+    expect(layout.zoneSigns.some((s) => s.title === "Home Stretch")).toBe(false);
   });
 });

@@ -185,3 +185,86 @@ describe("RideSession start/reset/replay", () => {
     expect(session.finished).toBe(false);
   });
 });
+
+describe("RideSession looping", () => {
+  it("wraps at the finish carrying leftover distance and accumulating laps", () => {
+    const session = new RideSession(shortTrail);
+    session.setLoopEnabled(true);
+    expect(session.loop).toBe(true);
+    expect(session.lap).toBe(1);
+
+    session.advance(1, 12); // 12 m over a 10 m lap -> lap 2 at 2 m
+    expect(session.distanceM).toBeCloseTo(2, 12);
+    expect(session.totalDistanceM).toBeCloseTo(12, 12);
+    expect(session.lap).toBe(2);
+    expect(session.elapsedS).toBe(1);
+    expect(session.finished).toBe(false);
+    expect(session.reachedFinish).toBe(false);
+
+    session.advance(1, 25); // +25 m -> 27 m cumulative: two more wraps, 7 m in
+    expect(session.distanceM).toBeCloseTo(7, 12);
+    expect(session.totalDistanceM).toBeCloseTo(37, 12);
+    expect(session.lap).toBe(4);
+    expect(session.finished).toBe(false);
+  });
+
+  it("stops wrapping when loop is turned back off", () => {
+    const session = new RideSession(shortTrail);
+    session.setLoopEnabled(true);
+    session.advance(1, 6);
+    expect(session.lap).toBe(1);
+    session.setLoopEnabled(false);
+    session.advance(2, 8); // clamps at finish
+    expect(session.distanceM).toBe(10);
+    expect(session.totalDistanceM).toBe(10);
+    expect(session.lap).toBe(1);
+    expect(session.reachedFinish).toBe(true);
+    session.complete();
+    expect(session.finished).toBe(true);
+  });
+
+  it("continues infinitely from the completion overlay", () => {
+    const session = new RideSession(shortTrail);
+    session.advance(1, 4);
+    session.advance(2, 3); // reaches and clamps at 10
+    session.complete();
+    expect(session.finished).toBe(true);
+    expect(session.continueLoopingFromFinish()).toBe(true);
+    expect(session.finished).toBe(false);
+    expect(session.loop).toBe(true);
+    expect(session.distanceM).toBe(0);
+    expect(session.lap).toBe(2);
+    expect(session.totalDistanceM).toBe(10);
+    expect(session.elapsedS).toBe(3);
+
+    session.advance(1, 5);
+    expect(session.distanceM).toBe(5);
+    expect(session.totalDistanceM).toBe(15);
+    expect(session.lap).toBe(2);
+  });
+
+  it("only continues from finish when the session actually completed", () => {
+    const session = new RideSession(shortTrail);
+    expect(session.continueLoopingFromFinish()).toBe(false);
+    session.complete();
+    session.continueLoopingFromFinish();
+    expect(session.continueLoopingFromFinish()).toBe(false);
+  });
+
+  it("reset/start clear loop mode, laps and cumulative totals", () => {
+    const session = new RideSession(shortTrail);
+    session.setLoopEnabled(true);
+    session.advance(1, 16); // lap 2, 6 m
+    session.reset();
+    expect(session.loop).toBe(false);
+    expect(session.lap).toBe(1);
+    expect(session.totalDistanceM).toBe(0);
+    session.setLoopEnabled(true);
+    session.advance(1, 16);
+    session.start(otherTrail);
+    expect(session.loop).toBe(false);
+    expect(session.lap).toBe(1);
+    expect(session.totalDistanceM).toBe(0);
+    expect(session.trail).toBe(otherTrail);
+  });
+});

@@ -1,4 +1,4 @@
-import { px, wrapMod } from "../pixel";
+import { hash, px, wrapMod } from "../pixel";
 import type { Biome, Ctx } from "../types";
 
 function drawMountainRidge(
@@ -25,15 +25,31 @@ function drawMountainRidge(
 }
 
 function drawFar(ctx: Ctx, offPx: number, baseY: number): void {
+  // Ultra-distant pale peaks behind the main ridgelines.
+  drawMountainRidge(ctx, offPx, 0.005, 11, 78, "#31597a", true);
   drawMountainRidge(ctx, offPx, 0.012, 16, 86, "#294968", true);
   drawMountainRidge(ctx, offPx, 0.028, 24, 96, "#1d3656", true);
   drawMountainRidge(ctx, offPx, 0.058, 30, 108, "#142944", false);
   // Fill any extra depth below the ridges down to the ground baseline.
   px(ctx, 0, 108, 480, Math.max(0, baseY - 108), "#142944");
-  // Drifting snow over the high ridge.
-  for (let i = 0; i < 18; i++) {
-    const fx = Math.round(wrapMod(i * 67 + offPx * 0.05, 480));
-    const fy = 14 + ((i * 29) % 62);
+  // Frozen lake band at the base of the valley, with slow gliding ice glints.
+  px(ctx, 0, 105, 480, Math.max(0, baseY - 105), "#1b3d57");
+  px(ctx, 0, 105, 480, 1, "#5f93b3");
+  const iceShift = offPx * 0.09;
+  const iceStart = Math.floor((iceShift - 16) / 13);
+  const iceEnd = Math.ceil((iceShift + 496) / 13);
+  for (let k = iceStart; k <= iceEnd; k++) {
+    const ix = k * 13 - iceShift;
+    const iy = 106 + wrapMod(k * 7, 5);
+    if (hash(k * 2.11 + 4.2) > 0.35) px(ctx, ix, iy, 6, 1, "rgba(150,205,235,0.6)");
+    if (hash(k * 3.71 + 1.3) > 0.7) px(ctx, ix + 4, iy + 4, 4, 1, "rgba(220,238,255,0.35)");
+  }
+  // Drifting snow over the high ridge (world-wrapped with offscreen margins,
+  // so flakes never blink across the visible frame).
+  const snowDrift = offPx * 0.05;
+  for (let i = 0; i < 26; i++) {
+    const fx = Math.round(wrapMod(i * 67 + snowDrift, 540)) - 30;
+    const fy = 12 + ((i * 29) % 66);
     px(ctx, fx, fy, 1, 1, i % 3 === 0 ? "#e8f4ff" : "rgba(220,238,255,0.55)");
   }
   // Tiny summit marker on the far ridge.
@@ -93,35 +109,67 @@ function drawCairn(ctx: Ctx, x: number, base: number): void {
   px(ctx, x - 1, base - 19, 2, 4, "#fb7185");
 }
 
+function drawSnowman(ctx: Ctx, x: number, base: number): void {
+  px(ctx, x - 8, base - 8, 16, 8, "#dceeff");
+  px(ctx, x - 6, base - 13, 12, 5, "#e8f4ff");
+  px(ctx, x - 5, base - 20, 10, 7, "#f4faff");
+  px(ctx, x - 7, base - 1, 14, 1, "#8fb8d8");
+  px(ctx, x - 5, base - 19, 10, 2, "#fb7185");
+  px(ctx, x + 3, base - 16, 3, 4, "#fb7185");
+  px(ctx, x - 2, base - 16, 1, 1, "#101624");
+  px(ctx, x + 2, base - 16, 1, 1, "#101624");
+  px(ctx, x, base - 14, 3, 1, "#f6c85f");
+  px(ctx, x - 1, base - 21, 2, 2, "#101624");
+  px(ctx, x + 1, base - 21, 4, 2, "#101624");
+}
+
+function drawIceSpire(ctx: Ctx, x: number, base: number): void {
+  px(ctx, x - 7, base - 14, 4, 14, "#7cc4e0");
+  px(ctx, x - 3, base - 26, 5, 26, "#a9e0f2");
+  px(ctx, x - 2, base - 25, 2, 20, "#e8f8ff");
+  px(ctx, x + 2, base - 17, 4, 17, "#5ba5cc");
+  px(ctx, x + 5, base - 9, 3, 9, "#8fd4ec");
+  px(ctx, x - 9, base - 5, 3, 5, "#6bb5d6");
+  px(ctx, x - 6, base - 1, 16, 1, "#cfe5f7");
+}
+
 // District prop mix by route section: Timberline, Switchbacks, Frozen Lake,
 // Ridge Push, Summit.
 function propTypeFor(zone: number, index: number): number {
   const r = wrapMod(index * 37 + 19, 100);
-  // 0 lodge, 1 pine, 2 crystal, 3 pine + crystal, 4 cairn
+  // 0 lodge, 1 pine, 2 crystal, 3 pine + crystal, 4 cairn, 5 snowman, 6 ice spire
   switch (zone) {
-    case 0:
-      if (r < 34) return 0;
-      if (r < 78) return r < 56 ? 1 : 3;
-      return 4;
-    case 1:
-      if (r < 50) return 1;
-      if (r < 76) return 2;
+    case 0: // Timberline — lodges, pines, snowmen
+      if (r < 28) return 0;
+      if (r < 62) return r < 46 ? 1 : 3;
+      if (r < 78) return 4;
+      if (r < 90) return 5;
+      return 6;
+    case 1: // Switchbacks — pines, ice spires, crystals
+      if (r < 36) return 1;
+      if (r < 56) return 2;
+      if (r < 72) return 6;
+      if (r < 86) return 3;
+      return 0;
+    case 2: // Frozen Lake — crystal fields and snowmen
+      if (r < 34) return 2;
+      if (r < 50) return 6;
+      if (r < 66) return 4;
+      if (r < 78) return 5;
       if (r < 90) return 3;
       return 0;
-    case 2:
-      if (r < 48) return 2;
-      if (r < 66) return 4;
-      if (r < 82) return 3;
+    case 3: // Ridge Push — crystals, pines, ice spires, cairns
+      if (r < 28) return 2;
+      if (r < 54) return 1;
+      if (r < 68) return 6;
+      if (r < 82) return 4;
       return 0;
-    case 3:
-      if (r < 38) return 2;
-      if (r < 72) return 1;
-      if (r < 88) return 4;
-      return 0;
-    default:
-      if (r < 38) return 0;
-      if (r < 66) return 2;
-      if (r < 86) return 4;
+    default: // Summit — lodges, ice spires, cairens, snowmen
+      if (r < 28) return 0;
+      if (r < 50) return 2;
+      if (r < 66) return 6;
+      if (r < 78) return 4;
+      if (r < 90) return 5;
       return 1;
   }
 }
@@ -137,8 +185,12 @@ function drawProp(ctx: Ctx, x: number, base: number, index: number, zone = 0): v
   } else if (type === 3) {
     drawPine(ctx, x - 8, base, 26);
     drawCrystal(ctx, x + 9, base);
-  } else {
+  } else if (type === 4) {
     drawCairn(ctx, x, base);
+  } else if (type === 5) {
+    drawSnowman(ctx, x, base);
+  } else {
+    drawIceSpire(ctx, x, base);
   }
 }
 
@@ -150,6 +202,9 @@ function drawVerge(ctx: Ctx, x: number, topY: number, variant: number): void {
     px(ctx, x, topY - 1, 3, 1, "#b9d5e8");
   } else if (variant === 2) {
     px(ctx, x, topY - 3, 1, 3, "#cfe5f7");
+  } else {
+    px(ctx, x, topY - 2, 3, 2, "#5a86a8");
+    px(ctx, x + 1, topY - 3, 1, 1, "#cfe5f7");
   }
 }
 

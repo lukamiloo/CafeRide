@@ -29,7 +29,7 @@ export const RIDER_SCALE = 0.64;
 export const BEAN_SCALE = 0.9;
 export const LANDMARK_SCALE = 1;
 const SCENERY_SPACING = 168;
-const SCENERY_GAP_CHANCE = 0.1;
+const SCENERY_GAP_CHANCE = 0.06;
 const PROP_SCALE_BY_BIOME: Record<BiomeId, number> = {
   city: 1.35,
   brew: 1.5,
@@ -85,6 +85,18 @@ export interface SceneLandmark {
   baseY: number;
 }
 
+export type ZoneSignStyle = "climb" | "descent" | "zone";
+
+// Roadside warning sign placed just before a zone/climb starts, naming the
+// upcoming area and its gradient so riders can prepare for what's ahead.
+export interface SceneZoneSign {
+  x: number;
+  baseY: number;
+  style: ZoneSignStyle;
+  title: string;
+  detail: string;
+}
+
 export interface SceneRoadMark {
   x: number;
   y: number;
@@ -110,6 +122,7 @@ export interface SceneLayout {
   farShift: number;
   farBase: number;
   landmark: SceneLandmark | null;
+  zoneSigns: SceneZoneSign[];
   gates: SceneGate[];
   props: SceneProp[];
   beans: SceneBean[];
@@ -167,7 +180,11 @@ function planProps(
     // Slot index drives the biome's zone mix and variants; a gentle per-slot
     // size variation adds skyline/roof variety on top.
     const scale = baseScale * (0.9 + h4 * 0.22);
-    props.push({ x, baseY: terrainY(x, slope), scale, index: k, zone });
+    // Wide props on a slope are anchored at the lowest point of their footprint
+    // (terrain at the centre + half-footprint * |slope|), so the downhill edge
+    // never floats above the smooth road line.
+    const baseY = terrainY(x, slope) + Math.abs(slope) * 24 * scale;
+    props.push({ x, baseY, scale, index: k, zone });
   }
   return props;
 }
@@ -182,7 +199,7 @@ function planLandmark(
   if (sx < -30 || sx > viewWidth + 30) return null;
   // Keep the projected x fractional: the renderer translates sprites
   // subpixel-smoothly so signs glance past instead of stepping one pixel.
-  return { x: sx, baseY: terrainY(sx + 1, slope) };
+  return { x: sx, baseY: terrainY(sx + 1.5, slope) };
 }
 
 // Map-style route markers drawn in the world: a start arch, a district arch at
@@ -204,6 +221,54 @@ function planGates(info: WorldInfo, scrollPx: number, viewWidth: number): SceneG
   }
   addAt(info.trail.distanceM, "finish");
   return gates;
+}
+
+// One pre-zone sign per section, placed a few metres before the boundary
+// (and just ahead of the start gate for the opening zone). The board names the
+// upcoming place and flags climbs/descents with their steepness.
+function planZoneSigns(
+  info: WorldInfo,
+  scrollPx: number,
+  viewWidth: number,
+  slope: number,
+): SceneZoneSign[] {
+  const curM = scrollPx / VISUAL_PX_PER_M;
+  const pxPerM = VISUAL_PX_PER_M * VIEW_SCALE;
+  const leadM = 6;
+  const signs: SceneZoneSign[] = [];
+  for (const section of info.trail.sections) {
+    const signM = section.startM <= 0.01 ? 4 : Math.max(0, section.startM - leadM);
+    const x = BIKE_X + (signM - curM) * pxPerM;
+    if (x < -110 || x > viewWidth + 110) continue;
+    const climb = section.maxGradePct >= 1.2 || section.gainM >= 8;
+    const descent = !climb && section.minGradePct <= -1.2;
+    if (climb) {
+      signs.push({
+        x,
+        baseY: terrainY(x, slope),
+        style: "climb",
+        title: section.name,
+        detail: `CLIMB UP TO ${section.maxGradePct.toFixed(1)}%`,
+      });
+    } else if (descent) {
+      signs.push({
+        x,
+        baseY: terrainY(x, slope),
+        style: "descent",
+        title: section.name,
+        detail: `DOWN TO ${Math.abs(section.minGradePct).toFixed(1)}%`,
+      });
+    } else {
+      signs.push({
+        x,
+        baseY: terrainY(x, slope),
+        style: "zone",
+        title: section.name,
+        detail: "ZONE AHEAD",
+      });
+    }
+  }
+  return signs;
 }
 
 function planBeans(scrollPx: number, viewWidth: number, slope: number): SceneBean[] {
@@ -294,6 +359,7 @@ export function planScene(
     farShift,
     farBase,
     landmark: planLandmark(info, viewWidth, slope),
+    zoneSigns: planZoneSigns(info, scrollPx, viewWidth, slope),
     gates: planGates(info, scrollPx, viewWidth),
     props: planProps(info, scrollPx, viewWidth, slope),
     beans: planBeans(scrollPx, viewWidth, slope),

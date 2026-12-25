@@ -42,6 +42,10 @@ describe("trail catalog shape", () => {
       "city-trail",
       "pinewood-pump",
       "aurora-ascent",
+      "brew-bay-grand-tour",
+      "city-grand-tour",
+      "pinewood-ultra",
+      "aurora-long-night",
     ]);
     expect(new Set(TRAILS.map((t) => t.id)).size).toBe(TRAILS.length);
     expect(TRAILS.length).toBe(trailsJson.trails.length);

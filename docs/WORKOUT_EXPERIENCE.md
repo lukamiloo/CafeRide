@@ -353,6 +353,10 @@ basic golden-hour City Trail.
   - **City Trail** — 8.0 km · +75 m · 4.1% max · Moderate · ~20 min
   - **Pinewood Pump** — 9.0 km · +94 m · 4.3% max · Moderate · ~23 min
   - **Aurora Ascent** — 12.0 km · +242 m · 5.1% max · Hard · ~33 min
+  - **Brew Bay Grand Tour** — 15.0 km · +152 m · 5.3% max · Moderate · ~39 min
+  - **City Grand Tour** — 20.0 km · +230 m · 4.6% max · Hard · ~52 min
+  - **Pinewood Ultra** — 24.0 km · +267 m · 5.6% max · Hard · ~63 min (Lizard Hill → Treacherous Mountain)
+  - **Aurora Long Night** — 30.0 km · +562 m · 5.2% max · Hard · ~78 min
 - **Pre-ride trail picker (`screens/trail-picker.ts`, `styles/trail-picker.css`):**
   entering Free Ride from Home opens a full-viewport **"Choose a trail"** menu before the
   ride starts. Cards show a live pixel-art preview rendered from the real game renderer
@@ -360,12 +364,22 @@ basic golden-hour City Trail.
   rider's units, and the whole-route elevation profile with section ticks
   (`trail-profile.ts`). Choosing a card starts the ride; a Home button returns to the
   menu; the in-game `Trails` button returns to the picker mid-ride (and turns ERG off).
-- **Finite route, finish line & completion:** each ride is a single trail, clamped at
-  `trail.distanceM`; `worldInfo(trail, distanceM)` reports overall progress `p`,
+- **Finite route, finish line & completion:** each lap is a single trail, clamped at
+  `trail.distanceM`; `worldInfo(trail, distanceM)` reports lap progress `p`,
   `remainingM`, next 1 km postcard/finish, elevation, grade, current section and next
-  section. Reaching the end freezes the loop and shows a **TRAIL COMPLETE** card
-  (distance, climbed elevation, session time, postcards) with **Ride again** / **Choose
-  trail** / **Home**.
+  section. Reaching the end freezes the ride and shows a **TRAIL COMPLETE** card
+  (distance, climbed elevation, session time, postcards) with **Loop forever** /
+  **Ride again** / **Choose trail** / **Home**.
+- **Infinite looping [implemented]:** a caption **LOOP: OFF/ON** toggle repeats any map
+  endlessly. While enabled, `RideSession` wraps lap distance at the finish (carrying
+  leftover distance into the next lap) without showing the completion overlay; the
+  elevation panel shows `LAP n · progress / total`, bottom Distance and rewards
+  (postcards, coffee beans, XP/Trail Pass levels, elapsed time) accumulate across laps,
+  and `loopedWorldInfo` keeps lap-local elevation/grade/sections while cumulative
+  rewards continue climbing. Turning Loop off makes the next finish show the summary;
+  **Loop forever** on the completion overlay wraps the finished lap and resumes riding
+  with loop enabled. Loop state resets on Ride again / choosing another trail; trainer
+  simulation resumes at the new lap's grade.
 - **In-game route elevation GUI:** a pixel-styled **elevation panel** sits bottom-left
   above the ERG pod: trail name, `progress / total` distance, live altitude above the
   trailhead (`▲ 142 M` / `▼ -3 M`, tooltip shows total route climb), the full-route
@@ -377,12 +391,33 @@ basic golden-hour City Trail.
   descents. Side-view terrain tilts with `gradePctAt` around Cade's wheel contact
   (`SLOPE_PER_PCT = 0.024`, clamped ±0.13, so a 4% grade is ~5.5°): the road surface is a
   smooth sloped terrain line (continuous canvas paths instead of stair-stepped
-  columns), smooth slope-following lane dashes plus verge tufts, props, golden beans and the
-  landmark sign are all pinned to `terrainY(x)` while staying upright. Cade rotates with
+  columns), smooth slope-following lane dashes plus verge tufts, coffee beans and the
+  landmark sign are all pinned to `terrainY(x)` while staying upright; wide props are
+  embedded by half-footprint × |slope| so their downhill edges never float. Cade rotates with
   the slope around the tire contact; the far backdrop pitches slightly down on climbs
   (more open sky) and lifts on descents (skyline rises as the road drops away), with a
   distant-ground fill behind the slope so dips reveal land, not sky. Trail-picker
   thumbnails use the same renderer, so previews inherit the slope too.
+- **Zone naming & climb signs [implemented]:** every trail's sections are named zones
+  fitted to its biome (e.g., City `Dawn Quayside` / `Gaslamp Quarter` / `Homecoming
+  Hill`; Brew `Saltwind Bluff` / `Ember Beach`; Pinewood `Lizard Hill` / `Treacherous
+  Mountain`; Aurora `Whiteout Ridge` / `Treacherous Summit`). Each upcoming zone gets a
+  roadside warning billboard a few metres before the gate: amber **CLIMB UP TO x%**,
+  teal **DOWN TO x%**, or neutral **ZONE AHEAD**, with the zone name large enough to
+  read while approaching. Crossing a boundary still raises the `NOW ENTERING · <zone>`
+  toast (with a `· CLIMB x%` hint on climbs). The pre-zone sign is planned purely in
+  `scene-planner.ts` (`zoneSigns`) and painted with canvas text on the smooth scene.
+- **Scene stability & richer biomes [implemented]:** fixed flashing/repeating backdrop
+  artefacts by making sky cloud layers, Brew sea glints, City bush/tree rows, Aurora ice
+  glints/snow and Pinewood near-forest silhouettes **world-indexed** (stable per-slot
+  identity, no wrap/jump flashes); more far layers and new roadside prop families were
+  added per biome (Brew: distant archipelago, headland cottage, beam, freighter,
+  surfboard racks, sandcastles; City: ultra-far skyline, layered park shrubs, planters,
+  newsstands, bike racks; Pinewood: distant snow ridge, valley mist, near forest band,
+  log piles, boulders, wildflowers; Aurora: far peaks, frozen lake band, ice spires,
+  snowmen) with denser scenery slots and world-indexed clouds. Coffee-bean XP pickups
+  were redrawn as clear outlined roasted beans with a curved crease (no star-like
+  sparkle) and labelled **COFFEE BEANS** / `Coffee bean +25 XP`.
 - **Pop-out HUD incline is now real:** the dashboard pushes the current trail grade and
   trail id over IPC (`setHudIncline(pct, trailId)` → `hud:incline`), so the HUD's Incline
   tile and Cade cam tilt show the actual route grade and selected trail biome; the old
@@ -497,10 +532,11 @@ basic golden-hour City Trail.
     for the wire layout and real-hardware validation checklist.
   - If no `POWER` sample has arrived (e.g. cadence-only sensor), the old fallback
     speed estimate from cadence is used so the world still moves.
-  **World scroll is driven by that ride speed at `34 px per meter`** (tuned in
-  `world.ts`): ~283 px/s at 30 km/h, ~142 px/s at 15 km/h and ~425 px/s at 45 km/h, so
+  **World scroll is driven by that ride speed at `28 px per meter`** (tuned in
+  `world.ts`): ~233 px/s at 30 km/h, ~117 px/s at 15 km/h and ~350 px/s at 45 km/h, so
   every km/h change visibly changes the pace of the road, props, pickups and wind
-  streaks, and coasting/stopping slows or freezes it. **Pedal strokes are synced 1:1 with
+  streaks, and coasting/stopping slows or freezes it with a slightly calmer, readable
+  ride feel. **Pedal strokes are synced 1:1 with
   cadence** (one full crank
   revolution per pedal revolution; `PEDAL_ANIM_FACTOR = 2π` radians per crank
   revolution, cadence eased quickly at 10/s so the legs never lag the HUD number),
@@ -679,51 +715,58 @@ a separate code path:
 | Position | Content |
 |---|---|
 | Top in-frame menu bar | `‹ Home` · `Trails` · connection dot + status · `Pop out HUD / Hide HUD` |
-| Top-left chip | Trail stamp icon · `CADE RIDES · <difficulty>` · trail name · golden bean count |
-| Top-center **elevation map** | Trail name · `progress / total` · `▲ current altitude` (tooltip: total climb) · full-route elevation chart with moving Cade marker · `CLIMB/DESCENT/FLAT <grade>` · `NEXT: <section> IN <distance>` (final-stretch countdown at the end) |
+| Top-left chip | Trail stamp icon · `CADE RIDES · <difficulty>` · trail name · coffee bean count |
+| Top-center **elevation map** | Trail name · `LAP n · progress / total` when looping · `▲ current altitude` (tooltip: total climb) · full-route elevation chart with moving Cade marker · `CLIMB/DESCENT/FLAT <grade>` · `NEXT: <zone> IN <distance>` (final-stretch countdown at the end) |
 | Top-right chip | `TRAIL PASS · LV n`, segmented XP bar, `NEXT: <cosmetic reward>`, coffee-mug progress meter |
 | Bottom-left in-stage control | Manual **ERG pod**: ERG mode label, Start/Stop ERG toggle, target slider (`50–600 W`), live target readout |
 | Bottom-center | **In-world telemetry bar (large, exact-centered)**: Power, Heart, Cadence, Speed, Distance and **Grade** (`+3.9%` amber / `-2.4%` blue) with mini bars; grade bar grows from the center |
 | Bottom-right stack | `RIDE POSTCARDS · <count>` with the last 5 collected trail stamps · directly underneath: `NEXT POSTCARD · <distance to next 1 km landmark>` |
-| Caption strip | Legend (golden beans, 1 km postcards, `FINISH AT <distance>`), `TRAIL` progress bar |
-| Pixel toast | Momentary milestone banner (`POSTCARD FOUND · LANDMARK #n · <trail>`) and district entry (`NOW ENTERING · <section>`) |
-| Finish overlay | `TRAIL COMPLETE` card: trail name/tagline, distance, climbed elevation, time, postcards, `Ride again` / `Choose trail` / `Home` |
+| Caption strip | Legend (coffee beans, 1 km postcards, `FINISH AT <distance>`), `LOOP: OFF/ON` toggle, `TRAIL` progress bar |
+| Pixel toast | Momentary milestone banner (`POSTCARD FOUND · LANDMARK #n · <trail>`) and zone entry (`NOW ENTERING · <zone> · CLIMB x%`) |
+| Finish overlay | `TRAIL COMPLETE` card: trail name/tagline, distance, climbed elevation, time, postcards, `Loop forever` / `Ride again` / `Choose trail` / `Home` |
 
 **Inside the pixel canvas**
 
-- Layered parallax pixel scene per trail: dithered sky bands, sun/moon/stars/aurora, far
-  layered terrain/skyline, midground props, scrolling trail, verge tufts, landmark
-  signposts, golden bean pickups.
+- Layered parallax pixel scene per trail: dithered sky bands, sun/moon/stars/aurora,
+  two world-indexed cloud layers, far layered terrain/skyline (extra far ridges/skyline
+  and island haze), midground props, scrolling trail, verge tufts, landmark signposts,
+  zone warning billboards, coffee-bean XP pickups.
 - Pixel cyclist Cade with rotating wheels, crank arms/pedals, legs synced 1:1 to
   cadence, torso bob/sway, dust puffs, effort speed lines at high power.
-- **Four finite trail themes (no endless biome loop; Neon Espresso parked for a later
-  neon pass):**
+- **Four biome themes, eight trails** (all maps can be looped endlessly; Neon Espresso
+  parked for a later neon pass):
 
 | Trail / biome | Distance · climb | Mood | Signature props & background |
 |---|---|---|---|
-| **Brew Bay** (`brew`) | 6.0 km · +61 m | Sunrise shoreline | Ocean + glints, headland lighthouse, sailboat, gulls, palms, striped beach café shack |
-| **City Trail** (`city`) | 8.0 km · +75 m | Golden-hour town (non-neon) | 3-layer skyline with roof tanks/antennas, clock tower, park tree line, birds, brick café with awning + smoke, street lamps, green/autumn trees, townhouses with flower boxes |
-| **Pinewood Pump** (`pine`) | 9.0 km · +94 m | Bright day forest | Far blue-green ridge, rolling hills, layered pines, log cabin with chimney smoke, trail signpost, birds |
-| **Aurora Ascent** (`aurora`) | 12.0 km · +242 m | Night snowy peaks | Animated aurora bands, extra far ridge, snow-capped peaks, drifting snow, summit marker, snow pines, lodge, ice crystals |
+| **Brew Bay** (`brew`) | 6.0 km · +61 m | Sunrise shoreline | Archipelago haze, sea glints, lighthouse cottage + beam, freighter + sailboat, gulls, palms, beach shacks, rowboats, surfboard racks, sandcastles |
+| **Brew Bay Grand Tour** (`brew`) | 15.0 km · +152 m | Longer coastal circuit | Same coast with new zones Harbor Reach → Saltwind Bluff → Lighthouse Point |
+| **City Trail** (`city`) | 8.0 km · +75 m | Golden-hour town | 4-layer skyline (ultra-far to near) with clock tower, park shrubs + world-indexed street trees, birds, brick cafés, lamps, townhouses, planter/newsstand/bike-rack details |
+| **City Grand Tour** (`city`) | 20.0 km · +230 m | Full city loop | Dawn Quayside → Gaslamp Quarter → Cedar Park Loop → Homecoming Hill |
+| **Pinewood Pump** (`pine`) | 9.0 km · +94 m | Bright day forest | Distant snow ridge, valley mist, near forest silhouettes, rolling hills, pines, log cabins, fences, stumps, log piles, boulders, wildflowers |
+| **Pinewood Ultra** (`pine`) | 24.0 km · +267 m | Long forest epic | Timber Gate → Lizard Hill → Cabin Hollow → Pine Ridge → Treacherous Mountain |
+| **Aurora Ascent** (`aurora`) | 12.0 km · +242 m | Night snowy peaks | Aurora bands, extra far peak ridge, frozen lake band, drifting snow, summit marker, snow pines, lodges, ice crystals, ice spires, snowmen |
+| **Aurora Long Night** (`aurora`) | 30.0 km · +562 m | All-night alpine marathon | Timberline Gate → Switchback Pass → Frozen Mirror Lake → Whiteout Ridge → Treacherous Summit |
 
 **Trail progression, elevation & rewards**
 
-- **Finite trails:** each route is a fixed distance from `trails.json` (6 / 8 / 9 /
-  12 km) with its own elevation profile (±3–5% grades) — pick by desired distance and
-  climb. Reaching the end shows the TRAIL COMPLETE summary with replay/change-trail/home.
+- **Finite trails + endless loops:** each route is a fixed distance from `trails.json`
+  (6 / 8 / 9 / 12 km plus long maps 15 / 20 / 24 / 30 km) with its own elevation profile
+  and named zones (±3–5.6% grades). Finish shows the TRAIL COMPLETE summary, or enable
+  `LOOP` / choose `Loop forever` to ride any map lap after lap with cumulative rewards.
 - **1 km postcards** — every 1,000 m (and the finish line, since distances are whole km)
   a roadside sign "completes", awarding that trail's biome stamp postcard, toast, and
   XP; the last 5 show on the stage while the count keeps rising.
-- **Golden beans** — pixel pickups along the trail add a small XP bonus; purely
-  positive, no penalty for missing them.
+- **Coffee beans (XP rewards)** — roasted coffee-bean pickups along the trail add +25 XP
+  each (shown as coffee-bean sprites, never stars); purely positive, no penalty for
+  missing them, and rewards keep accumulating across looped laps.
 - **Trail Pass** — infinite cosmetic level track: `XP = 0.1 × meters + 25 × beans`;
   level size 250 XP. Rewards: mint helmet, pixel bell, sunset jersey, golden tires, trail
   flag, city lights. Cosmetic only; no performance advantage.
 - **Elevation feel:** the chosen trail's grade drives the sloped in-game terrain,
   Cade's lean and far-backdrop pitch, the elevation panel altitude/marker/grade/
   next-section readout, and the pop-out HUD Incline tile + Cade tilt.
-- **Ride lengths:** ~15 min (Brew Bay) to ~33 min (Aurora Ascent) at ~24 km/h; riders
-  wanting a longer session can pick a longer trail or repeat at the finish.
+- **Ride lengths:** ~15 min (Brew Bay) to ~78 min (Aurora Long Night) at ~24 km/h; riders
+  wanting a longer session can pick one of the long maps or loop any map endlessly.
 
 **Visual / technical notes**
 
@@ -1157,6 +1200,9 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Retired the experimental third-person chase camera: removed `renderer-chase.ts`, the `VIEW: CHASE/SIDE` toggle, pointer-look and the camera preference; the side-scroller is now the single ride view (shared by gameplay, picker previews and Home backdrop) | Implemented (`pixel-trail.ts`, `preferences.ts`, `settings.ts`, `renderer.ts`, CSS) |
 | 2026-12-24 | Side-view landscape now reflects real elevation: terrain, lane marks, props, beans, landmark sign and Cade tilt/follow the live grade (pixel-stepped slope around wheel contact), far backdrop pitches with climb/descent, distant-ground fill behind dips; elevation panel shows live altitude `▲/▼` | Implemented (`renderer.ts`, `pixel-trail.ts`) |
 | 2026-12-25 | Smoothed the sloped trail line: ground surface and colored strips are filled as continuous canvas paths instead of 2px staircase columns; lane dashes/sheen/shadow follow the smooth terrain line, road markings/verges/landmark signs scroll at fractional subpixel positions, and gates translate smoothly | Implemented (`renderer.ts`, `scene-planner.ts`) |
+| 2026-12-25 | Scene stability + richer world: world-indexed clouds/sea glints/city trees/ice/snow/near-forest (no wrap flashes), embedded props on slopes (no floating edges), denser scenery, extra far layers + new prop families on all four biomes; calmer 28 px/m scroll pace | Implemented (`renderer.ts`, `scene-planner.ts`, `biomes/*`, `world.ts`) |
+| 2026-12-25 | Named zones + climb warning billboards before each zone (`Lizard Hill`, `Treacherous Mountain`, etc.), climb hint in zone toast; four longer maps (15/20/24/30 km) added | Implemented (`trails.json`, `scene-planner.ts`, `renderer.ts`, `trail-hud-view.ts`) |
+| 2026-12-25 | Infinite map looping: LOOP toggle + Loop forever finish button, lap-aware `RideSession`/`loopedWorldInfo` with cumulative coffee-bean/postcard/XP rewards and `LAP n` elevation UI; coffee-bean rewards redrawn as clear beans and relabelled | Implemented (`ride-session.ts`, `world.ts`, `pixel-trail.ts`, `trail-hud-view.ts`, `trail-template.ts`, `renderer.ts`, CSS) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*.ts`, `pixel-trail.ts`) |
 | 2026-12-24 | Smooth/crisp rendering: game canvas backing store sized to device resolution (`DPR ≤ 2`, max 2880px, `ResizeObserver`) with 480×270 logical transform and `image-rendering: auto`; subpixel translations for scrolling props/beans/gates | Implemented (`pixel-trail.ts`, `pixel-trail.css`, `renderer.ts`) |

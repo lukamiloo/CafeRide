@@ -106,6 +106,8 @@ export class TrailHudView {
   private readonly finishTimeEl: HTMLElement;
   private readonly finishPostcardsEl: HTMLElement;
   private readonly finishAgainBtn: HTMLButtonElement;
+  private readonly finishLoopBtn: HTMLButtonElement;
+  private readonly loopBtn: HTMLButtonElement;
 
   private lastTrailKey = "";
   private lastStampKey = "";
@@ -113,6 +115,8 @@ export class TrailHudView {
   private lastMilestoneCount = 0;
   private toastTimer: number | undefined;
   private rideAgainHandler: (() => void) | null = null;
+  private loopToggleHandler: (() => void) | null = null;
+  private finishLoopHandler: (() => void) | null = null;
 
   constructor() {
     this.el = document.createElement("section");
@@ -182,8 +186,10 @@ export class TrailHudView {
     this.finishTimeEl = q("#trail-finish-time");
     this.finishPostcardsEl = q("#trail-finish-postcards");
     this.finishAgainBtn = q<HTMLButtonElement>("#trail-finish-again");
-    this.finishTrailsBtn = q<HTMLButtonElement>("#trail-finish-trails");
-    this.finishHomeBtn = q<HTMLButtonElement>("#trail-finish-home");
+    this.finishLoopBtn = q<HTMLButtonElement>("#trail-finish-loop");
+    this.finishTrailsBtn = q("#trail-finish-trails");
+    this.finishHomeBtn = q("#trail-finish-home");
+    this.loopBtn = q<HTMLButtonElement>("#trail-loop-toggle");
   }
 
   onRideAgain(handler: () => void): void {
@@ -194,11 +200,41 @@ export class TrailHudView {
     this.finishAgainBtn.addEventListener("click", handler);
   }
 
+  onLoopToggle(handler: () => void): void {
+    if (this.loopToggleHandler) {
+      this.loopBtn.removeEventListener("click", this.loopToggleHandler);
+    }
+    this.loopToggleHandler = handler;
+    this.loopBtn.addEventListener("click", handler);
+  }
+
+  onFinishLoop(handler: () => void): void {
+    if (this.finishLoopHandler) {
+      this.finishLoopBtn.removeEventListener("click", this.finishLoopHandler);
+    }
+    this.finishLoopHandler = handler;
+    this.finishLoopBtn.addEventListener("click", handler);
+  }
+
+  setLoop(enabled: boolean): void {
+    this.loopBtn.textContent = enabled ? "LOOP: ON" : "LOOP: OFF";
+    this.loopBtn.setAttribute("aria-pressed", String(enabled));
+    this.loopBtn.classList.toggle("on", enabled);
+  }
+
   dispose(): void {
     this.hideToast();
     if (this.rideAgainHandler) {
       this.finishAgainBtn.removeEventListener("click", this.rideAgainHandler);
       this.rideAgainHandler = null;
+    }
+    if (this.loopToggleHandler) {
+      this.loopBtn.removeEventListener("click", this.loopToggleHandler);
+      this.loopToggleHandler = null;
+    }
+    if (this.finishLoopHandler) {
+      this.finishLoopBtn.removeEventListener("click", this.finishLoopHandler);
+      this.finishLoopHandler = null;
     }
   }
 
@@ -257,7 +293,12 @@ export class TrailHudView {
     this.finishAgainBtn.focus();
   }
 
-  updateRoute(info: WorldInfo, distanceM: number, prefs: UserPreferences): void {
+  updateRoute(
+    info: WorldInfo,
+    distanceM: number,
+    prefs: UserPreferences,
+    lap = 1,
+  ): void {
     const b = info.biome;
     const trail = info.trail;
     this.biomeKickerEl.textContent = `${CHARACTER_NAME.toUpperCase()} RIDES · ${trail.difficulty.toUpperCase()}`;
@@ -297,7 +338,13 @@ export class TrailHudView {
     if (this.lastSectionKey !== secKey) {
       const hadSection = this.lastSectionKey !== "";
       this.lastSectionKey = secKey;
-      if (hadSection) this.showToast(`NOW ENTERING · ${info.section.name.toUpperCase()}`);
+      if (hadSection) {
+        const climbHint =
+          info.section.maxGradePct >= 1.2
+            ? ` · CLIMB ${info.section.maxGradePct.toFixed(1)}%`
+            : "";
+        this.showToast(`NOW ENTERING · ${info.section.name.toUpperCase()}${climbHint}`);
+      }
     }
 
     const stampKey = `${trail.id}:${info.postcardCount}`;
@@ -325,7 +372,7 @@ export class TrailHudView {
       units,
       1,
     )} ${distUnit}`.toUpperCase();
-    this.updateElevationPanel(info, distanceM, prefs);
+    this.updateElevationPanel(info, distanceM, prefs, lap);
   }
 
   updateTelemetry(
@@ -388,12 +435,14 @@ export class TrailHudView {
     info: WorldInfo,
     distanceM: number,
     prefs: UserPreferences,
+    lap = 1,
   ): void {
     const trail = info.trail;
     const units = prefs.units;
     const distUnit = distanceUnitLabel(units);
     this.elevNameEl.textContent = trail.name.toUpperCase();
-    this.elevKmEl.textContent = `${formatDistanceValue(
+    const lapPrefix = lap > 1 ? `LAP ${lap} · ` : "";
+    this.elevKmEl.textContent = `${lapPrefix}${formatDistanceValue(
       distanceM,
       units,
       1,
@@ -432,7 +481,7 @@ export class TrailHudView {
     });
     this.elevCanvas.setAttribute(
       "aria-label",
-      `${trail.name} elevation profile: ${Math.round(info.p * 100)}% complete, elevation ${formatElevationValue(
+      `${trail.name}${lap > 1 ? ` lap ${lap}` : ""} elevation profile: ${Math.round(info.p * 100)}% complete, elevation ${formatElevationValue(
         info.elevationM,
         units,
         0,

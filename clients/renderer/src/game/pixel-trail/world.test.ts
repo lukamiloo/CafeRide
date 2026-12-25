@@ -12,6 +12,7 @@ import {
   estimatedSpeedMps,
   hrColorForBpm,
   inclinePercentAt,
+  loopedWorldInfo,
   milestoneMessage,
   rewardForLevel,
   worldInfo,
@@ -353,5 +354,39 @@ describe("milestoneMessage", () => {
     expect(milestoneMessage(trail, 2500)).toBe("POSTCARD FOUND · LANDMARK #3 · TEST TRAIL");
     expect(milestoneMessage(trail, 0)).toBe("POSTCARD FOUND · LANDMARK #1 · TEST TRAIL");
     expect(milestoneMessage(trail, -500)).toBe("POSTCARD FOUND · LANDMARK #1 · TEST TRAIL");
+  });
+});
+
+describe("loopedWorldInfo", () => {
+  const trail = makeTrail({ distanceM: 2000 });
+
+  it("matches worldInfo exactly on the first lap", () => {
+    expect(loopedWorldInfo(trail, 500, 500)).toEqual(worldInfo(trail, 500));
+    expect(loopedWorldInfo(trail, 0, 0)).toEqual(worldInfo(trail, 0));
+  });
+
+  it("accumulates rewards, postcards and XP across laps while keeping lap fields", () => {
+    const info = loopedWorldInfo(trail, 200, 2200);
+    const base = worldInfo(trail, 200);
+    expect(info.p).toBeCloseTo(base.p, 12);
+    expect(info.elevationM).toBeCloseTo(base.elevationM, 12);
+    expect(info.gradePct).toBe(base.gradePct);
+    expect(info.section).toBe(base.section);
+    expect(info.remainingM).toBeCloseTo(base.remainingM, 12);
+    expect(info.postcardCount).toBe(2);
+    expect(info.beans).toBe(Math.floor(2200 / BEANS_EVERY_M));
+    const xp = Math.floor(2200 * 0.1) + info.beans * BEAN_BONUS_XP;
+    expect(info.level).toBe(Math.floor(xp / 250) + 1);
+    expect(info.xpInLevel).toBe(xp % 250);
+    expect(info.nextLandmarkM).toBeCloseTo(800, 9);
+  });
+
+  it("hands the next postcard landmark over cleanly at lap boundaries", () => {
+    expect(loopedWorldInfo(trail, 0, 2000).postcardCount).toBe(2);
+    expect(loopedWorldInfo(trail, 0, 2000).nextLandmarkM).toBe(1000);
+    expect(loopedWorldInfo(trail, 1999, 3999).nextLandmarkM).toBeCloseTo(1, 9);
+    const finished = loopedWorldInfo(trail, 2000, 4000);
+    expect(finished.postcardCount).toBe(4);
+    expect(finished.nextLandmarkM).toBe(0);
   });
 });
