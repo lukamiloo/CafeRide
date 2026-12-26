@@ -397,6 +397,10 @@ export class RideScreen {
     // external metric cards.
     this.el.classList.toggle("free-ride", !activeWorkout || gameMode);
     this.el.classList.toggle("workout-game-mode", gameMode);
+    // Classic No-nonsense workout view widens the shared .screen column (and
+    // its top bar) so the cockpit uses more of a desktop display; Free Ride,
+    // game mode and every other screen keep their own widths.
+    this.el.classList.toggle("workout-standard-mode", activeWorkout && !gameMode);
     this.workoutView.setVisible(activeWorkout && !gameMode);
     this.gameView.setVisible(this.screenVisible && gameMode);
     this.ergPod.setVisible(!activeWorkout);

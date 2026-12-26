@@ -89,6 +89,16 @@ See [`LICENSE`](LICENSE) for license details.
 
 ## Latest updates
 
+### 2026-12-26
+
+- **A roomier No-nonsense cockpit** — the classic workout view now uses far more of
+  your screen: the panel and top bar widen to fill a desktop window, the Power/Cadence
+  guidance cards show noticeably **bigger target values**, the stats card gets taller,
+  more readable metrics cells, and the workout map and Power × Heart Rate graph grow
+  to use the extra height. Everything stays centered in its card, pauses without
+  jumping, and still fits without scrolling at 1280×768, 1280×700, 1280×650 and
+  1000px widths (wrapping cleanly on narrower windows).
+
 ### 2026-12-25
 
 - **Game mode, perfectly lined up** — in Game mode the current interval card and the

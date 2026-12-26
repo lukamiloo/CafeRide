@@ -1,6 +1,6 @@
 # CafeRide — User Workout Experience
 
-> **Status:** Living design document · **Updated:** 2026-12-25  
+> **Status:** Living design document · **Updated:** 2026-12-26  
 > Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`protocol.md`](protocol.md)
 
 This document tracks the design of the rider's workout journey: creating workouts,
@@ -123,13 +123,18 @@ Use explicit labels while this is still being designed:
   with a TRAIL COMPLETE summary (Ride again / Choose trail / Home). The external metric
   cards are hidden in Free Ride. Pressing **Start** on a workout opens a **"No-nonsense
   or game mode?"** launch dialog: **No-nonsense mode** opens the full-screen workout
-  cockpit (header with Pause/Stop, then a single top strip with everything centered in
-  its card: a centered interval card with step chip, ERG/SIM mode badge, countdown,
-  total elapsed/remaining and progress bar; centered Power and Cadence guidance cards
-  with enlarged, brighter targets — ERG ±5 W target with ramp end, or plain grade
+  cockpit that uses more of a desktop display — its `.screen` column (and top bar)
+  widens to `min(74rem, calc(100vw - 3rem))` while Free Ride, game mode, Home, Workouts
+  and Settings keep their own widths (header with Pause/Stop, then a single top strip
+  with everything centered in its card: a centered interval card with step chip,
+  ERG/SIM mode badge, countdown, total elapsed/remaining and progress bar; centered
+  Power and Cadence guidance cards with enlarged, brighter targets (0.72rem target line
+  with a 1.2rem/900 value, 0.86rem unit and 0.96rem ramp end; ERG ±5 W target with ramp
+  end, or plain grade
   values such as `+0.0% → +0.5%` on SIM steps with neutral `Power free` guidance (no
   SIM-grade captions on the metrics) — plus cadence target/advice and a colored guide
-  pill; and a header-less stats card of compact centered cells, with Heart Rate, Speed
+  pill; and a header-less stats card of centered cells with slightly taller metrics
+  rows (desktop hero strip ~125px tall), with Heart Rate, Speed
   and Distance on the first row and **Avg Watts** + **Avg Speed** on the second row.
   Avg Watts/Avg Speed are running means over valid samples since the workout started,
   reset on a new workout/Repeat/idle, ignore missing/invalid readings, show `—` until
@@ -149,10 +154,14 @@ Use explicit labels while this is still being designed:
   over a rolling 3:00 window with auto-scaled dual axes, a current-value legend
   (zone-colored Power value, magenta Heart rate swatch/value), a “Power zones” chip
   row for the fill ramp; it resets per workout, freezes with a paused overlay, handles
-  missing HR/stale sensors gracefully and redraws only on updates/resize. The cockpit
-  fits the viewport without scrolling at typical desktop heights (1280×768, 1280×700,
-  1280×650, 1000×768/700) and wraps below ~800px (interval full width, Power + Cadence
-  side by side, stats card full width beneath). **Game
+  missing HR/stale sensors gracefully and redraws only on updates/resize. The wider
+  cockpit fills the desktop viewport with a taller map and graph canvas, and fits
+  without scrolling at typical desktop sizes (1280×768 panel 1184px wide ending
+  ~715px, 1280×700, 1280×650, 1000×768/700) via height tiers (≤790px, ≤720px, ≤670px)
+  that keep the larger targets and shrink only canvases/padding; pausing keeps the
+  interval card height stable (no scroll jump). Below ~800px it wraps into compact
+  rows (interval full width, Power + Cadence side by side, stats card full width
+  beneath) that still fit 760×768. **Game
   mode** additionally asks the rider
   to pick any map from the 17-route catalog and runs the workout inside that full-frame
   Pixel Trail world with the workout details overlaid (see 5.6); the last mode/map is
@@ -185,10 +194,12 @@ Use explicit labels while this is still being designed:
   in §5.6.
 - **Windowed dashboard** — content scales fluidly with viewport; Free Ride and
   game-mode workouts take the full frame with the Pixel Trail stage (16:9 in-world stats
-  and controls), while No-nonsense workouts use the classic cockpit panel with its
-  single top strip (centered interval card, Power/Cadence guidance cards and the
-  header-less stats card with Avg Watts/Avg Speed plus the plain SIM-only Gradient
-  cell), crisp workout map and bottom Power × Heart Rate graph.
+  and controls), while No-nonsense workouts use the wider classic cockpit panel
+  (`min(74rem, calc(100vw - 3rem))` with a matching top bar) and its single top strip
+  (centered interval card, Power/Cadence guidance cards with larger targets and the
+  header-less stats card with taller centered cells, Avg Watts/Avg Speed plus the plain
+  SIM-only Gradient cell), crisp workout map and bottom Power × Heart Rate graph.
+  Other screens keep the shared 65rem `.screen` column.
 - **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; dedicated
   cadence owns the cadence metric while connected, otherwise trainer cadence is used.
 
@@ -1839,3 +1850,4 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **FTP-aware, stricter difficulty labels**: `workoutEffort` / `effectiveWorkoutDifficulty` / `workoutEffortSummary` (core) compute duration-weighted avg %FTP, 4th-power IF-like intensity, peak %FTP and TSS-like load (hours × IF² × 100) from ERG targets/ramps, SIM grade estimates (clamp(58 + 7.5 × grade%, 30, 180)) and mixed steps; effective tier thresholds: Extreme when (load ≥ 90 and IF ≥ 0.85) or (IF ≥ 1.0 and load ≥ 75), Hard when load ≥ 40 or (peak ≥ 1.0 and load ≥ 25), Moderate when load ≥ 15 or (peak ≥ 0.85 and load ≥ 8), else Easy — with stored difficulty used only as a no-timed-steps fallback. Library cards, difficulty chips (with live facet counts), empty states and the creator preview use effective difficulty at the rider's stored FTP preference (no on-screen FTP banner) and re-rate live via `onPreferencesChange` when FTP changes in Settings; the creator's manual difficulty selector is replaced by a live auto readout and `withDerivedDifficulty` syncs stored difficulty on Save; wire/store layouts are unchanged | Implemented (`packages/core/src/{workout-effort,index}.ts`, `screens/workouts.ts`, `screens/workouts/{workout-filters,workout-draft}.ts`, `styles/workouts.css`, tests, docs) |
 | 2026-12-25 | **Wider, shorter pop-out HUD cockpit**: replaced the tall 580px-wide single-column HUD (Compact 580×361, Standard 580×436, Large 580×526 active workout) with a wide, short strip of aligned equal-height cards (Compact 920×~165, Standard 1120×~195, Large 1280×~239 active workout; content-driven height): shared card system (padding, 8px radius, 2px border, header row, type scale) across Step & timer, a **combined Target & Power** card (target + mode badge/ramp, live power, cadence strip in one container), compact Gradient map card (44/56/72px canvas), compact Next set card, and a small Cade live cam mini-card; full-width six-tile metrics footer + status chip; pure `hud-layout.ts` presets, visibility height estimates, work-area clamps, anchor/restore-by-size and live preset resize (`hud-window.ts`, `hud-session.ts`), responsive centered card wrapping on narrow displays; all visibility toggles, pause/resume, Free Ride, finished and reduced-motion behavior preserved | Implemented (`clients/desktop/electron/{hud-layout.ts,hud-window.ts,hud-session.ts}`, `screens/hud.ts`, `styles/hud.css`, `screens/settings.ts`, `tests/app/hud-layout.test.ts`, docs, README) |
 | 2026-12-25 | **Split-pane Explorer workout library (Option B)**: replaced the top chip-filter panel + category accordion with a two-pane Explorer — a 15.2rem sidebar (live case-insensitive token-prefix **Search workouts…**, **Categories** tree with count pills and teal active state, nested Classic Blocks / Over-Under / Micro-intervals / Hills & Repeats / Summit & Mixed section buttons for multi-section categories, and stacked accessible **Difficulty** / **Time** `<select>` rows with live FTP-aware difficulty counts) beside a max-65rem main pane (selected category title/blurb, live “Showing X of Y workouts” count, compact classic `.workout-item` cards with 140px profile strip, badges, description, nowrap meta segments, Start/Edit/Delete and active state, 0.6rem gaps, and an empty panel with a clear search/filters button). Pure `workout-explorer.ts` (`createDefaultExplorerState`, `searchTokens`, `workoutMatchesSearch`, `selectWorkoutExplorer`) handles search over names/ids, descriptions, category/section labels, effective difficulty, preset/custom tag, clock and ERG/SIM/mixed mode words, sidebar counts from search + difficulty + time, difficulty-option counts from search + time (ignoring difficulty), and selection fallback (explicit selection kept while non-empty; then a matching sibling section in the same category; then the first matching category/section in catalog order; zero matches keeps the selection and shows the empty state). Default view is **Sweet Spot → Classic Blocks** (3 cards, 33 total). Typing keeps focus/caret (persistent Explorer frame; only sidebar/pane contents re-render); saving clears search/filters and selects the saved workout's category/section, cancelling Edit keeps state, deleting falls back gracefully; FTP changes re-rate cards/counts/options live; responsive below 840px stacks the sidebar with a two-column category grid and side-by-side filters, collapsing to one column below 440px. Removed obsolete chip/accordion helpers, CSS and redundant category bucket param; `workout-subcategories.ts`, creator, protocol/backend and wire layout unchanged | Implemented (`screens/workouts.ts`, `screens/workouts/workout-explorer.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-explorer.test.ts`, `tests/app/workout-filters.test.ts`, `tests/app/workout-subcategories.test.ts`, docs, README) |
+| 2026-12-26 | **Roomier, wider No-nonsense cockpit with bigger targets**: the classic workout screen widens to `min(74rem, calc(100vw - 3rem))` (class `workout-standard-mode`, top bar aligned; Free Ride/game mode/Home/Workouts/Settings keep their widths); the hero strip grows to ~125px on desktop with taller centered stat cells, larger guidance targets (target line 0.66→0.72rem, value 0.98→1.2rem at weight 900, unit 0.74→0.86rem, ramp end 0.82→0.96rem; 1.14rem on ≤720px-tall windows), wider/taller map and graph canvases, and height tiers (≤790px, ≤720px, ≤670px) so 1280×768 (panel 1184×~629px ending ~715px, hero 124.8px), 1280×700, 1280×650 and 1000×768/700 fit with no scroll; the countdown row no longer wraps so pausing keeps the hero height stable, and the ≤800px wrapped layout is compacted to fit 760×768 without overflow | Implemented (`screens/ride.ts`, `styles/workout-ride.css`, `tests/app/workout-cockpit-layout.test.ts`, docs, README) |

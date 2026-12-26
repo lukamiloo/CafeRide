@@ -224,17 +224,24 @@ describe("Live metric tile contents", () => {
       css,
       ".workout-panel.wp-cockpit .wp-live-target",
     );
-    expect(has(target, "font-size", "0\\.66rem")).toBe(true);
+    expect(has(target, "font-size", "0\\.72rem")).toBe(true);
     expect(has(target, "font-weight", "700")).toBe(true);
     const targetValue = declarations(
       css,
       ".workout-panel.wp-cockpit .wp-live-target b",
     );
-    expect(has(targetValue, "font-size", "0\\.98rem")).toBe(true);
+    expect(has(targetValue, "font-size", "1\\.2rem")).toBe(true);
     expect(has(targetValue, "font-weight", "900")).toBe(true);
     const ramp = declarations(css, ".workout-panel.wp-cockpit #wp-target-end");
-    expect(has(ramp, "font-size", "0\\.82rem")).toBe(true);
+    expect(has(ramp, "font-size", "0\\.96rem")).toBe(true);
     expect(has(ramp, "color", "var\\(--text\\)")).toBe(true);
+    expect(
+      has(
+        declarations(css, ".workout-panel.wp-cockpit #wp-target-unit"),
+        "font-size",
+        "0\\.86rem",
+      ),
+    ).toBe(true);
   });
 });
 
@@ -259,6 +266,11 @@ describe("All content centered in each box", () => {
     // The progress bar still spans the card width.
     expect(
       has(declarations(css, ".workout-panel.wp-cockpit .wp-bar"), "align-self", "stretch"),
+    ).toBe(true);
+    // The countdown row never wraps, so the paused reason pill stays inside
+    // the totals column and cannot push the hero row taller while paused.
+    expect(
+      has(declarations(css, ".wp-countdown-row"), "flex-wrap", "nowrap"),
     ).toBe(true);
   });
 
@@ -337,10 +349,32 @@ describe("No-nonsense cockpit CSS: Option 3 top strip, graph at the bottom", () 
       has(
         hero,
         "grid-template-columns",
-        "14\\.8rem minmax\\(0, 1\\.12fr\\) minmax\\(0, 0\\.98fr\\) minmax\\(0, 2fr\\)",
+        "16rem minmax\\(0, 1\\.08fr\\) minmax\\(0, 0\\.96fr\\) minmax\\(0, 2fr\\)",
       ),
     ).toBe(true);
     expect(has(hero, "align-items", "stretch")).toBe(true);
+    // Taller hero row on desktop for the roomier metrics cards.
+    expect(has(hero, "min-height", "8rem")).toBe(true);
+  });
+
+  it("widens the classic workout screen (panel + top bar) without touching other screens", () => {
+    // Scoped to the active No-nonsense workout screen only.
+    const wide = declarations(css, "#screen-ride.workout-standard-mode");
+    expect(has(wide, "max-width", "min\\(74rem, calc\\(100vw - 3rem\\)\\)")).toBe(true);
+    // RideScreen toggles the class only for a standard (non-game) active workout.
+    expect(ride).toContain('this.el.classList.toggle("workout-standard-mode", activeWorkout && !gameMode);');
+    // Shared .screen stays at 65rem for Home / Workouts / Settings / game mode.
+    const base = readFileSync(
+      path.resolve(here, "../../src/styles/base.css"),
+      "utf8",
+    );
+    expect(base).toContain(".screen { max-width: 65rem; margin: 0 auto; }");
+    // Free Ride / game mode still take the full viewport.
+    const rideCss = readFileSync(
+      path.resolve(here, "../../src/styles/ride.css"),
+      "utf8",
+    );
+    expect(rideCss).toContain("max-width: none;");
   });
 
   it("builds the stats card as a 6-column, 2-row grid: 3 + 2 cells on ERG, 3 + 3 on SIM", () => {
@@ -433,8 +467,8 @@ describe("No-nonsense cockpit CSS: Option 3 top strip, graph at the bottom", () 
     expect(css).toContain(".wp-graph-card {");
     expect(css).toContain(".workout-panel.wp-cockpit .wp-live-graph {");
 
-    // Short desktop windows keep the single strip and give the freed height
-    // to the map/graph canvases instead of stacking the cards.
+    // Short desktop windows keep the single strip and the taller hero while
+    // giving the freed height to the map/graph canvases instead of stacking.
     const short = atRuleBody(
       css,
       "@media (max-height: 790px) and (min-width: 941px)",
@@ -443,18 +477,59 @@ describe("No-nonsense cockpit CSS: Option 3 top strip, graph at the bottom", () 
       has(
         declarations(short, ".workout-panel.wp-cockpit .wp-hero"),
         "grid-template-columns",
-        "14\\.2rem minmax\\(0, 1\\.12fr\\) minmax\\(0, 0\\.98fr\\) minmax\\(0, 2fr\\)",
+        "15\\.4rem minmax\\(0, 1\\.08fr\\) minmax\\(0, 0\\.96fr\\) minmax\\(0, 2fr\\)",
+      ),
+    ).toBe(true);
+    expect(
+      has(
+        declarations(short, ".workout-panel.wp-cockpit .wp-hero"),
+        "min-height",
+        "7\\.8rem",
+      ),
+    ).toBe(true);
+    // Shorter laptop windows (≤720px tall) tighten further so 1280×700/650
+    // still fit without scrolling while keeping enlarged targets.
+    const shorter = atRuleBody(
+      css,
+      "@media (max-height: 720px) and (min-width: 941px)",
+    );
+    expect(
+      has(
+        declarations(shorter, ".workout-panel.wp-cockpit .wp-live-target b"),
+        "font-size",
+        "1\\.14rem",
+      ),
+    ).toBe(true);
+    // Very short windows (≤670px tall) shrink the map/graph canvases further
+    // so 1280×650 keeps the graph above the fold.
+    const veryShort = atRuleBody(
+      css,
+      "@media (max-height: 670px) and (min-width: 941px)",
+    );
+    expect(
+      has(
+        declarations(veryShort, ".workout-panel.wp-cockpit .wp-live-graph"),
+        "height",
+        "clamp\\(4\\.2rem, 20\\.5vh, 8\\.6rem\\)",
       ),
     ).toBe(true);
 
     // Below ~800px the strip wraps: interval + stats card span the width and
-    // Power/Cadence sit side by side.
+    // Power/Cadence sit side by side; the wrapped rows are compacted so the
+    // stacked layout still fits 760×768 without scrolling.
     const narrow = atRuleBody(css, "@media (max-width: 800px)");
     expect(
       has(
         declarations(narrow, ".workout-panel.wp-cockpit .wp-hero"),
         "grid-template-columns",
         "repeat\\(2, minmax\\(0, 1fr\\)\\)",
+      ),
+    ).toBe(true);
+    expect(
+      has(
+        declarations(narrow, ".workout-panel.wp-cockpit .wp-hero"),
+        "min-height",
+        "0",
       ),
     ).toBe(true);
     expect(
