@@ -20,6 +20,18 @@ export function failedCountLabel(count: number): string {
   return n === 1 ? "1 ride failed" : `${n} rides failed`;
 }
 
+// Gear counts are reported separately from rides so ride copy ("3 rides
+// waiting to upload") never mislabels Bike Locker gear items.
+export function pendingGearLabel(count: number): string {
+  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  return n === 1 ? "1 gear item waiting to sync" : `${n} gear items waiting to sync`;
+}
+
+export function failedGearLabel(count: number): string {
+  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  return n === 1 ? "1 gear item couldn't sync" : `${n} gear items couldn't sync`;
+}
+
 // Compact relative time for "Synced · just now" / "Last synced 5 min ago".
 export function syncRelativeTime(iso: string | null, nowMs: number): string {
   if (typeof iso !== "string" || iso.length === 0) return "";

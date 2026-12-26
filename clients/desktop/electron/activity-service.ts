@@ -4,6 +4,7 @@
 // the app when the database file is unavailable.
 import {
   normalizeActivityListQuery,
+  normalizeActivitySummaryInput,
   normalizeUuid,
   type ActivityError,
   type ActivityGetResult,
@@ -43,7 +44,21 @@ export class ActivityService {
     const store = this.ensureStore();
     if (!store) return this.unavailable();
     try {
-      const result = store.recordActivity(payload, { userId: this.viewerUserId });
+      const normalized = normalizeActivitySummaryInput(payload);
+      if (!normalized.ok) return this.invalid(normalized.error);
+      const input = normalized.value;
+      // New rides inherit the current default gear of the rider's scope (the
+      // signed-in account's default, or the guest default while signed out).
+      // An explicit gearId in the summary is never overwritten; existing rides
+      // keep whatever link they were recorded with.
+      let gearId = input.gearId;
+      if (gearId === null) {
+        gearId = store.getDefaultGear(this.getViewer())?.id ?? null;
+      }
+      const result = store.recordActivity(
+        { ...input, gearId },
+        { userId: this.viewerUserId },
+      );
       return { ok: true, activity: result.activity, created: result.created };
     } catch (error) {
       return this.storageFailure(error);

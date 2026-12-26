@@ -35,6 +35,7 @@ export interface SyncRuntime {
   readonly service: SyncService | null;
   handleAuthState: (state: AuthState) => void;
   notifyActivityRecorded: () => void;
+  notifyGearChanged: () => void;
   notifyWindowFocus: () => void;
   getStatus: () => SyncStatus;
   syncNow: () => Promise<SyncStatus>;
@@ -146,6 +147,9 @@ export function registerSyncIpc(options: RegisterSyncIpcOptions): SyncRuntime {
     handleAuthState,
     notifyActivityRecorded: () => {
       service?.notifyLocalActivityRecorded();
+    },
+    notifyGearChanged: () => {
+      service?.notifyLocalGearChanged();
     },
     notifyWindowFocus: () => {
       service?.notifyWindowFocus();

@@ -5,18 +5,22 @@
 // (short tags only — raw messages/secrets never stored).
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import type { LocalActivity } from "../../../desktop/electron/activity-contract";
+import type { LocalActivity, LocalGear } from "../../../desktop/electron/activity-contract";
 import {
   CLOUD_ACTIVITY_LIMITS,
   SYNC_BACKOFF_BASE_MS,
   SYNC_BACKOFF_MAX_MS,
   SUMMARY_AVG_SPEED_KEY,
   SUMMARY_MAX_SPEED_KEY,
+  GEAR_MILEAGE_MAX_M,
   classifySyncError,
   computeBackoffMs,
   decideActivityMerge,
+  decideGearMerge,
   mapCloudActivityRow,
+  mapCloudGearRow,
   mapLocalActivityToCloud,
+  mapLocalGearToCloud,
 } from "../../../desktop/electron/sync-mapping";
 
 const USER_A = "11111111-1111-4111-8111-111111111111";
@@ -89,6 +93,8 @@ describe("upload mapping (local row -> cloud upsert row)", () => {
       workout_name: null,
       route_id: "brew-bay",
       route_name: "Brew Bay",
+      // Linked gear id is only sent when that gear already exists in the cloud.
+      gear_id: null,
       source: "caferide",
       is_historic: false,
       summary_json: {
@@ -99,9 +105,7 @@ describe("upload mapping (local row -> cloud upsert row)", () => {
         [SUMMARY_MAX_SPEED_KEY]: 9.25,
       },
     });
-    // gear_id and visibility are intentionally absent: cloud gear is a later
-    // step and the cloud trigger rejects gear ids that do not exist there.
-    expect(result.row).not.toHaveProperty("gear_id");
+    // visibility is intentionally absent (null inherits the profile default).
     expect(result.row).not.toHaveProperty("visibility");
     expect(result.row).not.toHaveProperty("created_at");
     expect(result.row).not.toHaveProperty("updated_at");
@@ -513,5 +517,286 @@ describe("error classification (short tags, no raw messages)", () => {
       expect(info.tag).toBe(tag);
       expect(JSON.stringify(info)).not.toMatch(/secret|violates|permission denied|invalid input/i);
     }
+  });
+});
+
+function localGear(overrides: Partial<LocalGear> = {}): LocalGear {
+  return {
+    id: overrides.id ?? randomUUID(),
+    userId: USER_A,
+    name: "Gravel Bike",
+    kind: "bike",
+    brand: "Canyon",
+    model: "Grail",
+    color: "#4FD1C5",
+    isDefault: true,
+    appearance: { frame: "#123456" },
+    mileageM: 0,
+    totalMileageM: 12345.67,
+    rideCount: 3,
+    retiredAt: null,
+    origin: "local",
+    uploadState: "pending",
+    cloudUpdatedAt: null,
+    syncedAt: null,
+    claimedAt: null,
+    createdAt: "2026-12-01T09:00:00.000Z",
+    updatedAt: "2026-12-01T09:00:00.000Z",
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function cloudGearRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: randomUUID(),
+    user_id: USER_A,
+    name: "Cloud Bike",
+    kind: "bike",
+    brand: "Trek",
+    model: "Domane",
+    color: "#8FB6FF",
+    is_default: false,
+    retired_at: null,
+    mileage_m: 12345.6,
+    appearance: { frame: "#abcdef" },
+    created_at: "2026-12-01T09:00:00.000Z",
+    updated_at: "2026-12-05T09:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("activity upload gear_id gating", () => {
+  const GEAR_ID = "33333333-3333-4333-8333-333333333333";
+
+  it("uploads gear_id only when the linked gear already exists in the cloud for this rider", () => {
+    const activity = localActivity({ gearId: GEAR_ID });
+    const withoutSync = mapLocalActivityToCloud(activity, USER_A);
+    expect(withoutSync.ok && withoutSync.row.gear_id).toBeNull();
+
+    const withOtherGear = mapLocalActivityToCloud(activity, USER_A, {
+      syncedGearIds: new Set(["44444444-4444-4444-8444-444444444444"]),
+    });
+    expect(withOtherGear.ok && withOtherGear.row.gear_id).toBeNull();
+
+    const withSynced = mapLocalActivityToCloud(activity, USER_A, {
+      syncedGearIds: new Set([GEAR_ID]),
+    });
+    expect(withSynced.ok && withSynced.row.gear_id).toBe(GEAR_ID);
+
+    // Unlinked rides always upload null.
+    const noGear = mapLocalActivityToCloud(localActivity({ gearId: null }), USER_A, {
+      syncedGearIds: new Set([GEAR_ID]),
+    });
+    expect(noGear.ok && noGear.row.gear_id).toBeNull();
+  });
+});
+
+describe("gear upload mapping (local row -> cloud upsert row)", () => {
+  it("maps snake_case columns, forces is_default false and derives mileage from linked rides", () => {
+    const gear = localGear({
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "  Gravel Bike  ",
+      color: "#4FD1C5",
+      isDefault: true,
+      totalMileageM: 12345.678,
+      mileageM: 999,
+    });
+    const result = mapLocalGearToCloud(gear, USER_A);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.row).toEqual({
+      id: "33333333-3333-4333-8333-333333333333",
+      user_id: USER_A,
+      name: "Gravel Bike",
+      kind: "bike",
+      brand: "Canyon",
+      model: "Grail",
+      color: "#4fd1c5",
+      // Defaults are applied through set_default_gear after the row exists, so
+      // the plain upsert can never trip the one-default-per-user index.
+      is_default: false,
+      retired_at: null,
+      mileage_m: 12345.7,
+      appearance: { frame: "#123456" },
+    });
+    expect(result.row).not.toHaveProperty("created_at");
+    expect(result.row).not.toHaveProperty("updated_at");
+    expect(result.row).not.toHaveProperty("user_id_override");
+    // Appearance is cloned, never shared with the input object.
+    expect(result.row.appearance).not.toBe(gear.appearance);
+  });
+
+  it("clamps/cleans optional fields and retired timestamps, and rejects invalid owners/ids", () => {
+    const result = mapLocalGearToCloud(
+      localGear({
+        name: "N".repeat(120),
+        kind: "shoes",
+        brand: "B".repeat(90),
+        model: "   ",
+        color: "not-a-color",
+        retiredAt: "2026-12-03T10:00:00+02:00",
+        appearance: ["not", "object"] as unknown as Record<string, unknown>,
+        totalMileageM: -25,
+      }),
+      USER_B,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.row).toMatchObject({
+      user_id: USER_B,
+      name: "N".repeat(80),
+      kind: "shoes",
+      brand: "B".repeat(60),
+      model: null,
+      color: null,
+      is_default: false,
+      retired_at: "2026-12-03T08:00:00.000Z",
+      mileage_m: 0,
+      appearance: {},
+    });
+    const huge = mapLocalGearToCloud(localGear({ totalMileageM: 1e15 }), USER_A);
+    expect(huge.ok && huge.row.mileage_m).toBe(GEAR_MILEAGE_MAX_M);
+    expect(mapLocalGearToCloud(localGear(), "bad")).toEqual({ ok: false, reason: "invalid_user" });
+    expect(mapLocalGearToCloud(localGear({ id: "bad" }), USER_A)).toEqual({ ok: false, reason: "invalid_id" });
+    expect(mapLocalGearToCloud(localGear({ name: "   " }), USER_A)).toEqual({
+      ok: false,
+      reason: "invalid_name",
+    });
+  });
+});
+
+describe("cloud gear download mapping (cloud row -> local gear)", () => {
+  it("maps valid rows, normalizes types/colors and clones appearance", () => {
+    const raw = cloudGearRow({ is_default: true, mileage_m: "4321.26", color: "#ABCDEF" });
+    const result = mapCloudGearRow(raw, USER_A);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.gear).toEqual({
+      id: raw.id,
+      name: "Cloud Bike",
+      kind: "bike",
+      brand: "Trek",
+      model: "Domane",
+      color: "#abcdef",
+      isDefault: true,
+      retiredAt: null,
+      mileageM: 4321.3,
+      appearance: { frame: "#abcdef" },
+      createdAt: "2026-12-01T09:00:00.000Z",
+      cloudUpdatedAt: "2026-12-05T09:00:00.000Z",
+    });
+    expect(result.gear.appearance).not.toBe(raw.appearance);
+    // Defensive normalization of odd but usable values.
+    const odd = mapCloudGearRow(
+      cloudGearRow({
+        name: "  " + "X".repeat(100) + "  ",
+        kind: "spaceship",
+        brand: "b".repeat(80),
+        model: null,
+        color: "red",
+        is_default: true,
+        retired_at: "2026-12-02T00:00:00.000Z",
+        mileage_m: -5,
+        appearance: null,
+        created_at: "not-a-date",
+      }),
+      USER_A,
+    );
+    expect(odd.ok).toBe(true);
+    if (!odd.ok) return;
+    expect(odd.gear).toMatchObject({
+      name: "X".repeat(80),
+      kind: "bike",
+      brand: "b".repeat(60),
+      model: null,
+      color: null,
+      // Retired gear can never be default locally either.
+      isDefault: false,
+      retiredAt: "2026-12-02T00:00:00.000Z",
+      mileageM: 0,
+      appearance: {},
+      createdAt: "2026-12-05T09:00:00.000Z",
+    });
+  });
+
+  it("rejects malformed, unowned and wrong-user cloud rows", () => {
+    expect(mapCloudGearRow(null, USER_A)).toEqual({ ok: false, reason: "invalid_row" });
+    expect(mapCloudGearRow(cloudGearRow(), "bad")).toEqual({ ok: false, reason: "invalid_user" });
+    expect(mapCloudGearRow(cloudGearRow({ id: "nope" }), USER_A)).toEqual({ ok: false, reason: "invalid_id" });
+    expect(mapCloudGearRow(cloudGearRow({ user_id: USER_B }), USER_A)).toEqual({
+      ok: false,
+      reason: "wrong_user",
+    });
+    expect(mapCloudGearRow(cloudGearRow({ user_id: null }), USER_A)).toEqual({
+      ok: false,
+      reason: "wrong_user",
+    });
+    expect(mapCloudGearRow(cloudGearRow({ name: "  " }), USER_A)).toEqual({
+      ok: false,
+      reason: "invalid_name",
+    });
+    expect(mapCloudGearRow(cloudGearRow({ updated_at: "bad" }), USER_A)).toEqual({
+      ok: false,
+      reason: "invalid_updated_at",
+    });
+  });
+});
+
+describe("gear merge decisions", () => {
+  const incoming = { cloudUpdatedAt: "2026-12-10T00:00:00.000Z" };
+  const base = {
+    userId: USER_A,
+    uploadState: "synced" as const,
+    deletedAt: null,
+    cloudUpdatedAt: "2026-12-09T00:00:00.000Z",
+  };
+
+  it("inserts unknown gear and updates only newer cloud revisions of synced rows", () => {
+    expect(decideGearMerge(null, incoming, USER_A)).toEqual({ action: "insert" });
+    expect(decideGearMerge(base, incoming, USER_A)).toEqual({ action: "update" });
+    expect(
+      decideGearMerge({ ...base, cloudUpdatedAt: "2026-12-10T00:00:00.000Z" }, incoming, USER_A),
+    ).toEqual({ action: "noop", reason: "same_version" });
+    expect(
+      decideGearMerge({ ...base, cloudUpdatedAt: "2026-12-11T00:00:00.000Z" }, incoming, USER_A),
+    ).toEqual({ action: "noop", reason: "cloud_older" });
+    expect(decideGearMerge({ ...base, cloudUpdatedAt: null }, incoming, USER_A)).toEqual({
+      action: "update",
+    });
+    expect(decideGearMerge({ ...base, cloudUpdatedAt: "garbage" }, incoming, USER_A)).toEqual({
+      action: "update",
+    });
+    expect(decideGearMerge(base, { cloudUpdatedAt: "garbage" }, USER_A)).toEqual({
+      action: "noop",
+      reason: "same_version",
+    });
+  });
+
+  it("skips tombstones, other owners, guest rows and dirty/local-only gear", () => {
+    expect(decideGearMerge({ ...base, deletedAt: "2026-12-10T00:00:00.000Z" }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "deleted_locally",
+    });
+    expect(decideGearMerge({ ...base, userId: null }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "unowned_local",
+    });
+    expect(decideGearMerge({ ...base, userId: USER_B }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "other_owner",
+    });
+    expect(decideGearMerge({ ...base, uploadState: "local" }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "local_only",
+    });
+    expect(decideGearMerge({ ...base, uploadState: "pending" }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "local_unsynced",
+    });
+    expect(decideGearMerge({ ...base, uploadState: "failed" }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "local_unsynced",
+    });
   });
 });

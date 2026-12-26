@@ -22,6 +22,8 @@ function status(overrides: Partial<SyncStatus> = {}): SyncStatus {
     state: "synced",
     pendingCount: 0,
     failedCount: 0,
+    pendingGearCount: 0,
+    failedGearCount: 0,
     lastSyncedAt: AGO(10_000),
     lastRunAt: AGO(10_000),
     lastError: null,
@@ -357,5 +359,175 @@ describe("Account sync model", () => {
         nowMs: NOW,
       }),
     ).toMatchObject({ headline: "2 rides couldn't upload", actionLabel: "Retry sync" });
+  });
+});
+
+describe("gear sync copy (Gear tab strip)", () => {
+  it("pluralizes gear pending/failed labels separately from rides", async () => {
+    const { failedGearLabel, pendingGearLabel } = await import(
+      "../../src/screens/bike-locker/sync-model"
+    );
+    expect(pendingGearLabel(0)).toBe("0 gear items waiting to sync");
+    expect(pendingGearLabel(1)).toBe("1 gear item waiting to sync");
+    expect(pendingGearLabel(3)).toBe("3 gear items waiting to sync");
+    expect(failedGearLabel(1)).toBe("1 gear item couldn't sync");
+    expect(failedGearLabel(2)).toBe("2 gear items couldn't sync");
+  });
+
+  it("shows local copy while signed out, account copy without a sync bridge, and gear-only sync states", async () => {
+    const { gearSyncModel } = await import("../../src/screens/bike-locker/gear-model");
+    const base = {
+      signedIn: true,
+      hasSyncBridge: true,
+      requestBusy: false,
+      requestError: null,
+      nowMs: NOW,
+    };
+    expect(
+      gearSyncModel({ ...base, status: null, signedIn: false }),
+    ).toEqual({
+      text: "Saved on this device · cloud sync when signed in",
+      tone: "local",
+      showAction: false,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    });
+    expect(gearSyncModel({ ...base, status: null, hasSyncBridge: false })).toEqual({
+      text: "Signed in · gear syncs with your account",
+      tone: "ok",
+      showAction: false,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    });
+    expect(gearSyncModel({ ...base, status: null })).toEqual({
+      text: "Checking sync status…",
+      tone: "local",
+      showAction: true,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    });
+
+    // Synced: relative time from lastSyncedAt (falls back to lastRunAt).
+    expect(gearSyncModel({ ...base, status: status() })).toEqual({
+      text: "Synced · just now",
+      tone: "ok",
+      showAction: true,
+      actionLabel: "Sync now",
+      actionDisabled: false,
+      busy: false,
+    });
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({ lastSyncedAt: null, lastRunAt: AGO(5 * 60_000) }),
+      }).text,
+    ).toBe("Synced · 5 min ago");
+    expect(gearSyncModel({ ...base, status: status({ lastSyncedAt: null, lastRunAt: null }) }).text).toBe(
+      "Synced",
+    );
+
+    // Syncing locks the action.
+    expect(gearSyncModel({ ...base, status: status({ state: "syncing" }) })).toEqual({
+      text: "Syncing gear…",
+      tone: "busy",
+      showAction: true,
+      actionLabel: "Syncing…",
+      actionDisabled: true,
+      busy: true,
+    });
+
+    // Pending gear (rides pending too don't leak into gear copy).
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({ state: "idle", pendingCount: 4, pendingGearCount: 2, lastSyncedAt: null }),
+      }),
+    ).toMatchObject({ text: "2 gear items waiting to sync", tone: "warn", actionLabel: "Sync now" });
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({ state: "idle", pendingCount: 0, pendingGearCount: 1, lastSyncedAt: null }),
+      }).text,
+    ).toBe("1 gear item waiting to sync");
+    expect(
+      gearSyncModel({ ...base, status: status({ state: "idle", pendingCount: 0, pendingGearCount: 0 }) }),
+    ).toMatchObject({ text: "Connected", tone: "ok" });
+
+    // Offline: gear pending count when present, generic retry note otherwise.
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({
+          state: "offline",
+          pendingGearCount: 1,
+          lastError: "Can't reach the cloud right now. We'll retry automatically.",
+        }),
+      }),
+    ).toMatchObject({ text: "Offline · 1 gear item waiting to sync", tone: "warn", actionLabel: "Sync now" });
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({ state: "offline", pendingGearCount: 0, pendingCount: 3, lastError: null }),
+      }),
+    ).toMatchObject({ text: "Offline — will retry", tone: "warn" });
+
+    // Error: gear failures get gear copy + Retry sync; ride failures keep the generic note.
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({ state: "error", failedGearCount: 1, lastError: "Some gear couldn't be synced." }),
+      }),
+    ).toMatchObject({
+      text: "1 gear item couldn't sync",
+      tone: "error",
+      actionLabel: "Retry sync",
+      actionDisabled: false,
+    });
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({ state: "error", failedCount: 2, failedGearCount: 0, lastError: "Some rides couldn't be uploaded." }),
+      }),
+    ).toMatchObject({ text: "Some rides couldn't be uploaded.", tone: "error", actionLabel: "Retry sync" });
+    expect(
+      gearSyncModel({
+        ...base,
+        status: status({ state: "error", failedGearCount: 0, lastError: null }),
+      }).text,
+    ).toBe("Couldn't sync gear right now");
+
+    // Signed-in status that says signed out / unconfigured falls back to local copy.
+    expect(
+      gearSyncModel({ ...base, status: status({ signedIn: false }) }),
+    ).toMatchObject({ text: "Saved on this device · cloud sync when signed in", showAction: false });
+    expect(
+      gearSyncModel({ ...base, status: status({ configured: false }) }),
+    ).toMatchObject({ text: "Saved on this device · cloud sync when signed in", showAction: false });
+
+    // Busy + request error states.
+    expect(gearSyncModel({ ...base, status: status(), requestBusy: true })).toEqual({
+      text: "Syncing gear…",
+      tone: "busy",
+      showAction: true,
+      actionLabel: "Syncing…",
+      actionDisabled: true,
+      busy: true,
+    });
+    expect(
+      gearSyncModel({ ...base, status: status(), requestError: "Couldn't sync right now. Try again." }),
+    ).toEqual({
+      text: "Couldn't sync right now. Try again.",
+      tone: "error",
+      showAction: true,
+      actionLabel: "Retry sync",
+      actionDisabled: false,
+      busy: false,
+    });
+    expect(
+      gearSyncModel({ ...base, status: status(), signedIn: false, requestBusy: true }),
+    ).toMatchObject({ showAction: false, actionDisabled: true });
   });
 });
