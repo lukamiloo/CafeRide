@@ -83,6 +83,20 @@ void append_repeated(std::vector<WorkoutStep>& out,
     }
 }
 
+// Seed version persisted at the top of the library file. Version 1 is the
+// original implicit library (the three starter presets: Warm Up, 2x10
+// Threshold, Sweet Spot) written before the broader sample catalog existed.
+// Version 2 adds the expanded classified sample catalog. Migration is
+// one-time: on load, a v1 file gains the new v2 presets while preserving
+// custom workouts and respecting previously deleted legacy presets; after
+// saving V|2, deleting any preset stays deleted on future loads.
+constexpr int kWorkoutSeedVersion = 2;
+
+bool is_legacy_v1_preset(const std::string& id) {
+    return id == "preset-warmup" || id == "preset-threshold" ||
+           id == "preset-sweetspot";
+}
+
 // Seeded sample library at sensible fixed watts for the default 200 W FTP.
 // Every preset must pass validate_workout() (checked in server/tests).
 std::vector<Workout> presets() {
@@ -368,13 +382,15 @@ void WorkoutStore::load() {
 
     std::ifstream in(path_);
     if (!in) {
-        // First run: seed starter presets once. If the user deletes them the
-        // file still exists, so they do not come back.
+        // First run: seed the full sample catalog once. If the user deletes
+        // them the file still exists with the current seed version, so they
+        // do not come back.
         workouts_ = presets();
         save();
         return;
     }
 
+    int seed_version = 1; // legacy files have no V line
     Workout current;
     bool has_current = false;
     auto flush = [&]() {
@@ -390,7 +406,9 @@ void WorkoutStore::load() {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
         const auto f = split_fields(line);
-        if (f[0] == "W" && f.size() >= 3) {
+        if (f[0] == "V" && f.size() >= 2) {
+            seed_version = to_int(f[1], 1);
+        } else if (f[0] == "W" && f.size() >= 3) {
             flush();
             current = Workout{};
             current.id = f[1];
@@ -439,6 +457,40 @@ void WorkoutStore::load() {
         }
     }
     flush();
+    in.close();
+
+    // One-time library migration: older files gain the expanded classified
+    // sample catalog without resurrecting legacy presets the user deleted.
+    if (seed_version < kWorkoutSeedVersion) {
+        const auto catalog = presets();
+        for (const auto& builtin : catalog) {
+            if (is_legacy_v1_preset(builtin.id)) {
+                // Keep whatever steps/name the existing entry has, but fill
+                // missing classification metadata on untouched legacy rows.
+                for (auto& w : workouts_) {
+                    if (w.id != builtin.id) continue;
+                    if (w.category == WorkoutCategory::General &&
+                        w.description.empty()) {
+                        w.category = builtin.category;
+                        w.difficulty = builtin.difficulty;
+                        w.description = builtin.description;
+                    }
+                    break;
+                }
+                // A deleted legacy preset stays deleted.
+                continue;
+            }
+            bool present = false;
+            for (const auto& w : workouts_) {
+                if (w.id == builtin.id) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) workouts_.push_back(builtin);
+        }
+        save(); // persists V|2 so this migration runs only once
+    }
 
     // Avoid colliding with an existing "wN" id on the next create().
     for (const auto& w : workouts_) {
@@ -457,6 +509,7 @@ void WorkoutStore::save() const {
     }
     std::ofstream out(path_);
     if (!out) return;
+    out << "V|" << kWorkoutSeedVersion << "\n";
     for (const auto& w : workouts_) {
         out << "W|" << w.id << "|" << w.name << "|"
             << static_cast<int>(w.category) << "|"

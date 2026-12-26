@@ -1608,6 +1608,69 @@ void test_workout_store() {
         }
     }
 
+    // Old starter-library files (v1, no V line) migrate once to the expanded
+    // sample catalog while preserving custom workouts, keeping legacy preset
+    // steps, and not resurrecting deleted legacy presets.
+    {
+        const fs::path old_path = dir / "v1";
+        {
+            std::ofstream out(old_path);
+            out << "W|preset-warmup|Warm Up\n";
+            out << "S|120|75|75|80|Easy spin\n";
+            out << "S|180|75|150|90|Build\n";
+            // preset-threshold was deleted by the rider: must stay deleted.
+            out << "W|preset-sweetspot|Sweet Spot\n";
+            out << "S|300|100|150|85|Warm up\n";
+            out << "S|480|175|175|85|Sweet spot\n";
+            out << "W|w7|My Custom\n";
+            out << "S|600|150|150|85|Steady custom\n";
+        }
+        caferide::WorkoutStore v1(old_path.string());
+        v1.load();
+        // 2 surviving legacy presets + 15 new presets + 1 custom workout.
+        CHECK_EQ(v1.all().size(), 18);
+        CHECK(!v1.find("preset-threshold").has_value());
+        CHECK(v1.find("Warm Up") == std::nullopt);
+        auto warm = v1.find("preset-warmup");
+        CHECK(warm.has_value());
+        if (warm) {
+            CHECK_EQ(warm->steps.size(), 2);
+            CHECK(warm->category == caferide::WorkoutCategory::Warmup);
+            CHECK(warm->difficulty == caferide::WorkoutDifficulty::Easy);
+            CHECK(!warm->description.empty());
+        }
+        auto sweet = v1.find("preset-sweetspot");
+        CHECK(sweet.has_value());
+        if (sweet) {
+            CHECK(sweet->category == caferide::WorkoutCategory::SweetSpot);
+            CHECK(sweet->difficulty == caferide::WorkoutDifficulty::Moderate);
+            CHECK(!sweet->description.empty());
+        }
+        CHECK(v1.find("preset-sprint").has_value());
+        CHECK(v1.find("preset-alpine-climb").has_value());
+        auto custom = v1.find("w7");
+        CHECK(custom.has_value());
+        if (custom) CHECK(custom->name == "My Custom");
+        // A one-time V|2 marker was written.
+        {
+            std::ifstream check_in(old_path);
+            std::string first;
+            std::getline(check_in, first);
+            CHECK(first == "V|2");
+        }
+        // Deleting a newly migrated preset persists on reload (no re-seed).
+        CHECK(v1.remove("preset-sprint"));
+        caferide::WorkoutStore v2(old_path.string());
+        v2.load();
+        CHECK_EQ(v2.all().size(), 17);
+        CHECK(!v2.find("preset-sprint").has_value());
+        CHECK(v2.find("preset-threshold").has_value() == false);
+        // Creating a custom workout after migration still gets a unique wN id.
+        auto fresh = v2.create("After Migration", {{"Spin", 60, 90, 90, 85}});
+        CHECK(fresh.id != "w7");
+        CHECK(v2.find(fresh.id).has_value());
+    }
+
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
