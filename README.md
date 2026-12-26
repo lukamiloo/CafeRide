@@ -101,13 +101,16 @@ See [`LICENSE`](LICENSE) for license details.
   Summit & Mixed), and refine by **Difficulty** or **Time** — the library opens on Sweet
   Spot / Classic Blocks with its full cards, profile, badges and Start, Edit and Delete
   buttons.
-- **No-nonsense cockpit with a live effort graph** — classic workouts now live in one
-  organized panel that fits the screen without scrolling: interval hero with power and
-  cadence guidance, workout map and next set, a metrics dock with a **Gradient** tile
-  that appears only on SIM climbs, and a full-width **Power × Heart Rate** graph at the
-  bottom. The graph layers translucent filled volumes — colored by effort zone against
-  your FTP for power and by heart-rate zone — with a rolling 3-minute window, live
-  legend and graceful handling of missing HR or paused rides.
+- **No-nonsense cockpit with a live effort graph** — classic workouts live in one
+  organized panel that fits the screen without scrolling. The top strip pairs a
+  centered interval card with big, readable Power and Cadence guidance targets and a
+  header-less stats card: Heart Rate, Speed, Distance, **Avg Watts** and **Avg Speed**
+  as clean centered readouts (no tiny sparklines), plus a plain **Gradient** value cell
+  on SIM climbs — the separate bottom metrics panel is gone. Below sit the crisp,
+  high-DPI workout map with the next set and a full-width **Power × Heart Rate** graph:
+  Power draws as zone-colored filled volumes against your FTP, while Heart Rate is a
+  bold magenta line with its own legend swatch, over a rolling 3-minute window with
+  live values and graceful handling of missing HR or paused rides.
 - **More workouts, smarter labels** — the built-in library grows to **33 sessions**
   (5–120 minutes): a 10-minute recovery flush, cadence drills, a 2-hour progressive
   long ride, tempo surges, 2×15 / over-under / staircase sweet spot, 2×20 and ramp

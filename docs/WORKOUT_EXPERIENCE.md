@@ -123,20 +123,36 @@ Use explicit labels while this is still being designed:
   with a TRAIL COMPLETE summary (Ride again / Choose trail / Home). The external metric
   cards are hidden in Free Ride. Pressing **Start** on a workout opens a **"No-nonsense
   or game mode?"** launch dialog: **No-nonsense mode** opens the full-screen workout
-  cockpit (header with Pause/Stop, hero interval block with step chip, ERG/SIM badge,
-  countdown, total elapsed/remaining and progress bar alongside live Power and Cadence
-  guidance ±5 W, colored mixed-mode workout map with per-set labels +
-  power/grade/cadence/time and a Next card, a metrics dock, and the live graph at the
-  bottom). The metrics dock keeps a fixed order — Power, Heart Rate, Cadence, Speed,
-  Distance — and adds a **Gradient** tile only during SIM steps (live interpolated
-  grade/ramp direction; hidden entirely on ERG steps, reflowing mixed workouts
-  accordingly). The bottom **Power × Heart Rate** graph overlays translucent
-  zone-colored volume fills (power by %FTP zones from the stored FTP preference, heart
-  rate by bpm zones) with crisp top strokes, a rolling 3:00 window, auto-scaled dual
-  axes, current-value legend and compact zone chips; it resets per workout, freezes
-  with a paused overlay, handles missing HR/stale sensors gracefully and redraws only
-  on updates/resize. The cockpit is sized to fit the viewport without scrolling at
-  typical desktop heights and compacts further at shorter/narrower windows. **Game
+  cockpit (header with Pause/Stop, then a single top strip with everything centered in
+  its card: a centered interval card with step chip, ERG/SIM mode badge, countdown,
+  total elapsed/remaining and progress bar; centered Power and Cadence guidance cards
+  with enlarged, brighter targets — ERG ±5 W target with ramp end, or plain grade
+  values such as `+0.0% → +0.5%` on SIM steps with neutral `Power free` guidance (no
+  SIM-grade captions on the metrics) — plus cadence target/advice and a colored guide
+  pill; and a header-less stats card of compact centered cells, with Heart Rate, Speed
+  and Distance on the first row and **Avg Watts** + **Avg Speed** on the second row.
+  Avg Watts/Avg Speed are running means over valid samples since the workout started,
+  reset on a new workout/Repeat/idle, ignore missing/invalid readings, show `—` until
+  data arrives and format speed in the selected metric/imperial units (one decimal).
+  On SIM steps a third equal cell joins the second row for **Gradient** — just the
+  label and live interpolated grade value; it is hidden entirely on ERG steps, where
+  the two average cells widen to fill the row. Heart Rate, Speed and Distance are
+  clean readouts with no sparklines, and there is no separate bottom metrics panel).
+  Below the strip sit the colored mixed-mode workout map (labels drawn in device-pixel
+  space at whole-pixel sizes so they stay crisp at 1× and 2× and redraw when the
+  display DPR changes) with per-set labels + power/grade/cadence/time and a Next card,
+  and the full-width live graph at the bottom. The **Power × Heart Rate** graph draws
+  Power as translucent zone-colored filled volumes (power by %FTP zones from the
+  stored FTP preference) with a crisp solid top edge, and Heart Rate as one bold
+  continuous magenta line with a dark casing and no fill — a separate colour family
+  from the power ramp so the two series stay clearly distinct where they overlap —
+  over a rolling 3:00 window with auto-scaled dual axes, a current-value legend
+  (zone-colored Power value, magenta Heart rate swatch/value), a “Power zones” chip
+  row for the fill ramp; it resets per workout, freezes with a paused overlay, handles
+  missing HR/stale sensors gracefully and redraws only on updates/resize. The cockpit
+  fits the viewport without scrolling at typical desktop heights (1280×768, 1280×700,
+  1280×650, 1000×768/700) and wraps below ~800px (interval full width, Power + Cadence
+  side by side, stats card full width beneath). **Game
   mode** additionally asks the rider
   to pick any map from the 17-route catalog and runs the workout inside that full-frame
   Pixel Trail world with the workout details overlaid (see 5.6); the last mode/map is
@@ -170,7 +186,9 @@ Use explicit labels while this is still being designed:
 - **Windowed dashboard** — content scales fluidly with viewport; Free Ride and
   game-mode workouts take the full frame with the Pixel Trail stage (16:9 in-world stats
   and controls), while No-nonsense workouts use the classic cockpit panel with its
-  integrated metrics dock, SIM-only gradient tile and bottom Power × Heart Rate graph.
+  single top strip (centered interval card, Power/Cadence guidance cards and the
+  header-less stats card with Avg Watts/Avg Speed plus the plain SIM-only Gradient
+  cell), crisp workout map and bottom Power × Heart Rate graph.
 - **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; dedicated
   cadence owns the cadence metric while connected, otherwise trainer cadence is used.
 
@@ -1813,6 +1831,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Game mode equal-size workout cards**: the Game mode top HUD now places the current interval card and the Workout map card in two equal-width, stretched-height columns (`repeat(2, minmax(0, 1fr))`, `align-items: stretch`) instead of uneven 1.08fr/0.92fr columns, so their edges and heights align; the interval card centers its countdown/target block and the map keeps its per-set profile canvas with Next set pinned to the bottom edge. Responsive collapse below 880px is unchanged | Implemented (`styles/workout-game.css`, `tests/app/workout-game-layout.test.ts`, docs, README) |
 | 2026-12-25 | **Workout library section buttons + classic full list (simplified taxonomy)**: pruned the 25 subcategories to 15 sections (at most two per category) — single-section categories (Base / Endurance, Recovery, Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, General) render the category heading itself as one toggle button, while Sweet Spot and Threshold split into Classic Blocks (staircase/ramps folded in) + Over-Under, VO2 Max into Classic Intervals + Micro-intervals, and Climb / Gradient into Hills & Repeats (rolling hills + hill repeats) + Summit & Mixed (summits/descents + mixed ERG + SIM); all 33 presets still map via stable ids with category-guarded structural fallbacks for custom/legacy/edited workouts in pure `workout-subcategories.ts`. The earlier compact quick-start rows and per-section List mode wording are removed: sections start collapsed as accessible buttons (label, blurb, count, chevron, `aria-expanded`/`aria-controls`) and opening a button renders that section's workouts with the classic full `.workout-item` cards (profile, badges, description, meta, Start/Edit/Delete); one section opens at a time (accordion), the open section survives re-renders and live FTP re-rating while visible, closes when filtered away, and saving a workout opens its section. Category/difficulty/time filters, live counts, creator, active badge and wire/store layouts are unchanged | Superseded 2026-12-25 by the split-pane Explorer; originally implemented (`packages/core/src/workout-subcategories.ts`, `screens/workouts.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-subcategories.test.ts`, docs, README) |
 | 2026-12-25 | **No-nonsense workout cockpit + live Power × Heart Rate graph**: classic mode is reorganized into one compact panel (hero interval + power/cadence guidance, workout map + next, metrics dock, bottom graph) that fits ~1280×768 without scrolling; the metrics dock adds a live **Gradient** tile only for SIM steps (interpolated grade, ramp arrow/end, mini gauge, SIM badge) and hides it on ERG steps; a full-width canvas at the bottom overlays **Power and Heart Rate as filled volumes** colored per effort zone (power zones from stored FTP preference; HR bpm zones) over a rolling 3:00 window with sparse axes, current-value legend and zone chips, resetting per workout, freezing while paused, handling missing HR/stale samples, updating live (no rAF loop; skips hidden/paused redraws) and honoring reduced motion. Pure logic lives in `workout-live-chart.ts` / `workout-zones.ts` / `workout-gradient.ts` with unit tests; no "live" label, no protocol/store changes | Implemented (`screens/ride/workout-ride-view.ts`, `screens/ride.ts`, `components/{metric-card,workout-live-graph}.ts`, `app/{workout-live-chart,workout-zones,workout-gradient}.ts`, `styles/workout-ride.css`, tests, docs, README) |
+| 2026-12-25 | **No-nonsense cockpit Option 3 top strip, averages, crisp map, distinct graph series**: the top band is now one row of cards with all content centered in each card — the interval card (step chip + ERG/SIM mode badge, countdown, totals, progress bar), Power and Cadence guidance cards with enlarged targets (0.66rem/700 target line, 0.98rem/900 value, 0.82rem ramp end; SIM steps show only grade values like `+0.0% → +0.5%` with neutral `Power free` guidance, no SIM-grade captions on the metrics), and a header-less stats card (no "Ride stats"/"Live" header) of compact centered cells: Heart Rate, Speed and Distance readouts in row 1 (clean label/value/unit, no sparklines), Avg Watts + Avg Speed running averages in row 2 (`app/workout-averages.ts`, reset on new workout/Repeat/idle, ignores missing/invalid samples, `—` placeholder, 1-decimal km/h or mph), and on SIM steps a third equal Gradient cell showing only the label + live grade value (gauge, needle, SIM badge, ramp detail removed; cell hidden entirely on ERG). The old bottom metrics dock ("Metrics · From your sensors") is removed; the workout map canvas draws its labels in device-pixel space with pixel-snapped sizes and redraws on DPR changes for crisp 1×/2× output; the bottom **Power × Heart Rate** graph draws Power as zone-filled volume columns with a crisp solid top edge and Heart Rate as one bold continuous magenta line (`HR_LINE_COLOR` / `--wp-hr-line`) with a dark casing, no HR fill, a magenta legend swatch/value and a "Power zones" chip row; layout wraps below ~800px and fits without scrolling at 1280×768/700/650 and 1000×768/700 for ERG and SIM | Implemented (`screens/ride/workout-ride-view.ts`, `screens/ride.ts`, `components/{metric-card,power-profile,workout-live-graph}.ts`, `app/{workout-averages,workout-gradient,workout-zones}.ts`, `styles/workout-ride.css`, `tests/app/workout-cockpit-layout.test.ts`, `tests/app/workout-averages.test.ts`, `tests/app/workout-gradient.test.ts`, `tests/app/workout-zones.test.ts`, docs, README) |
 | 2026-12-25 | **Existing workout libraries gain the expanded sample catalog**: `workout_store.cpp` now writes a `V|2` seed-version header and migrates legacy `v1` files (the original three starter presets) once on load — appending the 15 newer classified presets, filling missing category/difficulty/description metadata on untouched legacy preset rows, preserving custom workouts, and leaving previously deleted legacy presets deleted; after the `V|2` save, deleting any preset persists on later loads | Implemented (`workout_store.cpp`, `workout_store.hpp`, `server/tests/unit_tests.cpp`, docs) |
 | 2026-12-25 | **Route gates locked to sliding terrain**: start, section and finish gantries (plus the checkered finish strip) now draw in one fractional anchor frame at `translate(gate.x, terrainLineY(terrainLine, gate.x))` instead of rounding left/right/centre baselines and `topY` in absolute screen coordinates each frame. Posts/plates reach the local terrain under their feet with fractional heights, banner/bunting/checkers use stable local rows, and the finish strip shares the gate frame — eliminating whole-pixel vertical bounce of start/finish lines on inclines and descents | Implemented (`renderer.ts`, `renderer.test.ts`) |
 | 2026-12-25 | **Workout classification & library filtering + 18-preset sample catalog**: persisted `category` (10 training categories + General), `difficulty` (Easy/Moderate/Hard/Extreme) and optional `description` for every workout (wire tail fields in `SAVE_WORKOUT`/`WORKOUT_LIST`, extended `W` store lines, legacy defaults General/Moderate/empty), creator metadata row (category/difficulty/focus) with validation, and keyboard-accessible library filter chips by category/difficulty/time (≤20 / 20–40 / 40–60 / 60+ min) grouping cards by category with badges, descriptions, live counts, clear-filters and empty-filter states. Seeded catalog grows from 3 to 18 presets (14 ERG with ramps, 3 SIM-gradient climbs/hills, 1 mixed ERG+SIM race simulation) keeping `preset-warmup`, `preset-threshold` and `preset-sweetspot` intact and covering every category, difficulty and duration bucket | Implemented (`packages/core/src/{workout,protocol}.ts`, `protocol/spec.json`, generated protocol, `server/include/{workout,workout_store,protocol}.hpp`, `server/src/{workout,workout_store,session}.cpp`, `screens/workouts.ts`, `screens/workouts/{workout-draft,workout-filters}.ts`, `styles/workouts.css`, `scripts/protocol_smoke.mjs`, tests, `docs/protocol.md`, `docs/WORKOUT_EXPERIENCE.md`, `README.md`) |

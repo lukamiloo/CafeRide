@@ -1,8 +1,11 @@
 // Effort and heart-rate zone helpers for the live Power × Heart Rate graph.
-// Power zones are fractions of the rider's FTP preference (Settings → Rider);
-// heart-rate zones use fixed bpm bands because preferences carry no age or
-// max-HR value. Both series share the same five-colour effort ramp so a single
-// compact zone legend explains the filled volumes of both curves.
+// Power zones are fractions of the rider's FTP preference (Settings → Rider)
+// and colour the filled power volumes (five-colour effort ramp, explained by
+// the zone chips under the graph). Heart rate is deliberately a different
+// colour family and shape — one bold continuous magenta line — so the two
+// series never read alike where they overlap, including for common colour-vision
+// differences. Heart-rate zones use fixed bpm bands because preferences carry
+// no age or max-HR value.
 
 export type EffortZoneId = "recovery" | "endurance" | "tempo" | "threshold" | "vo2";
 
@@ -14,9 +17,10 @@ export interface EffortZone {
   color: string;
   /** Translucent volume fill for the power curve. */
   powerFill: string;
-  /** Lighter translucent volume fill for the heart-rate curve. */
-  hrFill: string;
 }
+
+/** Heart-rate series line + legend colour (kept in sync with --wp-hr-line). */
+export const HR_LINE_COLOR = "#e879f9";
 
 export const DEFAULT_FTP_W = 200;
 
@@ -32,7 +36,6 @@ export const EFFORT_ZONES: readonly EffortZone[] = [
     label: "Recovery",
     color: "#60a5fa",
     powerFill: "rgba(96, 165, 250, 0.26)",
-    hrFill: "rgba(96, 165, 250, 0.13)",
   },
   {
     index: 1,
@@ -40,7 +43,6 @@ export const EFFORT_ZONES: readonly EffortZone[] = [
     label: "Endurance",
     color: "#4fd1c5",
     powerFill: "rgba(79, 209, 197, 0.26)",
-    hrFill: "rgba(79, 209, 197, 0.13)",
   },
   {
     index: 2,
@@ -48,7 +50,6 @@ export const EFFORT_ZONES: readonly EffortZone[] = [
     label: "Tempo",
     color: "#f6c85f",
     powerFill: "rgba(246, 200, 95, 0.28)",
-    hrFill: "rgba(246, 200, 95, 0.14)",
   },
   {
     index: 3,
@@ -56,7 +57,6 @@ export const EFFORT_ZONES: readonly EffortZone[] = [
     label: "Threshold",
     color: "#fb923c",
     powerFill: "rgba(251, 146, 60, 0.3)",
-    hrFill: "rgba(251, 146, 60, 0.15)",
   },
   {
     index: 4,
@@ -64,7 +64,6 @@ export const EFFORT_ZONES: readonly EffortZone[] = [
     label: "VO2+",
     color: "#fb7185",
     powerFill: "rgba(251, 113, 133, 0.32)",
-    hrFill: "rgba(251, 113, 133, 0.16)",
   },
 ];
 

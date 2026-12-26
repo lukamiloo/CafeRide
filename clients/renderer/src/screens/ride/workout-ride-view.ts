@@ -1,9 +1,11 @@
 // Active workout panel view for the No-nonsense (classic) Ride experience:
-// owns the workout cockpit DOM — interval hero, live power/cadence guidance,
-// gradient metric tile, metrics dock (external MetricCards mount into it),
-// whole-workout profile, next-up card, live Power × Heart Rate graph and the
-// completion state. Global layout visibility (panel hidden in Free Ride /
-// game mode) is driven by the RideScreen orchestrator.
+// owns the workout cockpit DOM — one top strip with the centered interval
+// card, the Power and Cadence guidance cards, and a header-less stats card
+// whose centered cells hold the external MetricCards (heart rate, speed,
+// distance), the Avg Watts/Avg Speed readouts and the SIM-only Gradient cell —
+// then the whole-workout profile, next-up card, live Power × Heart Rate graph
+// and the completion state. Global layout visibility (panel hidden in Free
+// Ride / game mode) is driven by the RideScreen orchestrator.
 import {
   WORKOUT_STATUS_IDLE,
   WORKOUT_STATUS_RUNNING,
@@ -34,6 +36,13 @@ import {
 } from "../../app/preferences";
 import type { AppStore } from "../../app/store";
 import { cadenceGuidance, powerGuidance } from "../../app/targets";
+import {
+  createWorkoutAverages,
+  formatAveragePower,
+  formatAverageSpeed,
+  ingestWorkoutAverages,
+  resetWorkoutAverages,
+} from "../../app/workout-averages";
 import { gradientMetric } from "../../app/workout-gradient";
 import { LiveChartHistory } from "../../app/workout-live-chart";
 import { drawPowerProfile } from "../../components/power-profile";
@@ -47,9 +56,8 @@ export interface WorkoutRideCallbacks {
 
 export class WorkoutRideView {
   readonly el: HTMLElement;
-  /** Dock where the RideScreen mounts live MetricCards (before Gradient). */
-  readonly metricsDockEl: HTMLElement;
 
+  private readonly metricsEl: HTMLElement;
   private readonly nameEl: HTMLElement;
   private readonly runningEl: HTMLElement;
   private readonly completeEl: HTMLElement;
@@ -77,12 +85,15 @@ export class WorkoutRideView {
   private readonly liveCadenceEl: HTMLElement;
   private readonly powerGuideEl: HTMLElement;
   private readonly cadenceGuideEl: HTMLElement;
+  private readonly avgPowerValueEl: HTMLElement;
+  private readonly avgPowerUnitEl: HTMLElement;
+  private readonly avgSpeedValueEl: HTMLElement;
+  private readonly avgSpeedUnitEl: HTMLElement;
+  /** First built-in stats cell: external sensor tiles mount ahead of it. */
+  private readonly avgWattsEl: HTMLElement;
   private readonly gradientCardEl: HTMLElement;
-  private readonly gradientBadgeEl: HTMLElement;
   private readonly gradientValueEl: HTMLElement;
   private readonly gradientUnitEl: HTMLElement;
-  private readonly gradientDetailEl: HTMLElement;
-  private readonly gradientNeedleEl: HTMLElement;
   private readonly pauseBtnEl: HTMLButtonElement;
   private readonly stopBtnEl: HTMLButtonElement;
   private readonly pauseReasonEl: HTMLElement;
@@ -91,6 +102,10 @@ export class WorkoutRideView {
 
   private readonly history = new LiveChartHistory();
   private readonly graph: WorkoutLiveGraph;
+  // Session averages (Avg W / Avg speed) since the current workout started.
+  private readonly averages = createWorkoutAverages();
+  private avgPowerKey = "";
+  private avgSpeedKey = "";
   private prefs: UserPreferences = loadPreferences();
   private readonly prefsUnsub: () => void;
 
@@ -162,23 +177,38 @@ export class WorkoutRideView {
             </div>
             <div class="wp-bar"><div id="wp-bar-fill"></div></div>
           </section>
-          <div class="wp-live-pair">
-            <div class="wp-live" id="wp-power-card">
-              <div class="wp-live-label">Power</div>
-              <div class="wp-live-value"><span id="wp-live-power">--</span><span class="wp-live-unit">W</span></div>
-              <div class="wp-live-target" id="wp-target-line">
-                <span id="wp-target-prefix">Target</span>
-                <b id="wp-target">0</b><span id="wp-target-unit"> W</span><span id="wp-target-end"></span>
-              </div>
-              <div class="wp-live-guide" id="wp-power-guide" aria-live="off"></div>
+          <div class="wp-live" id="wp-power-card">
+            <div class="wp-live-label">Power</div>
+            <div class="wp-live-value"><span id="wp-live-power">--</span><span class="wp-live-unit">W</span></div>
+            <div class="wp-live-target" id="wp-target-line">
+              <span id="wp-target-prefix">Target</span>
+              <b id="wp-target">0</b><span id="wp-target-unit"> W</span><span id="wp-target-end"></span>
             </div>
-            <div class="wp-live" id="wp-cadence-card">
-              <div class="wp-live-label">Cadence</div>
-              <div class="wp-live-value"><span id="wp-live-cadence">--</span><span class="wp-live-unit">rpm</span></div>
-              <div class="wp-live-target">Target <b id="wp-cadence">—</b> rpm</div>
-              <div class="wp-live-guide" id="wp-cadence-guide" aria-live="off"></div>
-            </div>
+            <div class="wp-live-guide" id="wp-power-guide" aria-live="off"></div>
           </div>
+          <div class="wp-live" id="wp-cadence-card">
+            <div class="wp-live-label">Cadence</div>
+            <div class="wp-live-value"><span id="wp-live-cadence">--</span><span class="wp-live-unit">rpm</span></div>
+            <div class="wp-live-target">Target <b id="wp-cadence">—</b> rpm</div>
+            <div class="wp-live-guide" id="wp-cadence-guide" aria-live="off"></div>
+          </div>
+          <section class="wp-stats-card" id="wp-stats-card" aria-label="Workout stats">
+            <div id="wp-metrics" class="wp-metrics" role="group" aria-label="Live ride metrics">
+              <div class="wp-stat wp-stat-avg" id="wp-stat-avg-watts">
+                <span class="wp-stat-label">Avg Watts</span>
+                <span class="wp-stat-read"><b id="wp-avg-power-value">—</b><span class="wp-stat-unit" id="wp-avg-power-unit"></span></span>
+              </div>
+              <div class="wp-stat wp-stat-avg" id="wp-stat-avg-speed">
+                <span class="wp-stat-label">Avg Speed</span>
+                <span class="wp-stat-read"><b id="wp-avg-speed-value">—</b><span class="wp-stat-unit" id="wp-avg-speed-unit"></span></span>
+              </div>
+              <div class="card wp-grad-card" id="card-gradient" data-metric="grade"
+                role="group" aria-label="Gradient" hidden>
+                <div class="label">Gradient</div>
+                <div class="wp-grad-read"><span class="value" id="wp-gradient-value">—</span><span class="unit" id="wp-gradient-unit"></span></div>
+              </div>
+            </div>
+          </section>
         </div>
         <div class="wp-main">
           <section class="wp-profile-card" id="wp-profile-card" aria-label="Workout profile">
@@ -190,24 +220,6 @@ export class WorkoutRideView {
               aria-label="Whole-workout effort profile"></canvas>
             <div id="wp-next" class="wp-next"></div>
           </section>
-        </div>
-        <div class="wp-metrics-wrap">
-          <div class="wp-section-head">
-            <span class="wp-eyebrow">Metrics</span>
-            <span class="wp-section-hint">From your sensors</span>
-          </div>
-          <div id="wp-metrics" class="wp-metrics" role="group" aria-label="Ride metrics">
-            <div class="card wp-grad-card erg" id="card-gradient" data-metric="grade" data-state="erg"
-              role="group" aria-label="Gradient" hidden>
-              <div class="label wp-grad-label-row"><span>Gradient</span><span class="wp-grad-badge" id="wp-gradient-badge">ERG</span></div>
-              <div class="wp-grad-read"><span class="value" id="wp-gradient-value">—</span><span class="unit" id="wp-gradient-unit"></span></div>
-              <div class="wp-grad-detail" id="wp-gradient-detail">ERG · power drives trainer</div>
-              <div class="wp-gradient-gauge" aria-hidden="true">
-                <span class="wp-gradient-zero"></span>
-                <span class="wp-gradient-needle" id="wp-gradient-needle" hidden></span>
-              </div>
-            </div>
-          </div>
         </div>
         <div class="wp-graph-slot" id="wp-graph-slot"></div>
       </div>
@@ -257,29 +269,33 @@ export class WorkoutRideView {
     this.liveCadenceEl = q("#wp-live-cadence");
     this.powerGuideEl = q("#wp-power-guide");
     this.cadenceGuideEl = q("#wp-cadence-guide");
+    this.avgPowerValueEl = q("#wp-avg-power-value");
+    this.avgPowerUnitEl = q("#wp-avg-power-unit");
+    this.avgSpeedValueEl = q("#wp-avg-speed-value");
+    this.avgSpeedUnitEl = q("#wp-avg-speed-unit");
+    this.avgWattsEl = q("#wp-stat-avg-watts");
     this.pauseBtnEl = q<HTMLButtonElement>("#wp-pause");
     this.stopBtnEl = q<HTMLButtonElement>("#wp-stop");
     this.pauseReasonEl = q("#wp-pause-reason");
     this.repeatBtnEl = q<HTMLButtonElement>("#wp-repeat");
     this.homeBtnEl = q<HTMLButtonElement>("#wp-home");
     this.gradientCardEl = q("#card-gradient");
-    this.gradientBadgeEl = q("#wp-gradient-badge");
     this.gradientValueEl = q("#wp-gradient-value");
     this.gradientUnitEl = q("#wp-gradient-unit");
-    this.gradientDetailEl = q("#wp-gradient-detail");
-    this.gradientNeedleEl = q("#wp-gradient-needle");
-    this.metricsDockEl = q("#wp-metrics");
+    this.metricsEl = q("#wp-metrics");
 
     // Live Power × Heart Rate graph is the bottom section of the cockpit.
     this.graph = new WorkoutLiveGraph(this.history, this.prefs.ftpW);
     q("#wp-graph-slot").appendChild(this.graph.el);
 
     // Power volumes are zoned around the rider's FTP preference; re-render when
-    // Settings changes it while a workout is on screen.
+    // Settings changes it while a workout is on screen (Avg speed also follows
+    // the metric/imperial unit preference).
     this.prefsUnsub = onPreferencesChange((prefs) => {
       this.prefs = prefs;
       this.graph.setFtpW(prefs.ftpW);
       this.graph.render(performance.now());
+      this.renderAverages();
     });
 
     this.pauseBtnEl.addEventListener("click", this.onPauseClick);
@@ -288,9 +304,35 @@ export class WorkoutRideView {
     this.homeBtnEl.addEventListener("click", this.onHomeClick);
   }
 
-  /** Mount an external MetricCard tile before the Gradient tile. */
+  // Mount an external MetricCard tile in the stats card's first row ahead of
+  // the built-in average cells (HR, Speed, Distance then Avg Watts, Avg Speed
+  // and the SIM-only Gradient cell).
   addMetricTile(tile: HTMLElement): void {
-    this.metricsDockEl.insertBefore(tile, this.gradientCardEl);
+    this.metricsEl.insertBefore(tile, this.avgWattsEl);
+  }
+
+  // Repaint the Avg Watts / Avg Speed stat cells (text only touches the DOM
+  // when a formatted value actually changes). Placeholder before data: "—".
+  private renderAverages(): void {
+    const power = formatAveragePower(this.averages);
+    const powerKey = `${power.text}|${power.unit}`;
+    if (powerKey !== this.avgPowerKey) {
+      this.avgPowerKey = powerKey;
+      this.avgPowerValueEl.textContent = power.text;
+      this.avgPowerUnitEl.textContent = power.unit;
+    }
+    const speed = formatAverageSpeed(this.averages, this.prefs.units);
+    const speedKey = `${speed.text}|${speed.unit}`;
+    if (speedKey !== this.avgSpeedKey) {
+      this.avgSpeedKey = speedKey;
+      this.avgSpeedValueEl.textContent = speed.text;
+      this.avgSpeedUnitEl.textContent = speed.unit;
+    }
+  }
+
+  private resetAverages(): void {
+    resetWorkoutAverages(this.averages);
+    this.renderAverages();
   }
 
   setVisible(visible: boolean): void {
@@ -326,6 +368,7 @@ export class WorkoutRideView {
 
     if (freshStart) {
       this.history.reset();
+      this.resetAverages();
       this.pausedAtMs = null;
     } else if (status === WORKOUT_STATUS_RUNNING && prev === WORKOUT_STATUS_PAUSED) {
       // Resume: close the gap left by the pause so the frozen window continues
@@ -339,7 +382,10 @@ export class WorkoutRideView {
       this.pausedAtMs = nowMs;
     }
     if (status === WORKOUT_STATUS_IDLE) {
-      if (prev !== WORKOUT_STATUS_IDLE) this.history.reset();
+      if (prev !== WORKOUT_STATUS_IDLE) {
+        this.history.reset();
+        this.resetAverages();
+      }
       this.pausedAtMs = null;
     }
     this.lastStatus = status;
@@ -403,7 +449,10 @@ export class WorkoutRideView {
     const steps = libraryWorkout?.steps ?? [];
     const curStep = steps[st.stepIndex];
     if (sim) {
-      this.targetPrefixEl.textContent = "SIM grade";
+      // SIM steps show just the grade values (e.g. "+0.0% → +0.5%") — no
+      // SIM-grade caption on the metrics; the step header keeps its badge.
+      this.targetPrefixEl.hidden = true;
+      this.targetPrefixEl.textContent = "";
       this.targetEl.textContent = formatGradePct(st.targetGradeCentiPct);
       this.targetUnitEl.textContent = "";
       const curSim = curStep && isSimStep(curStep) ? curStep : null;
@@ -412,6 +461,7 @@ export class WorkoutRideView {
           ? ` → ${formatGradePct(curSim.endGradeCentiPct ?? 0)}`
           : "";
     } else {
+      this.targetPrefixEl.hidden = false;
       this.targetPrefixEl.textContent = "Target";
       this.targetEl.textContent = String(st.targetPowerW);
       this.targetUnitEl.textContent = " W";
@@ -535,7 +585,7 @@ export class WorkoutRideView {
     if (sim) {
       this.powerCardEl.classList.remove("off");
       this.powerCardEl.classList.add("sim");
-      this.powerGuideEl.textContent = "Grade sim · power free";
+      this.powerGuideEl.textContent = "Power free";
       this.powerGuideEl.classList.remove("off", "on");
     } else {
       this.powerCardEl.classList.remove("sim");
@@ -561,6 +611,7 @@ export class WorkoutRideView {
     if (allowIngest && st.status === WORKOUT_STATUS_RUNNING) {
       if (samples) {
         this.history.ingestSamples(nowMs, samples);
+        ingestWorkoutAverages(this.averages, samples);
       } else {
         // Fallback when called without the raw batch (e.g. a test hook):
         // sample the shared smoothed telemetry channel instead.
@@ -571,6 +622,7 @@ export class WorkoutRideView {
         }
       }
     }
+    this.renderAverages();
 
     // Running: redraw at sample cadence. Paused/finished: only redraw when a
     // store render asked for it (frozen history, no per-sample churn).
@@ -579,8 +631,8 @@ export class WorkoutRideView {
     }
   }
 
-  // Gradient metric tile: live SIM grade (with ramp direction) or a neutral
-  // ERG state that makes clear gradient isn't driving the trainer.
+  // Gradient stat cell: just the live SIM grade value (same clean readout style
+  // as the other stats cells). ERG steps hide the cell entirely.
   private renderGradient(): void {
     const { workoutState: st, workoutLibrary, trainerState } = this.store.state;
     if (!st) return;
@@ -595,27 +647,16 @@ export class WorkoutRideView {
       trainerMode: trainerState?.mode ?? null,
       trainerSimGradeCentiPct: trainerState?.simGradeCentiPct ?? null,
     });
-    // Gradient metric only exists while gradient/SIM mode is active; on ERG
-    // steps the tile is hidden entirely and the metrics dock reflows to five
-    // columns.
+    // Gradient only exists while gradient/SIM mode is active; on ERG steps the
+    // cell is hidden entirely and the stats card stays a balanced grid: three
+    // cells in row 1 (HR/Speed/Distance) and two wider cells in row 2 (Avg
+    // Watts/Avg Speed). On SIM the Gradient cell joins row 2 as a third cell.
     this.gradientCardEl.hidden = !model.visible;
-    this.metricsDockEl.classList.toggle("has-gradient", model.visible);
-    this.gradientCardEl.classList.toggle("sim", model.visible);
-    this.gradientCardEl.classList.toggle("erg", !model.visible);
-    this.gradientCardEl.dataset.state = model.state;
-    this.gradientCardEl.dataset.direction = model.direction;
-    this.gradientBadgeEl.textContent = model.badge;
+    this.metricsEl.classList.toggle("has-gradient", model.visible);
     this.gradientValueEl.textContent = model.text;
     this.gradientUnitEl.textContent = model.unit;
-    this.gradientDetailEl.textContent = model.detail;
-    this.gradientCardEl.setAttribute("aria-label", `Gradient: ${model.ariaLabel}`);
+    this.gradientCardEl.setAttribute("aria-label", model.ariaLabel);
     this.gradientCardEl.title = model.title;
-    if (model.needle !== null) {
-      this.gradientNeedleEl.style.left = `${(model.needle * 100).toFixed(1)}%`;
-      this.gradientNeedleEl.hidden = false;
-    } else {
-      this.gradientNeedleEl.hidden = true;
-    }
   }
 
   dispose(): void {

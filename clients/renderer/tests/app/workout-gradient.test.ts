@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  GRADIENT_GAUGE_HALF_RANGE_CENTI,
-  gaugeNeedle,
+  ergGradientMetric,
   gradientMetric,
   type GradientMetricInput,
 } from "../../src/app/workout-gradient";
@@ -25,19 +24,16 @@ function simInput(overrides: Partial<GradientMetricInput> = {}): GradientMetricI
   };
 }
 
-describe("gradient metric for SIM steps", () => {
+describe("gradient cell for SIM steps: label + live value only", () => {
   it("shows the live interpolated grade on a flat SIM step", () => {
     const m = gradientMetric(simInput());
     expect(m.visible).toBe(true);
     expect(m.state).toBe("sim");
-    expect(m.badge).toBe("SIM");
     expect(m.valueCentiPct).toBe(350);
     expect(m.text).toBe("+3.5%");
-    expect(m.detail).toBe("Steady grade");
-    expect(m.direction).toBe("flat");
-    expect(m.endCentiPct).toBe(350);
-    expect(m.needle).toBeCloseTo(gaugeNeedle(350), 6);
-    expect(m.ariaLabel).toBe("Gradient +3.5%, steady grade.");
+    expect(m.unit).toBe("");
+    expect(m.ariaLabel).toBe("Gradient +3.5%.");
+    expect(m.title).toBe("Live SIM gradient +3.5%.");
   });
 
   it("prefers the live target grade over the step bounds while ramping up", () => {
@@ -50,25 +46,12 @@ describe("gradient metric for SIM steps", () => {
     );
     expect(m.state).toBe("sim");
     expect(m.text).toBe("+2.5%");
-    expect(m.direction).toBe("up");
-    expect(m.detail).toBe("↑ ramp to +6.0%");
-    expect(m.endCentiPct).toBe(600);
-    expect(m.ariaLabel).toBe("Gradient +2.5%, ramping up to +6.0%.");
-    expect(m.title).toContain("rising to +6.0%");
+    // The cell shows only the current value — no ramp direction/detail.
+    expect(m.ariaLabel).toBe("Gradient +2.5%.");
+    expect(m.title).toBe("Live SIM gradient +2.5%.");
   });
 
-  it("shows ramp-down direction and negative grades", () => {
-    const m = gradientMetric(
-      simInput({
-        targetGradeCentiPct: 500,
-        step: { mode: MODE_SIM, startGradeCentiPct: 600, endGradeCentiPct: 200 },
-      }),
-    );
-    expect(m.direction).toBe("down");
-    expect(m.detail).toBe("↓ ramp to +2.0%");
-    expect(m.ariaLabel).toBe("Gradient +5.0%, easing down to +2.0%.");
-    expect(m.title).toContain("easing to +2.0%");
-
+  it("shows negative grades and single-decimal formatting", () => {
     const descent = gradientMetric(
       simInput({
         targetGradeCentiPct: -250,
@@ -76,66 +59,60 @@ describe("gradient metric for SIM steps", () => {
       }),
     );
     expect(descent.text).toBe("-2.5%");
-    expect(descent.direction).toBe("down");
-    expect(descent.detail).toBe("↓ ramp to -4.0%");
-    expect(descent.needle!).toBeLessThan(0.5);
+    expect(descent.valueCentiPct).toBe(-250);
+    const zero = gradientMetric(simInput({ targetGradeCentiPct: 0 }));
+    expect(zero.text).toBe("0.0%");
+    const finer = gradientMetric(simInput({ targetGradeCentiPct: 12 }));
+    expect(finer.text).toBe("+0.12%");
   });
 
-  it("treats a grade within 0.05 % of the ramp end as steady", () => {
-    const m = gradientMetric(
-      simInput({
-        targetGradeCentiPct: 598,
-        step: { mode: MODE_SIM, startGradeCentiPct: 0, endGradeCentiPct: 600 },
-      }),
-    );
-    expect(m.direction).toBe("flat");
-    expect(m.detail).toBe("Steady grade");
+  it("interpolates the grade from the step bounds and elapsed fraction without a live target", () => {
+    const base = {
+      targetMode: MODE_SIM,
+      targetGradeCentiPct: undefined,
+      stepDurationS: 100,
+      stepRemainingS: 50, // halfway
+      step: { mode: MODE_SIM, startGradeCentiPct: 200, endGradeCentiPct: 600 },
+      trainerMode: null,
+      trainerSimGradeCentiPct: null,
+    };
+    const halfway = gradientMetric(base);
+    expect(halfway.state).toBe("sim-fallback");
+    expect(halfway.visible).toBe(true);
+    expect(halfway.valueCentiPct).toBe(400);
+    expect(halfway.text).toBe("+4.0%");
+
+    const start = gradientMetric({ ...base, stepRemainingS: 100 });
+    expect(start.valueCentiPct).toBe(200);
+    const end = gradientMetric({ ...base, stepRemainingS: 0 });
+    expect(end.valueCentiPct).toBe(600);
   });
 
-  it("falls back to the trainer SIM grade when the state grade is missing", () => {
+  it("falls back to the trainer-reported SIM grade before interpolating", () => {
     const m = gradientMetric(
       simInput({
         targetGradeCentiPct: undefined,
-        trainerMode: TRAINER_SIM,
-        trainerSimGradeCentiPct: 425,
+        step: { mode: MODE_SIM, startGradeCentiPct: 0, endGradeCentiPct: 600 },
+        stepRemainingS: 30,
+        trainerSimGradeCentiPct: -125,
       }),
     );
     expect(m.state).toBe("sim-fallback");
-    expect(m.badge).toBe("SIM");
-    expect(m.valueCentiPct).toBe(425);
-    expect(m.text).toBe("+4.25%");
-  });
-
-  it("falls back to own step interpolation when neither live source is available", () => {
-    const halfway = gradientMetric(
+    expect(m.text).toBe("-1.25%");
+    // The trainer grade is only used while actually in SIM mode.
+    const ergTrainer = gradientMetric(
       simInput({
         targetGradeCentiPct: undefined,
-        trainerMode: null,
-        trainerSimGradeCentiPct: null,
-        stepDurationS: 60,
-        stepRemainingS: 30,
-        step: { mode: MODE_SIM, startGradeCentiPct: 0, endGradeCentiPct: 600 },
+        step: null,
+        trainerMode: 1, // TRAINER_MODE_ERG
+        trainerSimGradeCentiPct: 250,
       }),
     );
-    expect(halfway.state).toBe("sim-fallback");
-    expect(halfway.valueCentiPct).toBe(300);
-    expect(halfway.text).toBe("+3.0%");
-    expect(halfway.direction).toBe("up");
-
-    const start = gradientMetric(
-      simInput({
-        targetGradeCentiPct: undefined,
-        trainerMode: null,
-        trainerSimGradeCentiPct: null,
-        stepDurationS: 60,
-        stepRemainingS: 60,
-        step: { mode: MODE_SIM, startGradeCentiPct: 100, endGradeCentiPct: 500 },
-      }),
-    );
-    expect(start.valueCentiPct).toBe(100);
+    expect(ergTrainer.state).toBe("sim");
+    expect(ergTrainer.text).toBe("—");
   });
 
-  it("stays visible (waiting) when a SIM step has no grade source yet", () => {
+  it("shows a placeholder while waiting for the SIM grade", () => {
     const m = gradientMetric(
       simInput({
         targetGradeCentiPct: undefined,
@@ -148,14 +125,19 @@ describe("gradient metric for SIM steps", () => {
     expect(m.state).toBe("sim");
     expect(m.valueCentiPct).toBeNull();
     expect(m.text).toBe("—");
-    expect(m.detail).toBe("Waiting for grade");
-    expect(m.needle).toBeNull();
     expect(m.ariaLabel).toContain("unavailable");
+  });
+
+  it("never exposes gauge, badge, ramp detail or needle fields", () => {
+    const m = gradientMetric(simInput()) as unknown as Record<string, unknown>;
+    for (const key of ["badge", "detail", "direction", "needle", "endCentiPct"]) {
+      expect(m).not.toHaveProperty(key);
+    }
   });
 });
 
-describe("gradient metric is hidden for ERG steps", () => {
-  it("marks the metric invisible on ERG steps instead of showing a placeholder", () => {
+describe("gradient cell is hidden for ERG steps", () => {
+  it("marks the cell invisible on ERG steps instead of showing a placeholder", () => {
     const m = gradientMetric({
       targetMode: MODE_ERG,
       targetGradeCentiPct: 0,
@@ -167,12 +149,9 @@ describe("gradient metric is hidden for ERG steps", () => {
     });
     expect(m.visible).toBe(false);
     expect(m.state).toBe("erg");
-    expect(m.badge).toBe("ERG");
     expect(m.valueCentiPct).toBeNull();
     expect(m.text).toBe("—");
     expect(m.unit).toBe("");
-    expect(m.needle).toBeNull();
-    expect(m.endCentiPct).toBeNull();
     expect(m.ariaLabel).toContain("hidden in ERG mode");
     expect(m.title).toContain("no gradient metric");
   });
@@ -188,10 +167,7 @@ describe("gradient metric is hidden for ERG steps", () => {
     });
     expect(m.visible).toBe(false);
     expect(m.state).toBe("erg");
-    expect(m.badge).toBe("ERG");
     expect(m.text).toBe("—");
-    expect(m.needle).toBeNull();
-    expect(m.detail).toBe("ERG · power drives trainer");
   });
 
   it("treats a missing target mode as ERG (no gradient metric)", () => {
@@ -203,18 +179,13 @@ describe("gradient metric is hidden for ERG steps", () => {
     expect(m.visible).toBe(false);
     expect(m.state).toBe("erg");
   });
-});
 
-describe("gradient gauge needle", () => {
-  it("maps grades linearly around the centre and clamps extremes", () => {
-    expect(GRADIENT_GAUGE_HALF_RANGE_CENTI).toBe(1000);
-    expect(gaugeNeedle(0)).toBe(0.5);
-    expect(gaugeNeedle(500)).toBeCloseTo(0.75, 6);
-    expect(gaugeNeedle(-500)).toBeCloseTo(0.25, 6);
-    expect(gaugeNeedle(1000)).toBe(1);
-    expect(gaugeNeedle(-1000)).toBe(0);
-    expect(gaugeNeedle(5000)).toBe(1);
-    expect(gaugeNeedle(-5000)).toBe(0);
+  it("ergGradientMetric matches the hidden ERG shape", () => {
+    const m = ergGradientMetric();
+    expect(m.visible).toBe(false);
+    expect(m.state).toBe("erg");
+    expect(m.valueCentiPct).toBeNull();
+    expect(m.text).toBe("—");
   });
 });
 

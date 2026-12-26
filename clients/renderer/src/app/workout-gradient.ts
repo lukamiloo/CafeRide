@@ -1,15 +1,10 @@
-// Pure model for the Gradient metric tile in the No-nonsense workout cockpit.
-// The tile only exists while SIM/gradient mode is active: SIM steps show the
-// live interpolated grade (from WorkoutState, with trainer SIM grade / step
-// interpolation fallbacks) and ramp direction. ERG steps hide the tile
+// Pure model for the Gradient stat cell in the No-nonsense workout cockpit's
+// stats card. The cell only exists while SIM/gradient mode is active: SIM
+// steps show just the live interpolated grade value (from WorkoutState, with
+// trainer SIM grade / step interpolation fallbacks). ERG steps hide the cell
 // entirely — the trainer is holding power, so a gradient reading would be noise.
 import { TRAINER_MODE_SIM, WORKOUT_STEP_MODE_SIM } from "@caferide/core";
 import { formatGradePct } from "./format";
-
-// The mini gauge spans -10 %..+10 % (in 0.01 % units) around its centre.
-export const GRADIENT_GAUGE_HALF_RANGE_CENTI = 1000;
-// Grades closer than 0.05 % to the ramp end are treated as already there.
-const RAMP_EPSILON_CENTI = 5;
 
 export interface GradientStepLike {
   mode?: number;
@@ -27,23 +22,16 @@ export interface GradientMetricInput {
   trainerSimGradeCentiPct?: number | null;
 }
 
-export type GradientDirection = "up" | "down" | "flat";
 export type GradientMetricState = "sim" | "sim-fallback" | "erg";
 
 export interface GradientMetric {
-  /** False on ERG steps: the cockpit hides the Gradient tile completely. */
+  /** False on ERG steps: the cockpit hides the Gradient cell completely. */
   visible: boolean;
   state: GradientMetricState;
   /** Live grade in 0.01 % units, or null when no SIM grade is known yet. */
   valueCentiPct: number | null;
   text: string;
   unit: string;
-  badge: string;
-  detail: string;
-  direction: GradientDirection;
-  endCentiPct: number | null;
-  /** Needle position on the -10 %..+10 % gauge (0..1), or null without data. */
-  needle: number | null;
   ariaLabel: string;
   title: string;
 }
@@ -56,12 +44,7 @@ function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-export function gaugeNeedle(centiPct: number): number {
-  return clamp01(0.5 + centiPct / (2 * GRADIENT_GAUGE_HALF_RANGE_CENTI));
-}
-
-// ERG steps have no gradient metric at all. The fields keep a defensive
-// neutral shape for callers that inspect the model before hiding the tile.
+// ERG steps have no gradient metric at all.
 export function ergGradientMetric(): GradientMetric {
   return {
     visible: false,
@@ -69,11 +52,6 @@ export function ergGradientMetric(): GradientMetric {
     valueCentiPct: null,
     text: "—",
     unit: "",
-    badge: "ERG",
-    detail: "ERG · power drives trainer",
-    direction: "flat",
-    endCentiPct: null,
-    needle: null,
     ariaLabel: "Gradient hidden in ERG mode; the trainer holds your target power.",
     title: "ERG mode holds your target power — no gradient metric.",
   };
@@ -118,48 +96,19 @@ export function gradientMetric(input: GradientMetricInput): GradientMetric {
       valueCentiPct: null,
       text: "—",
       unit: "",
-      badge: "SIM",
-      detail: "Waiting for grade",
-      direction: "flat",
-      endCentiPct: end,
-      needle: null,
       ariaLabel: "SIM gradient unavailable; waiting for the workout runner.",
       title: "Waiting for the live SIM grade.",
     };
   }
 
   const text = formatGradePct(live);
-  const endText = end !== null ? formatGradePct(end) : null;
-  let direction: GradientDirection = "flat";
-  if (end !== null) {
-    if (end - live > RAMP_EPSILON_CENTI) direction = "up";
-    else if (live - end > RAMP_EPSILON_CENTI) direction = "down";
-  }
-  let detail = "Steady grade";
-  let rampNote = ", steady grade";
-  if (direction === "up" && endText !== null) {
-    detail = `↑ ramp to ${endText}`;
-    rampNote = `, ramping up to ${endText}`;
-  } else if (direction === "down" && endText !== null) {
-    detail = `↓ ramp to ${endText}`;
-    rampNote = `, easing down to ${endText}`;
-  }
-
   return {
     visible: true,
     state,
     valueCentiPct: live,
     text,
     unit: "",
-    badge: "SIM",
-    detail,
-    direction,
-    endCentiPct: end,
-    needle: gaugeNeedle(live),
-    ariaLabel: `Gradient ${text}${rampNote}.`,
-    title:
-      endText !== null && direction !== "flat"
-        ? `Live SIM gradient ${text}, ${direction === "up" ? "rising" : "easing"} to ${endText}.`
-        : `Live SIM gradient ${text}.`,
+    ariaLabel: `Gradient ${text}.`,
+    title: `Live SIM gradient ${text}.`,
   };
 }

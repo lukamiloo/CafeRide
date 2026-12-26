@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_FTP_W,
   EFFORT_ZONES,
+  HR_LINE_COLOR,
   HR_ZONE_BPM_UPPER,
   POWER_ZONE_FTP_UPPER,
   clampZoneIndex,
@@ -36,8 +37,16 @@ describe("effort zone definitions", () => {
       expect(zone.index).toBe(i);
       expect(zone.color).toMatch(/^#[0-9a-f]{6}$/);
       expect(zone.powerFill).toContain("rgba(");
-      expect(zone.hrFill).toContain("rgba(");
+      // Power volumes are the only filled series; HR draws as its own line.
+      expect(zone).not.toHaveProperty("hrFill");
     });
+  });
+
+  it("gives the heart-rate series its own magenta colour outside the power ramp", () => {
+    expect(HR_LINE_COLOR).toBe("#e879f9");
+    expect(HR_LINE_COLOR).toMatch(/^#[0-9a-f]{6}$/);
+    // Distinct from every power-zone hue (blue/teal/amber/orange/rose).
+    expect(EFFORT_ZONES.map((z) => z.color)).not.toContain(HR_LINE_COLOR);
   });
 
   it("exposes the FTP and bpm zone boundaries in ascending order", () => {

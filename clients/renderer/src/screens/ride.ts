@@ -5,10 +5,8 @@
 // main.ts/router stays constructor(store, client, callbacks), el, onShow,
 // onHide, setError and clearError.
 import {
-  METRIC_CADENCE,
   METRIC_DISTANCE,
   METRIC_HEART_RATE,
-  METRIC_POWER,
   METRIC_SPEED,
   TRAINER_CONTROL_UNAVAILABLE,
   TRAINER_MODE_ERG,
@@ -45,16 +43,16 @@ export interface RideCallbacks {
   onHome(): void;
 }
 
-// Fixed order for the classic-workout cockpit metrics dock: the five sensor
-// cards are created up front so tiles never shuffle as samples arrive; the
-// Gradient tile is owned by WorkoutRideView as the final tile.
-const COCKPIT_METRICS = [
-  METRIC_POWER,
+// Fixed order for the classic-workout cockpit's hero sensor tiles. Power and
+// cadence already live in the hero as live guidance cards, so the external
+// MetricCards cover only the remaining sensors; the SIM-only Gradient tile is
+// owned by WorkoutRideView as the final tile. Cards are created up front so
+// tiles never shuffle as samples arrive.
+const COCKPIT_METRICS: readonly number[] = [
   METRIC_HEART_RATE,
-  METRIC_CADENCE,
   METRIC_SPEED,
   METRIC_DISTANCE,
-] as const;
+];
 
 export class RideScreen {
   readonly el: HTMLElement;
@@ -136,8 +134,8 @@ export class RideScreen {
     );
     this.el.insertBefore(this.gameView.el, this.flowAnchorEl);
 
-    // Create the known metric tiles up front, in a stable order, inside the
-    // workout cockpit's metrics dock.
+    // Create the known sensor tiles up front, in a stable order, inside the
+    // workout cockpit's hero metrics row.
     for (const metric of COCKPIT_METRICS) this.ensureCard(metric);
 
     this.freeRide = new FreeRideFlow(
@@ -424,14 +422,18 @@ export class RideScreen {
   private onSamples(samples: SensorSample[]): void {
     this.telemetry.onSamples(samples);
     for (const s of samples) {
-      this.ensureCard(s.metric).ingest(s);
+      const card = this.ensureCard(s.metric);
+      if (card) card.ingest(s);
     }
     for (const card of this.cards.values()) card.render();
     this.workoutView.updateLive(samples);
     this.gameView.updateLive();
   }
 
-  private ensureCard(metric: number): MetricCard {
+  // Power and cadence samples feed the cockpit's guidance cards (via the shared
+  // telemetry channel), so they never create an external MetricCard.
+  private ensureCard(metric: number): MetricCard | null {
+    if (!COCKPIT_METRICS.includes(metric)) return null;
     let card = this.cards.get(metric);
     if (!card) {
       card = new MetricCard(metric, this.prefs.units);

@@ -22,6 +22,15 @@ export interface PowerProfileOptions {
   observeResize?: boolean;
 }
 
+// Snap a design-unit text size to whole device pixels while small so canvas
+// labels rasterize hinted and sharp on 1x displays (10.5px / 9px are blurry at
+// DPR 1); on 2x+ displays the rounded size still matches the scaled design
+// size (e.g. 10.5 × 2 = 21 device px = 10.5 CSS px).
+export function snapProfileFontPx(designPx: number, scaleY: number): number {
+  const px = designPx * scaleY;
+  return px < 30 ? Math.max(1, Math.round(px)) : px;
+}
+
 // Fit a label into maxWidth, truncating with an ellipsis ("" when too narrow).
 function fitLabel(
   ctx: CanvasRenderingContext2D,
@@ -39,14 +48,29 @@ function fitLabel(
 }
 
 const trackedDraws = new WeakMap<HTMLCanvasElement, () => void>();
+const trackedDpr = new WeakMap<HTMLCanvasElement, number>();
 const observedCanvases = new Set<HTMLCanvasElement>();
 let resizeObserver: ResizeObserver | null = null;
+let dprListenerAttached = false;
 let pruneScheduled = false;
 
 function releaseCanvas(canvas: HTMLCanvasElement): void {
   resizeObserver?.unobserve(canvas);
   observedCanvases.delete(canvas);
   trackedDraws.delete(canvas);
+  trackedDpr.delete(canvas);
+}
+
+// Moving the window to a display with a different pixel density changes
+// window.devicePixelRatio without changing the canvas's CSS box, so the
+// ResizeObserver never fires and the old bitmap would stay undersized
+// (blurry). Redraw observed canvases whose last render used another DPR.
+function refreshStaleDprCanvases(): void {
+  const dpr = window.devicePixelRatio || 1;
+  for (const canvas of observedCanvases) {
+    if (!canvas.isConnected) continue;
+    if (trackedDpr.get(canvas) !== dpr) trackedDraws.get(canvas)?.();
+  }
 }
 
 function pruneDisconnectedCanvases(): void {
@@ -80,6 +104,10 @@ function trackResize(canvas: HTMLCanvasElement, redraw: () => void): void {
       schedulePrune();
     });
   }
+  if (!dprListenerAttached && typeof window !== "undefined") {
+    dprListenerAttached = true;
+    window.addEventListener("resize", refreshStaleDprCanvases);
+  }
   if (!observedCanvases.has(canvas)) {
     observedCanvases.add(canvas);
     resizeObserver.observe(canvas);
@@ -109,6 +137,7 @@ export function drawPowerProfile(
   // Draw in 16px-base design units scaled with the fluid root font-size, at
   // device-pixel resolution so labels stay crisp at any fullscreen size.
   const dpr = window.devicePixelRatio || 1;
+  trackedDpr.set(canvas, dpr);
   const rootFont =
     parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const uiScale = rootFont / 16;
@@ -327,23 +356,37 @@ export function drawPowerProfile(
   // Per-set labels above each bar, two lines: set name, then target ·
   // cadence · time. Upcoming sets are readable, the next accent-coloured,
   // the current bright, completed ones dim. Narrow bars truncate.
+  //
+  // Labels render in device-pixel space (identity transform, whole-pixel
+  // centers) with text sizes snapped to whole device pixels while small: on
+  // 1x displays that keeps 9–11px labels on the pixel grid (hinted and sharp
+  // instead of blurry fractional 10.5px/9px glyphs), and on 2x+ displays the
+  // snapped size matches the design size × DPR × uiScale.
   if (progress && showLabels) {
-    const titleFont =
-      "600 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    const subFont =
-      "500 9px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    const scaleX = backingW / w;
+    const scaleY = backingH / h;
+    const family =
+      "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    const titleFont = `600 ${snapProfileFontPx(10.5, scaleY)}px ${family}`;
+    const subFont = `500 ${snapProfileFontPx(9, scaleY)}px ${family}`;
+    // Label row centers (design y = 10 / 23) snapped to whole device pixels.
+    const titleY = Math.round(10 * scaleY);
+    const subY = Math.round(23 * scaleY);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     let t = 0;
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
       const dur = Math.max(0, s.durationS);
-      const x0 = xFor(t);
-      const x1 = xFor(t + dur);
+      const x0 = xFor(t) * scaleX;
+      const x1 = xFor(t + dur) * scaleX;
       t += dur;
-      const maxWidth = x1 - x0 - 6;
-      if (maxWidth < 16) continue;
-      const cx = (x0 + x1) / 2;
+      const maxWidth = x1 - x0 - 6 * scaleX;
+      if (maxWidth < 16 * scaleX) continue;
+      const cx = Math.round((x0 + x1) / 2);
 
       const sim = isSimStep(s);
       const targetText = sim
@@ -378,15 +421,14 @@ export function drawPowerProfile(
       if (title) {
         ctx.font = titleFont;
         ctx.fillStyle = titleColor;
-        ctx.fillText(title, cx, 10);
+        ctx.fillText(title, cx, titleY);
       }
       if (sub) {
         ctx.font = subFont;
         ctx.fillStyle = subColor;
-        ctx.fillText(sub, cx, 23);
+        ctx.fillText(sub, cx, subY);
       }
     }
-    ctx.textAlign = "start";
-    ctx.textBaseline = "alphabetic";
+    ctx.restore();
   }
 }

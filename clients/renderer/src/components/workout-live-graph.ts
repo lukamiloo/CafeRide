@@ -1,8 +1,10 @@
 // Live Power × Heart Rate chart for the No-nonsense workout cockpit. Thin
 // DOM/canvas shell around the pure helpers in app/workout-live-chart.ts and
-// app/workout-zones.ts: both curves render as translucent zone-coloured
-// volumes (power by % of FTP, heart rate by bpm zones) with crisp top strokes
-// (power solid, HR dashed). There is no animation loop and no "live" tag — it
+// app/workout-zones.ts: Power renders as translucent zone-coloured volumes
+// (by % of FTP) with a crisp top edge, while Heart Rate is one bold continuous
+// magenta line with a dark casing (no fill, own colour family) so the two
+// series stay obviously distinct where they overlap. There is no animation
+// loop and no "live" tag — it
 // redraws only when samples/state arrive or the layout changes, keeps a
 // high-DPI bitmap sized to the laid-out box, and stops redrawing while hidden
 // or paused (the history is frozen by the owning view while paused).
@@ -24,7 +26,7 @@ import { formatClock } from "../app/format";
 import {
   DEFAULT_FTP_W,
   EFFORT_ZONES,
-  hrZoneIndex,
+  HR_LINE_COLOR,
   powerZoneIndex,
   zoneColor,
   zoneFor,
@@ -100,8 +102,13 @@ export class WorkoutLiveGraph {
     this.hrItemEl = q("#wp-graph-hr-item");
     this.pausedEl = q("#wp-graph-paused");
 
-    // Compact shared zone legend (one colour ramp explains both volumes).
+    // Compact zone legend: the five-colour ramp explains the filled power
+    // volumes; heart rate is the separate magenta line in the header legend.
     const zoneLegendEl = q("#wp-zone-legend");
+    const zoneCaption = document.createElement("span");
+    zoneCaption.className = "wp-zone-legend-label";
+    zoneCaption.textContent = "Power zones";
+    zoneLegendEl.appendChild(zoneCaption);
     for (const zone of EFFORT_ZONES) {
       const chip = document.createElement("span");
       chip.className = "wp-zone-chip";
@@ -112,7 +119,7 @@ export class WorkoutLiveGraph {
       chip.append(dot, document.createTextNode(zone.label));
       zoneLegendEl.appendChild(chip);
     }
-    q("#wp-graph-window").textContent = `Power % FTP · HR bpm · last ${formatClock(
+    q("#wp-graph-window").textContent = `Power volumes % FTP · HR line bpm · last ${formatClock(
       this.history.window / 1000,
     )}`;
 
@@ -188,15 +195,12 @@ export class WorkoutLiveGraph {
     this.hrNowEl.textContent = summary.hrText;
     this.powerItemEl.classList.toggle("missing", model.power.current === null);
     this.hrItemEl.classList.toggle("missing", model.hr.current === null);
+    // Power's legend value follows its live effort zone; Heart rate keeps its
+    // own magenta series colour regardless of bpm zone.
     if (summary.powerZone !== null) {
       this.powerItemEl.style.setProperty("--zone-color", zoneColor(summary.powerZone));
     } else {
       this.powerItemEl.style.removeProperty("--zone-color");
-    }
-    if (summary.hrZone !== null) {
-      this.hrItemEl.style.setProperty("--zone-color", zoneColor(summary.hrZone));
-    } else {
-      this.hrItemEl.style.removeProperty("--zone-color");
     }
     this.el.classList.toggle("no-hr", !model.hasHr);
     this.canvas.setAttribute("aria-label", summary.ariaLabel);
@@ -293,38 +297,30 @@ export class WorkoutLiveGraph {
     }
     ctx.restore();
 
-    // Zone-coloured volumes + crisp strokes, clipped to the plot box.
+    // Series, clipped to the plot box: Power = zone-coloured filled volumes
+    // with a crisp top edge; Heart rate = one bold magenta line over them.
     ctx.save();
     ctx.beginPath();
     ctx.rect(plot.left, plot.top - 1, plot.width, plot.height + 2);
     ctx.clip();
 
     const powerZoneOf = (value: number): number => powerZoneIndex(value, this.ftpW);
-    const hrZoneOf = (value: number): number => hrZoneIndex(value);
     const powerColumns = buildZoneColumns(power.points, plotBottom, powerZoneOf);
-    const hrColumns = buildZoneColumns(hr.points, plotBottom, hrZoneOf);
     this.fillColumns(ctx, powerColumns, "powerFill");
-    this.fillColumns(ctx, hrColumns, "hrFill");
-
-    const hrRuns = buildZoneStrokeRuns(hr.points, hrZoneOf);
     const powerRuns = buildZoneStrokeRuns(power.points, powerZoneOf);
-    if (hr.range) this.strokeRuns(ctx, hr.points, hrRuns, 1.8, [4, 2.5]); // dashed HR
-    this.strokeRuns(ctx, power.points, powerRuns, 2.2, []); // solid power
+    this.strokeRuns(ctx, power.points, powerRuns, 2.2);
+    if (hr.range) this.strokeHrLine(ctx, hr.points);
     ctx.restore();
 
-    // Current-value dots colored by the live zone.
+    // Current-value markers: power dot in its live zone colour, heart-rate dot
+    // in the series magenta so the two series never share a marker colour.
     this.drawCurrentMarker(
       ctx,
       power,
-      power.current !== null ? powerZoneOf(power.current) : 0,
+      zoneColor(power.current !== null ? powerZoneOf(power.current) : 0),
       plot,
     );
-    this.drawCurrentMarker(
-      ctx,
-      hr,
-      hr.current !== null ? hrZoneOf(hr.current) : 0,
-      plot,
-    );
+    this.drawCurrentMarker(ctx, hr, HR_LINE_COLOR, plot);
 
     if (model.hasPower && !model.hasHr) {
       ctx.save();
@@ -337,12 +333,12 @@ export class WorkoutLiveGraph {
     }
   }
 
-  // Translucent zone-coloured volume columns from the curve down to baseline.
+  // Translucent zone-coloured volume columns for Power, from curve to baseline.
   // Adjacent columns overlap slightly so anti-aliased seams do not show.
   private fillColumns(
     ctx: CanvasRenderingContext2D,
     columns: readonly ZoneColumn[],
-    fillKey: "powerFill" | "hrFill",
+    fillKey: "powerFill",
   ): void {
     let lastZone = -1;
     for (const col of columns) {
@@ -354,20 +350,19 @@ export class WorkoutLiveGraph {
     }
   }
 
-  // Crisp top stroke per zone run; dashed lineCap/dash for heart rate, solid
-  // for power so overlapping volumes stay distinguishable.
+  // Crisp solid top stroke per power zone run.
   private strokeRuns(
     ctx: CanvasRenderingContext2D,
     points: readonly MappedChartPoint[],
     runs: readonly ZoneStrokeRun[],
     width: number,
-    dash: readonly number[],
   ): void {
     if (runs.length === 0) return;
+    ctx.save();
     ctx.lineJoin = "round";
-    ctx.lineCap = dash.length > 0 ? "butt" : "round";
+    ctx.lineCap = "round";
     ctx.lineWidth = width;
-    ctx.setLineDash([...dash]);
+    ctx.setLineDash([]);
     for (const run of runs) {
       ctx.strokeStyle = zoneColor(run.zone);
       ctx.beginPath();
@@ -378,21 +373,67 @@ export class WorkoutLiveGraph {
       }
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  // Heart rate: one bold continuous magenta line with a dark casing, no fill.
+  // The casing keeps it readable where it crosses the zone-filled power volume,
+  // and the different hue/shape separates it for colour-vision differences.
+  // Sensor gaps (point.gap) break the path; isolated readings get a dot.
+  private strokeHrLine(
+    ctx: CanvasRenderingContext2D,
+    points: readonly MappedChartPoint[],
+  ): void {
+    if (points.length === 0) return;
+    const trace = (): void => {
+      ctx.beginPath();
+      let penDown = false;
+      for (const p of points) {
+        if (p.gap) penDown = false;
+        if (!penDown) {
+          ctx.moveTo(p.x, p.y);
+          penDown = true;
+        } else {
+          ctx.lineTo(p.x, p.y);
+        }
+      }
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(7, 10, 18, 0.9)";
+    ctx.lineWidth = 5;
+    trace();
+    ctx.strokeStyle = HR_LINE_COLOR;
+    ctx.lineWidth = 2.6;
+    trace();
+    // Isolated samples (a gap on both sides) would draw no segment: dot them.
+    ctx.fillStyle = HR_LINE_COLOR;
+    for (let i = 0; i < points.length; i++) {
+      const startsSegment = i === 0 || points[i].gap;
+      const endsSegment = i === points.length - 1 || points[i + 1].gap;
+      if (startsSegment && endsSegment) {
+        ctx.beginPath();
+        ctx.arc(points[i].x, points[i].y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   private drawCurrentMarker(
     ctx: CanvasRenderingContext2D,
     series: LiveChartSeries,
-    zone: number,
+    color: string,
     plot: ChartRect,
   ): void {
     if (series.current === null || series.points.length === 0) return;
     const last = series.points[series.points.length - 1];
     // Only mark the edge when the newest visible point is the current fresh
-    // reading (stale series keep their volume but lose the dot).
+    // reading (stale series keep their line/volume but lose the dot).
     if (Math.abs(last.v - series.current) > 1e-6) return;
-    const color = zoneColor(zone);
     const x = Math.max(plot.left + 4, Math.min(plot.left + plot.width - 4, last.x));
     const y = Math.max(plot.top + 4, Math.min(plot.top + plot.height - 4, last.y));
     ctx.save();

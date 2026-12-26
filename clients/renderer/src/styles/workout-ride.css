@@ -1,15 +1,19 @@
 /* ---- No-nonsense workout cockpit ---------------------------------------- */
 /* Scoped overrides on top of the base .workout-panel/.card/.wp-* rules in
    ride.css: one cohesive, compact panel that fits a typical Electron window
-   without scrolling — interval hero + power/cadence guidance, workout map,
-   metrics dock (with the SIM-only Gradient tile), and the zone-coloured
-   Power × Heart Rate volume graph as the full-width bottom section. */
+   without scrolling — a single top hero section holding the interval block,
+   live power/cadence guidance and the sensor tiles (with the SIM-only Gradient
+   tile), the workout map, and the zone-coloured Power × Heart Rate volume graph
+   as the full-width bottom section. */
 
 .workout-panel.wp-cockpit {
   --wp-surface: rgba(7, 10, 18, 0.55);
   --wp-surface-2: rgba(13, 20, 34, 0.82);
   --wp-power: #f6c85f;
   --wp-hr: #ff8fab;
+  /* Heart-rate graph series + legend colour (keep in sync with HR_LINE_COLOR
+     in app/workout-zones.ts). */
+  --wp-hr-line: #e879f9;
   --wp-violet: #a78bfa;
   /* Effort / HR zone ramp (keep in sync with app/workout-zones.ts). */
   --wp-zone-0: #60a5fa;
@@ -121,23 +125,27 @@
   gap: 0.5rem;
 }
 
-/* Hero: current interval + power/cadence guidance */
+/* Hero: the single top strip of the cockpit — centered interval card, Power
+   and Cadence guidance cards, and the compact (header-less) stats card with
+   Heart Rate, Speed, Distance, Avg Watts, Avg Speed and the SIM-only Gradient
+   strip. All four cards share one row and equal top/bottom edges. */
 .workout-panel.wp-cockpit .wp-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: 0.6rem;
+  grid-template-columns: 14.8rem minmax(0, 1.12fr) minmax(0, 0.98fr) minmax(0, 2fr);
+  gap: 0.45rem;
   align-items: stretch;
-  flex-wrap: nowrap;
   margin-bottom: 0;
 }
 .workout-panel.wp-cockpit .wp-step-block {
   display: flex;
   flex: none;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
   gap: 0.25rem;
   min-width: 0;
-  padding: 0.55rem 0.8rem 0.6rem;
+  padding: 0.55rem 0.7rem 0.6rem;
+  text-align: center;
   background: var(--wp-surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -146,6 +154,7 @@
 .workout-panel.wp-cockpit .wp-step-line {
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
   gap: 0.3rem 0.45rem;
   min-width: 0;
@@ -186,7 +195,7 @@
   background: rgba(79, 209, 197, 0.12);
 }
 .workout-panel.wp-cockpit #wp-step-label {
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 650;
   color: var(--cream);
   overflow: hidden;
@@ -197,13 +206,14 @@
 .wp-countdown-row {
   display: flex;
   align-items: flex-end;
+  justify-content: center;
   flex-wrap: wrap;
-  gap: 0.2rem 0.8rem;
+  gap: 0.2rem 0.55rem;
   min-width: 0;
 }
 .workout-panel.wp-cockpit .wp-countdown {
   font-family: var(--font-display);
-  font-size: 2.3rem;
+  font-size: 2.15rem;
   font-weight: 900;
   letter-spacing: -0.04em;
   line-height: 0.95;
@@ -214,9 +224,11 @@
 .wp-countdown-side {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 0.15rem;
   min-width: 0;
   padding-bottom: 0.14rem;
+  text-align: center;
 }
 .wp-countdown-caption {
   font-family: var(--font-display);
@@ -229,6 +241,7 @@
 .workout-panel.wp-cockpit .wp-totals {
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
   gap: 0.25rem 0.55rem;
   font-family: var(--font-display);
@@ -251,6 +264,7 @@
   padding: 0.08rem 0.42rem;
 }
 .workout-panel.wp-cockpit .wp-bar {
+  align-self: stretch;
   height: 0.42rem;
   margin-top: 0.3rem;
   background: #0a0f1a;
@@ -267,13 +281,7 @@
   transition: width 0.25s linear;
 }
 
-/* Guidance cards (Power / Cadence) */
-.workout-panel.wp-cockpit .wp-live-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
-  min-width: 0;
-}
+/* Guidance cards (Power / Cadence): centered cards beside the stats card */
 .workout-panel.wp-cockpit .wp-live {
   position: relative;
   display: flex;
@@ -281,7 +289,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.12rem;
+  gap: 0.14rem;
   min-width: 0;
   overflow: hidden;
   padding: 0.55rem 0.45rem 0.5rem;
@@ -332,7 +340,7 @@
   justify-content: center;
   gap: 0.22rem;
   font-family: var(--font-display);
-  font-size: 2.3rem;
+  font-size: 2.4rem;
   font-weight: 900;
   line-height: 1;
   letter-spacing: -0.04em;
@@ -353,23 +361,33 @@
   align-items: baseline;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 0.12rem;
+  gap: 0.08rem 0.16rem;
   font-family: var(--font-display);
-  font-size: 0.58rem;
-  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.12;
+  color: rgba(232, 236, 244, 0.8);
   font-variant-numeric: tabular-nums;
 }
 .workout-panel.wp-cockpit .wp-live-target b {
   color: var(--effort, var(--accent));
-  font-weight: 800;
-  font-size: 0.72rem;
+  font-weight: 900;
+  font-size: 0.98rem;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--effort, var(--accent)) 35%, transparent);
 }
 .workout-panel.wp-cockpit[data-mode="SIM"] .wp-live-target b {
   color: var(--accent);
+  text-shadow: 0 0 12px rgba(79, 209, 197, 0.35);
+}
+.workout-panel.wp-cockpit #wp-target-unit {
+  font-size: 0.74rem;
+  font-weight: 800;
 }
 .workout-panel.wp-cockpit #wp-target-end {
-  color: var(--muted);
-  font-weight: 700;
+  color: var(--text);
+  font-weight: 800;
+  font-size: 0.82rem;
+  white-space: nowrap;
 }
 .workout-panel.wp-cockpit .wp-live.sim .wp-live-guide {
   color: rgba(79, 209, 197, 0.92);
@@ -379,6 +397,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
   min-height: 1.05em;
   margin-top: 0.1rem;
   padding: 0.14rem 0.45rem;
@@ -399,8 +418,7 @@
   color: var(--danger);
   background: rgba(251, 113, 133, 0.12);
 }
-
-/* ---- Workout map + next-up card (above the metrics dock) ----------------- */
+/* ---- Workout map + next-up card (below the hero) ------------------------- */
 .workout-panel.wp-cockpit .wp-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -467,6 +485,10 @@
   color: var(--zone-color, var(--cream));
   transition: color 0.2s linear;
 }
+/* Heart rate keeps its own magenta series colour regardless of bpm zone. */
+.wp-legend-item.hr b {
+  color: var(--wp-hr-line, #e879f9);
+}
 .wp-legend-item em {
   font-style: normal;
   font-size: 0.5rem;
@@ -478,7 +500,8 @@
 .wp-legend-item.missing b {
   color: var(--muted);
 }
-/* Small zone-ramp swatch: solid bar for power, dashed bar for heart rate. */
+/* Legend swatches mirror the canvas: Power is the multi-zone ramp bar (solid
+   filled volumes), Heart rate is a bold magenta stroke (single continuous line). */
 .wp-legend-swatch {
   display: inline-block;
   flex-shrink: 0;
@@ -488,8 +511,9 @@
   background: var(--wp-zone-ramp, linear-gradient(90deg, #60a5fa, #4fd1c5, #f6c85f, #fb923c, #fb7185));
 }
 .wp-legend-item.hr .wp-legend-swatch {
-  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 5px);
-  mask-image: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 5px);
+  height: 0.2rem;
+  border-radius: var(--radius-pill);
+  background: var(--wp-hr-line, #e879f9);
 }
 .wp-graph-canvas-wrap {
   position: relative;
@@ -543,6 +567,13 @@
   flex-wrap: wrap;
   gap: 0.16rem 0.55rem;
   min-width: 0;
+}
+.wp-zone-legend-label {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(140, 150, 173, 0.9);
+  white-space: nowrap;
 }
 .wp-zone-chip {
   display: inline-flex;
@@ -641,48 +672,67 @@
   font-weight: 700;
 }
 
-/* ---- Metrics dock -------------------------------------------------------- */
-.wp-metrics-wrap {
+/* ---- Hero stats card ----------------------------------------------------- */
+/* Header-less card holding compact centered stat cells: Heart Rate, Speed and
+   Distance across the first row; Avg Watts and Avg Speed share the second row
+   on ERG steps, and on SIM steps the Gradient cell joins them as a third equal
+   cell in that row (label + live grade value only). External MetricCards mount
+   ahead of the built-in average cells, so DOM order is HR, Speed, Distance /
+   Avg Watts, Avg Speed, Gradient. */
+.workout-panel.wp-cockpit .wp-stats-card {
   display: flex;
-  flex-direction: column;
-  gap: 0.28rem;
+  min-width: 0;
+  padding: 0.42rem;
+  background: var(--wp-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3);
 }
-.wp-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-.wp-section-hint {
-  font-family: var(--font-display);
-  font-size: 0.5rem;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-}
-/* Five sensor tiles normally; six while the Gradient tile is shown on SIM
-   steps (the dock gets .has-gradient so the columns reflow evenly). */
 .workout-panel.wp-cockpit .wp-metrics {
+  flex: 1 1 auto;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-.workout-panel.wp-cockpit .wp-metrics.has-gradient {
   grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 0.26rem 0.3rem;
+  align-items: stretch;
+  min-width: 0;
 }
-.workout-panel.wp-cockpit .wp-metrics .card {
+.workout-panel.wp-cockpit .wp-metrics > .metric-card {
+  grid-column: span 2;
+}
+.workout-panel.wp-cockpit .wp-metrics > .wp-stat {
+  grid-column: span 3;
+}
+/* SIM steps: Avg Watts, Avg Speed and Gradient share row 2 as three equal
+   cells so the 6-cell stats card stays a balanced 3 + 3 grid. */
+.workout-panel.wp-cockpit .wp-metrics.has-gradient > .wp-stat,
+.workout-panel.wp-cockpit .wp-metrics.has-gradient > .wp-grad-card {
+  grid-column: span 2;
+}
+
+/* Shared stat-cell surface: sensor tiles, average cells and the Gradient cell */
+.workout-panel.wp-cockpit .wp-metrics .metric-card,
+.workout-panel.wp-cockpit .wp-metrics .wp-stat,
+.workout-panel.wp-cockpit .wp-metrics .wp-grad-card {
   --tile-accent: var(--accent);
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
   min-width: 0;
   overflow: hidden;
-  padding: 0.5rem 0.6rem 0.45rem;
-  background: linear-gradient(180deg, var(--wp-surface-2) 0%, rgba(7, 10, 18, 0.6) 100%);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
+  padding: 0.24rem 0.25rem 0.2rem;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(232, 236, 244, 0.07);
+  border-radius: 0.28rem;
+  box-shadow: none;
 }
-.workout-panel.wp-cockpit .wp-metrics .card::before {
+.workout-panel.wp-cockpit .wp-metrics .metric-card::before,
+.workout-panel.wp-cockpit .wp-metrics .wp-stat::before,
+.workout-panel.wp-cockpit .wp-metrics .wp-grad-card::before {
   content: "";
   position: absolute;
   top: 0;
@@ -692,148 +742,89 @@
   background: var(--tile-accent);
   opacity: 0.85;
 }
-.workout-panel.wp-cockpit .wp-metrics .card[data-metric="0"] {
-  --tile-accent: var(--wp-power);
-}
-.workout-panel.wp-cockpit .wp-metrics .card[data-metric="1"] {
+/* Cell accents: Heart Rate pink, Speed blue, Distance violet, averages blue. */
+.workout-panel.wp-cockpit .wp-metrics > .metric-card[data-metric="1"] {
   --tile-accent: var(--wp-hr);
 }
-.workout-panel.wp-cockpit .wp-metrics .card[data-metric="2"] {
-  --tile-accent: var(--accent);
-}
-.workout-panel.wp-cockpit .wp-metrics .card[data-metric="3"] {
+.workout-panel.wp-cockpit .wp-metrics > .metric-card[data-metric="3"] {
   --tile-accent: var(--blue);
 }
-.workout-panel.wp-cockpit .wp-metrics .card[data-metric="4"] {
+.workout-panel.wp-cockpit .wp-metrics > .metric-card[data-metric="4"] {
   --tile-accent: var(--wp-violet);
 }
-.workout-panel.wp-cockpit .wp-metrics .card .label {
+.workout-panel.wp-cockpit .wp-metrics > .wp-stat {
+  --tile-accent: var(--blue);
+  background: rgba(96, 165, 250, 0.05);
+}
+/* Labels, readouts and units shared by sensor tiles + average cells */
+.workout-panel.wp-cockpit .wp-metrics .metric-card .label,
+.workout-panel.wp-cockpit .wp-stat .wp-stat-label,
+.workout-panel.wp-cockpit .wp-grad-card .label {
   font-family: var(--font-display);
-  font-size: 0.5rem;
+  font-size: 0.42rem;
   font-weight: 800;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 100%;
 }
-.workout-panel.wp-cockpit .wp-metrics .card .value {
-  margin: 0.16rem 0 0.2rem;
-  font-family: var(--font-display);
-  font-size: 1.44rem;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-  color: var(--cream);
-}
-.workout-panel.wp-cockpit .wp-metrics .card .unit {
-  font-family: var(--font-display);
-  font-size: 0.54rem;
-  color: var(--muted);
-}
-.workout-panel.wp-cockpit .wp-metrics .card canvas {
-  display: block;
-  width: 100%;
-  height: 1.5rem;
-  margin-top: auto;
-}
-
-/* Gradient tile: shown only while SIM/gradient mode is active */
-.workout-panel.wp-cockpit .wp-metrics .wp-grad-card {
-  --tile-accent: var(--accent);
-  background: linear-gradient(180deg, rgba(12, 32, 36, 0.68) 0%, rgba(7, 12, 18, 0.62) 100%);
-  border-color: rgba(79, 209, 197, 0.22);
-}
-.wp-grad-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.3rem;
-  min-width: 0;
-}
-.wp-grad-badge {
-  flex-shrink: 0;
-  font-family: var(--font-display);
-  font-size: 0.44rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  line-height: 1.2;
-  padding: 0.08rem 0.28rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 0.2rem;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
-}
-.wp-grad-card.sim .wp-grad-badge {
-  color: var(--accent);
-  border-color: rgba(79, 209, 197, 0.42);
-  background: rgba(79, 209, 197, 0.12);
-}
-.wp-grad-card.erg .wp-grad-badge {
-  color: var(--amber);
-  border-color: rgba(246, 200, 95, 0.36);
-  background: rgba(246, 200, 95, 0.08);
-}
-.wp-grad-read {
+.workout-panel.wp-cockpit .wp-metrics .metric-card .metric-read,
+.workout-panel.wp-cockpit .wp-stat .wp-stat-read {
   display: flex;
   align-items: baseline;
-  gap: 0.2rem;
+  justify-content: center;
+  gap: 0.12rem;
   min-width: 0;
-}
-.workout-panel.wp-cockpit .wp-metrics .wp-grad-card .value {
-  color: var(--accent);
-  text-shadow: 0 0 14px rgba(79, 209, 197, 0.25);
-}
-.wp-grad-detail {
-  margin-top: 0.02rem;
-  font-family: var(--font-display);
-  font-size: 0.52rem;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: rgba(79, 209, 197, 0.92);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-.wp-gradient-gauge {
-  position: relative;
-  height: 0.38rem;
-  margin-top: auto;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-pill);
-  background: linear-gradient(
-    90deg,
-    rgba(96, 165, 250, 0.24) 0%,
-    rgba(255, 255, 255, 0.07) 50%,
-    rgba(246, 200, 95, 0.24) 100%
-  );
+.workout-panel.wp-cockpit .wp-metrics .metric-card .value,
+.workout-panel.wp-cockpit .wp-stat .wp-stat-read b,
+.workout-panel.wp-cockpit .wp-grad-card .value {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--cream);
+  white-space: nowrap;
 }
-.wp-gradient-zero {
-  position: absolute;
-  top: -1px;
-  bottom: -1px;
-  left: 50%;
-  width: 1px;
-  background: rgba(232, 236, 244, 0.32);
+.workout-panel.wp-cockpit .wp-metrics > .metric-card[data-metric="1"] .value {
+  color: var(--wp-hr);
 }
-.wp-gradient-needle {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 0.46rem;
-  height: 0.46rem;
-  transform: translate(-50%, -50%);
-  border: 1px solid #061513;
-  border-radius: 2px;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px rgba(79, 209, 197, 0.25);
-  transition: left 0.2s linear;
+.workout-panel.wp-cockpit .wp-metrics > .metric-card[data-metric="3"] .value {
+  color: var(--blue);
 }
-.wp-grad-card[data-state="sim-fallback"] .wp-gradient-needle {
-  background: var(--amber);
-  box-shadow: 0 0 0 2px rgba(246, 200, 95, 0.22);
+.workout-panel.wp-cockpit .wp-metrics > .wp-stat .wp-stat-read b {
+  color: var(--blue);
+}
+.workout-panel.wp-cockpit .wp-metrics .metric-card .unit,
+.workout-panel.wp-cockpit .wp-stat .wp-stat-unit,
+.workout-panel.wp-cockpit .wp-grad-card .unit {
+  font-family: var(--font-display);
+  font-size: 0.48rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.workout-panel.wp-cockpit .wp-stat .wp-stat-unit:empty {
+  display: none;
+}
+
+/* Gradient cell: same clean centered label + value readout as the other stats
+   cells (no badge, gauge, needle or ramp detail); SIM steps only. */
+.workout-panel.wp-cockpit .wp-grad-read {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.12rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+.workout-panel.wp-cockpit .wp-grad-card .value {
+  color: var(--accent);
 }
 
 /* ---- Complete state ------------------------------------------------------ */
@@ -905,8 +896,10 @@
   justify-content: center;
 }
 
-/* ---- Shorter windows: compact further so the graph stays above the fold -- */
-@media (max-height: 790px) and (min-width: 901px) {
+/* ---- Shorter windows: tighten paddings/type on the top strip and let the
+   map/graph canvases use the freed height so the whole cockpit still fits
+   above the fold without scrolling ----------------------------------------- */
+@media (max-height: 790px) and (min-width: 941px) {
   .workout-panel.wp-cockpit {
     margin-bottom: 0.35rem;
     padding: 0.6rem 0.95rem 0.62rem;
@@ -918,28 +911,61 @@
   .workout-panel.wp-cockpit #wp-running {
     gap: 0.4rem;
   }
+  .workout-panel.wp-cockpit .wp-hero {
+    grid-template-columns: 14.2rem minmax(0, 1.12fr) minmax(0, 0.98fr) minmax(0, 2fr);
+    gap: 0.4rem;
+  }
+  .workout-panel.wp-cockpit .wp-step-block {
+    padding: 0.5rem 0.6rem 0.55rem;
+  }
   .workout-panel.wp-cockpit .wp-countdown {
     font-size: 2rem;
   }
+  .workout-panel.wp-cockpit .wp-countdown-row {
+    gap: 0.2rem 0.5rem;
+  }
   .workout-panel.wp-cockpit .wp-live-value {
-    font-size: 2rem;
+    font-size: 2.1rem;
   }
   .workout-panel.wp-cockpit .wp-live {
     padding: 0.45rem 0.4rem 0.4rem;
   }
+  .workout-panel.wp-cockpit .wp-stats-card {
+    padding: 0.36rem;
+  }
+  .workout-panel.wp-cockpit .wp-metrics {
+    gap: 0.22rem 0.26rem;
+  }
+  .workout-panel.wp-cockpit .wp-metrics .metric-card .value,
+  .workout-panel.wp-cockpit .wp-stat .wp-stat-read b,
+  .workout-panel.wp-cockpit .wp-grad-card .value {
+    font-size: 0.84rem;
+  }
+  .workout-panel.wp-cockpit .wp-metrics .metric-card .label,
+  .workout-panel.wp-cockpit .wp-stat .wp-stat-label,
+  .workout-panel.wp-cockpit .wp-grad-card .label {
+    font-size: 0.4rem;
+  }
   .workout-panel.wp-cockpit .wp-profile {
-    height: clamp(3.4rem, 8.4vh, 5rem);
+    height: clamp(3.7rem, 10vh, 5.2rem);
   }
   .workout-panel.wp-cockpit .wp-live-graph {
-    height: clamp(4.8rem, 14.5vh, 8.6rem);
-  }
-  .wp-section-hint {
-    display: none;
+    height: clamp(4.6rem, 19.5vh, 9.8rem);
   }
 }
 
-/* ---- Narrower windows: keep the hero side-by-side as long as it fits and
-   shrink the canvas heights so the whole cockpit still fits without scrolling */
+/* ---- Narrower windows: below ~800px the top strip wraps into rows (interval
+   full width, Power + Cadence side by side, stats card full width beneath)
+   and canvases shrink so the cockpit still fits without scrolling ---------- */
+@media (max-width: 800px) {
+  .workout-panel.wp-cockpit .wp-hero {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workout-panel.wp-cockpit .wp-step-block,
+  .workout-panel.wp-cockpit .wp-stats-card {
+    grid-column: 1 / -1;
+  }
+}
 @media (max-width: 900px) {
   .workout-panel.wp-cockpit .wp-profile {
     height: clamp(3.6rem, 8.6vh, 4.4rem);
@@ -948,27 +974,15 @@
     height: clamp(4.4rem, 13vh, 6.4rem);
   }
 }
-@media (max-width: 820px) {
-  .workout-panel.wp-cockpit .wp-metrics,
-  .workout-panel.wp-cockpit .wp-metrics.has-gradient {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 @media (max-width: 680px) {
   .workout-panel.wp-cockpit #wp-running {
     gap: 0.4rem;
-  }
-  .workout-panel.wp-cockpit .wp-hero {
-    grid-template-columns: minmax(0, 1fr);
   }
   .workout-panel.wp-cockpit .wp-profile {
     height: clamp(3.2rem, 7.6vh, 4rem);
   }
   .workout-panel.wp-cockpit .wp-live-graph {
     height: clamp(4rem, 11vh, 5.8rem);
-  }
-  .wp-section-hint {
-    display: none;
   }
 }
 @media (max-width: 560px) {
@@ -981,10 +995,10 @@
   .workout-panel.wp-cockpit .wp-live-value {
     font-size: 2rem;
   }
-  .workout-panel.wp-cockpit .wp-metrics,
-  .workout-panel.wp-cockpit .wp-metrics.has-gradient {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.45rem;
+  .workout-panel.wp-cockpit .wp-metrics .metric-card .value,
+  .workout-panel.wp-cockpit .wp-stat .wp-stat-read b,
+  .workout-panel.wp-cockpit .wp-grad-card .value {
+    font-size: 0.8rem;
   }
   .workout-panel.wp-cockpit .wp-live-graph {
     height: clamp(4rem, 11vh, 6rem);
@@ -1001,7 +1015,6 @@
 @media (prefers-reduced-motion: reduce) {
   .workout-panel.wp-cockpit .wp-live,
   .workout-panel.wp-cockpit #wp-bar-fill,
-  .workout-panel.wp-cockpit .wp-gradient-needle,
   .workout-panel.wp-cockpit .wp-controls button,
   .workout-panel.wp-cockpit .wp-legend-item b {
     transition: none;
