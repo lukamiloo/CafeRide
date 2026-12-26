@@ -1,10 +1,7 @@
 import { loadPreferences, onPreferencesChange } from "../app/preferences";
 import type { AppStore } from "../app/store";
-import {
-  drawHomeBackdrop,
-  HOME_BG_HEIGHT,
-  HOME_BG_WIDTH,
-} from "./home-backdrop";
+import { BIKE_LOCKER_ICON } from "./bike-locker/icon";
+import { drawHomeBackdrop, HOME_BG_HEIGHT, HOME_BG_WIDTH } from "./home-backdrop";
 
 // Cade — the coffee-cup mascot — as a 24×24 pixel-art head. Used as the app logo.
 const CADE_HEAD = `
@@ -151,6 +148,14 @@ export class HomeScreen {
           <span class="card-copy">
             <span class="card-title">Workouts</span>
             <span class="card-sub">Structured sessions</span>
+          </span>
+          <span class="card-arrow" aria-hidden="true">→</span>
+        </button>
+        <button class="home-card" type="button" data-screen="bike-locker">
+          <span class="card-icon">${BIKE_LOCKER_ICON}</span>
+          <span class="card-copy">
+            <span class="card-title">Bike Locker</span>
+            <span class="card-sub">Rider, gear &amp; ride history</span>
           </span>
           <span class="card-arrow" aria-hidden="true">→</span>
         </button>

@@ -1,6 +1,6 @@
 # User Accounts, Progress & Bike Locker — Architecture Plan
 
-> **Status:** Phase 1 Step 1 implemented — local SQLite ride-history store, ride-summary capture and typed IPC bridge. Cloud/auth/History UI pending.
+> **Status:** Phase 1 Steps 1–3 implemented — local SQLite ride-history store + typed IPC bridge (Step 1), self-hosted Supabase schema/RLS scaffold (Step 2), and the local Bike Locker shell with History / Progress and Rider views (Step 3). Cloud/auth/gear/appearance/friends pending.
 > **Updated:** 2026-12-26  
 > **Scope:** Account system, saved ride stats/history, Bike Locker (rider/gear/customization), friends & leaderboards, Strava upload, and the architectural hooks for later sync/realtime features.
 
@@ -414,7 +414,7 @@ Tables mirror the cloud for offline/cache needs:
 
 ## 8. Bike Locker
 
-New top-level app section with four tabs/subsections:
+New top-level app section planned with four account/customization subsections (Rider, Gear, Appearance, Account) plus **History / Progress**. Step 3 ships the shell with **History** (default) and **Rider** only; Gear, Appearance and Account are added later as new entries in the section registry (no dead tabs are rendered in the meantime).
 
 ### 8.1 Rider (profile)
 - Display name, handle, avatar (Storage key; optional; initials fallback).
@@ -558,6 +558,9 @@ Watch-outs:
 4. Leaderboard metrics and period cadence (weekly resets Monday? timezone handling: store UTC, display local).
 5. How much of existing workout history/rides does the app currently keep? (No ride-history store exists yet — this plan introduces it; no legacy ride data migration needed.)
 6. Exact VPS provider and backup bucket choice (Hetzner vs DigitalOcean vs other; R2 vs B2).
+7. Should the History **ride list** also narrow with the 7-day / 30-day period filter (it currently stays a complete log while the filter scopes Progress tiles + chart), or gain a separate search/filter row once accounts and older rides arrive?
+8. Should the All-time progress chart stay a fixed **last 12 weeks**, or gain a week-count / date-range control once longer local histories exist?
+9. How should edit / delete / visibility controls on a ride card work with the local-only store first and the sync outbox later (soft delete vs hard delete, re-queue on edit)?
 
 ---
 
@@ -576,6 +579,12 @@ Watch-outs:
 | 2026-12-26 | **Step 1 local SQLite uses built-in `node:sqlite`, not a native module** | Electron 45 bundles Node 24.23 / SQLite 3.54.1; system Node 22.23 (SQLite 3.53.4) runs the same store in unit tests. No `better-sqlite3` rebuild/packaging. Main-process only, opened lazily; DB at `~/.caferide/caferide.db`, override `CAFERIDE_DB_FILE`; WAL + foreign keys + 5 s busy timeout |
 | 2026-12-26 | **Step 1 `recordActivity` is an idempotent upsert by client UUID; default `upload_state = 'pending'`** | First write inserts (`created: true`); same id updates the row in place, preserves `id`/`created_at`/`user_id`, resets `upload_state` and keeps one `sync_queue` row per `(entity_type, entity_id, operation)`. Pending rides enqueue an activity upsert atomically; `local` is reserved for deliberately unqueued rows |
 | 2026-12-26 | **Step 1 capture policy: natural completions auto-save once; unfinished rides need End & Save** | Workout FINISHED → saved once automatically; active workout End & Save → `completed: false`; Exit without saving / Stop / idle → no write. Free Ride natural finish → saved once; Home mid-ride → Cancel / Exit without saving / End & Save; Loop forever resumes the same activity id so the row is extended, not duplicated; choosing Trails mid-ride still discards (existing picker behavior) |
+| 2026-12-26 | **Step 3 Bike Locker shell ships only History (default) + Rider; sections are registry-driven** | `LOCKER_SECTIONS` feeds the tablist/panels so Gear, Appearance and Account slot in later without dead tabs; selection is kept in memory across leaving/returning (default History on first open); tabs support click + Arrow/Home/End and follow the Settings sidebar pattern (horizontal at ≤820px). No cloud client or auth UI added |
+| 2026-12-26 | **Step 3 Home grid is a 3-column menu ready for five cards** | Row 1: Free Ride, Workouts, Bike Locker; row 2 starts with Settings in column 1 at the same card size (blue tint), leaving column 2 for a future Friends card; no spanning/stretching and no placeholder card. At ≤760px all cards stack as single-column rows. Bike Locker card tint is rose (`--danger`); card copy: "Rider, gear & ride history" |
+| 2026-12-26 | **Step 3 periods are calendar-day-anchored windows (not rolling 24-hour windows)** | 7 days = today + previous 6 local calendar days; 30 days = today + previous 29 local calendar days; All time = every ride on this device (default period). Windows are `[local midnight of first day, next local midnight)`; future-dated rides stay out of 7/30-day views. Summary tiles and chart buckets share the same window so their totals agree. The ride list is not filtered by period and stays a complete newest-first log. All time prefers the DB-wide `activities.stats()` aggregate; short periods compute duration-weighted average power/HR from loaded rides, and `—` appears only when no ride in the period recorded that metric |
+| 2026-12-26 | **Step 3 progress chart is dependency-free SVG sized to its slot** | 7 days = 7 daily bars, 30 days = 30 daily bars, All time = 12 seven-day bars ending today (newest bar = today + previous 6 days; a 7-day bar always equals the 7-day window). Distance is unit-aware; zero buckets draw a 2px stub; positive values have a 4px minimum bar; axis tops use 1/1.5/2/2.5/3/4/5/6/8/10×10ⁿ and compact tick labels; the most recent tied peak is highlighted amber; the viewBox width tracks the measured slot width with a synchronous ResizeObserver re-render (no rAF dependency). Empty periods show a labelled empty chart; every chart carries `role="img"`, `aria-label` totals/peak and per-bar `<title>` tooltips; reduced motion disables bar/transition animation |
+| 2026-12-26 | **Step 3 History data path: paginate `activities.list` (200/page) up to 1,000 rides; `stats()` is optional** | Newest-first pages fill Progress/All-time and the list renders 50 rides at a time with "Show N more rides". `stats()` is fetched alongside the list; a stats-only failure falls back to list-computed totals. List failure → full error state with Try again; failed refresh with loaded rides → keep rides and show a banner; no bridge (plain browser dev) → "Local ride history is available in the desktop app" state. Refresh runs on screen entry, on manual Refresh, and on window focus (throttled to 3 s); in-flight/stale responses are ignored. Ride names are written with `textContent` only; expanded details have a marked home for future edit/delete/visibility actions |
+| 2026-12-26 | **Step 3 Rider edits are a validated draft saved through the existing preferences store** | `bike-locker/rider-model.ts` buffers rider name (32 chars, newlines → spaces), units, weight and FTP; Save calls `updatePreferences(patch)` once (firing `onPreferencesChange` for Settings, Home, HUD and History), Discard restores the saved baseline, and external changes sync in when no draft edits are pending. Validation bounds match the Settings clamps: FTP 50–600 W (rounded integer); weight 30–250 kg or its exact one-decimal display equivalent 66.1–551.2 lb; inline `role="alert"` errors + `aria-invalid`, first invalid field focused on Save, `aria-live` "Unsaved changes" / "Saved to this device" status. Switching units converts only the draft weight (same as Settings) and History re-renders live on unit change without refetching |
 
 ---
 
@@ -708,3 +717,167 @@ has no save prompt; SQLite `node:sqlite` emits an experimental warning on Node 2
    separate draft table (not `activities`) until finalized?
 4. Default **leaderboard/privacy** fields in the local schema can wait for auth; should
    `activities` gain a `visibility` column now or with the first sync/cloud migration?
+
+### Step 3 — Bike Locker shell, History / Progress and Rider (implemented 2026-12-26)
+
+Scope delivered: a new Home entry and top-level **Bike Locker** section (`#screen-bike-locker`)
+with a local-only **History** view (default) and **Rider** view. No cloud calls,
+Supabase client, auth UI, gear or appearance work was added.
+
+**Navigation & shell.**
+
+- Home now uses the existing 3-column card grid with four normal-sized cards: row 1 is
+  **Free Ride**, **Workouts**, **Bike Locker** ("Rider, gear & ride history", rose tint);
+  row 2 starts with **Settings** in column 1 (blue tint). Nothing spans or stretches, and
+  no placeholder card is rendered, so the eventual fifth **Friends** card lands naturally
+  in row 2 column 2. Below 760px the cards stack in the same order.
+- `screens/bike-locker.ts` renders the shared top bar (`‹ Home` + "Bike Locker"), a
+  header with the pixel locker icon, title, local-only subtitle and "Local · signed out"
+  pill, then a Settings-style sidebar (`LOCKER_SECTIONS` in `bike-locker/sections.ts`)
+  with vertical tabs → horizontal tabs at ≤820px. Tabs are clickable and support
+  Arrow/Home/End roving focus; panels are `role="tabpanel"` linked by `aria-controls`.
+  The active section is kept in memory across leaving/returning; first open lands on
+  History. `Gear`, `Appearance` and `Account` are not rendered yet — adding them means a
+  registry entry plus a view/panel. Escape keeps the existing app-wide behavior (exit
+  fullscreen unless a modal consumes it); the back button returns Home like Settings.
+- `router.ts` adds the `"bike-locker"` screen name and lets any `[data-screen]` control
+  opt into the Free Ride flow with `data-free-ride="true"` (used by the empty-state
+  **Free Ride** button so it opens the trail picker exactly like the Home card).
+
+**History / Progress (local only).**
+
+- Pure model in `screens/bike-locker/history-model.ts` + chart geometry in
+  `history-chart.ts` + IPC loader in `history-data.ts`; DOM in `history-view.ts`.
+- **Period filter** — segmented `7 days` / `30 days` / `All time`, default **All time**.
+  Windows are calendar-day-anchored in local time: 7 days = today + previous 6 days,
+  30 days = today + previous 29 days, All time = every ride. A ride counts when its
+  `startedAt` falls in `[local midnight of first day, local midnight after today)`, so
+  future-dated rows stay out of short windows. Summary tiles and chart buckets use the
+  same window. The filter applies to **Progress** only; the **Ride history** list stays a
+  complete newest-first log.
+- **Progress summary** — five tiles: Rides, Distance, Time, Elevation, Avg power. Values
+  use the existing preference conversion helpers (`displayedDistance`,
+  `distanceUnitLabel`, `formatElevationValue`, `elevationUnitLabel`, `formatSpeedValue`)
+  and group thousands; time uses compact `2h 05m` / `45m` / `30s`; avg power is the
+  duration-weighted mean of rides that recorded power and duration > 0 (`—` when none;
+  a real 0 W average is shown as `0 W`). All time reads the database-wide
+  `activities.stats()` result when available (so it stays exact if the list hits its
+  cap); 7/30-day tiles are computed from the loaded rides. Changing period or units
+  updates tiles, caption, `aria-live` sentence (`"Last 7 days: 3 rides, 49.4 km, …"`),
+  chart and the existing ride list without refetching or rebuilding the whole screen.
+- **Progress chart** — dependency-free SVG bar chart. Buckets: 7 days → 7 daily bars;
+  30 days → 30 daily bars; All time → 12 seven-day bars ending today (newest bar covers
+  today + previous 6 days and matches the 7-day tile total; the All-time tiles still
+  cover all rides). Bars are unit-aware distance bars; zero buckets draw a 2px stub,
+  positive values get a ≥4px bar, axis top snaps to a nice 1/1.5/2/2.5/3/4/5/6/8/10
+  step, tick labels compact (`50`, `1.2k`), ties highlight the most recent peak in
+  amber. The SVG `viewBox`/attributes match the measured slot width and re-render
+  synchronously from a `ResizeObserver` (plus window resize fallback), so bars and 10px
+  labels stay crisp instead of scaling. Empty periods show a labelled empty chart
+  ("No rides in this period yet — try All time or finish a ride." / "No rides in the
+  last 12 weeks yet…"). Chart has `role="img"`, an `aria-label` with window, total,
+  ride count and peak, plus `<title>` tooltips per bar; a visible "Peak · 22.4 km ·
+  Today" caption sits below. Reduced motion disables bar transitions.
+- **Ride history list** — newest first (`startedAt DESC, createdAt DESC, id DESC` binary
+  fallback); renders 50 cards at a time and appends the next 50 via "Show N more rides".
+  Each card: Workout / Free Ride / Ride badge (kind from `summary.kind`, inferred from
+  preset fields if missing), title (`workoutName` → fallback "Workout"; `routeName` →
+  fallback "Free Ride"), local date ("Today · 08:15", "Yesterday · 17:40", "Dec 22 ·
+  06:55", older years get the year) and seven metric cells: Time, Distance, Elevation,
+  Avg power, Avg HR, Avg cadence, Avg speed. Missing sensor averages show `—` in muted
+  ink; `summary_json.distanceSource/elevationSource === "none"` also shows `—` rather
+  than a fake `0` (rows without provenance keep their stored numeric value). Values
+  respect metric/imperial.
+- **Expanded detail** (click header button, click the metrics row, or Enter/Space on the
+  header button; `aria-expanded` + `aria-controls`) shows complete stats (avg/max
+  power, HR, cadence, speed, calories, training load — `—` when missing) and provenance
+  (Started, Finished, Completion `"Completed"` / `"Ended early · saved"`, Source,
+  Distance/Elevation provenance, Saved "On this device", monospace Activity ID). The
+  expanded panel is the marked home for future edit/delete/visibility actions. Expanded
+  ids survive period/unit changes and refreshes while the ride still exists; they are
+  pruned when it disappears.
+- **Loading, states, refresh** — loading card on first read; empty state "No rides yet"
+  with "Finish a workout or a Free Ride and it will show up here." and actions **Start a
+  workout** (`#screen-workouts`) and **Free Ride** (`data-free-ride="true"`); plain
+  browser dev without `window.caferide` shows a dashed "Ride history lives in the
+  desktop app" card with "Local ride history is available in the desktop app." (no
+  throw) while the Rider tab keeps working; initial `{ok:false}`/thrown failures show
+  "Couldn't load your ride history" + message + **Try again**. `list()` is paged 200 at
+  a time (max 1,000 rides, newest first); `stats()` is requested in parallel and a
+  stats-only failure falls back to list-computed totals. Refresh runs on every Bike
+  Locker entry, on the Refresh button, and on window focus when visible (skipped while
+  a load is running or within 3 s of the last success); stale/in-flight responses are
+  ignored by sequence number. A failed refresh with rides already loaded keeps the
+  list/summary and shows a banner. "Updated HH:MM" is announced via `role="status"`.
+
+**Rider (local).**
+
+- Form fields reuse the existing `caferide.preferences.v1` store: Rider name (32 chars,
+  newline → space), Units segmented control (Metric / Imperial), Weight in kg or lb,
+  FTP in W. Values load from `loadPreferences()`; edits are a buffered draft with
+  Save/Discard. **Save** writes once through `updatePreferences(patch)` (so
+  `onPreferencesChange` updates Settings, Home greeting, HUD bridge and History);
+  **Discard** restores the saved baseline; external preference changes (e.g. Settings
+  edited from another visit) sync into the form whenever there are no pending edits,
+  and are never overwritten while a draft is dirty.
+- Validation mirrors the Settings bounds: weight 30–250 kg (imperial bounds are the
+  exact rounded display equivalents 66.1–551.2 lb, so a saved limit weight never reads
+  as invalid after switching units), converted with `weightToKg`/`weightFromKg` and
+  saved as kg rounded to 0.1; FTP 50–600 W rounded to a whole watt. Invalid/empty
+  fields show inline `role="alert"` messages, muted red input border and `aria-invalid`
+  after blur or Save; Save focuses the first invalid field and never persists. Unit
+  toggle converts only the draft weight (same behavior as Settings). `aria-live` status
+  shows "Unsaved changes" while dirty and "Saved to this device" after a save.
+- Footer note: "Signed out · saved on this device. Account sync comes later." No
+  account/sign-in controls are rendered.
+
+**Tests & static contracts (89 new tests in 4 files).**
+
+- `tests/app/bike-locker-model.test.ts` — period windows/boundaries (including local
+  year rollover and DST-week ranges), totals and duration-weighted averages with
+  missing metrics/zero duration/real 0 W, stats override + fallback, metric/imperial
+  formatting, date/duration formatting, newest-first sort tie-breakers, chart buckets
+  for all periods (labels, peaks/ties, empty, zero-distance rides, cross-check against
+  period totals), chart geometry (nice axes, compact ticks, width clamps, unit
+  scaling, tiny/huge values, zero stubs, labels, no out-of-bounds bars), ride view
+  models (kind/title fallbacks, provenance, em-dash rules, detail rows).
+- `tests/app/bike-locker-rider.test.ts` — draft mapping, weight/FTP validation, unit
+  conversion, boundary round-trips and dirty tracking.
+- `tests/app/bike-locker-data.test.ts` — loader pagination, ride cap/truncation,
+  custom page/cap, first/later-page errors, thrown bridge errors, stats failure/throw
+  tolerance, missing totals and empty trailing pages.
+- `tests/app/bike-locker-screen.test.ts` — source/CSS contracts for the section
+  registry (no dead tabs), shell tabs/keyboard/preservation/refresh hooks, Home card
+  order + 3-column five-card grid, router/main wiring, History bridge/unavailable/
+  empty/error/period/unit/expand/detail/chart contracts, Rider preference/validation/
+  local-note contracts, responsive + focus-visible + reduced-motion CSS.
+
+**Verification (2026-12-26).** Renderer `npx tsc --noEmit`, full `npm test` (54 files /
+674 tests, 89 new), `npm run build`; desktop `npm run build` (IPC untouched);
+root `npm run protocol:check`. Electron E2E/visual check against the mock backend
+with isolated temp `HOME`, `CAFERIDE_WORKOUTS_FILE`, `CAFERIDE_DB_FILE` and
+`--user-data-dir` (mock backend :9002, Vite :5179, CDP :9345 plus a second
+preload-less Electron window on :9346 for plain-browser-like checks; real
+`~/.caferide` untouched): Home → Bike Locker empty state; keyboard tab navigation;
+seeded 7 rides via `ActivityService` into the temp DB and confirmed Refresh picked
+them up without restart (default All time: 7 rides / 283.0 km / 10h 25m / 2,432 m /
+166 W; 7-day: 3 / 49.4 km / 1h 40m / 92 m / 185 W; 30-day: 5 / 123.0 km / 4h 25m /
+1,242 m / 194 W); chart buckets, labels, peak and empty/missing-metric cases;
+expansion by click/metrics/Enter and provenance; Rider validation, save, discard,
+Settings + Home greeting sync, metric/imperial live updates on History/Rider/chart;
+entering Bike Locker, window-focus (throttled) and manual Refresh picking up rides
+recorded externally mid-session; unavailable state with no bridge; error → retry →
+60-ride "Show more" → refresh-failure banner → stats-fallback recovery using an
+injected fake bridge in the plain window; responsive widths 1100→360px with no
+horizontal overflow, SVG sized 1:1 to its slot and both mobile tabs visible; reduced
+motion disabling animations/transitions; console clean throughout. All temporary
+processes, logs, DBs and screenshots were removed afterwards.
+
+**Known limitations / deferred.** No cloud/account/sync/gear/appearance UI, no
+edit/delete/visibility controls yet (only the marked detail slot), no ride search or
+list filtering, chart shows distance only (no duration toggle) and All time is fixed
+to the last 12 weeks; the 7/30-day windows use the machine's local timezone with no
+per-user timezone preference; up to 1,000 rides are loaded for progress (list header
+reports the cap when total is higher); very large histories only render 50 cards per
+"Show more" step; real BLE hardware is not involved in this feature and was not
+tested.
