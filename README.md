@@ -40,8 +40,10 @@ handcrafted routes.
   route grade, while ERG workout targets keep priority.
 - **Workouts your way** — pick from 33 ready-to-ride sessions spanning recovery, base,
   tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days (5 to 120
-  minutes), with difficulty labels that adapt to your FTP and get stricter as you push
-  harder. Filter by category, difficulty or time, or build your own intervals in a
+  minutes), organized by category and subcategory (e.g. Threshold → Classic Blocks /
+  Over-Under / Ramps) with compact quick-start rows and a per-section **List mode** for
+  full details and editing. Difficulty labels adapt to your FTP and get stricter as you
+  push harder. Filter by category, difficulty or time, or build your own intervals in a
   precise **Data entry** table or a **Drag & drop map** with ready-made blocks, mixing
   ERG watt targets with SIM gradient ramps in the same workout.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
@@ -88,6 +90,13 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-25
 
+- **An organized workout library** — all 33 sessions now sit under intuitive
+  **subcategories** inside each training category (Threshold → Classic Blocks /
+  Over-Under / Ramps, Climb / Gradient → Rolling Hills / Hill Repeats / Summit &
+  Descent / Mixed ERG + SIM, and more). Subcategories default to compact quick-start
+  rows showing mode, difficulty and duration, with a per-section **List mode** toggle
+  that opens the full workout cards, descriptions, profiles and Edit/Delete actions
+  only where you need them.
 - **No-nonsense cockpit with a live effort graph** — classic workouts now live in one
   organized panel that fits the screen without scrolling: interval hero with power and
   cadence guidance, workout map and next set, a metrics dock with a **Gradient** tile
