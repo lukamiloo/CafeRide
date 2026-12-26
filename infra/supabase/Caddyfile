@@ -1,0 +1,40 @@
+# CafeRide self-hosted Supabase edge. Caddy terminates TLS (automatic Let's
+# Encrypt certificates for API_DOMAIN from .env) and routes the Supabase API
+# prefixes to the internal services, replacing Kong/Envoy from the upstream
+# compose file.
+#
+# Only /auth/v1, /rest/v1, /storage/v1 and /healthz are exposed. Studio, the
+# Postgres port (5432) and the internal services are never proxied.
+
+{$API_DOMAIN} {
+	encode zstd gzip
+	header -Server
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# GoTrue serves at the root: strip /auth/v1 (same as Kong strip_path).
+	# API_EXTERNAL_URL keeps the public /auth/v1 prefix for e-mail/OAuth links.
+	handle_path /auth/v1/* {
+		reverse_proxy auth:9999
+	}
+
+	# PostgREST serves at the root: strip /rest/v1.
+	handle_path /rest/v1/* {
+		reverse_proxy rest:3000
+	}
+
+	# Storage API serves at the root: strip /storage/v1 and tell it the public
+	# prefix so signed URLs keep /storage/v1 (REQUEST_ALLOW_X_FORWARDED_PATH).
+	handle_path /storage/v1/* {
+		reverse_proxy storage:5000 {
+			header_up X-Forwarded-Prefix /storage/v1
+		}
+	}
+
+	# Everything else (including /, /studio, /pg) is refused.
+	handle {
+		respond "CafeRide API" 404
+	}
+}
