@@ -132,14 +132,17 @@ See [`LICENSE`](LICENSE) for license details.
   panel) or **Game mode**: choose any of the 17 maps and ride your workout inside it
   with the interval map, countdown, ERG/SIM target guidance, pause/stop and live metrics
   overlaid on the game.
-- **A smarter pop-out HUD** — pause or resume the active workout right from the floating
-  HUD, read the current target and next set as bold hero cards (mixed ERG/SIM and ramps
-  included), follow your ride on a live **gradient map** (the workout's ERG/SIM interval
-  profile with a step marker, or the trail's elevation profile with your position), and
-  customize HUD size (Compact / Standard / Large) plus gradient map, Cade cam, next set
-  and live metrics live from **Settings → Ride**. The Cade cam now matches the biome
-  you're riding — Brew Bay, London, the pines, redwoods, snowy peaks, Toronto,
-  Vancouver, Montreal or the prairie — including game-mode workout maps.
+- **A wider, shorter pop-out HUD** — the floating HUD is now a wide, low cockpit strip
+  designed to sit above or beside a video without hogging screen height: aligned,
+  equal-height cards with one consistent look — step and countdown with pause/resume,
+  a combined **Target & Power** card (ERG/SIM target, ramp range, live watts and
+  cadence together), a compact next-set card, a compact live **gradient map** (workout
+  interval profile or trail elevation with your position), and a small biome-matched
+  **Cade live cam** — above a full-width row of compact Power, HR, Cadence, Speed, Dist
+  and Incline tiles. Pick Compact, Standard or Large in **Settings → Ride** to scale
+  the strip's width and density, and toggle gradient map, Cade cam, next set or live
+  metrics with the layout reflowing cleanly. Cade's mini-cam still matches the biome
+  you're riding, including game-mode workout maps.
 - **HUD that stops when the ride does** — closing or leaving a Free Ride clears the
   pop-out HUD's ride state, incline and trail context, idle returns to a neutral
   `0:00 ready` line, and Cade coasts to a stop in the live cam whenever the ride is

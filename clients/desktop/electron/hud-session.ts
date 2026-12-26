@@ -7,6 +7,7 @@ import type {
   HudPreferencesJson,
   HudRideStateJson,
 } from "./hud-contract";
+import { parseHudPreferences, type HudSize } from "./hud-layout";
 import { HudWindow } from "./hud-window";
 
 export interface HudSessionSnapshot {
@@ -20,6 +21,7 @@ export class HudSessionCache {
   private incline: HudIncline | null = null;
   private rideStateJson: HudRideStateJson | null = null;
   private restoreBounds: Rectangle | null = null;
+  private restoreSize: HudSize | null = null;
 
   getPreferencesJson(): HudPreferencesJson | null {
     return this.preferencesJson;
@@ -49,8 +51,13 @@ export class HudSessionCache {
     return this.restoreBounds;
   }
 
-  setRestoreBounds(bounds: Rectangle | null): void {
+  getRestoreSize(): HudSize | null {
+    return this.restoreSize;
+  }
+
+  setRestoreBounds(bounds: Rectangle | null, size: HudSize | null = null): void {
     this.restoreBounds = bounds ? { ...bounds } : null;
+    this.restoreSize = bounds ? size : null;
   }
 
   snapshot(): HudSessionSnapshot {
@@ -83,14 +90,22 @@ export class HudSession {
   show(preferencesJson: HudPreferencesJson | null = null): void {
     if (preferencesJson !== null) {
       this.cache.setPreferencesJson(preferencesJson);
-      this.hud?.sendPreferences(preferencesJson);
+      const preferences = parseHudPreferences(preferencesJson);
+      if (this.hud) {
+        this.hud.applyPreset(preferences.size, preferences.visibility);
+        this.hud.sendPreferences(preferencesJson);
+      }
     }
     if (this.hud) {
       this.hud.show();
       return;
     }
+    const preferences = parseHudPreferences(this.cache.getPreferencesJson());
     const created = new HudWindow({
+      size: preferences.size,
+      visibility: preferences.visibility,
       restoreBounds: this.cache.getRestoreBounds(),
+      restoreSize: this.cache.getRestoreSize(),
       anchorBounds: this.getAnchorBounds(),
     });
     this.attach(created);
@@ -104,14 +119,20 @@ export class HudSession {
   hide(): void {
     const closing = this.hud;
     if (!closing) return;
-    this.cache.setRestoreBounds(closing.getBounds());
+    this.cache.setRestoreBounds(closing.getBounds(), closing.getSize());
     this.hud = null;
     closing.close();
   }
 
   setPreferences(preferencesJson: HudPreferencesJson): void {
     this.cache.setPreferencesJson(preferencesJson);
-    this.hud?.sendPreferences(preferencesJson);
+    const preferences = parseHudPreferences(preferencesJson);
+    if (this.hud) {
+      // Resize to the new preset before the renderer reflows and reports its
+      // measured content height, so the width/height swap lands together.
+      this.hud.applyPreset(preferences.size, preferences.visibility);
+      this.hud.sendPreferences(preferencesJson);
+    }
   }
 
   setIncline(incline: HudIncline): void {
@@ -131,14 +152,14 @@ export class HudSession {
   dispose(): void {
     const hud = this.hud;
     if (!hud) return;
-    this.cache.setRestoreBounds(hud.getBounds());
+    this.cache.setRestoreBounds(hud.getBounds(), hud.getSize());
     this.hud = null;
     hud.close();
   }
 
   private attach(hud: HudWindow): void {
     hud.onClose(() => {
-      if (this.hud === hud) this.cache.setRestoreBounds(hud.getBounds());
+      if (this.hud === hud) this.cache.setRestoreBounds(hud.getBounds(), hud.getSize());
     });
     hud.onClosed(() => {
       if (this.hud === hud) this.hud = null;

@@ -130,21 +130,28 @@ Use explicit labels while this is still being designed:
 - **Completion card** — Repeat / Back to Home.
 - **Leave guard** — Cancel / Exit without saving / End & Save (currently calls a
   `saveRidePlaceholder()` no-op).
-- **HUD** — compact always-on-top overlay with active workout step, countdown, a
-  **Pause/Resume** button wired to the backend workout runner, a prominent current
-  **Target** hero card (ERG/SIM mode badge, large live target value, ramp range, target
-  guidance + cadence cue), live Power/Cadence cards, a larger **Next Set** card
-  (`NEXT SET` kicker, label/index, duration, ERG/SIM target summary or final-step
-  message), a **Gradient map** panel (active workout: mixed ERG/SIM interval map with
-  current-step highlight and live progress marker; Free Ride: selected trail's elevation
-  profile with live rider marker; hidden when idle/finished/unavailable), a **Cade live
-  cam** (pixel canvas: 1:1 cadence pedaling, speed wheel/ground motion, incline
-  slope/rider tilt, and a biome-specific pixel backdrop matching the active trail map —
-  Free Ride, game-mode workout map, or remembered/deterministic fallback for standard
-  workouts), a six-tile metrics grid (Power, HR, Cadence, Speed, Dist, Incline — real
-  route grade when riding) and idle status/free-ride line. Settings → Ride customizes
-  HUD size (Compact/Standard/Large) and Gradient map / Cade cam / Next set / Live
-  metrics visibility; see the pop-out HUD controls table in §5.6.
+- **HUD** — wide, short, always-on-top cockpit strip (Compact 920px / Standard 1120px
+  / Large 1280px wide; active-workout height ~165 / ~195 / ~239 px, shrink-wrapping to
+  measured content) built from one aligned card system: equal-height cards in a row
+  sharing padding, corner radius, border weight, header row height and type scale.
+  Left to right: a **Step & timer** card (step chip + `PAUSED` badge, step label, large
+  remaining countdown, total time and the **Pause/Resume** button wired to the backend
+  workout runner), a **combined Target & Power** card (one container with the ERG/SIM
+  mode badge, large live target value + ramp range + guidance/delta/cadence cue, live
+  power value + guidance, and a compact cadence strip with live cadence, target rpm and
+  cadence guidance), a compact **Gradient map** card (active workout: mixed ERG/SIM
+  interval map with current-step highlight and live marker; Free Ride: trail elevation
+  profile with live rider marker; hidden when idle/finished/unavailable), a compact
+  **Next set** card (`Next set` + `in m:ss`, label, step index/duration, ERG/SIM target
+  summary or final-step message), and a small **Cade live cam** card (scaled-down pixel
+  canvas with a `Cade live` header + biome tag: 1:1 cadence pedaling, speed motion,
+  incline slope/rider tilt, biome-specific backdrop — Free Ride, game-mode workout map,
+  or remembered/deterministic fallback for standard workouts). A full-width footer row
+  holds six compact metric tiles (Power, HR, Cadence, Speed, Dist, Incline — real route
+  grade when riding) and an idle/Free Ride status chip. Settings → Ride customizes HUD
+  size (Compact/Standard/Large) and Gradient map / Cade cam / Next set / Live metrics
+  visibility; hidden sections reflow without holes. See the pop-out HUD controls table
+  in §5.6.
 - **Windowed dashboard** — content scales fluidly with viewport; Free Ride and
   game-mode workouts take the full frame with the Pixel Trail stage (16:9 in-world stats
   and controls), while No-nonsense workouts use the classic cockpit panel with its
@@ -1071,20 +1078,30 @@ stable internal biome id `city`.
   target/next-set content reuses the shared `describeWorkoutStepTarget` /
   `formatStepTargetWithMode` helpers so mixed ERG/SIM steps and ramps match the ride
   views. Changes save through `updatePreferences` (`hud:preferences` JSON) and apply
-  live; the HUD re-renders and shrink-wraps its Electron window to the new content
-  height (window clamps raised/lowered for Compact through Large).
+  live; the HUD re-renders and shrink-wraps its Electron window to the new measured
+  content height (preset widths 920/1120/1280 px for Compact/Standard/Large).
+
+The HUD is a **wide, short cockpit strip** (not a tall stack): one row of five aligned
+equal-height cards — Step & timer, combined **Target & Power**, compact Gradient map,
+compact Next set, and a small Cade live cam card — above a full-width footer with six
+compact metric tiles and the status chip. All cards share padding, 8px corner radius,
+2px border, a 14px (Standard) header row (`height: --hud-head-h`) with uppercase
+kickers/meta, and one type scale driven by `--hud-*` tokens per size. Hiding cards
+reflows the single row (grow + max-width caps keep remaining cards proportional);
+narrower displays wrap cards into centred rows.
 
 | HUD control | Behavior |
 |---|---|
-| Pause / Resume button | Calls `TelemetryClient.setWorkoutPaused` from the HUD window (`true` while running, `false` while user-paused); live label/`aria-pressed`; disabled while offline or a command is in flight; trainer auto-pause shows disabled **Waiting for trainer** (backend auto-resumes on reconnect); hidden once finished/idle |
-| Target hero card | Mode badge (`ERG` / `SIM`), large bold live target (`140 W` / `+4.2%`), ramp range when different (`100 → 140 W` / `+2.0% → +6.5%`), guidance (`On target` / `More power` / signed delta W / `Grade sim · power free`) and cadence cue when set; screen-reader label mirrors the target + guidance |
-| Live Power / Cadence cards | Preserve live readouts, ±5 guidance and colors; SIM power stays advisory (`Grade sim`) |
-| Next Set card (`#hud-next`) | Distinct card with `NEXT SET` kicker + `in <time>`, next step label, step index/duration, ERG W or SIM grade/ramp target (+ cadence) or **Final step — finish strong**; hidden by **Next set** toggle |
-| Gradient map (`#hud-gradient`) | Header (`GRADIENT MAP`, title, step/time or climb/progress) plus a crisp canvas: active workouts draw the mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker (`drawPowerProfile` compact mode); Free Ride draws the selected trail elevation profile with live rider marker (`drawElevationProfile`); hidden when idle/finished/unresolved, during a finished ride/workout, or when the **Gradient map** toggle is off; canvas `aria-label` summarizes progress/intervals |
-| Cade live cam | 192×88 pixel canvas: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay; he only pedals while a workout is running or a Free Ride is riding with sensors online — paused/finished workouts, finished/closed Free Rides and offline sensors freeze him (crank/wheels/scroll/scene time frozen, no dust/wind/effort streaks) and he resumes on resume / `Ride again` / `Loop forever` / new ride |
+| Pause / Resume button | Lives in the **Step & timer** card; calls `TelemetryClient.setWorkoutPaused` from the HUD window (`true` while running, `false` while user-paused); live label/`aria-pressed`; disabled while offline or a command is in flight; trainer auto-pause shows disabled **Waiting for trainer** (backend auto-resumes on reconnect); hidden once finished/idle |
+| Step & timer card (`#hud-step-card`) | Header shows the step chip (`STEP 2/5`, effort color) and `PAUSED` badge when paused; body shows the step label, large remaining countdown, total elapsed, and the Pause/Resume button |
+| Combined Target & Power card (`#hud-target-power`) | One shared card (accent effort left border) containing `#hud-target-card` (mode badge `ERG` / `SIM`, large live target `140 W` / `+4.2%`, ramp range `100 → 140 W` / `+2.0% → +6.5%` when different, guidance `On target` / `More power` / signed delta W / `Grade sim · power free`, cadence cue when set; screen-reader label mirrors target + guidance), `#hud-power-card` (live power watts, ±5 guidance, off/SIM states), and the `#hud-cadence-card` strip (live cadence rpm, target rpm, cadence guidance) |
+| Next set card (`#hud-next`) | Compact equal-height card with `Next set` kicker + `in <time>`, next step label, step index/duration, ERG W or SIM grade/ramp target (+ cadence) or **Final step — finish strong**; hidden by **Next set** toggle |
+| Gradient map (`#hud-gradient`) | Compact equal-height card: header (`Gradient map` kicker + title), meta line (step/time or climb/progress), and a crisp canvas 44/56/72 px high (Compact/Standard/Large): active workouts draw the mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker (`drawPowerProfile` compact mode); Free Ride draws the selected trail elevation profile with live rider marker (`drawElevationProfile`); hidden when idle/finished/unresolved, during a finished ride/workout, or when the **Gradient map** toggle is off; canvas `aria-label` summarizes progress/intervals. In Free Ride it widens into the main card beside the mini cam |
+| Cade live cam (`#hud-cade-canvas`) | Small equal-height card (124/150/178 px wide for Compact/Standard/Large → ~104×48 / ~126×58 / ~150×69 px canvas) with a `Cade live` header + current biome tag; 192×88 logical pixel canvas scaled with `image-rendering: pixelated`: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay; he only pedals while a workout is running or a Free Ride is riding with sensors online — paused/finished workouts, finished/closed Free Rides and offline sensors freeze him (crank/wheels/scroll/scene time frozen, no dust/wind/effort streaks) and he resumes on resume / `Ride again` / `Loop forever` / new ride |
+| Footer metrics + status (`#hud-footer`, `#hud-progress`) | Six equal compact tiles (Power, HR, Cadence, Speed, Dist, Incline) sharing the card border/radius/background, plus the status chip (trainer dot, Free Ride elapsed, `ready`/`ERG n W`/`free ride · trail`) aligned to the same height; footer disappears when metrics are off and the status line is hidden (active/finished workout), pausing/finishing shows `PAUSED` or the **WORKOUT/TRAIL COMPLETE** card |
 | Settings → Ride → Pop-out HUD | **HUD size** segmented control (`Compact` / `Standard` / `Large`) and **Gradient map**, **Cade live cam**, **Next set**, **Live metrics** toggles; persisted in `caferide.preferences.v1` and synced live to the open HUD |
-| Root layout hooks | `.hud[data-size]`, `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; compact scales padding/type/cam/metrics/gradient height, large enlarges target/next set/gradient map, hidden cards reflow Cade/metrics cleanly; reduced-motion disables HUD transitions and freezes time-driven cam/backdrop motion |
-| Electron window sizing | `hud-window.ts` allows narrower/taller bounds (min 320×56, max height 900) so Compact doesn't clip and Large/ramp/next/gradient cards fit; `ResizeObserver` + preference-triggered render keeps `hud:height` in sync |
+| Root layout hooks | `.hud[data-size]` (Compact 920px / Standard 1120px / Large 1280px target widths, scaled card padding, header height, type scale, canvas heights, cam width, metrics type), `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; hidden cards drop out of the flex row (no holes) and remaining cards grow up to proportional max-widths; `@media (max-width: 560px)` stacks metrics 3×2; reduced-motion disables HUD transitions and freezes time-driven cam/backdrop motion |
+| Electron window sizing | Pure `hud-layout.ts` owns presets (920×nominal 165 / 1120×195 / 1280×239 with all sections visible), visibility-aware height estimates, `HUD_WINDOW_MARGIN = 16`, work-area clamps (min 420×120, max height 640), first-pop-out top-right anchoring, restore-by-size, live preset resize and content-size fit. `hud-window.ts` uses these for creation, `applyPreset` and `setContentHeight`; `hud-session.ts` parses preferences, applies presets on `hud:show`/`hud:preferences`, and caches bounds with their size; the renderer's `ResizeObserver` keeps `hud:height` in sync with measured content |
 - **Pop-out HUD gradient map + biome Cade cam [implemented]:** pure selection/formatting
   lives in `app/hud-gradient.ts` (`resolveHudGradientMap` → `workout` / `route` / `none`)
   and `app/hud-biome.ts` (`resolveHudTrailId` / `resolveHudWorkoutTrailId`), with
@@ -1768,3 +1785,4 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Workout classification & library filtering + 18-preset sample catalog**: persisted `category` (10 training categories + General), `difficulty` (Easy/Moderate/Hard/Extreme) and optional `description` for every workout (wire tail fields in `SAVE_WORKOUT`/`WORKOUT_LIST`, extended `W` store lines, legacy defaults General/Moderate/empty), creator metadata row (category/difficulty/focus) with validation, and keyboard-accessible library filter chips by category/difficulty/time (≤20 / 20–40 / 40–60 / 60+ min) grouping cards by category with badges, descriptions, live counts, clear-filters and empty-filter states. Seeded catalog grows from 3 to 18 presets (14 ERG with ramps, 3 SIM-gradient climbs/hills, 1 mixed ERG+SIM race simulation) keeping `preset-warmup`, `preset-threshold` and `preset-sweetspot` intact and covering every category, difficulty and duration bucket | Implemented (`packages/core/src/{workout,protocol}.ts`, `protocol/spec.json`, generated protocol, `server/include/{workout,workout_store,protocol}.hpp`, `server/src/{workout,workout_store,session}.cpp`, `screens/workouts.ts`, `screens/workouts/{workout-draft,workout-filters}.ts`, `styles/workouts.css`, `scripts/protocol_smoke.mjs`, tests, `docs/protocol.md`, `docs/WORKOUT_EXPERIENCE.md`, `README.md`) |
 | 2026-12-25 | **Workout variety catalog + version-aware seed v3 migration**: seeded catalog grows 18 → 33 presets (+15 v3: Ten-Minute Flush recovery, Cadence Drill Spin, 2 h Progressive Long Ride, Tempo With Surges, Sweet Spot 2x15 / Over-Under / Staircase, Threshold 2x20 / Ramps, VO2 4x4 / 40-20 Micros, Neuromuscular Sprints, Microbursts 2x8, SIM Mountain Up & Down, mixed Low-Cadence Grind), spanning 5–120 min with 27 ERG / 4 SIM / 2 mixed; store header is now `V|3` and every catalog preset carries `introduced_version` so v1 files gain v2 + v3 presets without resurrecting deleted legacy presets, v2 files gain only v3 presets (deleted v2 presets stay deleted; edited preset steps/metadata and custom workouts preserved), and v3 files are never re-seeded; stored preset difficulties are refreshed to the stricter 200 W reference labels | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, docs) |
 | 2026-12-25 | **FTP-aware, stricter difficulty labels**: `workoutEffort` / `effectiveWorkoutDifficulty` / `workoutEffortSummary` (core) compute duration-weighted avg %FTP, 4th-power IF-like intensity, peak %FTP and TSS-like load (hours × IF² × 100) from ERG targets/ramps, SIM grade estimates (clamp(58 + 7.5 × grade%, 30, 180)) and mixed steps; effective tier thresholds: Extreme when (load ≥ 90 and IF ≥ 0.85) or (IF ≥ 1.0 and load ≥ 75), Hard when load ≥ 40 or (peak ≥ 1.0 and load ≥ 25), Moderate when load ≥ 15 or (peak ≥ 0.85 and load ≥ 8), else Easy — with stored difficulty used only as a no-timed-steps fallback. Library cards, difficulty chips (with live facet counts), empty states and the creator preview use effective difficulty at the rider's stored FTP preference (no on-screen FTP banner) and re-rate live via `onPreferencesChange` when FTP changes in Settings; the creator's manual difficulty selector is replaced by a live auto readout and `withDerivedDifficulty` syncs stored difficulty on Save; wire/store layouts are unchanged | Implemented (`packages/core/src/{workout-effort,index}.ts`, `screens/workouts.ts`, `screens/workouts/{workout-filters,workout-draft}.ts`, `styles/workouts.css`, tests, docs) |
+| 2026-12-25 | **Wider, shorter pop-out HUD cockpit**: replaced the tall 580px-wide single-column HUD (Compact 580×361, Standard 580×436, Large 580×526 active workout) with a wide, short strip of aligned equal-height cards (Compact 920×~165, Standard 1120×~195, Large 1280×~239 active workout; content-driven height): shared card system (padding, 8px radius, 2px border, header row, type scale) across Step & timer, a **combined Target & Power** card (target + mode badge/ramp, live power, cadence strip in one container), compact Gradient map card (44/56/72px canvas), compact Next set card, and a small Cade live cam mini-card; full-width six-tile metrics footer + status chip; pure `hud-layout.ts` presets, visibility height estimates, work-area clamps, anchor/restore-by-size and live preset resize (`hud-window.ts`, `hud-session.ts`), responsive centered card wrapping on narrow displays; all visibility toggles, pause/resume, Free Ride, finished and reduced-motion behavior preserved | Implemented (`clients/desktop/electron/{hud-layout.ts,hud-window.ts,hud-session.ts}`, `screens/hud.ts`, `styles/hud.css`, `screens/settings.ts`, `tests/app/hud-layout.test.ts`, docs, README) |

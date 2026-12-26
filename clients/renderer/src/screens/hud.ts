@@ -83,8 +83,10 @@ class HudDistanceTracker {
   }
 }
 
-// HUD — compact, always-on-top overlay. One column of content: workout hero
-// (when active) + Cade live cam & metrics grid + idle status line.
+// HUD — compact, always-on-top overlay. Wide, short cockpit strip of aligned
+// equal-height cards: step/timer + combined Target & Power + gradient map +
+// next set + compact Cade cam, with a full-width metrics row and idle/Free Ride
+// status line in the footer.
 export interface HudCallbacks {
   onSetPaused(paused: boolean): void;
 }
@@ -93,6 +95,7 @@ export class HudScreen {
   readonly el: HTMLElement;
 
   private readonly workoutBlockEl: HTMLElement;
+  private readonly footerEl: HTMLElement;
   private readonly progressEl: HTMLElement;
   private readonly statusDotEl: HTMLElement;
   private readonly elapsedEl: HTMLElement;
@@ -190,53 +193,75 @@ export class HudScreen {
     this.el.id = "hud";
     this.el.dataset.size = "standard";
     this.el.innerHTML = `
-      <div id="hud-workout" hidden>
-        <div class="hw-head">
-          <span id="hud-step" class="hw-step">Step 1/1</span>
-          <span id="hud-step-label"></span>
-          <span id="hud-paused" class="hw-paused" hidden>PAUSED</span>
-          <span id="hud-total"></span>
-          <span id="hud-remaining">0:00</span>
-          <button id="hud-pause-btn" class="hw-pause-btn" type="button" aria-pressed="false" hidden>Pause</button>
-        </div>
-        <div class="hw-hero">
-          <div class="hw-target-hero" id="hud-target-card" role="group" aria-label="Current target">
-            <div class="hw-target-top">
-              <span class="hw-target-kicker">Target</span>
+      <div class="hud-columns">
+        <div id="hud-workout" class="hud-workout-group" hidden>
+          <section class="hud-card hud-step-card" id="hud-step-card" aria-label="Workout step and timer">
+            <div class="hud-card-head">
+              <span id="hud-step" class="hud-card-kicker hw-step">Step 1/1</span>
+              <span id="hud-paused" class="hw-paused" hidden>PAUSED</span>
+            </div>
+            <div class="hw-step-body">
+              <span id="hud-step-label"></span>
+              <div class="hw-timer-row">
+                <span id="hud-remaining">0:00</span>
+                <span id="hud-total"></span>
+                <button id="hud-pause-btn" class="hw-pause-btn" type="button" aria-pressed="false" hidden>Pause</button>
+              </div>
+            </div>
+          </section>
+          <section class="hud-card hud-target-power" id="hud-target-power" role="group" aria-label="Current target and power">
+            <div class="hud-card-head">
+              <span class="hud-card-kicker">Target &amp; Power</span>
               <span id="hud-mode" class="hw-mode" hidden></span>
             </div>
-            <div class="hw-target-main">
-              <span id="hud-target-value" class="hw-target-value">0 W</span>
-              <span id="hud-target-range" class="hw-target-range" hidden></span>
+            <div class="hw-duo">
+              <div class="hw-target-hero" id="hud-target-card" role="group" aria-label="Current target">
+                <div class="hw-target-main">
+                  <span id="hud-target-value" class="hw-target-value">0 W</span>
+                  <span id="hud-target-range" class="hw-target-range" hidden></span>
+                </div>
+                <div class="hw-target-meta">
+                  <span id="hud-target-guide" class="hw-guide"></span>
+                  <span id="hud-target-delta" class="hw-target-delta" hidden></span>
+                  <span id="hud-target-cadence" class="hw-target-cadence" hidden></span>
+                </div>
+              </div>
+              <div class="hw-live hw-power" id="hud-power-card">
+                <div class="hw-live-label">Power</div>
+                <div class="hw-live-value"><span id="hud-live-power">--</span><span class="hw-unit">W</span></div>
+                <div class="hw-guide" id="hud-power-guide"></div>
+              </div>
             </div>
-            <div class="hw-target-meta">
-              <span id="hud-target-guide" class="hw-guide"></span>
-              <span id="hud-target-delta" class="hw-target-delta" hidden></span>
-              <span id="hud-target-cadence" class="hw-target-cadence" hidden></span>
+            <div class="hw-live hw-cadence" id="hud-cadence-card">
+              <span class="hw-live-label">Cadence</span>
+              <span class="hw-cadence-value"><b id="hud-live-cadence">--</b><span class="hw-unit">rpm</span></span>
+              <span class="hw-target-sub">Target <b id="hud-cadence">—</b> rpm</span>
+              <span class="hw-guide" id="hud-cadence-guide"></span>
             </div>
-          </div>
-          <div class="hw-live-strip">
-            <div class="hw-live" id="hud-power-card">
-              <div class="hw-live-label">Power</div>
-              <div class="hw-live-value"><span id="hud-live-power">--</span><span class="hw-unit">W</span></div>
-              <div class="hw-guide" id="hud-power-guide"></div>
-            </div>
-            <div class="hw-live" id="hud-cadence-card">
-              <div class="hw-live-label">Cadence</div>
-              <div class="hw-live-value"><span id="hud-live-cadence">--</span><span class="hw-unit">rpm</span></div>
-              <div class="hw-target-sub">Target <b id="hud-cadence">—</b> rpm</div>
-              <div class="hw-guide" id="hud-cadence-guide"></div>
-            </div>
-          </div>
+          </section>
         </div>
-        <div id="hud-next" role="group" hidden></div>
+        <section class="hud-card hud-gradient" id="hud-gradient" role="group" aria-label="Gradient map" hidden>
+          <div class="hud-card-head">
+            <span class="hud-card-kicker hud-gradient-kicker">Gradient map</span>
+            <span class="hud-gradient-title" id="hud-gradient-title"></span>
+          </div>
+          <div class="hud-gradient-meta" id="hud-gradient-meta"></div>
+          <canvas id="hud-gradient-canvas" class="hud-gradient-canvas" width="320" height="76"
+            role="img" aria-label="Gradient map"></canvas>
+        </section>
+        <section class="hud-card hud-next" id="hud-next" role="group" hidden></section>
+        <section class="hud-card hud-cade" aria-label="${CHARACTER_NAME} live cam">
+          <div class="hud-card-head">
+            <span class="hud-card-kicker hud-cade-kicker">${CHARACTER_NAME} live</span>
+            <span class="hud-cade-tag hud-card-meta"></span>
+          </div>
+          <div class="hud-cade-screen">
+            <canvas id="hud-cade-canvas" width="${HUD_CADE_WIDTH}" height="${HUD_CADE_HEIGHT}"
+              role="img" aria-label="${CHARACTER_NAME} live avatar"></canvas>
+          </div>
+        </section>
       </div>
-      <div class="hud-main">
-        <div class="hud-cade">
-          <canvas id="hud-cade-canvas" width="${HUD_CADE_WIDTH}" height="${HUD_CADE_HEIGHT}"
-            role="img" aria-label="${CHARACTER_NAME} live avatar"></canvas>
-          <span class="hud-cade-tag">${CHARACTER_NAME.toUpperCase()} LIVE</span>
-        </div>
+      <div class="hud-footer" id="hud-footer">
         <div class="metrics">
           <div class="metric"><div class="label">Power</div><div><span class="value" id="v-power">--</span><span class="unit">W</span></div></div>
           <div class="metric"><div class="label">HR</div><div><span class="value" id="v-hr">--</span><span class="unit">bpm</span></div></div>
@@ -245,20 +270,11 @@ export class HudScreen {
           <div class="metric"><div class="label">Dist</div><div><span class="value" id="v-dist">--</span><span class="unit" id="v-dist-unit">km</span></div></div>
           <div class="metric incline" id="v-incline-tile"><div class="label">Incline</div><div><span class="value" id="v-incline">0.0</span><span class="unit">%</span></div></div>
         </div>
-      </div>
-      <section class="hud-gradient" id="hud-gradient" role="group" aria-label="Gradient map" hidden>
-        <div class="hud-gradient-head">
-          <span class="hud-gradient-kicker">Gradient map</span>
-          <span class="hud-gradient-title" id="hud-gradient-title"></span>
-          <span class="hud-gradient-meta" id="hud-gradient-meta"></span>
+        <div class="progress" id="hud-progress">
+          <span id="status-dot"></span>
+          <span id="elapsed">0:00</span>
+          <span id="erg-status">connecting…</span>
         </div>
-        <canvas id="hud-gradient-canvas" class="hud-gradient-canvas" width="320" height="76"
-          role="img" aria-label="Gradient map"></canvas>
-      </section>
-      <div class="progress" id="hud-progress">
-        <span id="status-dot"></span>
-        <span id="elapsed">0:00</span>
-        <span id="erg-status">connecting…</span>
       </div>
       <div class="hud-ended" id="hud-ended" hidden>
         <div class="hud-ended-kicker" id="hud-ended-kicker"></div>
@@ -269,6 +285,7 @@ export class HudScreen {
 
     const q = (sel: string): HTMLElement => this.el.querySelector(sel) as HTMLElement;
     this.workoutBlockEl = q("#hud-workout");
+    this.footerEl = q("#hud-footer");
     this.progressEl = q("#hud-progress");
     this.statusDotEl = q("#status-dot");
     this.elapsedEl = q("#elapsed");
@@ -496,7 +513,7 @@ export class HudScreen {
     const biome = this.currentBiome();
     if (biome.id !== this.lastBiomeId) {
       this.lastBiomeId = biome.id;
-      this.cadeTagEl.textContent = `${CHARACTER_NAME.toUpperCase()} LIVE · ${biome.name.toUpperCase()}`;
+      this.cadeTagEl.textContent = biome.name;
       this.cadeCanvas.dataset.biome = biome.id;
     }
     if (!this.cadeEl.hidden) {
@@ -627,8 +644,17 @@ export class HudScreen {
 
     this.statusDotEl.classList.toggle("on", state.sourceConnected);
     this.workoutBlockEl.hidden = !active;
+    if (!active) {
+      // Next set sits beside the gradient map/Cade cam now, so hide it
+      // explicitly whenever no workout owns the HUD (idle/finished/Free Ride).
+      this.nextEl.hidden = true;
+      this.nextEl.removeAttribute("aria-label");
+    }
     this.paintPauseButton(active ? workoutState : null);
     this.progressEl.hidden = active || finishedWorkout || finishedRide;
+    // Footer disappears entirely when both metrics and the status line are
+    // hidden so the window shrinks instead of leaving an empty strip.
+    this.footerEl.hidden = !this.prefs.hudMetrics && this.progressEl.hidden;
     this.hudEndedEl.hidden = !(finishedWorkout || finishedRide);
     this.paintGradientMap();
 
@@ -868,10 +894,10 @@ export class HudScreen {
       return;
     }
     const head = document.createElement("div");
-    head.className = "next-head";
+    head.className = "hud-card-head next-head";
     const kicker = document.createElement("span");
-    kicker.className = "next-kicker";
-    kicker.textContent = "NEXT SET";
+    kicker.className = "hud-card-kicker next-kicker";
+    kicker.textContent = "Next set";
     head.append(kicker);
 
     const nextIndex = st.stepIndex + 1;
@@ -886,7 +912,7 @@ export class HudScreen {
     }
 
     const inEl = document.createElement("span");
-    inEl.className = "next-in";
+    inEl.className = "hud-card-meta next-in";
     inEl.textContent = `in ${formatClock(st.stepRemainingS)}`;
     head.append(inEl);
 
