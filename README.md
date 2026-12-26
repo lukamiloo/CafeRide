@@ -38,7 +38,7 @@ handcrafted routes.
 - **Trainer-true physics** — speed and progress are modelled from your power against
   rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
   route grade, while ERG workout targets keep priority.
-- **Workouts your way** — pick from 33 ready-to-ride sessions spanning recovery, base,
+- **Workouts your way** — pick from 38 ready-to-ride sessions spanning recovery, base,
   tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days (5 to 120
   minutes) in a split-pane library: search as you type, browse categories and their
   sections (e.g. Threshold → Classic Blocks / Over-Under) with live counts, and refine
@@ -91,6 +91,14 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-26
 
+- **Five new gradient sessions** — the climb shelf grows to **ten presets** (38 sessions
+  in total): **Twin Peaks** (two sustained SIM climbs with a valley between),
+  **Tempo Climbs 3x6** (three six-minute moderate gradient climbs with valley spins),
+  **Rolling Descents** (rolling SIM kickers with long −5% descents), **Staircase
+  Summit** (five five-minute SIM steps from 2% to 10%) and **Power Climbs** (mixed SIM
+  gradient pitches with ERG torque and tempo pushes). Existing libraries upgrade
+  automatically to the new `V|4` seed, keeping your edits, custom workouts and
+  deletions.
 - **A roomier No-nonsense cockpit** — the classic workout view now uses far more of
   your screen: the panel and top bar widen to fill a desktop window, the Power/Cadence
   guidance cards show noticeably **bigger target values**, the stats card gets taller,
@@ -106,7 +114,7 @@ See [`LICENSE`](LICENSE) for license details.
   top of the game view with aligned edges.
 - **A split-pane workout Explorer** — the Workout Library now keeps search, categories,
   sections and filters in a dedicated sidebar beside your workout cards. Search as you
-  type, browse all 33 sessions by category with live counts, open multi-section
+  type, browse all 38 sessions by category with live counts, open multi-section
   categories like Sweet Spot (Classic Blocks / Over-Under) or Climb (Hills & Repeats /
   Summit & Mixed), and refine by **Difficulty** or **Time** — the library opens on Sweet
   Spot / Classic Blocks with its full cards, profile, badges and Start, Edit and Delete

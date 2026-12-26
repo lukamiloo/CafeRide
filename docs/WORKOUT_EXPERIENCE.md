@@ -52,12 +52,12 @@ Use explicit labels while this is still being designed:
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
-- **Workouts library** — seeded sample catalog of **33 presets** covering all ten
+- **Workouts library** — seeded sample catalog of **38 presets** covering all ten
   training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
   VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
   Custom for rider-made workouts, spanning Easy → Extreme and 5–120 minutes. Presets are
   fixed-watt ERG sessions (with ramps), SIM-gradient climbs/hills, or mixed ERG+SIM
-  (`Mixed Race Sim`, `Low-Cadence Grind`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
+  (`Mixed Race Sim`, `Low-Cadence Grind`, `Power Climbs`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
   **Difficulty labels are FTP-aware and stricter:** every card computes an effective
   tier from its step targets relative to the rider's FTP preference (Settings → Rider,
   default 200 W), so the same threshold session reads Hard at 200 W, Extreme at 150 W
@@ -71,8 +71,9 @@ Use explicit labels while this is still being designed:
   Climb / Gradient expand into nested section buttons — **Sweet Spot / Threshold:**
   Classic Blocks (incl. 2×15, 2×20, FTP Builder, Staircase and Ramps) and Over-Under;
   **VO2 Max:** Classic Intervals and Micro-intervals; **Climb / Gradient:** Hills &
-  Repeats (rolling hills + hill repeats) and Summit & Mixed (summit climbs/descents +
-  mixed ERG + SIM grind). Single-section categories (Base / Endurance, Recovery,
+  Repeats (rolling hills, tempo climbs, rolling descents and hill repeats) and Summit
+  & Mixed (summit climbs/descents, Twin Peaks, Staircase Summit and mixed ERG + SIM
+  grind/Power Climbs). Single-section categories (Base / Endurance, Recovery,
   Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, Custom) skip the
   redundant nested button and show their cards directly. The taxonomy has 15 sections
   across the ten categories and Custom (at most two per category), derived in the pure
@@ -338,7 +339,7 @@ overwrite an unfinished session.
 mixed **ERG power / SIM gradient** interval targets with ramps, a live dual-lane
 profile preview, validation, Save/Cancel, and backend persistence. Workouts also carry
 persisted classification metadata (category, difficulty, description) editable in the
-creator — see 4.6 — and the seeded library now ships a researched 33-preset catalog
+creator — see 4.6 — and the seeded library now ships a researched 38-preset catalog
 with FTP-aware, stricter effective difficulty labels. Edge-drag duration resize,
 undo/redo, repeat groups and generators remain proposed below.
 
@@ -531,27 +532,28 @@ The user complaint was that labels were assigned too generously and ignored the 
 
 | FTP | Easy | Moderate | Hard | Extreme |
 |---:|---:|---:|---:|---:|
-| 150 W | 2 | 3 | 3 | 25 |
-| 200 W (default) | 3 | 4 | 23 | 3 |
-| 250 W | 3 | 14 | 15 | 1 |
+| 150 W | 2 | 5 | 5 | 26 |
+| 200 W (default) | 3 | 6 | 26 | 3 |
+| 250 W | 3 | 15 | 19 | 1 |
 
-(Distribution across the 33 seeded presets; the catalog is deliberately stricter at the
+(Distribution across the 38 seeded presets; the catalog is deliberately stricter at the
 200 W reference and softens for stronger riders.)
 
-**Seed version 3 migration (already-migrated libraries):**
+**Seed version 4 migration:**
 
-- The store header is now `V|3` (`kWorkoutSeedVersion = 3`) and every preset in
+- The store header is now `V|4` (`kWorkoutSeedVersion = 4`) and every preset in
   `server/src/workout_store.cpp` carries `introduced_version` (`1` starter, `2` first
-  expanded catalog, `3` variety catalog).
+  expanded catalog, `3` variety catalog, `4` gradient climbs).
 - On load, migration only appends catalog entries with `introduced_version > seedVersion`
-  (file without `V` = v1): **v1 files** gain the 15 v2 + 15 v3 presets while keeping
-  legacy v1 preset steps/names, filling missing classification metadata on untouched
-  legacy rows and never resurrecting deleted legacy presets; **v2 files** gain only the
-  15 v3 presets — deleted v2 presets stay deleted and edited preset names/steps/metadata
-  plus custom workouts are preserved; **v3 files** are never re-seeded. After migration
-  `V|3` is saved, so later deletions stick.
+  (file without `V` = v1): **v1 files** gain v2 + v3 + v4 presets while keeping legacy
+  v1 preset steps/names, filling missing classification metadata on untouched legacy
+  rows and never resurrecting deleted legacy presets; **v2 files** gain v3 + v4 presets;
+  **v3 files** gain only the five v4 gradient presets — previously deleted presets stay
+  deleted and edited preset names/steps/metadata plus custom workouts are preserved;
+  **v4 files** are never re-seeded. After migration `V|4` is saved, so later deletions
+  stick.
 
-**Seeded sample catalog (default 200 W FTP, fixed watts, `preset-*` ids, seed v3 = 33 presets)**
+**Seeded sample catalog (default 200 W FTP, fixed watts, `preset-*` ids, seed v4 = 38 presets)**
 
 Researched against standard cycling workout structures: sweet-spot blocks (2–4 × 8–15
 min just below FTP), classic threshold intervals (2–3 × 8–20 min at FTP), over-unders
@@ -598,11 +600,16 @@ reference FTP.
 | `preset-microbursts` | Microbursts 2x8 | Sprint / Anaerobic | Hard | 31:00 | 35 | ERG · 2 × 8 × (20 s @ 330 W / 40 s @ 120 W) with 3 min set recovery (v3) |
 | `preset-mountain-updown` | Mountain Up & Down | Climb / Gradient | Hard | 59:00 | 7 | SIM · 0% → +10.00% climb, crest, descent to −5.00%, valley return (v3) |
 | `preset-low-cadence-grind` | Low-Cadence Grind | Climb / Gradient | Hard | 46:00 | 11 | Mixed · 3 × (6 min ERG @ 175 W 55 rpm + 4 min SIM 4% → 7% + 2 min ERG easy spin) (v3) |
+| `preset-twin-peaks` | Twin Peaks | Climb / Gradient | Hard | 57:00 | 9 | SIM · 0% → +9% climb, crest, descent to −4.5%, valley road, second climb +1% → +10%, descent to −4%, valley run-in (v4) |
+| `preset-tempo-climbs-3x6` | Tempo Climbs 3x6 | Climb / Gradient | Moderate | 35:00 | 8 | SIM · 3 × (6 min tempo climb +3.5% → +5% / 3 min valley spin +0.5%) (v4) |
+| `preset-rolling-descents` | Rolling Descents | Climb / Gradient | Moderate | 31:00 | 14 | SIM · 3 × (2 min kicker +2% → +5%, crest, 3 min descent to −5%, 2 min valley return), flat finish (v4) |
+| `preset-staircase-summit` | Staircase Summit | Climb / Gradient | Hard | 47:00 | 13 | SIM · 5 × 5 min steps @ +2% / +4% / +6% / +8% / +10% with 1 min valley recoveries, crest, descent to −4% (v4) |
+| `preset-power-climbs` | Power Climbs | Climb / Gradient | Hard | 50:30 | 17 | Mixed · 3 × (3 min SIM +3% → +6%, 3 min ERG 180 W @ 60 rpm, 2:30 SIM +5% → +8%, 3 min ERG 170 W, 2 min ERG easy spin) (v4) |
 
-All 33 presets pass `validate_workout()` (≤ 100 steps, 1–3600 s steps, ≤ 48-byte names,
+All 38 presets pass `validate_workout()` (≤ 100 steps, 1–3600 s steps, ≤ 48-byte names,
 ≤ 32-byte labels, 0–2000 W, cadence blank or 30–200 rpm, grades within ±20.00%),
 keep the existing `preset-warmup`, `preset-threshold` and `preset-sweetspot` ids, and
-cover 27 ERG-only, 4 SIM-only and 2 mixed ERG+SIM sessions spanning 5–120 minutes.
+cover 27 ERG-only, 8 SIM-only and 3 mixed ERG+SIM sessions spanning 5–120 minutes.
 
 ---
 
@@ -1851,3 +1858,4 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Wider, shorter pop-out HUD cockpit**: replaced the tall 580px-wide single-column HUD (Compact 580×361, Standard 580×436, Large 580×526 active workout) with a wide, short strip of aligned equal-height cards (Compact 920×~165, Standard 1120×~195, Large 1280×~239 active workout; content-driven height): shared card system (padding, 8px radius, 2px border, header row, type scale) across Step & timer, a **combined Target & Power** card (target + mode badge/ramp, live power, cadence strip in one container), compact Gradient map card (44/56/72px canvas), compact Next set card, and a small Cade live cam mini-card; full-width six-tile metrics footer + status chip; pure `hud-layout.ts` presets, visibility height estimates, work-area clamps, anchor/restore-by-size and live preset resize (`hud-window.ts`, `hud-session.ts`), responsive centered card wrapping on narrow displays; all visibility toggles, pause/resume, Free Ride, finished and reduced-motion behavior preserved | Implemented (`clients/desktop/electron/{hud-layout.ts,hud-window.ts,hud-session.ts}`, `screens/hud.ts`, `styles/hud.css`, `screens/settings.ts`, `tests/app/hud-layout.test.ts`, docs, README) |
 | 2026-12-25 | **Split-pane Explorer workout library (Option B)**: replaced the top chip-filter panel + category accordion with a two-pane Explorer — a 15.2rem sidebar (live case-insensitive token-prefix **Search workouts…**, **Categories** tree with count pills and teal active state, nested Classic Blocks / Over-Under / Micro-intervals / Hills & Repeats / Summit & Mixed section buttons for multi-section categories, and stacked accessible **Difficulty** / **Time** `<select>` rows with live FTP-aware difficulty counts) beside a max-65rem main pane (selected category title/blurb, live “Showing X of Y workouts” count, compact classic `.workout-item` cards with 140px profile strip, badges, description, nowrap meta segments, Start/Edit/Delete and active state, 0.6rem gaps, and an empty panel with a clear search/filters button). Pure `workout-explorer.ts` (`createDefaultExplorerState`, `searchTokens`, `workoutMatchesSearch`, `selectWorkoutExplorer`) handles search over names/ids, descriptions, category/section labels, effective difficulty, preset/custom tag, clock and ERG/SIM/mixed mode words, sidebar counts from search + difficulty + time, difficulty-option counts from search + time (ignoring difficulty), and selection fallback (explicit selection kept while non-empty; then a matching sibling section in the same category; then the first matching category/section in catalog order; zero matches keeps the selection and shows the empty state). Default view is **Sweet Spot → Classic Blocks** (3 cards, 33 total). Typing keeps focus/caret (persistent Explorer frame; only sidebar/pane contents re-render); saving clears search/filters and selects the saved workout's category/section, cancelling Edit keeps state, deleting falls back gracefully; FTP changes re-rate cards/counts/options live; responsive below 840px stacks the sidebar with a two-column category grid and side-by-side filters, collapsing to one column below 440px. Removed obsolete chip/accordion helpers, CSS and redundant category bucket param; `workout-subcategories.ts`, creator, protocol/backend and wire layout unchanged | Implemented (`screens/workouts.ts`, `screens/workouts/workout-explorer.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-explorer.test.ts`, `tests/app/workout-filters.test.ts`, `tests/app/workout-subcategories.test.ts`, docs, README) |
 | 2026-12-26 | **Roomier, wider No-nonsense cockpit with bigger targets**: the classic workout screen widens to `min(74rem, calc(100vw - 3rem))` (class `workout-standard-mode`, top bar aligned; Free Ride/game mode/Home/Workouts/Settings keep their widths); the hero strip grows to ~125px on desktop with taller centered stat cells, larger guidance targets (target line 0.66→0.72rem, value 0.98→1.2rem at weight 900, unit 0.74→0.86rem, ramp end 0.82→0.96rem; 1.14rem on ≤720px-tall windows), wider/taller map and graph canvases, and height tiers (≤790px, ≤720px, ≤670px) so 1280×768 (panel 1184×~629px ending ~715px, hero 124.8px), 1280×700, 1280×650 and 1000×768/700 fit with no scroll; the countdown row no longer wraps so pausing keeps the hero height stable, and the ≤800px wrapped layout is compacted to fit 760×768 without overflow | Implemented (`screens/ride.ts`, `styles/workout-ride.css`, `tests/app/workout-cockpit-layout.test.ts`, docs, README) |
+| 2026-12-26 | **Gradient climb catalog + seed v4 migration**: seeded catalog grows 33 → 38 presets with five new Climb / Gradient sessions (SIM Twin Peaks, Tempo Climbs 3x6, Rolling Descents and Staircase Summit plus mixed ERG+SIM Power Climbs), mapped into the existing Hills & Repeats (4) and Summit & Mixed (6) sections so the library keeps 15 sections; store header is `V|4` with per-preset `introduced_version` 4 so v1/v2 files gain newer presets, v3 files gain only the five new gradient presets, v4 files never re-seed, and deletions/edits/custom workouts are preserved | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, `packages/core/src/workout-subcategories.ts`, renderer tests, docs/README) |

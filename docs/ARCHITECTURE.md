@@ -473,9 +473,9 @@ These caused the classic "client connects, then everything freezes" symptom:
   (`W|id|name|category|difficulty|description` store lines; legacy `W|id|name` rows and
   old wire payloads load as General / Moderate / empty description). `SAVE_WORKOUT`
   carries an optional trailing classification block and `WORKOUT_LIST` an additive
-  trailing metadata block so older frames stay readable. The seeded library holds 33
-  presets (27 ERG, 4 SIM-gradient, 2 mixed ERG+SIM, 5–120 min) across all training
-  categories; the store header is `V|3` with per-preset `introduced_version` so v1/v2
+  trailing metadata block so older frames stay readable. The seeded library holds 38
+  presets (27 ERG, 8 SIM-gradient, 3 mixed ERG+SIM, 5–120 min) across all training
+  categories; the store header is `V|4` with per-preset `introduced_version` so v1/v2/v3
   libraries gain only newer presets while keeping custom workouts, edits and deletions.
   Displayed difficulty is an FTP-aware effective tier computed in
   `packages/core/src/workout-effort.ts` from step targets relative to the rider's FTP
