@@ -14,7 +14,9 @@ import {
   TRAIL_WIDTH,
   TrailScenePlanner,
   planScene,
+  terrainLineY,
   terrainSlope,
+  terrainSurfaceY,
   terrainY,
   zoneAt,
 } from "../../../src/game/pixel-trail/scene-planner";
@@ -92,6 +94,54 @@ function infoAt(trail: Trail, distanceM = 0): WorldInfo {
 
 function wrapMod(n: number, m: number): number {
   return ((n % m) + m) % m;
+}
+
+const TAU = Math.PI * 2;
+const WORLD_PX_PER_M = 28 * VIEW_SCALE;
+
+// Route whose elevation profile varies smoothly ahead/behind the rider, with
+// elevation and grade kept consistent so the planner can integrate the
+// world-anchored terrain shape. Grade stays below the ±7.5% visual clamp.
+function waveTrail(biome: Biome = TRAILS[0]!.biome, distanceM = 400): Trail {
+  const amplitudeM = 2;
+  const wavelengthM = 180;
+  const elevation = (m: number): number =>
+    amplitudeM * Math.sin((TAU * m) / wavelengthM);
+  const trail = makeTrail({ distanceM, gradePct: 0, biome });
+  trail.elevationAt = (m) => {
+    const d = Math.max(0, Math.min(distanceM, m));
+    return elevation(d) - elevation(0);
+  };
+  trail.gradePctAt = (m) => {
+    const d = Math.max(0, Math.min(distanceM, m));
+    return 100 * ((amplitudeM * TAU) / wavelengthM) * Math.cos((TAU * d) / wavelengthM);
+  };
+  return trail;
+}
+
+// Rolling but strictly uphill route: grade oscillates ~1.4%..6.6% (never
+// negative, never hitting the clamp), so the rider's elevation rises
+// monotonically while the local incline keeps changing.
+function rollingClimbTrail(biome: Biome): Trail {
+  const distanceM = 400;
+  const baseGradePct = 4;
+  const amplitudeM = 0.5;
+  const wavelengthM = 120;
+  const elevation = (m: number): number =>
+    (baseGradePct * m) / 100 + amplitudeM * Math.sin((TAU * m) / wavelengthM);
+  const trail = makeTrail({ distanceM, gradePct: 0, biome });
+  trail.elevationAt = (m) => {
+    const d = Math.max(0, Math.min(distanceM, m));
+    return elevation(d) - elevation(0);
+  };
+  trail.gradePctAt = (m) => {
+    const d = Math.max(0, Math.min(distanceM, m));
+    return (
+      baseGradePct +
+      100 * ((amplitudeM * TAU) / wavelengthM) * Math.cos((TAU * d) / wavelengthM)
+    );
+  };
+  return trail;
 }
 
 describe("terrain and zone helpers", () => {
@@ -193,6 +243,161 @@ describe("planScene layout basics", () => {
     for (const gate of layout.gates) expect(gate.x).toBeLessThanOrEqual(300 + 60);
     for (const dash of layout.roadDashes) expect(dash.lanes[0].x).toBeLessThanOrEqual(300 + 30);
     for (const verge of layout.verges) expect(verge.x).toBeLessThanOrEqual(300 + 8);
+  });
+});
+
+describe("world-anchored terrain: hills slide into view and Cade matches the road", () => {
+  it("slides the terrain profile with scroll instead of re-tilting around the bike", () => {
+    const trail = waveTrail();
+    const d1 = 60;
+    const d2 = 65;
+    const layout1 = planScene(infoAt(trail, d1), d1 * 28);
+    const layout2 = planScene(infoAt(trail, d2), d2 * 28);
+
+    // Rider lean follows the local grade at each position and really changes.
+    expect(layout1.slope).toBeCloseTo(terrainSlope(trail.gradePctAt(d1)), 12);
+    expect(layout2.slope).toBeCloseTo(terrainSlope(trail.gradePctAt(d2)), 12);
+    expect(Math.abs(layout2.slope - layout1.slope)).toBeGreaterThan(0.01);
+
+    // The ground curve is pinned to ROAD_Y at the wheel contact and its local
+    // tangent there equals the slope handed to Cade's lean.
+    for (const layout of [layout1, layout2]) {
+      expect(terrainLineY(layout.terrainLine, BIKE_X)).toBeCloseTo(ROAD_Y, 9);
+      const eps = 1;
+      const tangent =
+        (terrainLineY(layout.terrainLine, BIKE_X - eps) -
+          terrainLineY(layout.terrainLine, BIKE_X + eps)) /
+        (2 * eps);
+      expect(tangent).toBeCloseTo(layout.slope, 3);
+      expect(layout.terrainLine.length).toBeGreaterThan(10);
+      for (const point of layout.terrainLine) {
+        expect(Number.isFinite(point.x)).toBe(true);
+        expect(Number.isFinite(point.y)).toBe(true);
+      }
+    }
+
+    // World-anchored: the same stretch of terrain slides left by the scroll
+    // delta ((d2-d1) metres * WORLD_PX_PER_M) and keeps its shape; its vertical
+    // offset is one constant camera shift from the rider's elevation change.
+    const shift = (d2 - d1) * WORLD_PX_PER_M;
+    const diffs: number[] = [];
+    for (let x = shift + 20; x <= 460; x += 20) {
+      diffs.push(
+        terrainLineY(layout2.terrainLine, x - shift) -
+          terrainLineY(layout1.terrainLine, x),
+      );
+    }
+    expect(diffs.length).toBeGreaterThan(5);
+    for (const diff of diffs) expect(diff).toBeCloseTo(diffs[0]!, 6);
+
+    // And the visible shape is genuinely the upcoming profile, not just the
+    // old live-slope pivot line: hills show ahead before the rider reaches them.
+    let maxPivotDeviation = 0;
+    for (let x = 20; x <= 460; x += 20) {
+      maxPivotDeviation = Math.max(
+        maxPivotDeviation,
+        Math.abs(terrainLineY(layout1.terrainLine, x) - terrainY(x, layout1.slope)),
+      );
+    }
+    expect(maxPivotDeviation).toBeGreaterThan(0.5);
+  });
+
+  it("keeps static props on the world terrain under their own x on every biome", () => {
+    const fps = 60;
+    const speedMps = 8;
+    const frames = 70;
+    for (const biome of BIOMES) {
+      const trail = rollingClimbTrail(biome);
+      let propIndex: number | null = null;
+      let prevX: number | null = null;
+      let prevBaseY: number | null = null;
+      const slopes: number[] = [];
+      const baseYs: number[] = [];
+      for (let f = 0; f < frames; f++) {
+        const d = 10 + (f * speedMps) / fps;
+        const info = infoAt(trail, d);
+        const layout = planScene(info, d * 28);
+        slopes.push(layout.slope);
+        if (propIndex === null) {
+          expect(layout.props.length).toBeGreaterThan(0);
+          propIndex = layout.props.reduce((a, b) => (b.x > a.x ? b : a)).index;
+        }
+        const prop = layout.props.find((p) => p.index === propIndex);
+        expect(prop, `${biome.id} tracked prop stays in view`).toBeDefined();
+        if (!prop) continue;
+        if (prevX !== null) expect(prop.x).toBeLessThan(prevX);
+        prevX = prop.x;
+        // Grounded on the world-anchored terrain under its footprint.
+        const half = 24 * prop.scale;
+        const expectedBaseY = Math.max(
+          terrainSurfaceY(trail, d, prop.x - half),
+          terrainSurfaceY(trail, d, prop.x),
+          terrainSurfaceY(trail, d, prop.x + half),
+        );
+        expect(prop.baseY).toBeCloseTo(expectedBaseY, 9);
+        if (prop.x - half > 0 && prop.x + half < 480) {
+          const sampledBaseY = Math.max(
+            terrainLineY(layout.terrainLine, prop.x - half),
+            terrainLineY(layout.terrainLine, prop.x),
+            terrainLineY(layout.terrainLine, prop.x + half),
+          );
+          expect(prop.baseY).toBeCloseTo(sampledBaseY, 2);
+        }
+        // While the route climbs (even with oscillating grade) the prop slides
+        // monotonically down its hill: no up/down bounce from live slope noise.
+        if (prevBaseY !== null) expect(prop.baseY).toBeGreaterThanOrEqual(prevBaseY - 1e-9);
+        prevBaseY = prop.baseY;
+        baseYs.push(prop.baseY);
+      }
+      expect(baseYs.length).toBe(frames);
+      expect(Math.max(...slopes) - Math.min(...slopes)).toBeGreaterThan(0.015);
+      expect(baseYs[baseYs.length - 1]! - baseYs[0]!).toBeGreaterThan(5);
+    }
+  });
+
+  it("pins the ground curve to ROAD_Y and stays finite at start, mid-route, finish and loops", () => {
+    for (const trail of TRAILS) {
+      const samples = trail.distanceM > 2
+        ? [0, trail.distanceM * 0.25, trail.distanceM * 0.5, trail.distanceM]
+        : [0, trail.distanceM];
+      for (const d of samples) {
+        const layout = planScene(infoAt(trail, d), d * 28);
+        expect(layout.slope).toBeCloseTo(terrainSlope(trail.gradePctAt(d)), 12);
+        expect(terrainLineY(layout.terrainLine, BIKE_X)).toBeCloseTo(ROAD_Y, 9);
+        for (const point of layout.terrainLine) {
+          expect(Number.isFinite(point.y)).toBe(true);
+          expect(Math.abs(point.y - ROAD_Y)).toBeLessThan(140);
+        }
+        for (const prop of layout.props) {
+          expect(Number.isFinite(prop.baseY)).toBe(true);
+          expect(prop.baseY).toBeGreaterThan(20);
+          expect(prop.baseY).toBeLessThan(520);
+        }
+        for (const sign of layout.zoneSigns) expect(Number.isFinite(sign.baseY)).toBe(true);
+        for (const sign of layout.streetSigns) expect(Number.isFinite(sign.baseY)).toBe(true);
+        for (const bean of layout.beans) expect(Number.isFinite(bean.baseY)).toBe(true);
+        for (const dash of layout.roadDashes) {
+          for (const lane of dash.lanes) expect(Number.isFinite(lane.y)).toBe(true);
+        }
+      }
+      // A lap wrap re-anchors the same profile at the start line on ROAD_Y.
+      const finish = planScene(infoAt(trail, trail.distanceM), trail.distanceM * 28);
+      const start = planScene(infoAt(trail, 0), 0);
+      expect(terrainLineY(finish.terrainLine, BIKE_X)).toBeCloseTo(ROAD_Y, 9);
+      expect(terrainLineY(start.terrainLine, BIKE_X)).toBeCloseTo(ROAD_Y, 9);
+    }
+  });
+
+  it("keeps the backdrop pitch following the visible terrain rather than snapping to live grade", () => {
+    const trail = waveTrail();
+    const layout = planScene(infoAt(trail, 60), 60 * 28);
+    const viewSlope =
+      (terrainLineY(layout.terrainLine, 0) - terrainLineY(layout.terrainLine, 480)) /
+      480;
+    expect(layout.farShift).toBe(74 + Math.round(viewSlope * 72));
+    // Near a crest the visible average slope differs from the instant grade
+    // under the bike, so the backdrop eases with the hill sliding through.
+    expect(Math.abs(viewSlope - layout.slope)).toBeGreaterThan(0.005);
   });
 });
 

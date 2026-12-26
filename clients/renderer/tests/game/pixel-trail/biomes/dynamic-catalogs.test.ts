@@ -128,6 +128,35 @@ describe("gameplay element catalogs are rich, animated and reduced-motion safe",
     }
   });
 
+  it("only intended animated elements read the clock; static scenery stays rock-solid", () => {
+    for (const biome of BIOMES) {
+      const intended = new Set([
+        ...(DYNAMIC_ADDITIONS[biome.id] ?? []),
+        ...(UPGRADED_DYNAMIC[biome.id] ?? []),
+      ]);
+      for (const el of biome.elements) {
+        if (intended.has(el.id)) {
+          // Intentionally animated cast members (animals, vehicles, flags,
+          // beach ball, tumbleweed, etc.) still move over time.
+          expect(isDynamic(el), `${biome.id}/${el.id} keeps its intended animation`).toBe(true);
+          continue;
+        }
+        // Every other roadside element is static scenery: it must never react
+        // to the animation clock in any variant. Its only vertical motion is
+        // recovering the world-anchored terrain while scrolling.
+        for (let variant = 0; variant < 4; variant++) {
+          const rest = recordElement(el, variant, undefined);
+          for (const t of SAMPLE_TIMES) {
+            expect(
+              recordElement(el, variant, { t, scrollPx: 120, reducedMotion: false }),
+              `${biome.id}/${el.id} variant ${variant} stays static`,
+            ).toEqual(rest);
+          }
+        }
+      }
+    }
+  });
+
   it("draws every element in every variant without crashing, at rest and under motion", () => {
     for (const biome of BIOMES) {
       for (const el of biome.elements) {
