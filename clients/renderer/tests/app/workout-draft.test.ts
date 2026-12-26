@@ -5,6 +5,7 @@ import {
   WORKOUT_CATEGORY_MIXED,
   WORKOUT_CATEGORY_THRESHOLD,
   WORKOUT_DIFFICULTY_EASY,
+  WORKOUT_DIFFICULTY_EXTREME,
   WORKOUT_DIFFICULTY_HARD,
   WORKOUT_DIFFICULTY_MODERATE,
   WORKOUT_STEP_MODE_ERG,
@@ -35,6 +36,7 @@ import {
   updateStep,
   validateDraft,
   validateDraftIssues,
+  withDerivedDifficulty,
   type WorkoutDraft,
 } from "../../src/screens/workouts/workout-draft";
 
@@ -515,5 +517,67 @@ describe("workout draft classification metadata", () => {
     expect(validateDraft(descDraft)).toBe("Description cannot contain | or newlines.");
     descDraft = setDraftDescription(descDraft, "line\rbreak");
     expect(validateDraft(descDraft)).toBe("Description cannot contain | or newlines.");
+  });
+
+  it("derives saved difficulty from the draft steps relative to rider FTP", () => {
+    // 32-minute threshold session: Hard at FTP 200, Extreme at 150, Moderate at 250.
+    let draft = setDraftName(createDraft(), "Threshold Block");
+    draft = updateStep(draft, 0, {
+      label: "Warm up",
+      durationS: 300,
+      mode: WORKOUT_STEP_MODE_ERG,
+      startPowerW: 100,
+      endPowerW: 150,
+    });
+    draft = addStep(draft, {
+      label: "Threshold",
+      durationS: 600,
+      mode: WORKOUT_STEP_MODE_ERG,
+      startPowerW: 200,
+      endPowerW: 200,
+    });
+    draft = addStep(draft, {
+      label: "Recover",
+      durationS: 120,
+      mode: WORKOUT_STEP_MODE_ERG,
+      startPowerW: 100,
+      endPowerW: 100,
+    });
+    draft = addStep(draft, {
+      label: "Threshold",
+      durationS: 600,
+      mode: WORKOUT_STEP_MODE_ERG,
+      startPowerW: 200,
+      endPowerW: 200,
+    });
+    draft = addStep(draft, {
+      label: "Cool down",
+      durationS: 300,
+      mode: WORKOUT_STEP_MODE_ERG,
+      startPowerW: 120,
+      endPowerW: 80,
+    });
+    // Stored draft metadata starts as the default Moderate; derivation overrides it.
+    expect(draft.difficulty).toBe(WORKOUT_DIFFICULTY_MODERATE);
+    const at200 = withDerivedDifficulty(draft, 200);
+    expect(at200.difficulty).toBe(WORKOUT_DIFFICULTY_HARD);
+    expect(toWorkout(at200).difficulty).toBe(WORKOUT_DIFFICULTY_HARD);
+    expect(withDerivedDifficulty(draft, 150).difficulty).toBe(WORKOUT_DIFFICULTY_EXTREME);
+    expect(withDerivedDifficulty(draft, 250).difficulty).toBe(WORKOUT_DIFFICULTY_MODERATE);
+
+    // Default FTP is the 200 W reference; already-derived drafts keep identity.
+    expect(withDerivedDifficulty(draft)).toEqual(at200);
+    expect(withDerivedDifficulty(at200, 200)).toBe(at200);
+    expect(withDerivedDifficulty(draft, 200).difficulty).toBe(WORKOUT_DIFFICULTY_HARD);
+
+    // An easy 10-minute spin derives Easy.
+    let easy = setDraftName(createDraft(), "Easy Spin");
+    easy = updateStep(easy, 0, { durationS: 600, startPowerW: 100, endPowerW: 100 });
+    expect(withDerivedDifficulty(easy, 200).difficulty).toBe(WORKOUT_DIFFICULTY_EASY);
+
+    // With no timed steps the existing stored/fallback difficulty is kept.
+    let empty: WorkoutDraft = { ...setDraftName(createDraft(), "Empty"), difficulty: WORKOUT_DIFFICULTY_HARD };
+    empty = { ...empty, steps: [] };
+    expect(withDerivedDifficulty(empty, 200)).toBe(empty);
   });
 });

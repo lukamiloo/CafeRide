@@ -23,6 +23,7 @@ import {
   DURATION_BUCKETS,
   activeFilterCount,
   clearWorkoutFilters,
+  difficultyFacetCounts,
   durationBucketFor,
   durationBucketInfo,
   filterWorkouts,
@@ -33,13 +34,13 @@ import {
   type WorkoutFilters,
 } from "../../src/screens/workouts/workout-filters";
 
-function ergStep(durationS: number): WorkoutStep {
+function ergStep(durationS: number, powerW = 150): WorkoutStep {
   return {
     label: "Spin",
     durationS,
     mode: WORKOUT_STEP_MODE_ERG,
-    startPowerW: 150,
-    endPowerW: 150,
+    startPowerW: powerW,
+    endPowerW: powerW,
     startGradeCentiPct: 0,
     endGradeCentiPct: 0,
     targetCadenceRpm: 0,
@@ -63,32 +64,49 @@ function makeWorkout(
   id: string,
   durationS: number,
   meta: Partial<Workout> = {},
-  steps: WorkoutStep[] = [ergStep(durationS)],
+  steps?: WorkoutStep[],
 ): Workout {
-  return { id, name: id, steps, ...meta };
+  return {
+    id,
+    name: id,
+    steps: steps ?? [ergStep(durationS)],
+    ...meta,
+  };
 }
 
-const warmup = makeWorkout("preset-warmup", 300, {
-  category: WORKOUT_CATEGORY_WARMUP,
-  difficulty: WORKOUT_DIFFICULTY_EASY,
-  description: "Short opener",
-});
-const recovery = makeWorkout("preset-recovery", 1200, {
-  category: WORKOUT_CATEGORY_RECOVERY,
-  difficulty: WORKOUT_DIFFICULTY_EASY,
-});
-const sweetSpot = makeWorkout("preset-sweetspot", 2520, {
-  category: WORKOUT_CATEGORY_SWEET_SPOT,
-  difficulty: WORKOUT_DIFFICULTY_MODERATE,
-});
-const threshold = makeWorkout("preset-threshold", 1920, {
-  category: WORKOUT_CATEGORY_THRESHOLD,
-  difficulty: WORKOUT_DIFFICULTY_HARD,
-});
-const anaerobic = makeWorkout("preset-anaerobic", 2400, {
-  category: WORKOUT_CATEGORY_SPRINT,
-  difficulty: WORKOUT_DIFFICULTY_EXTREME,
-});
+// Stored difficulty metadata is deliberately stale on several fixtures
+// (sweet spot / long ride say Moderate) to prove filtering uses the
+// FTP-aware effective difficulty computed from the targets instead.
+const warmup = makeWorkout(
+  "preset-warmup",
+  300,
+  { category: WORKOUT_CATEGORY_WARMUP, difficulty: WORKOUT_DIFFICULTY_EASY, description: "Short opener" },
+  [ergStep(300, 100)],
+);
+const recovery = makeWorkout(
+  "preset-recovery",
+  1200,
+  { category: WORKOUT_CATEGORY_RECOVERY, difficulty: WORKOUT_DIFFICULTY_EASY },
+  [ergStep(1200, 100)],
+);
+const sweetSpot = makeWorkout(
+  "preset-sweetspot",
+  2520,
+  { category: WORKOUT_CATEGORY_SWEET_SPOT, difficulty: WORKOUT_DIFFICULTY_MODERATE },
+  [ergStep(2520, 175)],
+);
+const threshold = makeWorkout(
+  "preset-threshold",
+  1920,
+  { category: WORKOUT_CATEGORY_THRESHOLD, difficulty: WORKOUT_DIFFICULTY_HARD },
+  [ergStep(1920, 200)],
+);
+const anaerobic = makeWorkout(
+  "preset-anaerobic",
+  2400,
+  { category: WORKOUT_CATEGORY_SPRINT, difficulty: WORKOUT_DIFFICULTY_EXTREME },
+  [ergStep(2400, 350)],
+);
 const climb = makeWorkout(
   "preset-alpine-climb",
   3360,
@@ -99,19 +117,30 @@ const mixed = makeWorkout(
   "preset-mixed-race",
   2250,
   { category: WORKOUT_CATEGORY_MIXED, difficulty: WORKOUT_DIFFICULTY_HARD },
-  [ergStep(1000), simStep(1250)],
+  [ergStep(1000, 150), simStep(1250)],
 );
-const longRide = makeWorkout("preset-long-ride", 5400, {
-  category: WORKOUT_CATEGORY_BASE,
-  difficulty: WORKOUT_DIFFICULTY_MODERATE,
-});
+const longRide = makeWorkout(
+  "preset-long-ride",
+  5400,
+  { category: WORKOUT_CATEGORY_BASE, difficulty: WORKOUT_DIFFICULTY_MODERATE },
+  [ergStep(5400, 150)],
+);
 // Legacy/custom workout with no classification metadata at all.
-const legacy = makeWorkout("w1", 1800);
-const invalidMeta = makeWorkout("w2", 600, {
-  category: 999,
-  difficulty: 999,
-  description: "",
-});
+const legacy = makeWorkout("w1", 1800, {}, [ergStep(1800, 150)]);
+// Invalid metadata falls back to General, but difficulty is still computed.
+const invalidMeta = makeWorkout(
+  "w2",
+  600,
+  { category: 999, difficulty: 999, description: "" },
+  [ergStep(600, 150)],
+);
+// No timed steps: the only case where stored difficulty metadata is used.
+const metadataOnly = makeWorkout(
+  "w3",
+  0,
+  { category: WORKOUT_CATEGORY_GENERAL, difficulty: WORKOUT_DIFFICULTY_HARD },
+  [],
+);
 
 const LIBRARY: Workout[] = [
   warmup,
@@ -124,6 +153,7 @@ const LIBRARY: Workout[] = [
   longRide,
   legacy,
   invalidMeta,
+  metadataOnly,
 ];
 
 function filters(patch: Partial<WorkoutFilters> = {}): WorkoutFilters {
@@ -172,18 +202,34 @@ describe("workout filtering", () => {
     expect(LIBRARY.every((w) => workoutMatchesFilters(w, all))).toBe(true);
   });
 
-  it("filters by category, difficulty and duration independently and together", () => {
+  it("filters by category, effective difficulty (at default FTP 200 W) and duration independently and together", () => {
     expect(ids(filterWorkouts(LIBRARY, filters({ category: WORKOUT_CATEGORY_THRESHOLD })))).toEqual([
       "preset-threshold",
     ]);
     expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EASY })))).toEqual([
       "preset-warmup",
       "preset-recovery",
+      "w2",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE })))).toEqual([
+      "w1",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_HARD })))).toEqual([
+      "preset-sweetspot",
+      "preset-threshold",
+      "preset-alpine-climb",
+      "preset-mixed-race",
+      "preset-long-ride",
+      "w3",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME })))).toEqual([
+      "preset-anaerobic",
     ]);
     expect(ids(filterWorkouts(LIBRARY, filters({ duration: "under-20" })))).toEqual([
       "preset-warmup",
       "preset-recovery",
       "w2",
+      "w3",
     ]);
     expect(ids(filterWorkouts(LIBRARY, filters({ duration: "20-40" })))).toEqual([
       "preset-threshold",
@@ -217,16 +263,125 @@ describe("workout filtering", () => {
     ).toEqual([]);
   });
 
-  it("treats legacy/missing and invalid metadata as General + Moderate + no description", () => {
-    for (const w of [legacy, invalidMeta]) {
+  it("re-rates difficulty labels and filters when the rider FTP changes", () => {
+    // Higher FTP (250 W): the same fixed-watt sessions feel easier.
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EASY }), 250))).toEqual([
+      "preset-warmup",
+      "preset-recovery",
+      "w2",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }), 250))).toEqual([
+      "preset-sweetspot",
+      "preset-threshold",
+      "w1",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_HARD }), 250))).toEqual([
+      "preset-alpine-climb",
+      "preset-mixed-race",
+      "preset-long-ride",
+      "w3",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }), 250))).toEqual([
+      "preset-anaerobic",
+    ]);
+
+    // Lower FTP (150 W): sweet spot / threshold / long ride become Extreme.
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EASY }), 150))).toEqual([
+      "preset-warmup",
+      "preset-recovery",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }), 150))).toEqual([
+      "w2",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_HARD }), 150))).toEqual([
+      "preset-alpine-climb",
+      "preset-mixed-race",
+      "w1",
+      "w3",
+    ]);
+    expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }), 150))).toEqual([
+      "preset-sweetspot",
+      "preset-threshold",
+      "preset-anaerobic",
+      "preset-long-ride",
+    ]);
+
+    // Out-of-range/non-finite FTP falls back to the preference clamp/default.
+    expect(workoutMatchesFilters(sweetSpot, filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }), 10)).toBe(
+      true,
+    );
+    expect(workoutMatchesFilters(sweetSpot, filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }), Number.NaN)).toBe(
+      false,
+    );
+  });
+
+  it("uses computed difficulty for legacy/invalid metadata and stored difficulty only as a no-step fallback", () => {
+    for (const w of [legacy, invalidMeta, metadataOnly]) {
       expect(workoutMatchesFilters(w, filters({ category: WORKOUT_CATEGORY_GENERAL }))).toBe(true);
-      expect(workoutMatchesFilters(w, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }))).toBe(true);
       expect(workoutMatchesFilters(w, filters({ category: WORKOUT_CATEGORY_THRESHOLD }))).toBe(false);
-      expect(workoutMatchesFilters(w, filters({ difficulty: WORKOUT_DIFFICULTY_HARD }))).toBe(false);
     }
+    // Legacy/invalid metadata no longer forces Moderate: steps decide.
+    expect(workoutMatchesFilters(legacy, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }))).toBe(true);
+    expect(workoutMatchesFilters(invalidMeta, filters({ difficulty: WORKOUT_DIFFICULTY_EASY }))).toBe(true);
+    expect(workoutMatchesFilters(invalidMeta, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }))).toBe(false);
+    // No timed steps -> saved Hard metadata is the safe fallback.
+    expect(workoutMatchesFilters(metadataOnly, filters({ difficulty: WORKOUT_DIFFICULTY_HARD }))).toBe(true);
+    expect(workoutMatchesFilters(metadataOnly, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }))).toBe(false);
     expect(
       ids(filterWorkouts(LIBRARY, filters({ category: WORKOUT_CATEGORY_GENERAL }))),
-    ).toEqual(["w1", "w2"]);
+    ).toEqual(["w1", "w2", "w3"]);
+  });
+});
+
+describe("difficulty facets", () => {
+  it("counts effective difficulty across the library at the rider FTP", () => {
+    expect(difficultyFacetCounts(LIBRARY, filters(), 200)).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 3,
+      [WORKOUT_DIFFICULTY_MODERATE]: 1,
+      [WORKOUT_DIFFICULTY_HARD]: 6,
+      [WORKOUT_DIFFICULTY_EXTREME]: 1,
+    });
+    expect(difficultyFacetCounts(LIBRARY, filters(), 250)).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 3,
+      [WORKOUT_DIFFICULTY_MODERATE]: 3,
+      [WORKOUT_DIFFICULTY_HARD]: 4,
+      [WORKOUT_DIFFICULTY_EXTREME]: 1,
+    });
+    expect(difficultyFacetCounts(LIBRARY, filters(), 150)).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 2,
+      [WORKOUT_DIFFICULTY_MODERATE]: 1,
+      [WORKOUT_DIFFICULTY_HARD]: 4,
+      [WORKOUT_DIFFICULTY_EXTREME]: 4,
+    });
+  });
+
+  it("respects category and duration filters but ignores the active difficulty chip", () => {
+    expect(
+      difficultyFacetCounts(LIBRARY, filters({ category: WORKOUT_CATEGORY_BASE }), 200),
+    ).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 0,
+      [WORKOUT_DIFFICULTY_MODERATE]: 0,
+      [WORKOUT_DIFFICULTY_HARD]: 1,
+      [WORKOUT_DIFFICULTY_EXTREME]: 0,
+    });
+    expect(difficultyFacetCounts(LIBRARY, filters({ duration: "under-20" }), 200)).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 3,
+      [WORKOUT_DIFFICULTY_MODERATE]: 0,
+      [WORKOUT_DIFFICULTY_HARD]: 1,
+      [WORKOUT_DIFFICULTY_EXTREME]: 0,
+    });
+    expect(
+      difficultyFacetCounts(
+        LIBRARY,
+        filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME, category: WORKOUT_CATEGORY_SPRINT }),
+        200,
+      ),
+    ).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 0,
+      [WORKOUT_DIFFICULTY_MODERATE]: 0,
+      [WORKOUT_DIFFICULTY_HARD]: 0,
+      [WORKOUT_DIFFICULTY_EXTREME]: 1,
+    });
   });
 });
 
@@ -244,9 +399,9 @@ describe("workout grouping and library selection", () => {
       "warmup",
       "general",
     ]);
-    expect(groups.map((g) => g.workouts.length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 2]);
+    expect(groups.map((g) => g.workouts.length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 3]);
     // General is last and holds the legacy workouts in library order.
-    expect(ids(groups[groups.length - 1].workouts)).toEqual(["w1", "w2"]);
+    expect(ids(groups[groups.length - 1].workouts)).toEqual(["w1", "w2", "w3"]);
     expect(groups[0].workouts[0].id).toBe("preset-long-ride");
     // Category metadata matches the core catalog labels.
     expect(groups.map((g) => g.category.id)).toEqual(
@@ -266,17 +421,69 @@ describe("workout grouping and library selection", () => {
     expect(groupWorkouts([])).toEqual([]);
   });
 
-  it("selectWorkoutLibrary reports totals, shown count and active filters", () => {
+  it("selectWorkoutLibrary reports totals, shown count, FTP, facet counts and active filters", () => {
     const result = selectWorkoutLibrary(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_HARD }));
-    expect(result.total).toBe(10);
-    expect(result.shown).toBe(3);
+    expect(result.total).toBe(11);
+    expect(result.shown).toBe(6);
     expect(result.activeFilters).toBe(1);
-    expect(result.groups.map((g) => g.category.key)).toEqual(["threshold", "climb", "mixed"]);
+    expect(result.ftpW).toBe(200);
+    expect(result.difficultyCounts[WORKOUT_DIFFICULTY_HARD]).toBe(6);
+    expect(result.groups.map((g) => g.category.key)).toEqual([
+      "base",
+      "sweet-spot",
+      "threshold",
+      "climb",
+      "mixed",
+      "general",
+    ]);
     expect(result.groups.flatMap((g) => ids(g.workouts))).toEqual([
+      "preset-long-ride",
+      "preset-sweetspot",
       "preset-threshold",
       "preset-alpine-climb",
       "preset-mixed-race",
+      "w3",
     ]);
+
+    // Same filter at a higher FTP re-groups the softened sessions.
+    const higher = selectWorkoutLibrary(
+      LIBRARY,
+      filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
+      250,
+    );
+    expect(higher.ftpW).toBe(250);
+    expect(higher.shown).toBe(4);
+    expect(higher.groups.map((g) => g.category.key)).toEqual(["base", "climb", "mixed", "general"]);
+    expect(higher.groups.flatMap((g) => ids(g.workouts))).toEqual([
+      "preset-long-ride",
+      "preset-alpine-climb",
+      "preset-mixed-race",
+      "w3",
+    ]);
+
+    // Lower FTP promotes more sessions to Extreme.
+    const lower = selectWorkoutLibrary(
+      LIBRARY,
+      filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }),
+      150,
+    );
+    expect(lower.shown).toBe(4);
+    expect(lower.groups.map((g) => g.category.key)).toEqual([
+      "base",
+      "sweet-spot",
+      "threshold",
+      "sprint",
+    ]);
+    expect(lower.groups.flatMap((g) => ids(g.workouts))).toEqual([
+      "preset-long-ride",
+      "preset-sweetspot",
+      "preset-threshold",
+      "preset-anaerobic",
+    ]);
+
+    // FTP is clamped to the rider-preference bounds (50–600 W).
+    expect(selectWorkoutLibrary(LIBRARY, filters(), 1000).ftpW).toBe(600);
+    expect(selectWorkoutLibrary(LIBRARY, filters(), Number.NaN).ftpW).toBe(200);
 
     const none = selectWorkoutLibrary(
       LIBRARY,

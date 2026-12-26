@@ -3,6 +3,7 @@
 // persistence/validation authority stays in the backend. The creator supports
 // both data-entry and drag & drop map modes over the exact same draft.
 import {
+  DEFAULT_RIDER_FTP_W,
   MAX_WORKOUT_DESCRIPTION_LEN,
   WORKOUT_CATEGORIES,
   WORKOUT_DIFFICULTIES,
@@ -13,6 +14,8 @@ import {
   workoutCategoryInfo,
   workoutClassification,
   workoutDifficultyInfo,
+  workoutEffort,
+  workoutEffortSummary,
   type Workout,
 } from "@caferide/core";
 import {
@@ -22,6 +25,7 @@ import {
   formatStepTarget,
   formatStepTargetWithMode,
 } from "../app/format";
+import { loadPreferences, onPreferencesChange } from "../app/preferences";
 import type { AppState, AppStore } from "../app/store";
 import { drawPowerProfile } from "../components/power-profile";
 import {
@@ -36,7 +40,6 @@ import {
   reorderStepToGap,
   setDraftCategory,
   setDraftDescription,
-  setDraftDifficulty,
   setDraftName,
   setStepMode,
   summarizeDraft,
@@ -45,6 +48,7 @@ import {
   updateStep,
   validateDraft,
   validateDraftIssues,
+  withDerivedDifficulty,
   type DraftStep,
   type DraftStepInput,
   type StepTemplate,
@@ -56,6 +60,7 @@ import {
   selectWorkoutLibrary,
   workoutDurationS,
   type DurationBucketId,
+  type WorkoutDifficultyCounts,
   type WorkoutFilters,
   type WorkoutGroup,
 } from "./workouts/workout-filters";
@@ -78,6 +83,7 @@ interface EditorEls {
   descriptionField: HTMLElement;
   descriptionInput: HTMLInputElement;
   summaryEl: HTMLElement;
+  difficultyEl: HTMLElement;
   chartCanvas: HTMLCanvasElement;
   viewEl: HTMLElement;
   saveBtn: HTMLButtonElement;
@@ -137,6 +143,8 @@ export class WorkoutsScreen {
   private saving = false;
   private filters: WorkoutFilters = clearWorkoutFilters();
   private pendingFilterFocus: string | null = null;
+  /** Rider FTP used for effective difficulty labels (Settings → Rider). */
+  private ftpW: number = DEFAULT_RIDER_FTP_W;
 
   private editor: EditorEls | null = null;
   private editorMode: EditorMode = "data";
@@ -183,6 +191,7 @@ export class WorkoutsScreen {
     const emptyNewBtn = this.el.querySelector("[data-new-workout]");
     this.newBtn.addEventListener("click", onNew);
     emptyNewBtn?.addEventListener("click", onNew);
+    this.ftpW = loadPreferences().ftpW;
     this.disposers.push(
       () => this.newBtn.removeEventListener("click", onNew),
       () => emptyNewBtn?.removeEventListener("click", onNew),
@@ -190,6 +199,13 @@ export class WorkoutsScreen {
         ["connected", "workoutLibrary", "workoutState"],
         (state, prev) => this.sync(state, prev),
       ),
+      onPreferencesChange((prefs) => {
+        if (prefs.ftpW === this.ftpW) return;
+        this.ftpW = prefs.ftpW;
+        // Re-rate every label, facet count and the active filter live.
+        if (this.draft) this.refreshChrome();
+        else this.renderLibrary();
+      }),
     );
     this.sync(store.state);
   }
@@ -259,8 +275,13 @@ export class WorkoutsScreen {
     this.emptyEl.hidden = this.workouts.length > 0;
     if (this.workouts.length === 0) return;
 
-    const result = selectWorkoutLibrary(this.workouts, this.filters);
-    const controls = this.buildLibraryControls(result.total, result.shown, result.activeFilters);
+    const result = selectWorkoutLibrary(this.workouts, this.filters, this.ftpW);
+    const controls = this.buildLibraryControls(
+      result.total,
+      result.shown,
+      result.activeFilters,
+      result.difficultyCounts,
+    );
     this.listEl.append(controls);
     this.restoreFilterFocus(controls);
 
@@ -286,6 +307,7 @@ export class WorkoutsScreen {
     total: number,
     shown: number,
     activeFilters: number,
+    difficultyCounts: WorkoutDifficultyCounts,
   ): HTMLElement {
     const controls = div("library-controls");
     controls.setAttribute("role", "region");
@@ -344,8 +366,11 @@ export class WorkoutsScreen {
       "wk-filter-difficulty",
       "difficulty",
       [
-        { value: "all", label: "All" },
-        ...WORKOUT_DIFFICULTIES.map((d) => ({ value: String(d.id), label: d.label })),
+        { value: "all", label: `All (${shown})` },
+        ...WORKOUT_DIFFICULTIES.map((d) => ({
+          value: String(d.id),
+          label: `${d.label} (${difficultyCounts[d.id] ?? 0})`,
+        })),
       ],
       String(this.filters.difficulty),
       (value) => {
@@ -374,12 +399,17 @@ export class WorkoutsScreen {
     );
 
     const status = div("filter-status");
+    const statusInfo = div("filter-status-info");
     const countEl = span(
       "filter-count",
       `Showing ${shown} of ${total} workout${total === 1 ? "" : "s"}`,
     );
     countEl.setAttribute("aria-live", "polite");
-    status.append(countEl);
+    const ftpNote = span("filter-ftp-note", `Labels for FTP ${this.ftpW} W`);
+    ftpNote.title =
+      "Difficulty labels are computed from each workout's targets relative to your rider FTP (Settings → Rider).";
+    statusInfo.append(countEl, ftpNote);
+    status.append(statusInfo);
     if (activeFilters > 0) {
       const clearBtn = makeButton(
         activeFilters === 1 ? "Clear filter" : `Clear ${activeFilters} filters`,
@@ -404,7 +434,7 @@ export class WorkoutsScreen {
     const heading = document.createElement("h3");
     heading.textContent = "No workouts match these filters";
     const copy = document.createElement("p");
-    copy.textContent = `None of the ${total} saved workout${total === 1 ? "" : "s"} fit the selected category, difficulty and time. Try clearing a filter.`;
+    copy.textContent = `None of the ${total} saved workout${total === 1 ? "" : "s"} fit the selected category, difficulty (at FTP ${this.ftpW} W) and time. Try clearing a filter.`;
     const clearBtn = makeButton("Clear filters", { className: "primary" });
     clearBtn.addEventListener("click", () => {
       this.pendingFilterFocus = "category:all";
@@ -440,7 +470,8 @@ export class WorkoutsScreen {
     const summary = summarizeSteps(w.steps);
     const meta = workoutClassification(w);
     const category = workoutCategoryInfo(meta.category);
-    const difficulty = workoutDifficultyInfo(meta.difficulty);
+    const effort = workoutEffort(w, this.ftpW);
+    const difficulty = workoutDifficultyInfo(effort.difficulty);
     const isActive = w.id === this.activeId;
     item.classList.toggle("active", isActive);
     if (isActive) item.dataset.active = "true";
@@ -469,7 +500,8 @@ export class WorkoutsScreen {
       `badge difficulty-badge diff-${difficulty.key}`,
       difficulty.label,
     );
-    difficultyBadge.title = `Difficulty: ${difficulty.label}`;
+    difficultyBadge.title = `Effective difficulty at FTP ${this.ftpW} W: ${workoutEffortSummary(effort)}`;
+    difficultyBadge.dataset.difficulty = difficulty.key;
     const badges = div("workout-badges");
     badges.append(
       categoryBadge,
@@ -495,7 +527,15 @@ export class WorkoutsScreen {
         `${formatGradePct(summary.gradeMinCentiPct)} → ${formatGradePct(summary.gradeMaxCentiPct)}`,
       );
     }
+    if (effort.source === "steps") {
+      metaParts.push(
+        `IF ${effort.intensity.toFixed(2)}`,
+        `Peak ${Math.round(effort.peakIntensity * 100)}% FTP`,
+        `Load ${Math.round(effort.stressScore)}`,
+      );
+    }
     metaLine.textContent = metaParts.join(" · ");
+    metaLine.title = workoutEffortSummary(effort);
     info.append(metaLine);
 
     const canvas = document.createElement("canvas");
@@ -681,25 +721,13 @@ export class WorkoutsScreen {
     });
     categoryField.append(categoryLabel, categorySelect);
 
-    const difficultyField = document.createElement("label");
-    difficultyField.className = "field meta-field";
-    difficultyField.htmlFor = "wk-difficulty";
-    const difficultyLabel = span("field-label", "Difficulty");
-    const difficultySelect = document.createElement("select");
-    difficultySelect.id = "wk-difficulty";
-    for (const difficulty of WORKOUT_DIFFICULTIES) {
-      const opt = document.createElement("option");
-      opt.value = String(difficulty.id);
-      opt.textContent = difficulty.label;
-      difficultySelect.append(opt);
-    }
-    difficultySelect.value = String(draft.difficulty);
-    difficultySelect.addEventListener("change", () => {
-      if (!this.draft) return;
-      this.draft = setDraftDifficulty(this.draft, Number(difficultySelect.value));
-      this.onDraftEdited();
-    });
-    difficultyField.append(difficultyLabel, difficultySelect);
+    // Difficulty is derived live from the step targets at the rider's FTP; the
+    // free-form selector is gone so labels cannot be misassigned.
+    const difficultyField = div("field meta-field difficulty-field");
+    const difficultyLabel = span("field-label", "Difficulty (auto)");
+    const difficultyEl = div("difficulty-readout");
+    difficultyEl.id = "wk-difficulty";
+    difficultyField.append(difficultyLabel, difficultyEl);
 
     const descriptionField = document.createElement("label");
     descriptionField.className = "field meta-field description-field";
@@ -760,6 +788,7 @@ export class WorkoutsScreen {
       descriptionField,
       descriptionInput,
       summaryEl,
+      difficultyEl,
       chartCanvas,
       viewEl,
       saveBtn,
@@ -799,6 +828,7 @@ export class WorkoutsScreen {
       addSummary(`SIM ${gradeText}`);
     }
 
+    this.renderDifficultyReadout(ed.difficultyEl, draft);
     drawPowerProfile(ed.chartCanvas, draft.steps);
 
     const issues = validateDraftIssues(draft);
@@ -833,6 +863,23 @@ export class WorkoutsScreen {
     } else {
       this.setEditorError("");
     }
+  }
+
+  private renderDifficultyReadout(el: HTMLElement, draft: WorkoutDraft): void {
+    const effort = workoutEffort(
+      { steps: draft.steps, difficulty: draft.difficulty },
+      this.ftpW,
+    );
+    const info = workoutDifficultyInfo(effort.difficulty);
+    el.innerHTML = "";
+    const badge = span(`badge difficulty-badge diff-${info.key}`, info.label);
+    const noteText =
+      effort.source === "steps"
+        ? `${Math.round(effort.averageIntensity * 100)}% FTP avg · IF ${effort.intensity.toFixed(2)} · Peak ${Math.round(effort.peakIntensity * 100)}% FTP`
+        : "Add timed steps to compute";
+    const note = span("difficulty-note", noteText);
+    el.title = `${workoutEffortSummary(effort)} — computed from step targets at FTP ${this.ftpW} W (change in Settings → Rider)`;
+    el.append(badge, note);
   }
 
   private renderActiveView(): void {
@@ -1563,6 +1610,6 @@ export class WorkoutsScreen {
       this.editor.saveBtn.disabled = true;
       this.editor.saveBtn.textContent = "Saving…";
     }
-    this.callbacks.onSave(toWorkout(draft));
+    this.callbacks.onSave(toWorkout(withDerivedDifficulty(draft, this.ftpW)));
   }
 }

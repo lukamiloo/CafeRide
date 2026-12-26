@@ -52,21 +52,29 @@ Use explicit labels while this is still being designed:
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
-- **Workouts library** — seeded sample catalog of **18 presets** covering all ten
+- **Workouts library** — seeded sample catalog of **33 presets** covering all ten
   training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
   VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
-  General for custom workouts, spanning Easy → Extreme and 5–90 minutes. Presets are
+  General for custom workouts, spanning Easy → Extreme and 5–120 minutes. Presets are
   fixed-watt ERG sessions (with ramps), SIM-gradient climbs/hills, or mixed ERG+SIM
-  (`Mixed Race Sim`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
-  Cards show the colored mixed ERG/SIM profile strip, **category / difficulty / time
-  badges**, a short focus description, mode and range meta (steps, mode label, SIM grade
-  range), Start / Edit / Delete, and an `active` badge while riding. Above the groups,
+  (`Mixed Race Sim`, `Low-Cadence Grind`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
+  **Difficulty labels are FTP-aware and stricter:** every card computes an effective
+  tier from its step targets relative to the rider's FTP preference (Settings → Rider,
+  default 200 W), so the same threshold session reads Hard at 200 W, Extreme at 150 W
+  and Moderate at 250 W. Cards show the colored mixed ERG/SIM profile strip,
+  **category / effective difficulty / time badges** (badge tooltip explains
+  `Hard · 88% FTP avg · IF 0.90 · Peak 125% FTP · Load 67`), a short focus description,
+  mode and range meta (steps, mode label, SIM grade range, `IF`, `Peak % FTP`, `Load`),
+  Start / Edit / Delete, and an `active` badge while riding. Above the groups,
   keyboard-friendly filter chips filter by **Category**, **Difficulty** (All / Easy /
-  Moderate / Hard / Extreme) and **Time** (Any length / ≤ 20 min / 20–40 min / 40–60 min /
-  60+ min). Matching workouts are grouped under category headings with a count and
-  blurb; a live “Showing X of Y” count, a clear-filters action and a dedicated
-  empty-filter state keep the library browsable. Filters reset to All after a successful
-  save so the new or updated workout is visible.
+  Moderate / Hard / Extreme, each with a live count for the current category/time
+  filters) and **Time** (Any length / ≤ 20 min / 20–40 min / 40–60 min / 60+ min), plus
+  an FTP context note (`Labels for FTP 200 W`). Matching workouts are grouped under
+  category headings with a count and blurb; a live “Showing X of Y” count, a
+  clear-filters action and a dedicated empty-filter state keep the library browsable.
+  Editing FTP in Settings re-rates badges, facet counts and active difficulty filters
+  live (no reload needed). Filters reset to All after a successful save so the new or
+  updated workout is visible.
 - **Universal workout creator [implemented]** — `New workout` / `Edit` opens a full-width
   creator with two synced authoring tabs over the same draft: **Data entry** (editable
   table of intervals: label, `mm:ss` duration, ERG power / SIM grade mode, start→end
@@ -77,9 +85,12 @@ Use explicit labels while this is still being designed:
   Grade Descent — with accessible button fallbacks). A live preview renders ERG power
   bars and SIM grade ramps as separate lanes; Save/Cancel unchanged. The creator also
   carries workout **classification metadata** — **Category** (General default for new
-  custom workouts), **Difficulty** (Moderate default) and an optional **Focus /
-  description** (max 160 characters) — with inline validation and safe defaults when
-  editing legacy workouts; presets stay read-only.
+  custom workouts), an auto-derived **Difficulty** readout (live effective tier + %FTP /
+  IF / peak preview computed from the draft steps and rider FTP; the free-form selector
+  is gone so labels cannot be misassigned) and an optional **Focus / description**
+  (max 160 characters) — with inline validation and safe defaults when editing legacy
+  workouts. Saving refreshes the stored difficulty to the derived tier at the current
+  FTP so stored metadata and the library label stay coherent.
 - **Ride screen** — Free Ride starts with a full-viewport **trail picker** ("Choose a
   trail") showing a pixel-art preview, difficulty/time, distance/climb/max grade and the
   full elevation profile for each finite route. After choosing, the **full-frame 16:9
@@ -168,7 +179,7 @@ Home → Workouts → New workout (or Edit on an existing workout)
 | Cadence target | `u8` rpm (`0` = no cue) |
 | Name / label | length-prefixed UTF-8 strings |
 | Category | `u8` (`workoutCategories`); `0` General default (legacy/uncategorized), `1`–`10` training categories |
-| Difficulty | `u8` (`workoutDifficulties`); `0` Easy, `1` Moderate (default), `2` Hard, `3` Extreme |
+| Difficulty | `u8` (`workoutDifficulties`); `0` Easy, `1` Moderate (default), `2` Hard, `3` Extreme — stored intent/fallback; the **displayed** label is the FTP-aware effective difficulty |
 | Description / focus | optional UTF-8 string; max 160 bytes, no `|` or newlines |
 
 Classification rules:
@@ -177,8 +188,19 @@ Classification rules:
   `description` metadata. Missing/unknown values on older stored files or old wire
   payloads load as `General` / `Moderate` / empty description; presets are read-only and
   carry accurate metadata.
-- The editor sets category, difficulty and description on the shared draft, so they
-  survive switching between Data entry and Drag & drop map and round-trip through Save.
+- **Effective difficulty (FTP-aware, stricter):** the library, filter chips/counts and
+  creator preview show a difficulty tier computed from the workout's timed steps
+  relative to the rider's FTP preference (`workoutEffort` / `effectiveWorkoutDifficulty`
+  in `@caferide/core`): time-weighted average %FTP, a 4th-power IF-like intensity, peak
+  %FTP, duration × intensity² load score and tier thresholds documented in §4.6. Stored
+  `difficulty` is persisted intent/fallback only — used when a workout has no timed
+  steps — so legacy/custom metadata can never make a hard session look Easy. The
+  numeric wire/store layout is unchanged.
+- The editor sets category and description on the shared draft, shows a live
+  auto-derived Difficulty readout (badge + `% FTP avg · IF · Peak`) instead of a manual
+  selector, keeps the draft's stored `difficulty` synced to the derived tier on Save,
+  and survives switching between Data entry / Drag & drop map and round-trip through
+  Save.
 - Backend validation stays authoritative: invalid category/difficulty ids, descriptions
   over 160 UTF-8 bytes or containing `|`/newlines are rejected with `ERR_WORKOUT_INVALID`.
 
@@ -245,9 +267,9 @@ overwrite an unfinished session.
 mixed **ERG power / SIM gradient** interval targets with ramps, a live dual-lane
 profile preview, validation, Save/Cancel, and backend persistence. Workouts also carry
 persisted classification metadata (category, difficulty, description) editable in the
-creator — see 4.6 — and the seeded library now ships a researched 18-preset catalog.
-Edge-drag duration resize, undo/redo, repeat groups and generators remain proposed
-below.
+creator — see 4.6 — and the seeded library now ships a researched 33-preset catalog
+with FTP-aware, stricter effective difficulty labels. Edge-drag duration resize,
+undo/redo, repeat groups and generators remain proposed below.
 
 ### 4.1 Goals
 
@@ -339,63 +361,161 @@ protocol tail fields, server validation/store, library UI and creator).
 | Field | Values | Default when absent/unknown | Where set |
 |---|---|---|---|
 | `category` | General, Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold, VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener | General (`0`) | Seeded presets; creator **Category** select; wire `SAVE_WORKOUT` trailing byte |
-| `difficulty` | Easy, Moderate, Hard, Extreme (ranks 1–4) | Moderate (`1`) | Seeded presets; creator **Difficulty** select; wire trailing byte |
+| `difficulty` | Easy, Moderate, Hard, Extreme (ranks 1–4) | Moderate (`1`) | Seeded presets (matched to the 200 W reference label); stored intent/fallback on custom workouts; derived from steps + FTP on Save via `withDerivedDifficulty`; wire trailing byte |
 | `description` | Short focus/outcome text, max 160 UTF-8 bytes, no `|`/newlines | empty string | Seeded presets; creator **Focus / description** input |
 
 - **Persistence:** `~/.caferide/workouts` writes `W|<id>|<name>|<category>|<difficulty>|<description>`;
   older `W|<id>|<name>` files and legacy `S` step rows load with safe defaults; old
-  readers ignore the extra `W` fields.
+  readers ignore the extra `W` fields. The displayed difficulty is **not** read blindly
+  from this field: it is computed from the steps + rider FTP (stored difficulty is the
+  fallback when there are no timed steps).
 - **Wire:** `SAVE_WORKOUT` appends `category:u8, difficulty:u8, description_str` only
   when non-default (legacy frames stay byte-identical); `WORKOUT_LIST` appends an
   additive `meta_count:u8` + per-workout metadata block after the step records so older
   decoders ignore it and newer decoders default legacy frames. See `docs/protocol.md`.
+  The wire/store layout is unchanged by FTP-aware difficulty.
 - **Library filtering/grouping:** pure helpers in
   `screens/workouts/workout-filters.ts` (`workoutDurationS`, `durationBucketFor`,
-  `workoutMatchesFilters`, `filterWorkouts`, `groupWorkouts`, `selectWorkoutLibrary`,
-  `activeFilterCount`, `clearWorkoutFilters`) drive the screen and unit tests. Time
+  `workoutMatchesFilters`, `filterWorkouts`, `difficultyFacetCounts`, `groupWorkouts`,
+  `selectWorkoutLibrary`, `activeFilterCount`, `clearWorkoutFilters`) drive the screen
+  and unit tests. `workoutMatchesFilters`, `filterWorkouts`, `difficultyFacetCounts` and
+  `selectWorkoutLibrary` take an optional `ftpW` (default `DEFAULT_RIDER_FTP_W = 200`,
+  clamped 50–600) and match/count/tier workouts using **effective** difficulty
+  (`effectiveWorkoutDifficulty(workout, ftpW)`), never raw `meta.difficulty`. Time
   buckets: ≤ 20 min (≤ 1200 s), 20–40 min (> 1200–2400 s), 40–60 min (> 2400–3600 s),
   60+ min (> 3600 s). Grouping follows the category catalog order with General last;
-  empty groups are omitted.
-- **Creator UX:** a metadata row under the name/summary holds the Category select,
-  Difficulty select and Focus / description input. Changes update the shared draft
-  immediately (so both authoring tabs and Save see them); description issues highlight
-  inline with `aria-invalid` and appear in the editor error line after Save validation.
-  Category/difficulty/description are validated deterministically in
-  `workout-draft.ts` and again in the backend.
+  empty groups are omitted. `selectWorkoutLibrary` also returns `ftpW` and
+  `difficultyCounts` (per-tier counts after the category/time filters, ignoring the
+  active difficulty chip) so difficulty chips show live counts like `Hard (9)`.
+- **Creator UX:** a metadata row under the name/summary holds the Category select, an
+  auto-derived **Difficulty (auto)** readout and the Focus / description input. The
+  readout (badge + `% FTP avg · IF · Peak % FTP`, with the full summary in its tooltip)
+  updates live as steps change and whenever FTP changes; the free-form difficulty
+  selector was removed so labels cannot be misassigned. On Save, `withDerivedDifficulty`
+  writes the derived tier into the stored `difficulty` field at the current FTP (with no
+  timed steps the validated fallback is kept). Category/difficulty/description are
+  validated deterministically in `workout-draft.ts` and again in the backend.
 
-**Seeded sample catalog (default 200 W FTP, fixed watts, `preset-*` ids)**
+**FTP-aware effective difficulty model (`packages/core/src/workout-effort.ts`)**
 
-Researched against standard cycling workout structures: sweet-spot blocks (2–3 × 8–20
-min just below FTP), classic threshold intervals (2–3 × 8–12 min at FTP), over-unders
-(above/below FTP alternations), VO2 max sets (30/15 short-short and 4–5 min efforts),
-neuromuscular sprints (15 s with full recovery), anaerobic repeats (1 min hard with long
-recovery), plus endurance/tempo/base progressions and SIM-gradient climbing sessions.
+The user complaint was that labels were assigned too generously and ignored the rider.
+`workoutEffort(workout, ftpW)` computes (pure, tested in
+`tests/app/workout-effort.test.ts`):
+
+| Metric | Definition |
+|---|---|
+| `durationS` | Sum of positive, finite step durations |
+| `averageIntensity` | Duration-weighted average of each step's midpoint intensity as a fraction of FTP |
+| `intensity` (IF-like) | 4th root of the duration-weighted 4th-power mean step intensity (ramps integrated analytically) |
+| `peakIntensity` | Highest endpoint intensity across ERG targets / estimated SIM grades |
+| `stressScore` (Load) | `(durationS / 3600) × intensity² × 100` — a TSS-like workload score |
+| `difficulty` | Effective `WORKOUT_DIFFICULTY_*` tier from the mapping below |
+| `source` | `"steps"` when computed from timed targets, `"metadata"` fallback otherwise |
+
+- **ERG steps:** intensity = target watts ÷ rider FTP (default 200 W, clamped 50–600 W
+  like the preference). For a ramp `a → b` the time-weighted average is `(a + b) / 2`
+  and the 4th-power mean is `(a⁴ + a³b + a²b² + ab³ + b⁴) / 5`. Higher FTP lowers every
+  ERG intensity/load (labels soften); lower FTP raises them (labels harden).
+- **SIM steps:** no power target exists, so effort is estimated from grade severity:
+  `clamp(58 + 7.5 × gradePct, 30, 180)` % of FTP (0% ≈ 58%, +1% ≈ 65.5%, +4% ≈ 88%,
+  +8% ≈ 118%, +10% ≈ 133%; steep descents clamp to 30%). Ramps use both grade
+  endpoints. SIM-only sessions are therefore grade/duration-driven and do **not** shift
+  with FTP preference (documented limitation until more personalization/tracking lands).
+- **Mixed workouts:** ERG and SIM steps are combined by time with the same weighting.
+- **Zero/invalid rows:** zero, negative or non-finite durations are ignored; negative
+  or non-finite powers clamp to 0. A workout with no timed steps falls back to the
+  stored/normalized `difficulty` metadata (`source: "metadata"`, summary
+  `Hard · saved difficulty (no timed steps)`), so legacy/custom payloads stay safe.
+- **Tier mapping (stricter than the old static labels):**
+  1. **Extreme** when (`stress ≥ 90` and `intensity ≥ 0.85`) or (`intensity ≥ 1.0` and
+     `stress ≥ 75`);
+  2. else **Hard** when `stress ≥ 40` or (`peak ≥ 1.0` and `stress ≥ 25`);
+  3. else **Moderate** when `stress ≥ 15` or (`peak ≥ 0.85` and `stress ≥ 8`);
+  4. else **Easy**.
+
+  Rationale: load (`stress`) scales with duration × intensity², so a 30-minute Zone 2
+  spin stays Moderate while a 60-minute Zone 2 ride (≈53 load) is Hard; a very long
+  low-intensity ride stays Hard because stress-driven Extreme also requires IF ≥ 0.85.
+  Threshold / sweet spot sessions land Hard, a classic VO2 5×4 (IF ≈ 1.03, load ≈ 83)
+  and anaerobic 8×1 are Extreme, while a short race-day opener (peak 130% FTP, load ≈ 18)
+  stays Moderate. Changing FTP moves the same fixed-watt workout across tiers (2×10
+  threshold: Extreme at 150 W, Hard at 200 W, Moderate at 250 W). Thresholds are exported
+  as `WORKOUT_EFFORT_CALIBRATION`.
+
+| FTP | Easy | Moderate | Hard | Extreme |
+|---:|---:|---:|---:|---:|
+| 150 W | 2 | 3 | 3 | 25 |
+| 200 W (default) | 3 | 4 | 23 | 3 |
+| 250 W | 3 | 14 | 15 | 1 |
+
+(Distribution across the 33 seeded presets; the catalog is deliberately stricter at the
+200 W reference and softens for stronger riders.)
+
+**Seed version 3 migration (already-migrated libraries):**
+
+- The store header is now `V|3` (`kWorkoutSeedVersion = 3`) and every preset in
+  `server/src/workout_store.cpp` carries `introduced_version` (`1` starter, `2` first
+  expanded catalog, `3` variety catalog).
+- On load, migration only appends catalog entries with `introduced_version > seedVersion`
+  (file without `V` = v1): **v1 files** gain the 15 v2 + 15 v3 presets while keeping
+  legacy v1 preset steps/names, filling missing classification metadata on untouched
+  legacy rows and never resurrecting deleted legacy presets; **v2 files** gain only the
+  15 v3 presets — deleted v2 presets stay deleted and edited preset names/steps/metadata
+  plus custom workouts are preserved; **v3 files** are never re-seeded. After migration
+  `V|3` is saved, so later deletions stick.
+
+**Seeded sample catalog (default 200 W FTP, fixed watts, `preset-*` ids, seed v3 = 33 presets)**
+
+Researched against standard cycling workout structures: sweet-spot blocks (2–4 × 8–15
+min just below FTP), classic threshold intervals (2–3 × 8–20 min at FTP), over-unders
+(above/below FTP alternations and sweet-spot over-unders), VO2 max sets (30/15
+short-short, 40/20 micro-intervals and 4–5 min efforts), neuromuscular sprints (10–15 s
+with full recovery), anaerobic repeats and microbursts, plus cadence drills, endurance/
+tempo progressions, threshold and sweet-spot staircases/ramps and SIM-gradient climbing
+sessions (including a mountain up-and-down and a mixed ERG+SIM low-cadence grind).
+Difficulty below is the stored metadata, matched to the effective tier at the 200 W
+reference FTP.
 
 | Preset ID | Name | Category | Difficulty | Duration | Steps | Target type & structure |
 |---|---|---|---|---|---:|---|
 | `preset-warmup` | Warm Up | Warm-up / Opener | Easy | 5:00 | 2 | ERG · 75 W easy spin → 75–150 W build |
 | `preset-opener` | Race Day Opener | Warm-up / Opener | Moderate | 18:30 | 7 | ERG · warm-up, 2 min @ 175 W, 2 min @ 200 W, 30 s surge @ 260 W |
 | `preset-recovery` | Active Recovery Spin | Recovery | Easy | 20:00 | 3 | ERG · 80–110 W easy spin ramps |
-| `preset-endurance` | Zone 2 Endurance | Base / Endurance | Moderate | 64:00 | 5 | ERG · 140–145 W endurance with a 10 min cadence lift |
-| `preset-long-ride` | Long Ride 90 | Base / Endurance | Moderate | 90:00 | 6 | ERG · 145 W endurance, 10 min @ 165 W tempo, 150–160 W build |
-| `preset-tempo` | Tempo Cruise | Tempo | Moderate | 46:00 | 7 | ERG · 3 × 10 min @ 170 W |
-| `preset-sweetspot` | Sweet Spot | Sweet Spot | Moderate | 42:00 | 8 | ERG · 3 × 8 min @ 175 W |
+| `preset-endurance` | Zone 2 Endurance | Base / Endurance | Hard | 64:00 | 5 | ERG · 140–145 W endurance with a 10 min cadence lift |
+| `preset-long-ride` | Long Ride 90 | Base / Endurance | Hard | 90:00 | 6 | ERG · 145 W endurance, 10 min @ 165 W tempo, 150–160 W build |
+| `preset-tempo` | Tempo Cruise | Tempo | Hard | 46:00 | 7 | ERG · 3 × 10 min @ 170 W |
+| `preset-sweetspot` | Sweet Spot | Sweet Spot | Hard | 42:00 | 8 | ERG · 3 × 8 min @ 175 W |
 | `preset-threshold` | 2x10 Threshold | Threshold | Hard | 32:00 | 5 | ERG · 2 × 10 min @ 200 W |
 | `preset-overunders` | Over-Under Threshold | Threshold | Hard | 52:00 | 28 | ERG · 3 × 4 × (1 min @ 215 W / 2 min @ 185 W) |
 | `preset-ftp-builder` | FTP Builder 3x12 | Threshold | Hard | 56:00 | 7 | ERG · 3 × 12 min @ 205 W |
 | `preset-vo2-short` | VO2 Max 30/15s | VO2 Max | Hard | 33:00 | 45 | ERG · 2 × 10 × (30 s @ 260 W / 15 s @ 120 W) |
-| `preset-vo2-long` | VO2 Max 5x4 | VO2 Max | Hard | 47:00 | 12 | ERG · 5 × 4 min @ 250 W |
+| `preset-vo2-long` | VO2 Max 5x4 | VO2 Max | Extreme | 47:00 | 12 | ERG · 5 × 4 min @ 250 W |
 | `preset-sprint` | Sprint Starts 6x15s | Sprint / Anaerobic | Hard | 29:00 | 14 | ERG · 6 × 15 s @ 480 W with 2:45 recovery |
 | `preset-anaerobic` | Anaerobic Power 8x1 | Sprint / Anaerobic | Extreme | 40:00 | 18 | ERG · 8 × 1 min @ 350 W with 2:30 recovery |
 | `preset-rolling-hills` | Rolling Hills | Climb / Gradient | Moderate | 34:00 | 17 | SIM · 5 rolling ramps 0.5% ↔ 4.5% (peaks +4.50%) |
-| `preset-alpine-climb` | Alpine Climb | Climb / Gradient | Hard | 56:00 | 7 | SIM · 0% → +10.00% climb then descent to −4.00% |
+| `preset-alpine-climb` | Alpine Climb | Climb / Gradient | Extreme | 56:00 | 7 | SIM · 0% → +10.00% climb then descent to −4.00% |
 | `preset-hill-repeats` | Hill Repeats | Climb / Gradient | Moderate | 18:30 | 8 | SIM · 3 × 90 s @ +5.00% → +8.00% with valley spins |
 | `preset-mixed-race` | Mixed Race Sim | Mixed / Race | Hard | 37:30 | 9 | Mixed · ERG warm-up/surges/sprint finish + SIM rolling road, climb and descent |
+| `preset-recovery-spin-10` | Ten-Minute Flush | Recovery | Easy | 10:00 | 3 | ERG · 80–100 W easy spin ramps (seed v3) |
+| `preset-cadence-drills` | Cadence Drill Spin | Base / Endurance | Moderate | 45:00 | 18 | ERG · 4 × (3 min @ 140 W 102 rpm / 90 s easy / 3 min @ 150 W 72 rpm torque / 90 s easy) (v3) |
+| `preset-progressive-long-ride` | Progressive Long Ride | Base / Endurance | Hard | 120:00 | 8 | ERG · 2 h: 145 W endurance → 160/166 W tempo blocks → 158–175 W build (v3) |
+| `preset-tempo-surges` | Tempo With Surges | Tempo | Hard | 52:00 | 28 | ERG · 3 × 4 × (2:30 @ 168 W / 0:30 surge @ 215 W) (v3) |
+| `preset-sweetspot-2x15` | Sweet Spot 2x15 | Sweet Spot | Hard | 44:00 | 5 | ERG · 2 × 15 min @ 175 W with 4 min recoveries (v3) |
+| `preset-sweetspot-overunders` | Sweet Spot Over-Under | Sweet Spot | Hard | 43:00 | 22 | ERG · 3 × 3 × (2 min @ 190 W / 1 min @ 165 W) (v3) |
+| `preset-sweetspot-staircase` | Sweet Spot Staircase | Sweet Spot | Hard | 41:00 | 11 | ERG · 5 × 5 min ascending 158 → 166 → 174 → 182 → 190 W with 90 s recoveries (v3) |
+| `preset-threshold-2x20` | Threshold 2x20 | Threshold | Hard | 56:00 | 5 | ERG · 2 × 20 min @ 200–202 W with 5 min recovery (v3) |
+| `preset-threshold-ramps` | Threshold Ramps | Threshold | Hard | 44:00 | 7 | ERG · ascending 185→215 W, descending 215→185 W, final 190→220 W ramp (v3) |
+| `preset-vo2-4x4` | VO2 Max 4x4 | VO2 Max | Hard | 39:00 | 10 | ERG · 4 × 4 min @ 250 W with 3 min recoveries (v3) |
+| `preset-vo2-40-20` | VO2 40/20 Micros | VO2 Max | Hard | 34:00 | 37 | ERG · 2 × 8 × (40 s @ 270 W / 20 s @ 110 W) (v3) |
+| `preset-neuro-sprints` | Neuromuscular Sprints | Sprint / Anaerobic | Hard | 32:00 | 18 | ERG · 8 × 10 s @ 500 W with 2:20 full recovery (v3) |
+| `preset-microbursts` | Microbursts 2x8 | Sprint / Anaerobic | Hard | 31:00 | 35 | ERG · 2 × 8 × (20 s @ 330 W / 40 s @ 120 W) with 3 min set recovery (v3) |
+| `preset-mountain-updown` | Mountain Up & Down | Climb / Gradient | Hard | 59:00 | 7 | SIM · 0% → +10.00% climb, crest, descent to −5.00%, valley return (v3) |
+| `preset-low-cadence-grind` | Low-Cadence Grind | Climb / Gradient | Hard | 46:00 | 11 | Mixed · 3 × (6 min ERG @ 175 W 55 rpm + 4 min SIM 4% → 7% + 2 min ERG easy spin) (v3) |
 
-All 18 presets pass `validate_workout()` (≤ 100 steps, 1–3600 s steps, ≤ 48-byte names,
+All 33 presets pass `validate_workout()` (≤ 100 steps, 1–3600 s steps, ≤ 48-byte names,
 ≤ 32-byte labels, 0–2000 W, cadence blank or 30–200 rpm, grades within ±20.00%),
 keep the existing `preset-warmup`, `preset-threshold` and `preset-sweetspot` ids, and
-cover 14 ERG-only, 3 SIM-only and 1 mixed ERG+SIM session.
+cover 27 ERG-only, 4 SIM-only and 2 mixed ERG+SIM sessions spanning 5–120 minutes.
 
 ---
 
@@ -1624,3 +1744,5 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Existing workout libraries gain the expanded sample catalog**: `workout_store.cpp` now writes a `V|2` seed-version header and migrates legacy `v1` files (the original three starter presets) once on load — appending the 15 newer classified presets, filling missing category/difficulty/description metadata on untouched legacy preset rows, preserving custom workouts, and leaving previously deleted legacy presets deleted; after the `V|2` save, deleting any preset persists on later loads | Implemented (`workout_store.cpp`, `workout_store.hpp`, `server/tests/unit_tests.cpp`, docs) |
 | 2026-12-25 | **Route gates locked to sliding terrain**: start, section and finish gantries (plus the checkered finish strip) now draw in one fractional anchor frame at `translate(gate.x, terrainLineY(terrainLine, gate.x))` instead of rounding left/right/centre baselines and `topY` in absolute screen coordinates each frame. Posts/plates reach the local terrain under their feet with fractional heights, banner/bunting/checkers use stable local rows, and the finish strip shares the gate frame — eliminating whole-pixel vertical bounce of start/finish lines on inclines and descents | Implemented (`renderer.ts`, `renderer.test.ts`) |
 | 2026-12-25 | **Workout classification & library filtering + 18-preset sample catalog**: persisted `category` (10 training categories + General), `difficulty` (Easy/Moderate/Hard/Extreme) and optional `description` for every workout (wire tail fields in `SAVE_WORKOUT`/`WORKOUT_LIST`, extended `W` store lines, legacy defaults General/Moderate/empty), creator metadata row (category/difficulty/focus) with validation, and keyboard-accessible library filter chips by category/difficulty/time (≤20 / 20–40 / 40–60 / 60+ min) grouping cards by category with badges, descriptions, live counts, clear-filters and empty-filter states. Seeded catalog grows from 3 to 18 presets (14 ERG with ramps, 3 SIM-gradient climbs/hills, 1 mixed ERG+SIM race simulation) keeping `preset-warmup`, `preset-threshold` and `preset-sweetspot` intact and covering every category, difficulty and duration bucket | Implemented (`packages/core/src/{workout,protocol}.ts`, `protocol/spec.json`, generated protocol, `server/include/{workout,workout_store,protocol}.hpp`, `server/src/{workout,workout_store,session}.cpp`, `screens/workouts.ts`, `screens/workouts/{workout-draft,workout-filters}.ts`, `styles/workouts.css`, `scripts/protocol_smoke.mjs`, tests, `docs/protocol.md`, `docs/WORKOUT_EXPERIENCE.md`, `README.md`) |
+| 2026-12-25 | **Workout variety catalog + version-aware seed v3 migration**: seeded catalog grows 18 → 33 presets (+15 v3: Ten-Minute Flush recovery, Cadence Drill Spin, 2 h Progressive Long Ride, Tempo With Surges, Sweet Spot 2x15 / Over-Under / Staircase, Threshold 2x20 / Ramps, VO2 4x4 / 40-20 Micros, Neuromuscular Sprints, Microbursts 2x8, SIM Mountain Up & Down, mixed Low-Cadence Grind), spanning 5–120 min with 27 ERG / 4 SIM / 2 mixed; store header is now `V|3` and every catalog preset carries `introduced_version` so v1 files gain v2 + v3 presets without resurrecting deleted legacy presets, v2 files gain only v3 presets (deleted v2 presets stay deleted; edited preset steps/metadata and custom workouts preserved), and v3 files are never re-seeded; stored preset difficulties are refreshed to the stricter 200 W reference labels | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, docs) |
+| 2026-12-25 | **FTP-aware, stricter difficulty labels**: `workoutEffort` / `effectiveWorkoutDifficulty` / `workoutEffortSummary` (core) compute duration-weighted avg %FTP, 4th-power IF-like intensity, peak %FTP and TSS-like load (hours × IF² × 100) from ERG targets/ramps, SIM grade estimates (clamp(58 + 7.5 × grade%, 30, 180)) and mixed steps; effective tier thresholds: Extreme when (load ≥ 90 and IF ≥ 0.85) or (IF ≥ 1.0 and load ≥ 75), Hard when load ≥ 40 or (peak ≥ 1.0 and load ≥ 25), Moderate when load ≥ 15 or (peak ≥ 0.85 and load ≥ 8), else Easy — with stored difficulty used only as a no-timed-steps fallback. Library cards, difficulty chips (with live facet counts), empty states and the creator preview use effective difficulty at the rider's FTP (`Labels for FTP x W` note) and re-rate live via `onPreferencesChange` when FTP changes in Settings; the creator's manual difficulty selector is replaced by a live auto readout and `withDerivedDifficulty` syncs stored difficulty on Save; wire/store layouts are unchanged | Implemented (`packages/core/src/{workout-effort,index}.ts`, `screens/workouts.ts`, `screens/workouts/{workout-filters,workout-draft}.ts`, `styles/workouts.css`, tests, docs) |

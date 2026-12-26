@@ -38,11 +38,12 @@ handcrafted routes.
 - **Trainer-true physics** — speed and progress are modelled from your power against
   rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
   route grade, while ERG workout targets keep priority.
-- **Workouts your way** — pick from 18 ready-to-ride sessions spanning recovery, base,
-  tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days, filter them
-  by category, difficulty or time, or build your own intervals in a precise **Data
-  entry** table or a **Drag & drop map** with ready-made blocks, mixing ERG watt targets
-  with SIM gradient ramps in the same workout.
+- **Workouts your way** — pick from 33 ready-to-ride sessions spanning recovery, base,
+  tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days (5 to 120
+  minutes), with difficulty labels that adapt to your FTP and get stricter as you push
+  harder. Filter by category, difficulty or time, or build your own intervals in a
+  precise **Data entry** table or a **Drag & drop map** with ready-made blocks, mixing
+  ERG watt targets with SIM gradient ramps in the same workout.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
   classic workout display or **Game mode** to ride the workout inside any map you choose,
   with targets, timers, workout map and controls overlaid on the world.
@@ -87,13 +88,26 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-25
 
-- **A full workout library, ready to ride** — 18 built-in sessions cover every training
+- **More workouts, smarter labels** — the built-in library grows to **33 sessions**
+  (5–120 minutes): a 10-minute recovery flush, cadence drills, a 2-hour progressive
+  long ride, tempo surges, 2×15 / over-under / staircase sweet spot, 2×20 and ramp
+  threshold sets, 4×4 and 40/20 VO2 micros, neuromuscular sprints, microbursts, a
+  mountain up-and-down SIM climb and a mixed ERG + SIM low-cadence grind, alongside the
+  existing favorites. **Difficulty labels now adapt to your FTP** (Settings → Rider):
+  each workout is rated from its actual targets relative to your FTP, with stricter
+  Easy / Moderate / Hard / Extreme tiers, live card and filter re-rating, per-tier chip
+  counts, an `IF` / `Peak % FTP` / `Load` summary, and an FTP context chip in the filter
+  bar. The workout creator drops the free-form difficulty picker in favor of a live
+  auto-derived label, and existing libraries upgrade cleanly — v1/v2 files gain only the
+  new sessions while keeping your custom workouts, edits and deletions.
+- **A full workout library, ready to ride** — built-in sessions cover every training
   goal: active recovery and base-building rides, tempo, sweet spot, threshold, VO2 max,
-  sprint and anaerobic intervals, SIM-gradient climbs, and a mixed ERG + SIM race
-  simulation. Filter by **category**, **difficulty** (Easy to Extreme) or **time**
-  (from quick 20-minute spins to a 90-minute long ride), browse grouped cards with
-  category, difficulty and duration badges plus a short focus note, and tag your own
-  workouts with category, difficulty and focus so they slot right into the library.
+  sprint and anaerobic intervals, SIM-gradient climbs, and mixed ERG + SIM race
+  simulations. Filter by **category**, **difficulty** (Easy to Extreme, computed from
+  your FTP) or **time** (from quick 10-minute spins to a 2-hour long ride), browse
+  grouped cards with category, difficulty and duration badges plus a short focus note,
+  and tag your own workouts with category and focus so they slot right into the
+  library.
 - **Universal workout creator** — build sessions in a **Data entry** table or a
   **Drag & drop map** with interval templates, reorderable blocks and a live workout
   profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,

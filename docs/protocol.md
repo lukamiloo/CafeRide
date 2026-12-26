@@ -236,15 +236,20 @@ persisted in `~/.caferide/workouts`:
 | Field | Wire type | Notes |
 |---|---|---|
 | `category` | `u8` (`workoutCategories`) | `0` General (default when absent), `1` Base / Endurance, `2` Recovery, `3` Tempo, `4` Sweet Spot, `5` Threshold, `6` VO2 Max, `7` Sprint / Anaerobic, `8` Climb / Gradient, `9` Mixed / Race, `10` Warm-up / Opener |
-| `difficulty` | `u8` (`workoutDifficulties`) | `0` Easy, `1` Moderate (default when absent), `2` Hard, `3` Extreme |
+| `difficulty` | `u8` (`workoutDifficulties`) | `0` Easy, `1` Moderate (default when absent), `2` Hard, `3` Extreme — stored intent/fallback; the library computes an FTP-aware effective difficulty label from the workout steps + rider FTP preference (client-side, wire unchanged) and uses stored difficulty only when a workout has no timed steps |
 | `description` | string | Optional short focus/outcome text; empty when none, max 160 UTF-8 bytes, no `|` or newlines |
 
 The workout library is owned by the server (`~/.caferide/workouts`, seeded once
 with starter presets) and broadcast to every client. Presets and legacy `S`
 rows load unchanged as pure ERG steps; legacy `W|id|name` records load as
 General / Moderate with no description. The seeded sample catalog covers all
-ten training categories plus General across 18 presets (ERG, SIM-gradient and
-mixed ERG+SIM).
+ten training categories plus General across 33 presets (27 ERG, 4 SIM-gradient
+and 2 mixed ERG+SIM), spanning 5–120 minutes. The store file starts with a
+`V|<seed-version>` header (currently `V|3`); loading an older file appends only
+presets introduced after its recorded version (v1 → v2 + v3 presets, v2 → v3
+presets only) while preserving custom workouts, edits and deletions, then saves
+the current header. The wire layout is unchanged from the classification block
+described in `docs/WORKOUT_EXPERIENCE.md` §4.6.
 
 Step encoding (used by `SAVE_WORKOUT` and `WORKOUT_LIST`, v2):
 

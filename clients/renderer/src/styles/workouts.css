@@ -183,12 +183,31 @@
   border-top: 1px solid var(--line);
   padding-top: 0.55rem;
 }
+.filter-status-info {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
 .filter-count {
   font-family: var(--font-display);
   font-size: 0.6rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted);
+}
+.filter-ftp-note {
+  font-family: var(--font-display);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+  border: 1px solid rgba(79, 209, 197, 0.4);
+  background: rgba(79, 209, 197, 0.08);
+  border-radius: 999px;
+  padding: 0.16rem 0.5rem;
+  white-space: nowrap;
 }
 .clear-filters {
   background: rgba(255, 255, 255, 0.04);
@@ -427,6 +446,41 @@
 .editor-card label.meta-field input { width: 100%; min-width: 0; }
 .editor-card label.meta-field select { cursor: pointer; }
 .editor-card label.meta-field.invalid input { border-color: var(--danger); }
+.editor-card .field.meta-field {
+  display: block;
+  min-width: 0;
+  margin-bottom: 0;
+  font-family: var(--font-display);
+  font-size: 0.58rem;
+  font-weight: 800;
+  color: var(--amber);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.editor-card .meta-field .field-label { display: block; margin-bottom: 0.32rem; }
+.difficulty-readout {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  min-height: 2.05rem;
+  padding: 0.3rem 0.45rem;
+  background: #0b111e;
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+.difficulty-note {
+  flex: 1 1 6rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
 
 .editor-card input[type="text"], .editor-card input[type="number"], .editor-card select {
   background: #0b111e;

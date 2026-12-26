@@ -2,6 +2,7 @@
 // DOM-free and immutable so both editor modes (data entry + drag & drop) and
 // the unit tests operate on the same draft transformations.
 import {
+  DEFAULT_RIDER_FTP_W,
   MAX_WORKOUT_DESCRIPTION_LEN,
   WORKOUT_STEP_MODE_ERG,
   WORKOUT_STEP_MODE_SIM,
@@ -10,6 +11,7 @@ import {
   normalizeWorkoutCategory,
   normalizeWorkoutDifficulty,
   workoutClassification,
+  workoutEffort,
   workoutStepMode,
   isSimStep,
   type Workout,
@@ -274,6 +276,22 @@ export function setDraftCategory(draft: WorkoutDraft, category: number): Workout
 
 export function setDraftDifficulty(draft: WorkoutDraft, difficulty: number): WorkoutDraft {
   return { ...draft, difficulty: normalizeWorkoutDifficulty(difficulty) };
+}
+
+// The creator no longer offers a free-form difficulty picker: the stored
+// difficulty written on Save is derived from the draft's steps relative to the
+// rider's FTP, so saved metadata matches the FTP-aware library label. With no
+// timed steps the existing (validated) draft difficulty is kept as fallback.
+export function withDerivedDifficulty(
+  draft: WorkoutDraft,
+  ftpW: number = DEFAULT_RIDER_FTP_W,
+): WorkoutDraft {
+  const difficulty = workoutEffort(
+    { steps: draft.steps, difficulty: draft.difficulty },
+    ftpW,
+  ).difficulty;
+  if (difficulty === draft.difficulty) return draft;
+  return { ...draft, difficulty };
 }
 
 export function setDraftDescription(draft: WorkoutDraft, description: string): WorkoutDraft {
