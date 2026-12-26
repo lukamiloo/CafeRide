@@ -196,19 +196,6 @@
   text-transform: uppercase;
   color: var(--muted);
 }
-.filter-ftp-note {
-  font-family: var(--font-display);
-  font-size: 0.56rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--accent);
-  border: 1px solid rgba(79, 209, 197, 0.4);
-  background: rgba(79, 209, 197, 0.08);
-  border-radius: 999px;
-  padding: 0.16rem 0.5rem;
-  white-space: nowrap;
-}
 .clear-filters {
   background: rgba(255, 255, 255, 0.04);
   color: var(--text);

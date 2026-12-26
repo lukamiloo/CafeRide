@@ -405,10 +405,7 @@ export class WorkoutsScreen {
       `Showing ${shown} of ${total} workout${total === 1 ? "" : "s"}`,
     );
     countEl.setAttribute("aria-live", "polite");
-    const ftpNote = span("filter-ftp-note", `Labels for FTP ${this.ftpW} W`);
-    ftpNote.title =
-      "Difficulty labels are computed from each workout's targets relative to your rider FTP (Settings → Rider).";
-    statusInfo.append(countEl, ftpNote);
+    statusInfo.append(countEl);
     status.append(statusInfo);
     if (activeFilters > 0) {
       const clearBtn = makeButton(
@@ -434,7 +431,7 @@ export class WorkoutsScreen {
     const heading = document.createElement("h3");
     heading.textContent = "No workouts match these filters";
     const copy = document.createElement("p");
-    copy.textContent = `None of the ${total} saved workout${total === 1 ? "" : "s"} fit the selected category, difficulty (at FTP ${this.ftpW} W) and time. Try clearing a filter.`;
+    copy.textContent = `None of the ${total} saved workout${total === 1 ? "" : "s"} fit the selected category, difficulty and time. Try clearing a filter.`;
     const clearBtn = makeButton("Clear filters", { className: "primary" });
     clearBtn.addEventListener("click", () => {
       this.pendingFilterFocus = "category:all";
@@ -500,7 +497,7 @@ export class WorkoutsScreen {
       `badge difficulty-badge diff-${difficulty.key}`,
       difficulty.label,
     );
-    difficultyBadge.title = `Effective difficulty at FTP ${this.ftpW} W: ${workoutEffortSummary(effort)}`;
+    difficultyBadge.title = `Difficulty: ${workoutEffortSummary(effort)}`;
     difficultyBadge.dataset.difficulty = difficulty.key;
     const badges = div("workout-badges");
     badges.append(
@@ -878,7 +875,7 @@ export class WorkoutsScreen {
         ? `${Math.round(effort.averageIntensity * 100)}% FTP avg · IF ${effort.intensity.toFixed(2)} · Peak ${Math.round(effort.peakIntensity * 100)}% FTP`
         : "Add timed steps to compute";
     const note = span("difficulty-note", noteText);
-    el.title = `${workoutEffortSummary(effort)} — computed from step targets at FTP ${this.ftpW} W (change in Settings → Rider)`;
+    el.title = `Difficulty: ${workoutEffortSummary(effort)}`;
     el.append(badge, note);
   }
 
