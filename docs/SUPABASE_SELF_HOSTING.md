@@ -1,8 +1,8 @@
 # Self-Hosted Supabase — Local Docker, Schema/RLS & Oracle Always Free Runbook
 
-> **Status:** Step 2 scaffold complete and validated locally with Docker; **not yet deployed to Oracle** (no Oracle host provisioned; no real domain yet).  
-> **Scope:** cloud foundation only — Postgres schema + RLS + RPCs, local Supabase CLI config, self-hosted production compose for Oracle Always Free (arm64), backups, and this runbook. No desktop/application code is wired to it yet.
-> **Related:** `docs/ACCOUNTS_AND_BIKE_LOCKER.md` (agreed architecture).
+> **Status:** Step 2 scaffold complete and validated locally with Docker; **Step 4 desktop auth foundation wired** to the local stack (email/password, magic link, Google gated/configurable, encrypted main-process session, Bike Locker Account tab); **not yet deployed to Oracle** (no Oracle host provisioned; no real domain yet). Ride upload/sync is still not wired.  
+> **Scope:** cloud foundation (Postgres schema + RLS + RPCs, local Supabase CLI config, self-hosted production compose for Oracle Always Free arm64, backups, runbook) plus the desktop auth integration described in §4.1, §10–§11 and §15.
+> **Related:** `docs/ACCOUNTS_AND_BIKE_LOCKER.md` (agreed architecture and Step 4 progress).
 
 ---
 
@@ -99,8 +99,46 @@ npx supabase@latest stop --no-backup   # stop and delete local volumes
 **Auth behaviour locally**
 - Email/password and magic links are enabled. `[auth.email] enable_confirmations = false` locally so password signup returns a session immediately; magic-link / recovery e-mails still go to the inbox at `http://127.0.0.1:54324`.
 - Password policy (same as production): min 8 chars, lower + upper + digits.
-- Redirect allow-list: `site_url = "http://127.0.0.1:5173"` (GoTrue always permits loopback `http://127.0.0.1:<any port>/…` for loopback hosts), plus `caferide://auth/callback`, `caferide://**`, `http://localhost:*/**`.
-- Google/Apple are disabled placeholders. To try Google locally: create an OAuth client with redirect URI `http://127.0.0.1:54321/auth/v1/callback`, export `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, and switch the `[auth.external.google]` block to `enabled = true`, `client_id = "env(GOOGLE_CLIENT_ID)"`, `secret = "env(GOOGLE_CLIENT_SECRET)"`, `redirect_uri = "http://127.0.0.1:54321/auth/v1/callback"`.
+- Redirect allow-list: `site_url = "http://127.0.0.1:5173"` (GoTrue always permits loopback `http://127.0.0.1:<any port>/…` for loopback hosts), plus explicit `http://127.0.0.1:*/**`, `http://localhost:*/**`, and the reserved `caferide://auth/callback` / `caferide://**` entries. The desktop app uses an ephemeral loopback URL (`http://127.0.0.1:<port>/callback`) and PKCE; `caferide://` is not handled by the app yet. `config.toml` edits only apply after `npx supabase@latest stop && npx supabase@latest start`.
+- Google/Apple are disabled placeholders. Local Google setup is described in §4.1.
+
+### 4.1 Desktop auth wiring (Step 4)
+
+**Launch with local accounts.** Keep `WITH_SUPABASE=1` simple and predictable — it never starts or changes the Supabase stack:
+
+```bash
+npx supabase@latest start          # once; Docker Desktop must be running
+WITH_SUPABASE=1 ./scripts/dev.sh   # normal dev launch + local account server for the desktop app
+```
+
+`scripts/supabase-local-env.mjs` runs `npx --yes supabase@latest status -o json` (prepending `/Applications/Docker.app/Contents/Resources/bin` when `docker` is not on `PATH`), reads `API_URL` + `ANON_KEY` (falling back to `PUBLISHABLE_KEY`), prints `export` lines that `dev.sh` evaluates without echoing them, and refuses missing config, non-http(s) URLs or `sb_secret_…` keys. If the stack is not running it exits with instructions instead of half-launching. `WITH_SUPABASE` only accepts `1` (or unset/`0` for local-only). Without the flag the app runs local-only and the Account tab explains that accounts aren't configured. Manual launch:
+
+```bash
+export CAFERIDE_SUPABASE_URL=http://127.0.0.1:54321
+export CAFERIDE_SUPABASE_ANON_KEY="$(npx supabase@latest status -o json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).ANON_KEY))')"
+# optional: export CAFERIDE_SUPABASE_GOOGLE_ENABLED=1  CAFERIDE_SUPABASE_REDIRECT_URL=http://127.0.0.1:43117/callback
+./scripts/dev.sh
+```
+
+**Desktop environment variables (Electron main only; never renderer code).**
+
+| Variable | Meaning |
+|---|---|
+| `CAFERIDE_SUPABASE_URL` | Account server origin. Must be `https://…` or loopback `http://127.0.0.1:…` / `http://localhost:…`; credentials, paths, queries and remote plain-http are rejected. |
+| `CAFERIDE_SUPABASE_ANON_KEY` | Publishable `sb_publishable_…` key or legacy anon JWT (payload `role: "anon"`). `sb_secret_…` and `service_role` JWTs are rejected so a service key can never ship in a build. |
+| `CAFERIDE_SUPABASE_GOOGLE_ENABLED` | `1`/`true` shows and enables **Continue with Google**. Must match the server's Google provider state (GoTrue stays the authority). Off by default → button disabled with a visible hint. |
+| `CAFERIDE_SUPABASE_REDIRECT_URL` | Optional pinned loopback callback, e.g. `http://127.0.0.1:43117/callback`; must be plain `http://` on `127.0.0.1`/`localhost` (no query/hash). Default: ephemeral port + `/callback`. Anything else is ignored in favor of the default. |
+| `CAFERIDE_AUTH_SESSION_FILE` | Overrides the encrypted session file path (tests/E2E). Default `~/.caferide/auth-session.enc`. |
+
+Missing/invalid config never throws: main logs a generic reason (never the URL/key) and auth state is `unavailable` (providers all off, no client or session file created).
+
+**Session persistence (main process only).** `@supabase/supabase-js` runs in Electron main with `flowType: "pkce"`, `persistSession: true`, `autoRefreshToken: true`, `detectSessionInUrl: false` and a custom storage adapter (`storageKey` `caferide-auth`). The whole auth storage map (session JSON incl. refresh token, PKCE verifier, flow slots) is encrypted with Electron `safeStorage` (macOS Keychain / Windows DPAPI / Linux secret store) and written atomically to `~/.caferide/auth-session.enc` (0600 file, 0700 dir). Plaintext tokens are never written; if `safeStorage` is unavailable the session stays in memory for that app run only. Corrupt/foreign ciphertext is discarded and treated as signed out. Sign-out revokes the server session best-effort, then clears local auth storage and deletes the file; it still succeeds offline. Startup restores via `getSession()` + `getUser()`: revoked/expired sessions → signed out; transient network failure keeps the cached rider signed in with a non-fatal note. The renderer only receives the projected `AuthState` (user id/email/display name/handle, own `profiles` row, providers, pending flow, safe error) — never tokens, keys or raw server errors. `safeStorage` sync methods emit Electron 45 deprecation warnings (async variants planned later); behavior was verified.
+
+**Magic link via Mailpit (verified locally).** In Bike Locker → Account enter an email and click **Email me a magic link**. Main binds `http://127.0.0.1:<ephemeral>/callback`, calls `signInWithOtp({ email, options: { emailRedirectTo, shouldCreateUser: true } })` and shows a waiting panel (15-minute listener timeout; **Cancel** closes it). Open `http://127.0.0.1:54324` (Mailpit), open **Your sign-in link**, and click the link in any browser on this machine: GoTrue `/auth/v1/verify` redirects to the loopback callback with a one-time `code`, main exchanges it (`exchangeCodeForSession`), fetches the rider's own `profiles` row through RLS, serves a static success page and broadcasts `signed_in`. Keep the app open until the link is opened. If the loopback port is pinned via `CAFERIDE_SUPABASE_REDIRECT_URL`, that exact URL must be allow-listed.
+
+**Google locally.** Create an OAuth 2.0 Web client with authorized redirect URI `http://127.0.0.1:54321/auth/v1/callback`, export `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, set the `[auth.external.google]` block in `supabase/config.toml` to `enabled = true`, `client_id = "env(GOOGLE_CLIENT_ID)"`, `secret = "env(GOOGLE_CLIENT_SECRET)"`, `redirect_uri = "http://127.0.0.1:54321/auth/v1/callback"`, restart the stack (`npx supabase@latest stop && npx supabase@latest start`), then export `CAFERIDE_SUPABASE_GOOGLE_ENABLED=1` before launching (passes through `WITH_SUPABASE=1`). Main starts the same loopback listener, calls `signInWithOAuth({ provider: "google", options: { redirectTo, skipBrowserRedirect: true } })`, validates the authorize URL origin, opens the system browser with `shell.openExternal`, exchanges the callback code (5-minute timeout, provider `access_denied` → "Sign-in was cancelled."), and never fakes a session. Real Google credentials were not available, so this path is covered by unit tests with a fake client + real loopback server only.
+
+**Production parity.** Production uses `GOOGLE_ENABLED=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (`infra/supabase/docker-compose.yml` maps them to `GOTRUE_EXTERNAL_GOOGLE_*`), `SITE_URL`/`ADDITIONAL_REDIRECT_URLS` as in §7/§10, and the desktop is launched with `CAFERIDE_SUPABASE_URL=https://<API_DOMAIN>` + `CAFERIDE_SUPABASE_ANON_KEY=<ANON_KEY>` (+ `CAFERIDE_SUPABASE_GOOGLE_ENABLED=1` when Google is on). `ENABLE_EMAIL_AUTOCONFIRM=false` means password sign-up returns "Check your email to confirm your account, then sign in."; the confirmation link uses the server `SITE_URL` fallback (set it to `caferide://auth/callback`, already allow-listed, or a handled loopback URL) and the rider signs in after confirming. This production confirmation/SMTP round-trip was not executed (no Resend account); locally `enable_confirmations = false` returns a session immediately.
 
 **Run the RLS/RPC regression suite** (269 assertions; one rolled-back transaction, safe against a dev DB):
 
@@ -366,19 +404,20 @@ If Caddy cannot obtain a certificate, check that DNS resolves to the reserved IP
 
 Local development never uses Resend: GoTrue sends to the Mailpit inbox on `http://127.0.0.1:54324`.
 
-**Google OAuth** (enable when credentials exist): in Google Cloud create an OAuth 2.0 Web client with authorized redirect URI `https://<API_DOMAIN>/auth/v1/callback` (update it whenever the domain changes). Set `GOOGLE_ENABLED=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` in `.env`, `docker compose up -d`. **Apple Sign In** is future scope: `APPLE_ENABLED`, `APPLE_CLIENT_ID` (Services ID), `APPLE_CLIENT_SECRET` with the same callback URL pattern.
+**Google OAuth** (enable when credentials exist): in Google Cloud create an OAuth 2.0 Web client with authorized redirect URI `https://<API_DOMAIN>/auth/v1/callback` (update it whenever the domain changes). Set `GOOGLE_ENABLED=true`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` in `.env`, `docker compose up -d` (compose maps these to `GOTRUE_EXTERNAL_GOOGLE_*`). The desktop app shows Google only when launched with `CAFERIDE_SUPABASE_GOOGLE_ENABLED=1`; otherwise the button is disabled with a hint. Local steps are in §4.1. **Apple Sign In** is future scope: `APPLE_ENABLED`, `APPLE_CLIENT_ID` (Services ID), `APPLE_CLIENT_SECRET` with the same callback URL pattern.
 
 ---
 
-## 11. How the desktop app will connect later (not wired yet)
+## 11. How the desktop app connects (auth wired in Step 4; sync later)
 
-No application code is changed in this step. When integration starts, keep cloud endpoint/keys in one env/config layer in Electron main:
+Auth is now wired in Electron main only (`clients/desktop/electron/auth-*.ts` + `@supabase/supabase-js` in `caferide-desktop`): the Supabase client, PKCE flows, encrypted session file and profile lookup never touch the renderer bundle, which only gets the projected `AuthState` over `window.caferide.auth` (`auth:get-state`, `auth:sign-up`, `auth:sign-in-password`, `auth:sign-in-magic-link`, `auth:sign-in-google`, `auth:sign-out`, `auth:cancel-pending`, and main→renderer `auth:state-changed`). See §4.1 for local setup/security details.
 
-- Local: `SUPABASE_URL=http://127.0.0.1:54321`, anon key from `npx supabase@latest status` (CLI-generated demo key), e-mail inbox at `http://127.0.0.1:54324`.
-- Production: `SUPABASE_URL=https://<API_DOMAIN>`, `SUPABASE_ANON_KEY=<ANON_KEY from .env>`. **Only the anon key ships.** Service-role operations (Strava token exchange/upload worker, account deletion, snapshot jobs) run server-side/Edge Functions with `SERVICE_ROLE_KEY`.
-- Refresh tokens stay in Electron main + OS keychain (`safeStorage`); access tokens in memory; renderer never sees tokens.
-- Auth flows use the allow-listed redirects (`caferide://auth/callback` or loopback `http://127.0.0.1:<port>/callback`).
-- Data access: RLS tables directly for own profile/gear/activities/streams (`upsert` activities on UUID conflict for idempotent uploads); RPCs for everything social (`get_profile`, `send_friend_request`, `respond_friend_request`, `remove_friend`, `block_user`, `unblock_user`, `list_friends`, `list_friend_requests`, `friend_leaderboard`, `set_default_gear`, `list_external_connections`).
+- Local: `CAFERIDE_SUPABASE_URL=http://127.0.0.1:54321`, `CAFERIDE_SUPABASE_ANON_KEY` from `npx supabase@latest status -o json` or `WITH_SUPABASE=1 ./scripts/dev.sh`; e-mail inbox at `http://127.0.0.1:54324`.
+- Production: `CAFERIDE_SUPABASE_URL=https://<API_DOMAIN>`, `CAFERIDE_SUPABASE_ANON_KEY=<ANON_KEY from .env>`. **Only the publishable/anon key is accepted.** Service-role operations (Strava token exchange/upload worker, account deletion, snapshot jobs) run server-side/Edge Functions with `SERVICE_ROLE_KEY`.
+- Refresh/access tokens stay in Electron main + OS keychain (`safeStorage`)-encrypted `~/.caferide/auth-session.enc` (memory-only if encryption is unavailable); the renderer never sees tokens, keys or raw server errors.
+- Auth flows use loopback PKCE redirects (`http://127.0.0.1:<port>/callback`, ephemeral by default); `caferide://auth/callback` remains reserved for a future custom-protocol handler.
+- Own profile is read with the user JWT through RLS (`profiles` select-own policy: `id, handle, display_name, avatar_key, units, visibility`); the Account tab merges it over auth user metadata and degrades gracefully if the row is missing/unavailable.
+- **Not wired yet (next step):** ride upload/sync, local `user_id`/`sync_queue` processing, gear/appearance/friends/Strava. Those will use RLS tables for own rows (`upsert` activities on UUID conflict) and RPCs for social features (`get_profile`, `send_friend_request`, `respond_friend_request`, `remove_friend`, `block_user`, `unblock_user`, `list_friends`, `list_friend_requests`, `friend_leaderboard`, `set_default_gear`, `list_external_connections`).
 - Postgres sessions run in UTC; weekly/monthly leaderboard boundaries are Monday/1st 00:00 UTC (display in local time in the UI).
 
 ---
@@ -465,11 +504,23 @@ The schema, RLS, RPCs and client API usage are plain Supabase SQL/client pattern
 
 After the final `CafeRide` naming pass (`project_id = "caferide"`, `caferide-supabase`) the same checks were re-run on fresh stacks with identical results.
 
+**Step 4 desktop auth verification (2026-12-26, local CLI stack on 127.0.0.1:54321, isolated temp HOME / DB / session file / userData):**
+
+| Check | Result |
+|---|---|
+| Desktop + renderer builds/typecheck/tests | `npx tsc --noEmit`, full `npm test` (61 files / 771 tests incl. 7 new auth/account suites), `npm run build`, desktop `npm run build`, `npm run protocol:check` — all passed. |
+| Electron E2E, unconfigured build (env absent) | Account tab shows "Cloud accounts aren't configured in this build" + local-mode copy; pill stays "Local · signed out"; History/Rider keep working; no session file; renderer console clean. |
+| Electron E2E, configured with local Supabase (`WITH_SUPABASE` helper output) | Empty-submit inline validation; wrong password → "Email or password is incorrect."; Create account (display name "E2E Rider") → signed-in view with name, generated `@handle`, email, initials, "Loaded from the cloud", "Signed in" chip + header pill; `profiles` row auto-created by trigger and verified in Postgres; Google disabled with hint; 81 checks passed. |
+| Encrypted session + persistence | `auth-session.enc` created with mode 0600, versioned ciphertext containing no email/name/JWT/token strings; renderer reload keeps signed-in state; **full Electron restart** restores + validates the session via `safeStorage`; sign-out deletes the file and revokes the DB session (`auth.sessions` 0 rows); password sign-in afterwards restores rider + profile. |
+| Magic link end-to-end | UI sends link → Mailpit (54324) receives "Your sign-in link" → opening the GoTrue verify URL in a browser redirects to the app's loopback callback → success HTML page ("You're signed in") → app switches to signed-in with auto-created cloud profile; pending state locks the form; Cancel unlocks and closes the listener. |
+| Layout / motion / console | 390px viewport: no horizontal overflow, account card fits, all three tabs visible; `prefers-reduced-motion: reduce` disables transitions/animations; no renderer console errors across phases. Local test users + Mailpit messages were deleted and the Supabase stack was left running. |
+
 **Not executed / limitations**
 - **No Oracle Cloud deployment:** no Ampere A1 instance, Oracle networking/firewall, reserved IP, or block volume was provisioned or tested. Everything ran on Docker Desktop's arm64 Linux VM, not Oracle hardware.
 - **No real Let's Encrypt/domain test:** Caddy was exercised over plain HTTP (`API_DOMAIN=http://localhost:…`); automatic HTTPS with a public DNS name and a real or `.sslip.io` hostname was not run.
 - **No real SMTP delivery:** Resend was not configured; the production compose was tested with `ENABLE_EMAIL_AUTOCONFIRM=true` and a dummy SMTP host. Confirmation e-mails and magic links were only verified against local Mailpit (CLI stack).
-- **Google/Apple OAuth not tested** (disabled placeholders; no credentials).
+- **Google/Apple OAuth not tested with real credentials** (disabled placeholders; no credentials). Google is verified only for the disabled UI gate + unit tests with a fake client and real loopback listener; the local stack was not restarted with Google enabled.
+- **Step 4 production paths not exercised:** confirmations-enabled sign-up ("check your email"), real SMTP delivery for magic links/confirmations, and production `https` account server were not run. E2E used `enable_confirmations = false` + local Mailpit. Electron 45 emits deprecation warnings for the synchronous `safeStorage` methods used by the sync storage adapter (still functional; async migration later). On macOS, a temp `HOME` without `~/Library/Keychains` disables `safeStorage`, so the E2E temp HOME linked the OS Keychains directory while all app files stayed in temp; a real user's HOME has Keychain. `caferide://auth/callback` is allow-listed but not handled by the app (loopback PKCE only).
 - **Off-box backup upload not tested:** `rclone`, AWS CLI, `age` and `gpg` are not installed on the dev Mac; only the OpenSSL encryption path and local rotation were executed. Cloudflare R2 credentials/bucket were not exercised.
 - **systemd units and cron** were not installed/executed (macOS host); scripts were syntax-checked and run directly.
 - **Not deployed at all:** Studio (local only), Realtime, Edge Functions, pooler, imgproxy, storage buckets/policies, Strava worker. Supabase CLI v2.x was not tested with this `config.toml`.

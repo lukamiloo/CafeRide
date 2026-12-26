@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LOCKER_SECTION,
   LOCKER_SECTIONS,
+  isLockerSectionId,
 } from "../../src/screens/bike-locker/sections";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -49,16 +50,20 @@ function ruleBody(source: string, selector: string): string {
 }
 
 describe("Bike Locker section registry", () => {
-  it("exposes only the implemented History and Rider sections, History first", () => {
-    expect(LOCKER_SECTIONS.map((section) => section.id)).toEqual(["history", "rider"]);
-    expect(LOCKER_SECTIONS.map((section) => section.title)).toEqual(["History", "Rider"]);
+  it("exposes only the implemented History, Rider and Account sections, History first", () => {
+    expect(LOCKER_SECTIONS.map((section) => section.id)).toEqual(["history", "rider", "account"]);
+    expect(LOCKER_SECTIONS.map((section) => section.title)).toEqual(["History", "Rider", "Account"]);
     expect(LOCKER_SECTIONS[0]?.hint).toBe("Rides & progress");
     expect(LOCKER_SECTIONS[1]?.hint).toBe("Profile, FTP & units");
+    expect(LOCKER_SECTIONS[2]?.hint).toBe("Sign in & cloud profile");
     expect(DEFAULT_LOCKER_SECTION).toBe("history");
+    expect(isLockerSectionId("account")).toBe(true);
+    expect(isLockerSectionId("gear")).toBe(false);
+    expect(isLockerSectionId(null)).toBe(false);
   });
 
-  it("does not ship dead Gear / Appearance / Account tabs in this step", () => {
-    for (const dead of ["Gear", "Appearance", "Account"]) {
+  it("ships Account from the registry while Gear / Appearance stay unrendered (no dead tabs)", () => {
+    for (const dead of ["Gear", "Appearance"]) {
       expect(lockerTs).not.toContain(`>${dead}<`);
       expect(lockerTs).not.toContain(`"${dead.toLowerCase()}"`);
       expect(historyViewTs).not.toContain(`${dead} tab`);
@@ -68,6 +73,8 @@ describe("Bike Locker section registry", () => {
     expect(lockerTs).toContain('role="tablist"');
     expect(lockerTs).toContain('aria-orientation="vertical"');
     expect(lockerTs).toContain('role="tabpanel"');
+    // Tab clicks are validated against the registry, not a hard-coded id list.
+    expect(lockerTs).toContain("if (isLockerSectionId(id)) this.setSection(id)");
   });
 });
 
@@ -80,8 +87,17 @@ describe("Bike Locker shell screen", () => {
     expect(lockerTs).toContain("Bike Locker</h1>");
     expect(lockerTs).toContain("saved on this device");
     expect(lockerTs).toContain("Local · signed out");
-    // No fake account/sign-in controls yet.
-    expect(lockerTs).not.toMatch(/Sign in|Create account|log in|Sign out/i);
+    // Header pill is driven by the main-process auth state (signed-in accent).
+    expect(lockerTs).toContain("data-auth-pill");
+    expect(lockerTs).toContain("data-auth-pill-text");
+    expect(lockerTs).toContain("this.authPillTextEl.textContent = accountPillLabel(state)");
+    expect(lockerTs).toContain('this.authPillEl.classList.toggle("is-signed-in", signedIn)');
+    expect(lockerTs).toContain("this.rider.setAuthState(state)");
+    // Account panel is mounted from the same registry-driven shell.
+    expect(lockerTs).toContain("this.account = new AccountView()");
+    expect(lockerTs).toContain("accountPanel.appendChild(this.account.el)");
+    expect(lockerTs).toContain("this.account.dispose()");
+    expect(lockerTs).not.toMatch(/signInWithPassword|signUp\(|safeStorage|access_token|refresh_token/);
   });
 
   it("wires accessible tabs with click + arrow/Home/End keyboard navigation", () => {
@@ -109,6 +125,8 @@ describe("Bike Locker shell screen", () => {
     expect(onShow).toContain("void this.history.refresh()");
     expect(onShow).toContain('this.activeSection === "rider"');
     expect(onShow).toContain('this.activeSection === "history"');
+    expect(onShow).toContain('this.activeSection === "account"');
+    expect(onShow).toContain("this.account.onShow()");
     expect(lockerTs).toContain('window.addEventListener("focus", this.onWindowFocus)');
     expect(lockerTs).toContain("this.history.refreshIfStale(3000)");
     expect(lockerTs).toContain("this.history.dispose()");
@@ -273,11 +291,106 @@ describe("Rider view contract", () => {
     expect(riderViewTs).toContain('novalidate');
   });
 
-  it("shows the local-mode note and no fake account controls", () => {
+  it("keeps rider details local, updates the sync note from auth state and owns no sign-in controls", () => {
     expect(riderViewTs).toContain(
-      "Signed out · saved on this device. Account sync comes later.",
+      "Signed out · saved on this device. Rider profile sync comes in a later step.",
     );
-    expect(riderViewTs).not.toMatch(/Sign in|Create account|Sign out|password/i);
+    expect(riderViewTs).toContain(
+      "Signed in · rider details saved on this device. Profile sync comes in a later step.",
+    );
+    expect(riderViewTs).toContain("setAuthState(state: AuthState | null): void");
+    expect(riderViewTs).toContain("state?.status === \"signed_in\" ? RIDER_NOTE_SIGNED_IN : RIDER_NOTE_SIGNED_OUT");
+    expect(riderViewTs).not.toMatch(/type="password"|type="email"|signInWith|signUp\(|Create account|Sign out/i);
+  });
+});
+
+describe("Account tab + auth bridge contract", () => {
+  const repoFile = (relative: string): string =>
+    readFileSync(path.resolve(here, "../../../..", relative), "utf8");
+  const accountViewTs = src("screens/bike-locker/account-view.ts");
+  const accountModelTs = src("screens/bike-locker/account-model.ts");
+  const sectionsTs = src("screens/bike-locker/sections.ts");
+  const authBridgeTs = src("app/auth-bridge.ts");
+  const preloadTs = repoFile("clients/desktop/electron/preload.ts");
+  const hudContractTs = repoFile("clients/desktop/electron/hud-contract.ts");
+  const desktopMainTs = repoFile("clients/desktop/electron/main.ts");
+  const authRuntimeTs = repoFile("clients/desktop/electron/auth-runtime.ts");
+  const authServiceTs = repoFile("clients/desktop/electron/auth-service.ts");
+  const rendererPkg = JSON.parse(
+    repoFile("clients/renderer/package.json"),
+  ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+
+  it("exposes a typed, sandbox-safe auth bridge from preload with no secrets in renderer code", () => {
+    expect(preloadTs).toContain('"auth:get-state"');
+    expect(preloadTs).toContain('"auth:sign-up"');
+    expect(preloadTs).toContain('"auth:sign-in-password"');
+    expect(preloadTs).toContain('"auth:sign-in-magic-link"');
+    expect(preloadTs).toContain('"auth:sign-in-google"');
+    expect(preloadTs).toContain('"auth:sign-out"');
+    expect(preloadTs).toContain('"auth:cancel-pending"');
+    expect(preloadTs).toContain('"auth:state-changed"');
+    expect(preloadTs).toContain("ipcRenderer.removeListener(CH_AUTH_STATE_CHANGED, listener)");
+    expect(preloadTs).not.toMatch(/service_role|SERVICE_ROLE|safeStorage|refresh_token/);
+    expect(hudContractTs).toContain("auth: CaferideAuthBridge;");
+    // The renderer workspace itself must not depend on supabase-js.
+    expect(rendererPkg.dependencies ?? {}).not.toHaveProperty("@supabase/supabase-js");
+    expect(rendererPkg.devDependencies ?? {}).not.toHaveProperty("@supabase/supabase-js");
+    expect(authBridgeTs).toContain("window.caferide?.auth ?? null");
+    expect(accountViewTs).not.toMatch(/@supabase|safeStorage|ipcRenderer|refresh_token|access_token|service_role/i);
+    expect(accountModelTs).not.toMatch(/localStorage|sessionStorage/);
+  });
+
+  it("keeps the Supabase client, encrypted session and keychain usage in Electron main", () => {
+    expect(desktopMainTs).toContain("registerAuthIpc({ onStateChange: broadcastAuthState })");
+    expect(desktopMainTs).toContain("void authRuntime.service.init()");
+    expect(desktopMainTs).toContain("authRuntime.dispose()");
+    expect(desktopMainTs).toContain("win.webContents.send(AUTH_CHANNELS.stateChanged, state)");
+    expect(authRuntimeTs).toContain("safeStorage.encryptString");
+    expect(authRuntimeTs).toContain("safeStorage.decryptString");
+    expect(authRuntimeTs).toContain("shell.openExternal");
+    expect(authRuntimeTs).toContain("ipcMain.handle(channel, handler)");
+    expect(authServiceTs).toContain('flowType: "pkce"');
+    expect(authServiceTs).toContain("detectSessionInUrl: false");
+    expect(authServiceTs).toContain("autoRefreshToken: true");
+    // Auth service stays Electron-free so it can be unit-tested in plain Node.
+    expect(authServiceTs).not.toMatch(/from ["']electron["']/);
+  });
+
+  it("renders unavailable, signed-out and signed-in states with accessible controls", () => {
+    expect(accountViewTs).toContain("Cloud accounts aren't configured in this build");
+    expect(accountViewTs).toContain("Everything in Bike Locker still works locally");
+    expect(accountViewTs).toContain('data-account-panel="loading"');
+    expect(accountViewTs).toContain('data-account-panel="unavailable"');
+    expect(accountViewTs).toContain('data-account-panel="signed_out"');
+    expect(accountViewTs).toContain('data-account-panel="signed_in"');
+    expect(accountViewTs).toContain("Sign in to CafeRide");
+    expect(accountViewTs).toContain("Create your CafeRide account");
+    expect(accountViewTs).toContain("Email me a magic link");
+    expect(accountViewTs).toContain("Continue with Google");
+    expect(accountViewTs).toContain("Google sign-in isn't configured on this server.");
+    expect(accountViewTs).toContain("Finish signing in with Google");
+    expect(accountViewTs).toContain("Check your email for a sign-in link");
+    expect(accountViewTs).toContain("Your account");
+    expect(accountViewTs).toContain("Signed in");
+    expect(accountViewTs).toContain("Sign out");
+    expect(accountViewTs).toContain("Cloud ride sync arrives in the next step");
+    expect(accountViewTs).toContain("Local rides stay on this device while cloud sync arrives in a later step");
+    expect(accountViewTs).toContain('novalidate');
+    expect(accountViewTs).toContain('role="alert"');
+    expect(accountViewTs).toContain('role="status" aria-live="polite"');
+    expect(accountViewTs).toContain('aria-busy');
+    expect(accountViewTs).toContain('aria-pressed');
+    expect(accountViewTs).toContain('aria-invalid');
+    expect(accountViewTs).toContain('aria-hidden="true"');
+    // User/profile data is written with textContent, never injected as HTML.
+    expect(accountViewTs).toContain('this.nameEl.textContent = displayName');
+    expect(accountViewTs).toContain('this.emailEl.textContent = email ?? "Not provided"');
+    expect(accountViewTs).toContain('this.avatarEl.textContent = accountInitials(displayName)');
+    // Busy states disable actions and clear typed passwords after success.
+    expect(accountViewTs).toContain('this.form.setAttribute("aria-busy", String(this.busy !== null))');
+    expect(accountViewTs).toContain('this.passwordInput.value = ""');
+    // Account tab is part of the registry-driven sections module.
+    expect(sectionsTs).toContain('{ id: "account", title: "Account", hint: "Sign in & cloud profile" }');
   });
 });
 
@@ -314,5 +427,28 @@ describe("Bike Locker styles", () => {
     expect(lockerCss).toContain(".chart-bar-stub");
     expect(lockerCss).toContain(".chart-empty");
     expect(lockerCss).toContain(".chart-svg { display: block; width: 100%; height: auto;");
+  });
+
+  it("styles the signed-in pill, Account form/banners/profile and narrow-width layout", () => {
+    expect(lockerCss).toContain(".locker-mode.is-signed-in");
+    expect(lockerCss).toContain(".locker-mode-text {");
+    expect(lockerCss).toContain(".account { max-width: 35rem; margin: 0 auto; }");
+    expect(lockerCss).toContain(".account-input { width: 100%;");
+    expect(lockerCss).toContain('.account-input[aria-invalid="true"]');
+    expect(lockerCss).toContain(".account-banner.is-error");
+    expect(lockerCss).toContain(".account-banner.is-info");
+    expect(lockerCss).toContain(".account-pending");
+    expect(lockerCss).toContain(".account-chip-dot");
+    expect(lockerCss).toContain(".account-avatar");
+    expect(lockerCss).toContain(".account-detail-row dd");
+    const mobile = atRuleBody(lockerCss, "@media (max-width: 680px)");
+    expect(mobile).toContain(".account-modes { width: 100%; }");
+    expect(mobile).toContain(".account-modes button { flex: 1; }");
+    expect(mobile).toContain(".account-detail-row { flex-direction: column; gap: 0.12rem; }");
+    expect(mobile).toContain(".account-signout { width: 100%; }");
+    const reduced = atRuleBody(lockerCss, "@media (prefers-reduced-motion: reduce)");
+    expect(reduced).toContain(".locker-spinner");
+    expect(reduced).toContain(".locker-btn");
+    expect(reduced).toContain("transition: none;");
   });
 });

@@ -50,12 +50,16 @@ handcrafted routes.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
   classic workout display or **Game mode** to ride the workout inside any map you choose,
   with targets, timers, workout map and controls overlaid on the world.
-- **Bike Locker** — your personal hub for ride history and rider details. Browse local
-  rides newest first, filter progress by the last 7 days, 30 days or all time, see total
-  distance, time, climbing and average power, watch a distance chart fill in, and expand
-  any ride for full stats. The Rider tab edits your name, FTP, weight and units in sync
-  with Settings and the HUD. Everything is stored on your computer; accounts, gear,
-  appearance and friends are coming in later updates.
+- **Bike Locker** — your personal hub for ride history, rider details and your account.
+  Browse local rides newest first, filter progress by the last 7 days, 30 days or all
+  time, see total distance, time, climbing and average power, watch a distance chart
+  fill in, and expand any ride for full stats. The Rider tab edits your name, FTP,
+  weight and units in sync with Settings and the HUD. The **Account** tab creates an
+  account or signs you in with email and password, a one-time email link or Google
+  where configured, shows your rider handle and cloud profile, keeps you signed in
+  between launches and signs out cleanly. Rides and rider details stay on your computer
+  and CafeRide works fully offline without an account; ride sync, gear, appearance and
+  friends are coming in later updates.
 
 ## Quick start
 
@@ -97,16 +101,25 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-26
 
-- **Bike Locker is here** — a new card on Home opens your personal hub, starting with
-  **History** and **Rider**. History lists every saved ride (finished workouts, Free
-  Rides and rides saved early with End & Save) newest first, with expandable cards
-  showing full stats and where each number came from — missing readings show as a dash,
-  never a fake zero. Progress totals for **7 days**, **30 days** or **All time** cover
-  rides, distance, time, climbing and average power, with a crisp distance chart that
-  redraws as you switch periods. **Rider** edits your name, FTP, weight and Metric /
-  Imperial units and stays in lockstep with Settings, the Home greeting, the HUD and
-  History. Rides and rider details stay on this computer for now — accounts, gear,
-  appearance and friends arrive later.
+- **Bike Locker accounts** — Bike Locker now has an **Account** tab alongside History
+  and Rider. Create an account or sign in with email and password, ask for a one-time
+  **magic link** by email, or continue with **Google** when it's enabled for your
+  server; when accounts aren't configured, the tab simply explains that local mode is
+  active. Signed in, you'll see your rider name, generated handle and email with a
+  **Signed in** badge in the header and Account tab, and you can sign out at any time.
+  Your session is kept encrypted in your computer's keychain-backed app storage, and
+  rides and rider details stay on this computer until cloud sync arrives in a later
+  update.
+- **Bike Locker is here** — a new card on Home opens your personal hub with
+  **History**, **Rider** and **Account**. History lists every saved ride (finished
+  workouts, Free Rides and rides saved early with End & Save) newest first, with
+  expandable cards showing full stats and where each number came from — missing
+  readings show as a dash, never a fake zero. Progress totals for **7 days**,
+  **30 days** or **All time** cover rides, distance, time, climbing and average power,
+  with a crisp distance chart that redraws as you switch periods. **Rider** edits your
+  name, FTP, weight and Metric / Imperial units and stays in lockstep with Settings,
+  the Home greeting, the HUD and History. Rides and rider details stay on this
+  computer for now — gear, appearance and friends arrive later.
 - **Home, ready for five cards** — Home now shows **Free Ride**, **Workouts** and
   **Bike Locker** across the top row, with **Settings** starting the second row in its
   own card. The layout keeps room for a future **Friends** card beside it and stacks

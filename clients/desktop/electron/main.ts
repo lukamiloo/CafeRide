@@ -1,5 +1,5 @@
 // Desktop app entry: creates the window set and manages the app lifecycle.
-import { app, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, ipcMain, Menu } from "electron";
 import type { IpcMainEvent, MenuItemConstructorOptions } from "electron";
 import {
   HUD_CHANNELS,
@@ -12,6 +12,8 @@ import { HudSession } from "./hud-session";
 import { MainWindow } from "./main-window";
 import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
 import { ActivityService } from "./activity-service";
+import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
+import { registerAuthIpc } from "./auth-runtime";
 
 let mainWindow: MainWindow | null = null;
 // Local SQLite ride history lives only in the main process; opened lazily so
@@ -111,6 +113,16 @@ function registerActivityIpc(service: ActivityService): () => void {
 const unregisterIpcHandlers = registerIpcHandlers();
 const unregisterActivityIpc = registerActivityIpc(activityService);
 
+// Cloud accounts: the Supabase client, tokens and encrypted session file live
+// only in main. The renderer receives the projected AuthState (never tokens)
+// through auth:* invoke handlers plus change broadcasts.
+function broadcastAuthState(state: AuthState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(AUTH_CHANNELS.stateChanged, state);
+  }
+}
+const authRuntime = registerAuthIpc({ onStateChange: broadcastAuthState });
+
 function buildApplicationMenu(): void {
   const isMac = process.platform === "darwin";
   const template: MenuItemConstructorOptions[] = [
@@ -184,6 +196,9 @@ function buildApplicationMenu(): void {
 }
 
 app.whenReady().then(() => {
+  // Restore + validate any saved session in the background; the window opens
+  // immediately and the Account tab updates when restoration settles.
+  void authRuntime.service.init();
   mainWindow = createMainWindow();
   buildApplicationMenu();
 
@@ -199,6 +214,7 @@ app.whenReady().then(() => {
 app.on("before-quit", () => {
   unregisterIpcHandlers();
   unregisterActivityIpc();
+  authRuntime.dispose();
   hudSession.dispose();
 });
 

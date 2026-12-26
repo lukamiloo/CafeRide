@@ -69,16 +69,21 @@ file_size_limit = "50MiB"
 
 [auth]
 enabled = true
-# Desktop has no web origin of its own. GoTrue always allows redirects that
-# match the site URL's scheme/host (port checks are skipped for loopback), so
-# `http://127.0.0.1:<any port>/...` loopback callbacks are accepted as well.
-# Magic links, confirmations and OAuth all redirect back to the desktop app
-# through one of these allow-listed targets.
+# Desktop has no web origin of its own. The Electron main process runs a
+# short-lived loopback listener (default http://127.0.0.1:<ephemeral>/callback)
+# and uses PKCE: magic links and OAuth redirect back there with a one-time code
+# that main exchanges for the session. GoTrue allows loopback redirects that
+# match the site URL's scheme/host (port checks are skipped for loopback hosts),
+# and the explicit 127.0.0.1/localhost wildcard entries below keep that
+# behavior documented even if site_url changes. The caferide:// entries are
+# reserved for a future custom-protocol handler (not used by the desktop app
+# today). Config changes only take effect after `supabase stop && supabase start`.
 site_url = "http://127.0.0.1:5173"
 additional_redirect_urls = [
-  "caferide://auth/callback", # custom protocol handler (Electron)
+  "caferide://auth/callback", # custom protocol handler (reserved for a future deep-link handler)
   "caferide://**",            # any future caferide:// deep link
-  "http://localhost:*/**",    # loopback callback when the app binds `localhost`
+  "http://127.0.0.1:*/**",    # desktop loopback PKCE callback (ephemeral port, /callback)
+  "http://localhost:*/**",    # loopback callback when CAFERIDE_SUPABASE_REDIRECT_URL uses `localhost`
 ]
 jwt_expiry = 3600
 enable_signup = true

@@ -4,6 +4,7 @@
 // imports and the Vite-bundled renderer can all share it.
 
 import type { CaferideActivitiesBridge } from "./activity-contract";
+import type { CaferideAuthBridge } from "./auth-contract";
 
 export const HUD_CHANNELS = {
   show: "hud:show",
@@ -77,6 +78,8 @@ export interface CaferideBridge {
   exitFullscreen(): void;
   // Local ride-history operations (promise-based; plain browser dev has no bridge).
   activities: CaferideActivitiesBridge;
+  // Cloud account operations (main keeps all tokens; renderer only sees state).
+  auth: CaferideAuthBridge;
 }
 
 export interface CaferideHudBridge {

@@ -2,6 +2,7 @@
 // preferences store (riderName, units, weightKg, ftpW). Edits are buffered as a
 // draft with inline validation; Save writes through updatePreferences() so
 // Settings, Home and the pop-out HUD stay in sync via onPreferencesChange().
+import type { AuthState } from "../../../../desktop/electron/auth-contract";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -9,6 +10,11 @@ import {
   type Units,
   type UserPreferences,
 } from "../../app/preferences";
+
+const RIDER_NOTE_SIGNED_OUT =
+  "Signed out · saved on this device. Rider profile sync comes in a later step.";
+const RIDER_NOTE_SIGNED_IN =
+  "Signed in · rider details saved on this device. Profile sync comes in a later step.";
 import {
   changeRiderDraftUnits,
   riderDraftDirty,
@@ -38,6 +44,7 @@ export class RiderView {
   private readonly saveBtn: HTMLButtonElement;
   private readonly discardBtn: HTMLButtonElement;
   private readonly statusEl: HTMLElement;
+  private readonly noteEl: HTMLElement;
 
   private prefs: UserPreferences = loadPreferences();
   private baseline: RiderDraft = riderDraftFromPreferences(this.prefs);
@@ -111,7 +118,7 @@ export class RiderView {
         </div>
 
         <div class="rider-foot">
-          <p class="rider-note">Signed out · saved on this device. Account sync comes later.</p>
+          <p class="rider-note" data-rider-note>${RIDER_NOTE_SIGNED_OUT}</p>
           <div class="rider-actions">
             <span class="rider-status" role="status" aria-live="polite" data-rider-status></span>
             <button class="locker-btn" type="button" data-rider-action="discard" disabled>Discard</button>
@@ -135,6 +142,7 @@ export class RiderView {
     this.saveBtn = q<HTMLButtonElement>('[data-rider-action="save"]');
     this.discardBtn = q<HTMLButtonElement>('[data-rider-action="discard"]');
     this.statusEl = q("[data-rider-status]");
+    this.noteEl = q("[data-rider-note]");
 
     const onSubmit = (ev: SubmitEvent): void => {
       ev.preventDefault();
@@ -214,6 +222,14 @@ export class RiderView {
     this.disposed = true;
     for (const dispose of this.disposers) dispose();
     this.disposers.length = 0;
+  }
+
+  // The shell forwards auth state so the footer note reflects signed-in vs
+  // signed-out; rider details still live only on this device until sync ships.
+  setAuthState(state: AuthState | null): void {
+    if (this.disposed) return;
+    this.noteEl.textContent =
+      state?.status === "signed_in" ? RIDER_NOTE_SIGNED_IN : RIDER_NOTE_SIGNED_OUT;
   }
 
   // Called when the Bike Locker screen is shown, so external preference edits
