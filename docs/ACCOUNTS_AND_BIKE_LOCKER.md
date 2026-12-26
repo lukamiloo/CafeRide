@@ -1,0 +1,575 @@
+# User Accounts, Progress & Bike Locker — Architecture Plan
+
+> **Status:** Proposed — design/plan only, not implemented  
+> **Updated:** 2026-12-26  
+> **Scope:** Account system, saved ride stats/history, Bike Locker (rider/gear/customization), friends & leaderboards, Strava upload, and the architectural hooks for later sync/realtime features.
+
+---
+
+## 1. Summary
+
+CadeRide stays **desktop-first and local-first during rides**, while a small **self-hosted Supabase** stack on a North American VPS provides accounts, cloud backup/sync of ride summaries, the Bike Locker, and social features.
+
+Core decisions:
+
+| Area | Decision |
+|---|---|
+| Cloud platform | **Self-hosted Supabase** (Postgres + Auth + PostgREST + Storage) on a single NA VPS, deployed with Docker Compose |
+| Primary DB | **PostgreSQL** (no NoSQL store) |
+| Platforms | Desktop only now; mobile/web later |
+| Rider model | Single rider per device |
+| Offline | Online required for account/cloud sync; local history/cache remains usable and uploads retry |
+| Auth | Email/password, magic link, Google OAuth at launch; **Apple Sign In later** |
+| Guest mode | Optional/nice-to-have; local recording works without an account |
+| Privacy default | **Friends only** for profile and new activities; per-activity override; **leaderboards have an opt-out** |
+| Ride data | **Summaries only initially**; second-by-second streams explicitly deferred |
+| Old rides | Keep all ride summaries from launch forever; local history supports old-ride stats |
+| Bike Locker | Rider details, gear/maintenance, color-code customization; syncs across devices |
+| Strava | **Upload-only, user's own rides**; no import/GPX yet |
+| TrainingPeaks | Future scope; keep provider extension clean |
+| Friends | Phase 1 = friends + synchronized leaderboards; live co-op/ghost riding is future-friendly but not built now |
+| Region | North America |
+| Target scale | 1,000 users comfortably, with a clear upgrade path |
+| Managed-vs-self-hosted | Self-hosted now; migration path to managed Supabase preserved |
+
+---
+
+## 2. Goals & Non-Goals
+
+### Goals
+
+1. Create an account from the desktop app, sign in on multiple devices, and keep profile/rider settings in sync.
+2. Automatically save every completed ride's summary to the cloud and make lifetime/recent progress stats available, including old rides.
+3. Add a **Bike Locker** section for rider details, gear, and in-game appearance (starting with color codes).
+4. Support friends and privacy-aware leaderboards without needing a custom social backend.
+5. Upload rides to Strava on the rider's behalf.
+6. Be cheap (≈$10–20/month at launch), fast for NA users, and operationally simple for a solo maintainer.
+7. Preserve a low-friction path to managed Supabase and future real-time features.
+
+### Non-Goals (for this phase)
+
+- Offline-first cloud sync / CRDT conflict resolution (online is required for cloud writes; local retry queue is still used).
+- Importing rides from Strava, GPX files, or TrainingPeaks.
+- Saving raw 1 Hz telemetry streams (schema/design is prepared, upload is off initially).
+- Live synchronized rides / co-op riding (architecture boundaries are reserved, implementation is future work).
+- Complex customization store, entitlements, or cosmetic marketplace.
+- Web/mobile clients.
+- Apple Sign In at launch.
+
+---
+
+## 3. Target Architecture
+
+### 3.1 High-level
+
+```
+┌────────────────────────── Desktop app (Electron) ──────────────────────────┐
+│                                                                            │
+│  Renderer (UI)                                                             │
+│    ├─ Ride screen / metrics / HUD / Graphs                                 │
+│    ├─ Workouts, Home, Settings                                             │
+│    └─ Bike Locker + History + Friends + Leaderboards (new)                 │
+│              │ IPC (typed, narrow)                                         │
+│  Electron main process                                                     │
+│    ├─ Supabase client (Auth/PostgREST/Storage) — anon key + user JWT       │
+│    ├─ Local SQLite (WAL): profile cache, gear, activity history,          │
+│    │   sync_queue, settings snapshots                                     │
+│    ├─ OAuth helper (system browser + loopback/custom protocol)             │
+│    └─ OS keychain via safeStorage (refresh token only)                     │
+│  C++ backend                                                               │
+│    ├─ BLE devices, trainer control, ride session, workout runner          │
+│    └─ Emits completed ride summary + raw samples to Electron main          │
+│                                                                            │
+└──────────────────────────────────┬─────────────────────────────────────────┘
+                                   │ HTTPS (TLS)
+                                   ▼
+┌──────────────────────── Self-hosted Supabase (NA VPS) ─────────────────────┐
+│  Caddy / Kong (TLS + routing)                                              │
+│    ├─ GoTrue (Auth: email/password, magic link, Google, later Apple)      │
+│    ├─ PostgREST (auto REST API, RLS-enforced)                              │
+│    ├─ Storage API (avatars, future raw streams; local volume)             │
+│    ├─ Postgres 15+ (core data, RLS, SQL RPC/views, leaderboard queries)    │
+│    ├─ Optional: Deno Edge Functions (Strava upload worker/webhooks, jobs) │
+│    └─ Optional: Studio (admin only, IP-restricted)                         │
+│                                                                            │
+│  Off-box backups: nightly encrypted pg_dump + storage volume → R2/B2      │
+│  Transactional email: Resend/Postmark (magic links, verification, reset)   │
+└────────────────────────────────────────────────────────────────────────────┘
+                                   │
+                    Strava API (upload only, later)
+```
+
+### 3.2 Local-first responsibilities
+
+- **C++ backend** owns real-time ride state and BLE; it finishes a ride and emits a structured `CompletedRide` event.
+- **Electron main** owns local persistence (`SQLite`) and cloud sync:
+  - Writes the completed ride summary locally immediately.
+  - Computes or receives summary metrics (duration, distance, elevation, avg/max power, avg HR, avg cadence, calories, TSS/load, workout/route IDs, gear ID, started_at).
+  - Enqueues a cloud upload and optional Strava upload.
+  - Caches profile, gear, appearance, friends, and recent activities for instant UI.
+- **Renderer** never stores tokens and never talks to Postgres directly with elevated credentials; it calls IPC. (Supabase reads may move to main or remain renderer-side with the user JWT; tokens stay in main/keychain for security.)
+
+### 3.3 Write path (ride completion)
+
+1. Ride ends → C++ backend emits summary.
+2. Main writes `activities` row locally (UUID generated client-side) with `upload_state = 'pending'`.
+3. UI shows the ride in history/stats immediately from local SQLite.
+4. Sync worker uploads the summary to `activities` (idempotent upsert by UUID + user).
+5. On success mark `sync_state = 'synced'`; record server `updated_at`.
+6. If a Strava connection exists and the rider enabled auto-upload, enqueue an external upload job with idempotency key = activity UUID.
+
+### 3.4 Read path
+
+- History, progress charts, Bike Locker, and cached leaderboards read **local SQLite first**.
+- Background refresh pulls deltas/new rows and updates local cache.
+- Social screens use stale-while-revalidate; no blocking network call needed to open a screen.
+- Privacy filtering is always enforced **server-side** via RLS/views/RPCs; the client is not trusted.
+
+### 3.5 No-offline policy
+
+- Cloud account actions and writes require network; local recording/history remains available.
+- A small **retry queue** handles transient network loss (common after finishing a ride); this is not a full offline conflict-resolution system.
+
+---
+
+## 4. Hosting & Infrastructure
+
+### 4.1 Self-hosted Supabase stack (v1)
+
+**Single NA VPS (recommended baseline):**
+- 2–4 vCPU, 4 GB RAM, 40–80 GB SSD, Ubuntu LTS; providers: Hetzner (Ashburn/Hillsboro), DigitalOcean, or similar.
+- Estimated VPS cost: **$9–20/month** depending on provider/size.
+- Deploy with Docker Compose (official Supabase self-hosted compose) optionally managed by **Coolify**; reverse proxy **Caddy** (automatic TLS) or Kong.
+- Run:
+  - Postgres (volume, tuned for a few GB)
+  - GoTrue (Auth)
+  - PostgREST
+  - Storage API + object volume
+  - Kong/Caddy
+  - Studio (optional, not exposed publicly; IP allowlist/VPN)
+  - Edge Functions (optional; only if needed for Strava worker/webhooks; can start with a small always-on worker process)
+- Skip Realtime service initially unless/until needed.
+
+**Supporting services (not self-hosted by preference):**
+- Transactional email: **Resend** (free tier 3,000 emails/month) or Postmark — required for magic links, verification, password reset.
+- Off-box backup: **Cloudflare R2** or Backblaze B2 (encrypted backups only; pennies/month). Object storage stays optional for raw streams later.
+- DNS: Cloudflare (or registrar DNS). Custom domain e.g. `api.caderide.com`.
+- Monitoring: lightweight uptime check (Uptime Kuma on a separate free/cheap monitor, or Better Stack free tier) + alerts.
+
+### 4.2 Cost estimate (launch, 1,000-user ceiling)
+
+| Item | Monthly cost (approx.) |
+|---|---:|
+| NA VPS (4 GB) | $10–20 |
+| Domain (annualized) | $1–2 |
+| Backups storage (R2/B2) | < $2 |
+| Transactional email (free tier) | $0 |
+| Monitoring / TLS | $0 |
+| **Total** | **≈ $12–24 / month** |
+
+This is close to managed Supabase Pro ($25/mo) — self-hosting buys control, not huge cash savings. The decision is deliberate for this project.
+
+### 4.3 Backups & recovery
+
+- Nightly `pg_dump -Fc` of the database + copy of the Storage volume, encrypted, to R2/B2.
+- Retention: 14 daily + 8 weekly + 6 monthly minimum.
+- Optionally archive WAL for point-in-time recovery after v1 if data grows.
+- **Document and test a restore** at least once before launch; a backup that has never been restored is not a backup.
+- Deploy updates during a small maintenance window; pin image versions; subscribe to Supabase security advisories.
+
+### 4.4 Scaling to 1,000 users
+
+- 1,000 users is easily handled by one 4 GB instance if raw streams stay off DB and uploads are post-ride.
+- Add caching/denormalized leaderboard snapshots only if social queries become heavy.
+- Upgrade path without rewrite:
+  - vertical: 8 GB VPS
+  - split: managed/self-hosted Postgres off the app VPS or move object storage to R2
+  - managed: move to Supabase Cloud Pro using the migration plan below.
+
+### 4.5 Keeping the managed-Supabase door open
+
+- Keep all schema/RLS/RPCs in versioned SQL migrations in the repo.
+- Keep app code on plain Supabase client APIs + explicit SQL RPCs; no patching self-hosted internals.
+- Store **object keys**, not absolute Storage URLs, in DB rows.
+- Keep cloud endpoint/keys in one config/env layer.
+- Avoid self-hosted-only features (custom Docker plugins, modified auth schema, ad hoc DB edits).
+- Use standard extensions supported by managed Supabase (`pgcrypto`, `uuid-ossp`, etc.).
+
+---
+
+## 5. Identity & Authentication
+
+### 5.1 Supported methods
+
+- Launch: **email/password**, **magic link**, **Google OAuth**.
+- Later: **Apple Sign In** (requires Apple Developer Program, Services ID, key, verified domain, and redirect URI updates).
+- Optional later: guest mode that later creates an account and claims local data.
+
+### 5.2 Desktop auth flow
+
+1. User clicks **Sign in / Create account** in Bike Locker → Account.
+2. App opens system browser (`shell.openExternal`) to Supabase Auth (PKCE) or provider OAuth URL using loopback (`http://127.0.0.1:<port>/callback`) or custom protocol (`caderide://auth/callback`).
+3. Browser returns authorization code; main process exchanges it for a session.
+4. **Refresh token** stored in OS keychain via Electron `safeStorage`; access token kept in memory only; renderer never sees refresh tokens.
+5. Session auto-refreshes in main; sign-out clears keychain + local cached private data.
+6. On desktop, after login the app restores profile/gear/history from local SQLite and queues any unsynced local rides.
+
+### 5.3 Account lifecycle
+
+- Profile created automatically in `profiles` on first sign-in (trigger from `auth.users`).
+- Email verification handled by Supabase Auth; magic link is single-use.
+- Sign-out: keep local ride history (offline) but hide cloud-only data; require sign-in to re-enable sync.
+- Account deletion: delete cloud rows/storage via an Edge Function/RPC (service role) and purge local account-specific cache; export user data as JSON/CSV before deletion (future setting).
+- Guest → account upgrade later: local rides get associated with the new user and queued for upload (optional feature).
+
+### 5.4 Authorization
+
+- All DB access uses the authenticated role with **Row-Level Security** enabled on every user table.
+- Service-role key is **never** shipped in the desktop app; only Edge Functions/worker use it.
+- Secrets (JWT secret, service role key, external provider client secrets, token encryption key) remain in server env/Coolify secrets.
+
+---
+
+## 6. Data Model (Postgres)
+
+General conventions:
+- `uuid` primary keys (client-generated for activities/gear; server-generated acceptable elsewhere).
+- `timestamptz` timestamps, `created_at`, `updated_at`.
+- Soft deletes only where sync/undo needs them (`deleted_at`).
+- Owner columns indexed; composite indexes for history/feed queries.
+- RLS enabled by default; explicit policies below.
+- Internal `auth.users` is managed by GoTrue; app data lives in `public` schema.
+
+### 6.1 `profiles`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | references `auth.users(id)` on delete cascade |
+| `handle` | citext unique | chosen username/handle |
+| `display_name` | text | |
+| `avatar_key` | text null | storage object key, not full URL |
+| `weight_kg` | numeric null | rider detail |
+| `ftp_w` | integer null | default from existing FTP preference |
+| `units` | text | `metric` / `imperial` |
+| `region` | text null | optional |
+| `visibility` | text | `friends` (default) / `private` / `public` — profile/activity default |
+| `leaderboard_opt_out` | boolean default false | **opt-out toggle**; hides user from leaderboards |
+| `height_cm`, `birth_year`, `max_hr` | optional | later personalization |
+| `appearance` | jsonb default `{}` | rider/bike color codes etc.; schema versioned |
+| `created_at`, `updated_at` | timestamptz | |
+
+Notes:
+- Public/friend-readable projections should use a **view/RPC** (e.g., `friend_profiles`) that excludes sensitive fields (weight by default, email/private metadata) rather than exposing table columns.
+- RLS: users can select/update only their own `profiles` row directly; friend-visible profile fields come from a `security definer` function or view that checks accepted friendship + visibility.
+
+### 6.2 `gear` and components
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `user_id` | uuid FK → profiles | owner |
+| `name` | text | e.g., "Gravel Bike", "TT Rig" |
+| `kind` | text | `bike` / `shoes` / `trainer` / other |
+| `brand`, `model` | text null | |
+| `color` | text null | display accent/color code |
+| `is_default` | boolean | one default bike per user |
+| `retired_at` | timestamptz null | retired gear excluded from picker |
+| `mileage_m` | numeric default 0 | denormalized total; updated from rides |
+| `appearance` | jsonb default `{}` | bike color codes/skins used in-game |
+| `created_at`, `updated_at` | timestamptz | |
+
+Component/maintenance tracking (phase 2 of Bike Locker, schema prepared):
+- `gear_components(id, gear_id, kind, name, installed_at, retired_at, mileage_m, service_interval_m, notes)`
+- Ride linkage: `activities.gear_id`; total mileage can be recomputed or incremented on activity insert. Components optional in first Bike Locker cut.
+
+RLS: owner-only CRUD; friends never read raw gear rows directly; ride cards may expose a gear name only if the activity owner chooses to show gear.
+
+### 6.3 `activities` (ride summaries)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | generated client-side; idempotent uploads |
+| `user_id` | uuid FK → profiles | owner |
+| `started_at` | timestamptz | ride start |
+| `ended_at` | timestamptz | |
+| `duration_s` | integer | moving/elapsed as defined |
+| `distance_m` | numeric | |
+| `elevation_gain_m` | numeric | |
+| `avg_power_w`, `max_power_w` | numeric null | |
+| `normalized_power_w` | numeric null | if computed |
+| `avg_hr_bpm`, `max_hr_bpm` | integer null | |
+| `avg_cadence_rpm`, `max_cadence_rpm` | integer null | |
+| `calories` | numeric null | |
+| `tss_load` | numeric null | load metric |
+| `workout_id`, `workout_name` | text null | optional snapshot |
+| `route_id`, `route_name` | text null | virtual route/world |
+| `gear_id` | uuid FK → gear null | bike used |
+| `visibility` | text null | overrides profile default: `friends` / `private` / `public` |
+| `source` | text | `caderide` initially (`strava` future) |
+| `is_historic` | boolean default false | imported/legacy flag |
+| `summary_json` | jsonb default `{}` | extensible metrics (zones, intervals, etc.) |
+| `created_at`, `updated_at` | timestamptz | |
+
+Indexes:
+- `(user_id, started_at desc)` — history and progress charts.
+- `(started_at)` for admin/leaderboard jobs.
+- partial indexes where useful.
+
+RLS:
+- Owner: select/insert/update/delete own rows.
+- Friends: select where `visibility != 'private'` and accepted friendship exists and profile visibility allows it.
+- Public: select where `visibility = 'public'`.
+- Add a `security definer` function for friend feed/leaderboards to avoid risky recursive RLS subqueries; test thoroughly.
+
+### 6.4 `activity_streams` (future — no rows initially)
+
+Prepared schema only; no uploads in phase 1:
+
+| Column | Type | Notes |
+|---|---|---|
+| `activity_id` | uuid PK/FK → activities | 1:1 |
+| `storage_key` | text | R2/local storage key |
+| `format` | text | e.g., `gzip-json-v1`, later FIT |
+| `sample_rate_hz` | numeric | likely 1 Hz |
+| `sample_count` | integer | |
+| `size_bytes` | integer | |
+| `checksum` | text | sha256 |
+| `created_at` | timestamptz | |
+
+### 6.5 Friendships & blocks
+
+- `friendships(id, requester_id, addressee_id, status, created_at, responded_at)` where status ∈ `pending | accepted | declined`.
+- Prevent self-friendship and duplicate pairs; enforce canonical pair uniqueness via unique index on `(least(a,b), greatest(a,b))` or check in RPC.
+- Accepted friendship is symmetric for visibility; pending is visible only to the two parties.
+- `blocks(blocker_id, blocked_id, created_at)` — either side can block; blocks remove friendship and prevent requests/visibility.
+- RPCs: `send_friend_request(handle)`, `respond_friend_request(id, accept)`, `remove_friend(id)`, `block_user(id)`, `list_friends()`, `list_friend_requests()`.
+- RLS: users can see/manage friendship rows where they are requester or addressee; writes through validated RPCs to prevent spoofing states.
+
+### 6.6 Leaderboards & challenges
+
+Phase 1 = synchronized leaderboards (weekly/monthly/all-time totals) among friends, with opt-out.
+
+Approach:
+- Start with SQL RPC `friend_leaderboard(metric, period)` that aggregates accepted friends' `activities` (respecting activity visibility, profile visibility, and `leaderboard_opt_out = false`). Friend lists are small, so on-demand SQL is fine at 1,000 users.
+- If global/period leaderboards or large friend lists arrive, add scheduled `leaderboard_snapshots`:
+  - `leaderboard_snapshots(period_start, period_kind, metric, user_id, value, rank, computed_at, scope)`.
+  - Computed by cron/worker from activities; cache for fast reads.
+- Metrics initially: distance, time, TSS/load, rides count, elevation. Add climbing/avg power later if desired.
+- **Opt-out:** `profiles.leaderboard_opt_out` (default false) excludes the user from all leaderboard outputs; UI toggle in Bike Locker → Account/Privacy.
+- Public/global leaderboards later require explicit public-profile opt-in; friends-only is the default scope.
+
+### 6.7 External connections (Strava, TrainingPeaks future)
+
+- `external_connections(id, user_id, provider, provider_user_id, access_token_encrypted, refresh_token_encrypted, expires_at, scopes, status, last_sync_at, created_at, updated_at)` — tokens encrypted at rest with app-level key; RLS: owner may see non-secret metadata only; secrets accessed only by service role/Edge Function.
+- `external_activity_links(activity_id, provider, external_activity_id, uploaded_at, status)` — unique `(provider, external_activity_id)` + unique `(activity_id, provider)` for idempotency.
+- `strava_upload_queue` or generic `external_sync_jobs` — queue with retry/backoff, last error, attempts.
+- No OAuth tokens ever returned to renderer.
+
+### 6.8 Privacy / sharing model
+
+Defaults:
+- New profile: `visibility = friends`.
+- New activity: inherits profile default (`friends`); user can change per activity to `private` or `public`.
+- Personal stats/history always visible to the owner regardless of visibility.
+- Friends can see only what activity/profile visibility allows. Leaderboards respect both.
+
+Suggested user controls in Bike Locker → Account & Privacy:
+- Default activity visibility (Friends / Private / Public).
+- Per-activity visibility override in History.
+- **Leaderboard participation** toggle (opt out) — default visible among friends, one click to hide from all leaderboards.
+- Optional: share gear used, hide weight/HR, etc. (future; keep model simple first).
+- Block / remove friend.
+
+---
+
+## 7. Sync & Cloud API
+
+### 7.1 Local SQLite (desktop main)
+
+Tables mirror the cloud for offline/cache needs:
+- `local_profile`, `local_gear`, `local_activities`, `local_appearance`, `friends_cache`, `leaderboard_cache`, `sync_queue`, `settings`/meta.
+- `sync_queue(id, entity_type, entity_id, operation, payload, attempts, next_attempt_at, last_error)`.
+- SQLite WAL mode; access only from Electron main (or C++ backend, but not both).
+- On sign-in: upload pending local activities (idempotent UUIDs), then pull remote history/gear/friends into local cache.
+- On sign-out: clear tokens; keep local ride history optionally, hide cloud social data.
+
+### 7.2 Supabase interaction
+
+- Desktop uses `@supabase/supabase-js` in main (or a thin API wrapper) with anon key + user JWT.
+- Reads/writes use RLS-protected tables + explicit RPCs for social logic.
+- Uploads:
+  - Summary insert/upsert: `upsert activities` with `Prefer: resolution=merge-duplicates` on UUID.
+  - History fetch: paginated `select ... order by started_at desc`.
+  - Progress aggregates: RPCs or indexed queries by date ranges.
+- Server-side validation: duration/distance/power non-negative, sensible upper bounds; reject malformed payloads. Basic plausibility checks enough at launch (game data is client-produced; full anti-cheat is a future concern).
+- Versioning: keep public RPC signatures backward-compatible; add columns with defaults; avoid breaking desktop updates.
+
+### 7.3 Failure handling
+
+- On network failure, keep `sync_queue` entry and retry with exponential backoff; UI shows sync state ("Synced", "Pending upload").
+- Do not block ride completion on upload.
+- Never double-insert: client UUID primary keys + idempotent upsert.
+
+---
+
+## 8. Bike Locker
+
+New top-level app section with four tabs/subsections:
+
+### 8.1 Rider (profile)
+- Display name, handle, avatar (Storage key; optional; initials fallback).
+- FTP, weight, units (shared with existing preferences; sync into profile when signed in; editing updates both local prefs and cloud).
+- Default privacy & leaderboard opt-out.
+- Sign in/out/account state; sync status indicator.
+- Existing settings remain reachable; avoid duplicating unit conversion logic—use existing preference helpers.
+
+### 8.2 Gear
+- List bikes/gear with default, retired state, mileage totals.
+- Add/edit/retire gear; choose default bike.
+- Ride completion associates the default/selected bike (`gear_id`), increments mileage; history can be filtered by gear later.
+- Components/maintenance tracking later (schema-ready).
+
+### 8.3 Appearance / customization (colours first)
+- Versioned appearance JSON document per rider/profile and per gear:
+  ```json
+  {
+    "version": 1,
+    "rider": { "jersey": "#f6c85f", "helmet": "#4fd1c5", "shorts": "#1f2937" },
+    "bike": { "frame": "#60a5fa", "accent": "#fb7185", "wheels": "#e5e7eb" }
+  }
+  ```
+- Validate against allowlisted hex/palette values; unknown keys ignored (forward-compatible).
+- Sync across devices; last-write-wins with `updated_at` and client-side conflict notice optional.
+- Game renderer reads local appearance immediately; changes apply live on next scene update.
+- Avoid building an inventory/entitlement system until cosmetics beyond colours are planned.
+
+### 8.4 Account & Connections
+- Auth methods, linked providers, password/magic-link status.
+- Strava connect/disconnect and auto-upload toggle.
+- Sync status/history; delete/export account (later).
+- Leaderboard opt-out and privacy toggles.
+- Friends list/requests live in a **Friends** section (could be a Bike Locker sub-tab or its own nav item; recommend its own nav heading "Friends" or within "Rider" hub—decide during UI design).
+
+---
+
+## 9. Strava Upload-Only Integration
+
+- Strava API app configured with `activity:write` (and minimal needed scope; avoid reading others' data). OAuth via system browser → Supabase Edge Function stores tokens encrypted.
+- On completed ride with auto-upload enabled: queue job with idempotency key = activity UUID; Edge Function/worker refreshes token, builds upload payload (title, sport type, start time, elapsed time, distance, elevation, description with CadeRide metadata, optionally `.tcx`/`.gpx` if structured workout data is valuable), uploads to Strava, stores `external_activity_links`.
+- Retry with exponential backoff; handle 401 (refresh), 429 (rate limit backoff), 4xx (mark error, surface in Account & Connections).
+- Deauthorization webhook/event removes tokens; disconnect button deletes encrypted tokens.
+- Privacy: only the connected rider's own activities are uploaded; never upload others' data. Map activity privacy to Strava visibility explicitly (default maybe followers/private configurable).
+- TrainingPeaks later: add provider mapper + token storage; do not overfit schema to Strava.
+
+---
+
+## 10. Future: Raw Ride Streams
+
+Deferred, but schema/architecture ready:
+- On finish (if enabled later): main process builds compact stream (timestamp offsets + power/HR/cadence/speed/grade at 1 Hz), gzips, uploads via signed URL (direct to R2 or self-hosted Storage), inserts one `activity_streams` row with checksum/size.
+- Keep summaries in Postgres always; streams never stored in Postgres rows.
+- Retention configurability; raw streams remain optional per user (default off until storage/feature needs justify it).
+- Fit/TCX export/import later can be generated from summaries/streams.
+
+---
+
+## 11. Future: Friends & Live Co-op / Ghost Riding
+
+Phase 1:
+- Friend graph + requests + privacy + **friends leaderboards** (weekly/monthly/all-time). Async only.
+
+Phase 2+ (reserved design space, not built now):
+- Live synchronized riding would use an ephemeral realtime layer (WebSocket relay / Durable Objects / WebRTC) separate from Postgres; send compact position/progress snapshots (~1–2 Hz), not raw BLE streams.
+- Stable identifiers already in place: `activity_id`, `user_id`, `route_id`; add `session_id` concept later.
+- Leaderboards/snapshots precomputed so social read load does not grow with live traffic.
+
+---
+
+## 12. Migration: Self-Hosted → Managed Supabase
+
+Feasible with limited effort (roughly hours to a day for a small instance), because the API surface is the same.
+
+Steps:
+1. Create managed Supabase project; replay migrations (schema, RLS, RPCs, triggers).
+2. Dump self-hosted Postgres (`auth`, `public`, `storage` schemas as appropriate) and restore into managed; verify row counts and auth users.
+3. Sync Storage bucket objects (rclone/Supabase CLI) and verify checksums/metadata.
+4. Deploy Edge Functions/worker; update secrets.
+5. Small write freeze/maintenance window → final dump/restore → switch app config to managed URL/keys (or DNS if custom domain) → smoke test login, history, leaderboard, Strava upload.
+6. Keep self-hosted backup for rollback for 2–4 weeks.
+
+Watch-outs:
+- Update OAuth redirect URLs (Google/Apple/Strava).
+- JWT keys change → sessions may require one re-login (acceptable).
+- Postgres extension compatibility; dump/restore with matching major version where possible.
+- Storage rows stored as object keys, not absolute URLs.
+
+---
+
+## 13. Security, Privacy & Operations Checklist
+
+- [ ] RLS on every table; default deny; test with two accounts + anon key in CI/local scripts.
+- [ ] Service-role key only in server/Edge Functions; never bundled in Electron.
+- [ ] Tokens in OS keychain (`safeStorage`), refresh tokens never exposed to renderer; HTTPS only.
+- [ ] Rate limiting at reverse proxy/PostgREST for auth endpoints; strong password policy via GoTrue config.
+- [ ] Backup job nightly + restore drill before launch; encrypted offsite copies.
+- [ ] Uptime/health check and log rotation on VPS; alert on disk/DB down.
+- [ ] Privacy defaults friends-only; leaderboard opt-out enforced server-side; block works both ways.
+- [ ] Data deletion/export path documented; no analytics/trackers by default.
+- [ ] Pin Docker image versions; plan monthly maintenance window for security updates.
+- [ ] Strava/TrainingPeaks tokens encrypted at rest with app-level key; disconnect clears tokens.
+- [ ] Validate all client inputs (activities, gear mileage, appearance hex values).
+
+---
+
+## 14. Phased Delivery Plan
+
+**Phase 0 — Foundations (infra)**
+- Provision NA VPS, domain, TLS, self-hosted Supabase Compose, SMTP (Resend), backups, monitoring.
+- Write schema migrations, RLS policies, baseline RPCs, local SQLite schema and IPC boundaries.
+- Acceptance: fresh deploy, backup/restore succeeds, test account signs in on desktop with magic link + Google + password.
+
+**Phase 1 — Accounts + History + Progress**
+- Auth UI + secure token storage; profile creation/onboarding; privacy defaults.
+- Ride summary persistence locally + upload queue + cloud sync; History screen with old rides; progress stats (weekly/monthly/lifetime distance/time/rides/TSS/elevation).
+- Acceptance: finish a ride → appears immediately local, syncs, visible after reinstall/sign-in; old rides remain queryable; offline finish queues and retries.
+
+**Phase 2 — Bike Locker**
+- Rider details sync (FTP/weight/units/name), gear CRUD/default, gear linkage to rides/mileage, rider/bike colour customization synced and applied in-game.
+- Acceptance: change colour on device A, appears on device B; gear default updates next ride; mileage increments correctly.
+
+**Phase 3 — Friends + Leaderboards**
+- Friend requests/accept/remove/block; friend activity visibility; leaderboard RPC + opt-out toggle; friends UI.
+- Acceptance: two accounts see each other only when friends and not private; leaderboard excludes opted-out users; RLS tests cover third-party access attempts.
+
+**Phase 4 — Strava upload**
+- OAuth connect, encrypted token storage, auto/manual upload queue, status UI, disconnect.
+- Acceptance: completed ride uploads once (idempotent), retry/error handling works, disconnect stops uploads.
+
+**Phase 5 — Later**
+- Raw streams optional upload; Apple Sign In; guest-to-account claim; TrainingPeaks; GPX import; global/public leaderboards (opt-in); live co-op research.
+
+---
+
+## 15. Open Questions (later)
+
+1. Where should Friends/Leaderboards live in navigation: a Bike Locker tab or its own main section? (Looks likely "Bike Locker" hub for profile/gear/customization/connections, with Friends as its own top-level nav item once built.)
+2. Strava upload payload: summary-only vs include structured workout/file (TCX/GPX) — start summary + basic stream export later.
+3. Should activity deletion be hard delete or soft delete? (Soft delete locally; cloud delete with confirmation.)
+4. Leaderboard metrics and period cadence (weekly resets Monday? timezone handling: store UTC, display local).
+5. How much of existing workout history/rides does the app currently keep? (No ride-history store exists yet — this plan introduces it; no legacy ride data migration needed.)
+6. Exact VPS provider and backup bucket choice (Hetzner vs DigitalOcean vs other; R2 vs B2).
+
+---
+
+## 16. Decision Log
+
+| Date | Decision | Notes |
+|---|---|---|
+| 2026-12-26 | Self-hosted Supabase on NA VPS chosen over managed Supabase for v1 | Preserve managed migration path via plain SQL, standard APIs, object keys; backups off-box |
+| 2026-12-26 | Online required for cloud account/sync; no full offline mode | Local ride recording/history still works; small upload retry queue retained |
+| 2026-12-26 | Auth: email/password + magic link + Google at launch; Apple Sign In later | Apple requires paid developer program; add later |
+| 2026-12-26 | Privacy default friends-only; leaderboards opt-out | Per-activity override; RLS enforced server-side |
+| 2026-12-26 | Summaries only at launch; raw streams deferred | `activity_streams` schema reserved; probably R2/Storage objects later |
+| 2026-12-26 | Strava upload-only for own rides; import/GPX/TrainingPeaks deferred | OAuth tokens encrypted server-side; idempotent upload queue |
+| 2026-12-26 | Bike Locker: rider profile, gear, appearance (colour codes) synced across devices | Appearance JSON versioned; gear linked to activities; entitlements later |
+| 2026-12-26 | 1,000-user NA target on a single 4 GB VPS | VPS + backups ≈ $12–24/month; vertical/scaling path defined |
