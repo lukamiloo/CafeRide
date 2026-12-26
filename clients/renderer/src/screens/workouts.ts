@@ -57,12 +57,15 @@ import {
 import {
   DURATION_BUCKETS,
   clearWorkoutFilters,
+  pruneExpandedSections,
   selectWorkoutLibrary,
+  toggleExpandedSection,
   workoutDurationS,
   type DurationBucketId,
   type WorkoutDifficultyCounts,
   type WorkoutFilters,
   type WorkoutGroup,
+  type WorkoutSubgroup,
 } from "./workouts/workout-filters";
 
 export interface WorkoutCallbacks {
@@ -143,6 +146,9 @@ export class WorkoutsScreen {
   private saving = false;
   private filters: WorkoutFilters = clearWorkoutFilters();
   private pendingFilterFocus: string | null = null;
+  /** Subcategory sections currently showing their detailed list mode. */
+  private expandedSections = new Set<string>();
+  private pendingListToggle: string | null = null;
   /** Rider FTP used for effective difficulty labels (Settings → Rider). */
   private ftpW: number = DEFAULT_RIDER_FTP_W;
 
@@ -276,6 +282,9 @@ export class WorkoutsScreen {
     if (this.workouts.length === 0) return;
 
     const result = selectWorkoutLibrary(this.workouts, this.filters, this.ftpW);
+    // Keep expanded sections across re-renders (filters, FTP re-rating), but
+    // drop ids whose section is no longer visible.
+    this.expandedSections = pruneExpandedSections(this.expandedSections, result.groups);
     const controls = this.buildLibraryControls(
       result.total,
       result.shown,
@@ -286,12 +295,23 @@ export class WorkoutsScreen {
     this.restoreFilterFocus(controls);
 
     if (result.shown === 0) {
+      this.pendingListToggle = null;
       this.listEl.append(this.buildFilteredEmpty(result.total));
       return;
     }
     for (const group of result.groups) {
       this.listEl.append(this.buildGroup(group));
     }
+    this.restoreListToggleFocus();
+  }
+
+  private restoreListToggleFocus(): void {
+    const subcategoryId = this.pendingListToggle;
+    this.pendingListToggle = null;
+    if (!subcategoryId) return;
+    this.listEl
+      .querySelector<HTMLButtonElement>(`[data-list-toggle="${subcategoryId}"]`)
+      ?.focus();
   }
 
   private restoreFilterFocus(controls: HTMLElement): void {
@@ -456,10 +476,131 @@ export class WorkoutsScreen {
     const blurb = span("workout-group-blurb", group.category.blurb);
     head.append(title, count, blurb);
 
-    const list = div("workout-group-list");
-    for (const w of group.workouts) list.append(this.buildItem(w));
-    section.append(head, list);
+    const subgroups = div("workout-subgroups");
+    for (const subgroup of group.subgroups) {
+      subgroups.append(this.buildSubgroup(subgroup));
+    }
+    section.append(head, subgroups);
     return section;
+  }
+
+  private buildSubgroup(subgroup: WorkoutSubgroup): HTMLElement {
+    const sub = subgroup.subcategory;
+    const expanded = this.expandedSections.has(sub.id);
+    const titleId = `wk-sub-${sub.id}-title`;
+    const rowsId = `wk-sub-${sub.id}-rows`;
+    const listId = `wk-sub-${sub.id}-list`;
+
+    const section = document.createElement("section");
+    section.className = "workout-subgroup";
+    section.dataset.subcategory = sub.id;
+    section.setAttribute("aria-labelledby", titleId);
+    section.classList.toggle("list-open", expanded);
+
+    const head = div("workout-subgroup-head");
+    const heading = div("workout-subgroup-heading");
+    const title = document.createElement("h4");
+    title.className = "workout-subgroup-title";
+    title.id = titleId;
+    title.textContent = sub.label;
+    const count = span("workout-subgroup-count", String(subgroup.workouts.length));
+    count.setAttribute(
+      "aria-label",
+      `${subgroup.workouts.length} workout${subgroup.workouts.length === 1 ? "" : "s"}`,
+    );
+    const blurb = span("workout-subgroup-blurb", sub.blurb);
+    heading.append(title, count, blurb);
+
+    // List mode is gated per subcategory section: defaults to compact rows and
+    // reveals the detailed cards for this section only.
+    const toggle = makeButton(expanded ? "Hide list" : "List mode", {
+      className: "workout-list-toggle",
+      ariaLabel: `${expanded ? "Hide" : "Show"} detailed list for ${sub.label}`,
+      title: expanded
+        ? `Back to compact rows for ${sub.label}`
+        : `Show detailed cards for ${sub.label}`,
+    });
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.setAttribute("aria-controls", listId);
+    toggle.dataset.listToggle = sub.id;
+    toggle.addEventListener("click", () => {
+      this.expandedSections = toggleExpandedSection(this.expandedSections, sub.id);
+      this.pendingListToggle = sub.id;
+      this.renderLibrary();
+    });
+    head.append(heading, toggle);
+
+    const rows = div("workout-subgroup-rows");
+    rows.id = rowsId;
+    rows.hidden = expanded;
+    for (const w of subgroup.workouts) rows.append(this.buildCompactRow(w));
+
+    const list = div("workout-group-list workout-subgroup-list");
+    list.id = listId;
+    list.hidden = !expanded;
+    for (const w of subgroup.workouts) list.append(this.buildItem(w));
+
+    section.append(head, rows, list);
+    return section;
+  }
+
+  private buildCompactRow(w: Workout): HTMLElement {
+    const summary = summarizeSteps(w.steps);
+    const effort = workoutEffort(w, this.ftpW);
+    const difficulty = workoutDifficultyInfo(effort.difficulty);
+    const isActive = w.id === this.activeId;
+
+    const row = div("workout-row");
+    row.dataset.workoutId = w.id;
+    row.classList.toggle("active", isActive);
+    if (isActive) row.dataset.active = "true";
+
+    const modeKind =
+      summary.simCount > 0 ? (summary.ergCount > 0 ? "mixed" : "sim") : "erg";
+    const mode = span(
+      `workout-row-mode ${modeKind}`,
+      modeKind === "mixed" ? "ERG+SIM" : modeKind === "sim" ? "SIM" : "ERG",
+    );
+    mode.title =
+      modeKind === "mixed"
+        ? "Mixed ERG power and SIM grade workout"
+        : modeKind === "sim"
+          ? "SIM grade workout"
+          : "ERG power workout";
+
+    const info = div("workout-row-info");
+    const nameRow = div("workout-name");
+    nameRow.append(document.createTextNode(w.name));
+    if (w.id.startsWith("preset-")) {
+      nameRow.append(span("badge preset", "preset"));
+    }
+    if (isActive) {
+      nameRow.append(span("badge active-badge", "active"));
+    }
+    info.append(nameRow);
+
+    const difficultyBadge = span(
+      `badge difficulty-badge diff-${difficulty.key}`,
+      difficulty.label,
+    );
+    difficultyBadge.title = `Difficulty: ${workoutEffortSummary(effort)}`;
+    difficultyBadge.dataset.difficulty = difficulty.key;
+    const badges = div("workout-row-badges");
+    badges.append(
+      difficultyBadge,
+      span("badge time-badge", formatClock(workoutDurationS(w))),
+    );
+
+    const startBtn = makeButton("Start", {
+      className: "primary workout-row-start",
+      ariaLabel: `Start ${w.name}`,
+      title: `Start ${w.name}`,
+    });
+    startBtn.disabled = !this.connected;
+    startBtn.addEventListener("click", () => this.callbacks.onStart(w.id));
+
+    row.append(mode, info, badges, startBtn);
+    return row;
   }
 
   private buildItem(w: Workout): HTMLElement {

@@ -6,12 +6,15 @@ import {
   DEFAULT_RIDER_FTP_W,
   WORKOUT_CATEGORIES,
   WORKOUT_DIFFICULTIES,
+  WORKOUT_SUBCATEGORIES,
   effectiveWorkoutDifficulty,
   normalizeRiderFtpW,
   workoutCategoryInfo,
   workoutClassification,
+  workoutSubcategory,
   type Workout,
   type WorkoutCategoryInfo,
+  type WorkoutSubcategoryInfo,
 } from "@caferide/core";
 
 export type DurationBucketId = "under-20" | "20-40" | "40-60" | "60-plus";
@@ -124,13 +127,42 @@ export function difficultyFacetCounts(
   return counts;
 }
 
-export interface WorkoutGroup {
-  category: WorkoutCategoryInfo;
+export interface WorkoutSubgroup {
+  subcategory: WorkoutSubcategoryInfo;
   workouts: Workout[];
 }
 
+export interface WorkoutGroup {
+  category: WorkoutCategoryInfo;
+  /** Flattened workouts in this category, in original library order. */
+  workouts: Workout[];
+  /** Ordered non-empty subcategory sections (derived from workoutSubcategory). */
+  subgroups: WorkoutSubgroup[];
+}
+
+const SUBCATEGORY_ORDER = new Map(WORKOUT_SUBCATEGORIES.map((s, index) => [s.id, index]));
+
+// Group workouts into subcategory sections in catalog order; empty sections
+// are omitted and original library order is preserved inside each section.
+export function groupWorkoutsBySubcategory(
+  workouts: readonly Workout[],
+): WorkoutSubgroup[] {
+  const buckets = new Map<string, WorkoutSubgroup>();
+  for (const workout of workouts) {
+    const subcategory = workoutSubcategory(workout);
+    const existing = buckets.get(subcategory.id);
+    if (existing) existing.workouts.push(workout);
+    else buckets.set(subcategory.id, { subcategory, workouts: [workout] });
+  }
+  return [...buckets.values()].sort((a, b) => {
+    const orderA = SUBCATEGORY_ORDER.get(a.subcategory.id) ?? Number.MAX_SAFE_INTEGER;
+    const orderB = SUBCATEGORY_ORDER.get(b.subcategory.id) ?? Number.MAX_SAFE_INTEGER;
+    return orderA - orderB;
+  });
+}
+
 // Group workouts in catalog category order; empty groups are omitted. Original
-// library order is preserved inside each group.
+// library order is preserved inside each group and its subcategory sections.
 export function groupWorkouts(workouts: readonly Workout[]): WorkoutGroup[] {
   const buckets = new Map<number, Workout[]>();
   for (const workout of workouts) {
@@ -141,10 +173,15 @@ export function groupWorkouts(workouts: readonly Workout[]): WorkoutGroup[] {
   }
   const groups: WorkoutGroup[] = [];
   const known = new Set<number>();
+  const makeGroup = (category: WorkoutCategoryInfo, list: Workout[]): WorkoutGroup => ({
+    category,
+    workouts: list,
+    subgroups: groupWorkoutsBySubcategory(list),
+  });
   for (const info of WORKOUT_CATEGORIES) {
     known.add(info.id);
     const list = buckets.get(info.id);
-    if (list && list.length > 0) groups.push({ category: info, workouts: list });
+    if (list && list.length > 0) groups.push(makeGroup(info, list));
   }
   // Unknown ids normalize to General in the classification helper, so this is
   // only a lossless safety net.
@@ -153,9 +190,40 @@ export function groupWorkouts(workouts: readonly Workout[]): WorkoutGroup[] {
     if (!known.has(id)) rest.push(...list);
   }
   if (rest.length > 0) {
-    groups.push({ category: workoutCategoryInfo(undefined), workouts: rest });
+    groups.push(makeGroup(workoutCategoryInfo(undefined), rest));
   }
   return groups;
+}
+
+// ---- Per-section list-mode expand/collapse state (pure, DOM-free) ---------
+
+// Toggle one subcategory section's detailed list mode, returning a fresh set so
+// callers can keep state immutable across re-renders.
+export function toggleExpandedSection(
+  expanded: ReadonlySet<string>,
+  subcategoryId: string,
+): Set<string> {
+  const next = new Set(expanded);
+  if (next.has(subcategoryId)) next.delete(subcategoryId);
+  else next.add(subcategoryId);
+  return next;
+}
+
+// Drop expanded ids whose section is no longer visible after filtering (or is
+// gone from the library); visible expanded sections stay open.
+export function pruneExpandedSections(
+  expanded: ReadonlySet<string>,
+  groups: readonly WorkoutGroup[],
+): Set<string> {
+  const visible = new Set<string>();
+  for (const group of groups) {
+    for (const subgroup of group.subgroups) visible.add(subgroup.subcategory.id);
+  }
+  const next = new Set<string>();
+  for (const id of expanded) {
+    if (visible.has(id)) next.add(id);
+  }
+  return next;
 }
 
 export function activeFilterCount(filters: WorkoutFilters): number {
