@@ -16,6 +16,7 @@ import {
   workoutDifficultyInfo,
   workoutEffort,
   workoutEffortSummary,
+  subcategoryInfo,
   workoutSubcategory,
   type Workout,
 } from "@caferide/core";
@@ -57,17 +58,15 @@ import {
 } from "./workouts/workout-draft";
 import {
   DURATION_BUCKETS,
-  clearWorkoutFilters,
-  pruneOpenSection,
-  selectWorkoutLibrary,
-  toggleOpenSection,
   workoutDurationS,
   type DurationBucketId,
-  type WorkoutDifficultyCounts,
-  type WorkoutFilters,
-  type WorkoutGroup,
-  type WorkoutSubgroup,
 } from "./workouts/workout-filters";
+import {
+  createDefaultExplorerState,
+  selectWorkoutExplorer,
+  type WorkoutExplorerState,
+  type WorkoutExplorerView,
+} from "./workouts/workout-explorer";
 
 export interface WorkoutCallbacks {
   onSave(workout: Workout): void;
@@ -145,11 +144,20 @@ export class WorkoutsScreen {
   private connected = false;
   private draft: WorkoutDraft | null = null;
   private saving = false;
-  private filters: WorkoutFilters = clearWorkoutFilters();
-  private pendingFilterFocus: string | null = null;
-  /** Section id whose full workout list is open (accordion, one at a time). */
-  private openSectionId: string | null = null;
-  private pendingSectionFocus: string | null = null;
+  /** Split-pane Explorer state: search query, selected section and selects. */
+  private explorerState: WorkoutExplorerState = createDefaultExplorerState();
+  /** Persistent Explorer shell; rebuilt only after leaving the editor. */
+  private explorerEl: HTMLElement | null = null;
+  private catListEl: HTMLElement | null = null;
+  private searchInput: HTMLInputElement | null = null;
+  private difficultySelect: HTMLSelectElement | null = null;
+  private durationSelect: HTMLSelectElement | null = null;
+  private paneTitleEl: HTMLElement | null = null;
+  private paneBlurbEl: HTMLElement | null = null;
+  private paneCountEl: HTMLElement | null = null;
+  private cardsEl: HTMLElement | null = null;
+  /** Selector of the rebuilt Explorer control to re-focus after a render. */
+  private pendingExplorerFocus: string | null = null;
   /** Rider FTP used for effective difficulty labels (Settings → Rider). */
   private ftpW: number = DEFAULT_RIDER_FTP_W;
 
@@ -234,17 +242,20 @@ export class WorkoutsScreen {
       const savedDraft = this.draft;
       this.workouts = state.workoutLibrary;
       if (this.saving) {
-        // Show the newly saved/updated workout by returning to the full
-        // library with its section open (filters reset to All).
-        this.filters = clearWorkoutFilters();
-        if (savedDraft) {
-          const saved = savedDraft.id
+        // Show the newly saved/updated workout by resetting the Explorer to its
+        // defaults (search cleared, difficulty/time All) and selecting the
+        // saved workout's category + section so it is immediately visible.
+        const saved = savedDraft
+          ? savedDraft.id
             ? state.workoutLibrary.find((w) => w.id === savedDraft.id)
             : [...state.workoutLibrary]
                 .reverse()
-                .find((w) => w.name === savedDraft.name.trim());
-          if (saved) this.openSectionId = workoutSubcategory(saved).id;
-        }
+                .find((w) => w.name === savedDraft.name.trim())
+          : undefined;
+        const defaults = createDefaultExplorerState();
+        this.explorerState = saved
+          ? { ...defaults, sectionId: workoutSubcategory(saved).id }
+          : defaults;
         this.closeEditor();
       }
       this.clearBanner();
@@ -281,331 +292,367 @@ export class WorkoutsScreen {
     }
   }
 
-  // ---- Library -------------------------------------------------------------
+  // ---- Library (split-pane Explorer) ----------------------------------------
 
   private renderLibrary(): void {
     if (this.draft) return;
-    this.listEl.hidden = false;
     this.newBtn.hidden = false;
     this.newBtn.disabled = !this.connected;
-    this.listEl.innerHTML = "";
-    this.emptyEl.hidden = this.workouts.length > 0;
-    if (this.workouts.length === 0) return;
-
-    const result = selectWorkoutLibrary(this.workouts, this.filters, this.ftpW);
-    // Keep the open section across re-renders (filters, FTP re-rating), but
-    // close it if a filter/FTP change makes that section disappear or empty.
-    this.openSectionId = pruneOpenSection(this.openSectionId, result.groups);
-    const controls = this.buildLibraryControls(
-      result.total,
-      result.shown,
-      result.activeFilters,
-      result.difficultyCounts,
-    );
-    this.listEl.append(controls);
-    this.restoreFilterFocus(controls);
-
-    if (result.shown === 0) {
-      this.pendingSectionFocus = null;
-      this.listEl.append(this.buildFilteredEmpty(result.total));
+    const hasWorkouts = this.workouts.length > 0;
+    this.emptyEl.hidden = hasWorkouts;
+    this.listEl.hidden = !hasWorkouts;
+    if (!hasWorkouts) {
+      this.listEl.innerHTML = "";
+      this.resetExplorerDom();
+      this.pendingExplorerFocus = null;
       return;
     }
-    for (const group of result.groups) {
-      this.listEl.append(this.buildGroup(group));
-    }
-    this.restoreSectionFocus();
+    if (!this.explorerEl) this.buildExplorerShell();
+    this.refreshExplorer();
   }
 
-  private restoreSectionFocus(): void {
-    const sectionId = this.pendingSectionFocus;
-    this.pendingSectionFocus = null;
-    if (!sectionId) return;
-    this.listEl
-      .querySelector<HTMLButtonElement>(`[data-section-toggle="${sectionId}"]`)
-      ?.focus();
+  private resetExplorerDom(): void {
+    this.explorerEl = null;
+    this.catListEl = null;
+    this.searchInput = null;
+    this.difficultySelect = null;
+    this.durationSelect = null;
+    this.paneTitleEl = null;
+    this.paneBlurbEl = null;
+    this.paneCountEl = null;
+    this.cardsEl = null;
   }
 
-  private restoreFilterFocus(controls: HTMLElement): void {
-    const filterKey = this.pendingFilterFocus;
-    this.pendingFilterFocus = null;
-    if (!filterKey) return;
-    controls
-      .querySelector<HTMLButtonElement>(`[data-filter-key="${filterKey}"]`)
-      ?.focus();
-  }
+  // Builds the persistent Explorer frame once: the search box, selects, pane
+  // header and cards container keep their element identity across refreshes so
+  // typing in the search box never loses focus or caret position.
+  private buildExplorerShell(): void {
+    this.listEl.innerHTML = "";
 
-  private buildLibraryControls(
-    total: number,
-    shown: number,
-    activeFilters: number,
-    difficultyCounts: WorkoutDifficultyCounts,
-  ): HTMLElement {
-    const controls = div("library-controls");
-    controls.setAttribute("role", "region");
-    controls.setAttribute("aria-label", "Workout library filters");
+    const explorer = div("library-explorer");
 
-    const makeRow = (
-      label: string,
+    const sidebar = document.createElement("aside");
+    sidebar.className = "library-sidebar";
+    sidebar.setAttribute("aria-label", "Workout browser");
+
+    const search = div("library-search");
+    search.innerHTML =
+      '<svg class="library-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>';
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.id = "wk-explorer-search";
+    searchInput.className = "library-search-input";
+    searchInput.placeholder = "Search workouts…";
+    searchInput.autocomplete = "off";
+    searchInput.spellcheck = false;
+    searchInput.setAttribute("aria-label", "Search workouts");
+    searchInput.addEventListener("input", () => {
+      this.setExplorerQuery(searchInput.value);
+    });
+    searchInput.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape" || searchInput.value === "") return;
+      ev.preventDefault();
+      searchInput.value = "";
+      this.setExplorerQuery("");
+    });
+    search.append(searchInput);
+
+    const categoryLabel = div("library-side-label");
+    categoryLabel.id = "wk-explorer-categories-label";
+    categoryLabel.textContent = "Categories";
+    const catList = div("library-cats");
+    catList.setAttribute("role", "group");
+    catList.setAttribute("aria-labelledby", categoryLabel.id);
+
+    const filterLabel = div("library-side-label");
+    filterLabel.id = "wk-explorer-filters-label";
+    filterLabel.textContent = "Filters";
+    const filters = div("library-side-filters");
+    filters.setAttribute("role", "group");
+    filters.setAttribute("aria-labelledby", filterLabel.id);
+    filters.append(filterLabel);
+
+    const makeSelect = (
       id: string,
-      keyPrefix: string,
-      options: ReadonlyArray<{ value: string; label: string }>,
-      selected: string,
-      onSelect: (value: string) => void,
-    ): HTMLElement => {
-      const row = div("filter-row");
-      const labelEl = span("filter-label", label);
-      labelEl.id = id;
-      const chips = div("filter-chips");
-      chips.setAttribute("role", "group");
-      chips.setAttribute("aria-labelledby", id);
-      for (const option of options) {
-        const chip = makeButton(option.label, { className: "filter-chip" });
-        const active = option.value === selected;
-        chip.classList.toggle("active", active);
-        chip.setAttribute("aria-pressed", String(active));
-        chip.dataset.filterKey = `${keyPrefix}:${option.value}`;
-        chip.addEventListener("click", () => {
-          this.pendingFilterFocus = `${keyPrefix}:${option.value}`;
-          onSelect(option.value);
-          this.renderLibrary();
-        });
-        chips.append(chip);
-      }
-      row.append(labelEl, chips);
-      return row;
+      label: string,
+      onChange: (value: string) => void,
+    ): HTMLSelectElement => {
+      const row = div("library-select");
+      const text = document.createElement("label");
+      text.className = "library-select-label";
+      text.htmlFor = id;
+      text.textContent = label;
+      const control = span("library-select-control");
+      const select = document.createElement("select");
+      select.id = id;
+      select.className = "library-select-input";
+      select.addEventListener("change", () => onChange(select.value));
+      const caret = span("library-select-caret", "▾");
+      caret.setAttribute("aria-hidden", "true");
+      control.append(select, caret);
+      row.append(text, control);
+      filters.append(row);
+      return select;
     };
 
-    const categoryRow = makeRow(
-      "Category",
-      "wk-filter-category",
-      "category",
-      [
-        { value: "all", label: "All" },
-        ...WORKOUT_CATEGORIES.map((c) => ({ value: String(c.id), label: c.label })),
-      ],
-      String(this.filters.category),
-      (value) => {
-        this.filters = {
-          ...this.filters,
-          category: value === "all" ? "all" : Number(value),
-        };
-      },
-    );
-
-    const difficultyRow = makeRow(
+    const difficultySelect = makeSelect(
+      "wk-explorer-difficulty",
       "Difficulty",
-      "wk-filter-difficulty",
-      "difficulty",
-      [
-        { value: "all", label: `All (${shown})` },
-        ...WORKOUT_DIFFICULTIES.map((d) => ({
-          value: String(d.id),
-          label: `${d.label} (${difficultyCounts[d.id] ?? 0})`,
-        })),
-      ],
-      String(this.filters.difficulty),
       (value) => {
-        this.filters = {
-          ...this.filters,
-          difficulty: value === "all" ? "all" : Number(value),
+        this.explorerState = {
+          ...this.explorerState,
+          filters: {
+            ...this.explorerState.filters,
+            difficulty: value === "all" ? "all" : Number(value),
+          },
         };
+        this.refreshExplorer();
       },
     );
-
-    const durationRow = makeRow(
-      "Time",
-      "wk-filter-duration",
-      "duration",
-      [
-        { value: "all", label: "Any length" },
-        ...DURATION_BUCKETS.map((b) => ({ value: b.id, label: b.label })),
-      ],
-      this.filters.duration,
-      (value) => {
-        this.filters = {
-          ...this.filters,
+    const durationSelect = makeSelect("wk-explorer-time", "Time", (value) => {
+      this.explorerState = {
+        ...this.explorerState,
+        filters: {
+          ...this.explorerState.filters,
           duration: value === "all" ? "all" : (value as DurationBucketId),
-        };
-      },
-    );
+        },
+      };
+      this.refreshExplorer();
+    });
 
-    const status = div("filter-status");
-    const statusInfo = div("filter-status-info");
-    const countEl = span(
-      "filter-count",
-      `Showing ${shown} of ${total} workout${total === 1 ? "" : "s"}`,
-    );
-    countEl.setAttribute("aria-live", "polite");
-    statusInfo.append(countEl);
-    status.append(statusInfo);
-    if (activeFilters > 0) {
-      const clearBtn = makeButton(
-        activeFilters === 1 ? "Clear filter" : `Clear ${activeFilters} filters`,
-        { className: "clear-filters" },
-      );
-      clearBtn.dataset.filterKey = "clear";
-      clearBtn.addEventListener("click", () => {
-        this.pendingFilterFocus = "category:all";
-        this.filters = clearWorkoutFilters();
-        this.renderLibrary();
-      });
-      status.append(clearBtn);
-    }
+    sidebar.append(search, categoryLabel, catList, filters);
 
-    controls.append(categoryRow, difficultyRow, durationRow, status);
-    return controls;
+    const pane = div("library-pane");
+    const head = div("library-pane-head");
+    const titles = div("library-pane-titles");
+    const title = document.createElement("h2");
+    title.className = "library-pane-title";
+    const blurb = document.createElement("p");
+    blurb.className = "library-pane-blurb";
+    titles.append(title, blurb);
+    const count = span("library-pane-count");
+    count.setAttribute("aria-live", "polite");
+    head.append(titles, count);
+    const cards = div("library-cards");
+    pane.append(head, cards);
+
+    explorer.append(sidebar, pane);
+    this.listEl.append(explorer);
+    this.explorerEl = explorer;
+    this.catListEl = catList;
+    this.searchInput = searchInput;
+    this.difficultySelect = difficultySelect;
+    this.durationSelect = durationSelect;
+    this.paneTitleEl = title;
+    this.paneBlurbEl = blurb;
+    this.paneCountEl = count;
+    this.cardsEl = cards;
   }
 
-  private buildFilteredEmpty(total: number): HTMLElement {
+  private setExplorerQuery(query: string): void {
+    if (this.explorerState.query === query) return;
+    this.explorerState = { ...this.explorerState, query };
+    this.refreshExplorer();
+  }
+
+  private refreshExplorer(): void {
+    if (!this.explorerEl || !this.catListEl || !this.cardsEl) return;
+    const view = selectWorkoutExplorer(this.workouts, this.explorerState, this.ftpW);
+    // Persist the resolved selection so an automatic fallback sticks while the
+    // rider keeps searching or filtering.
+    if (view.state.sectionId !== this.explorerState.sectionId) {
+      this.explorerState = { ...this.explorerState, sectionId: view.state.sectionId };
+    }
+    // Sync persistent controls when state changed from code (clear action, save
+    // reset, FTP re-rate); while typing, the DOM value already matches so the
+    // caret is never touched.
+    if (this.searchInput && this.searchInput.value !== this.explorerState.query) {
+      this.searchInput.value = this.explorerState.query;
+    }
+    this.updateExplorerSelects(view);
+    this.renderExplorerCategories(view);
+    this.renderExplorerPane(view);
+    this.restoreExplorerFocus();
+  }
+
+  private updateExplorerSelects(view: WorkoutExplorerView): void {
+    const difficulty = this.difficultySelect;
+    if (difficulty) {
+      const options: Array<[string, string]> = [
+        ["all", `All (${view.difficultyAllCount})`],
+        ...WORKOUT_DIFFICULTIES.map(
+          (d): [string, string] => [
+            String(d.id),
+            `${d.label} (${view.difficultyCounts[d.id] ?? 0})`,
+          ],
+        ),
+      ];
+      difficulty.replaceChildren(
+        ...options.map(([value, label]) => {
+          const opt = document.createElement("option");
+          opt.value = value;
+          opt.textContent = label;
+          return opt;
+        }),
+      );
+      difficulty.value = String(this.explorerState.filters.difficulty);
+    }
+    const duration = this.durationSelect;
+    if (duration) {
+      const options: Array<[string, string]> = [
+        ["all", "Any length"],
+        ...DURATION_BUCKETS.map((b): [string, string] => [b.id, b.label]),
+      ];
+      duration.replaceChildren(
+        ...options.map(([value, label]) => {
+          const opt = document.createElement("option");
+          opt.value = value;
+          opt.textContent = label;
+          return opt;
+        }),
+      );
+      duration.value = this.explorerState.filters.duration;
+    }
+  }
+
+  private renderExplorerCategories(view: WorkoutExplorerView): void {
+    const root = this.catListEl;
+    if (!root) return;
+    const fragment = document.createDocumentFragment();
+    const activeCategoryId = view.category.category.id;
+    const activeSectionId = view.section.subcategory.id;
+
+    for (const entry of view.categories) {
+      const active = entry.category.id === activeCategoryId;
+      const multiSection = entry.sections.length > 1;
+      const expanded = active && multiSection;
+      const group = div(`library-cat-group${expanded ? " is-expanded" : ""}`);
+
+      const catBtn = document.createElement("button");
+      catBtn.type = "button";
+      catBtn.className = "library-cat";
+      catBtn.dataset.catId = entry.category.key;
+      catBtn.classList.toggle("active", active);
+      catBtn.classList.toggle("is-empty", entry.count === 0);
+      catBtn.disabled = entry.count === 0;
+      catBtn.setAttribute("aria-pressed", String(active));
+      if (multiSection) {
+        catBtn.setAttribute("aria-expanded", String(expanded));
+        catBtn.setAttribute("aria-controls", `wk-sublist-${entry.category.key}`);
+      }
+      catBtn.setAttribute(
+        "aria-label",
+        `${entry.category.label}, ${entry.count} ${entry.count === 1 ? "workout" : "workouts"}`,
+      );
+      const main = span("library-cat-main");
+      const chevron = span("library-cat-chev", expanded ? "▾" : "▸");
+      chevron.setAttribute("aria-hidden", "true");
+      main.append(chevron, span("library-cat-label", entry.category.label));
+      const pill = span("library-count", String(entry.count));
+      pill.setAttribute("aria-hidden", "true");
+      catBtn.append(main, pill);
+      catBtn.addEventListener("click", () => {
+        const firstSectionId = entry.sections[0]?.subcategory.id;
+        if (active || !firstSectionId) return;
+        this.pendingExplorerFocus = `[data-cat-id="${entry.category.key}"]`;
+        this.explorerState = { ...this.explorerState, sectionId: firstSectionId };
+        this.refreshExplorer();
+      });
+      group.append(catBtn);
+
+      if (expanded) {
+        const sublist = div("library-sublist");
+        sublist.id = `wk-sublist-${entry.category.key}`;
+        for (const section of entry.sections) {
+          const activeSection = section.subcategory.id === activeSectionId;
+          const subBtn = document.createElement("button");
+          subBtn.type = "button";
+          subBtn.className = "library-sub";
+          subBtn.dataset.sectionId = section.subcategory.id;
+          subBtn.classList.toggle("active", activeSection);
+          subBtn.classList.toggle("is-empty", section.count === 0);
+          subBtn.disabled = section.count === 0;
+          subBtn.setAttribute("aria-pressed", String(activeSection));
+          subBtn.setAttribute(
+            "aria-label",
+            `${section.subcategory.label}, ${section.count} ${section.count === 1 ? "workout" : "workouts"}`,
+          );
+          const subPill = span("library-count", String(section.count));
+          subPill.setAttribute("aria-hidden", "true");
+          subBtn.append(span("library-sub-label", section.subcategory.label), subPill);
+          subBtn.addEventListener("click", () => {
+            if (activeSection) return;
+            this.pendingExplorerFocus = `[data-section-id="${section.subcategory.id}"]`;
+            this.explorerState = { ...this.explorerState, sectionId: section.subcategory.id };
+            this.refreshExplorer();
+          });
+          sublist.append(subBtn);
+        }
+        group.append(sublist);
+      }
+      fragment.append(group);
+    }
+    root.replaceChildren(fragment);
+  }
+
+  private renderExplorerPane(view: WorkoutExplorerView): void {
+    if (this.paneTitleEl) this.paneTitleEl.textContent = view.category.category.label;
+    if (this.paneBlurbEl) this.paneBlurbEl.textContent = view.category.category.blurb;
+    if (this.paneCountEl) {
+      const total = view.total;
+      this.paneCountEl.textContent = `Showing ${view.section.count} of ${total} workout${total === 1 ? "" : "s"}`;
+    }
+    const cards = this.cardsEl;
+    if (!cards) return;
+    if (view.section.count === 0) {
+      cards.replaceChildren(this.buildExplorerEmpty(view));
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const workout of view.workouts) fragment.append(this.buildItem(workout));
+    cards.replaceChildren(fragment);
+  }
+
+  private buildExplorerEmpty(view: WorkoutExplorerView): HTMLElement {
     const box = div("library-empty");
     box.setAttribute("role", "status");
     const heading = document.createElement("h3");
-    heading.textContent = "No workouts match these filters";
     const copy = document.createElement("p");
-    copy.textContent = `None of the ${total} saved workout${total === 1 ? "" : "s"} fit the selected category, difficulty and time. Try clearing a filter.`;
-    const clearBtn = makeButton("Clear filters", { className: "primary" });
+    const query = this.explorerState.query.trim();
+    const hasFilters = view.activeFilters > 0;
+    if (query && hasFilters) {
+      heading.textContent = "No workouts match your search and filters";
+      copy.textContent = `Nothing in the library matches “${query}” with the selected difficulty and time. Try another search or clear both.`;
+    } else if (query) {
+      heading.textContent = "No workouts match your search";
+      copy.textContent = `No saved workout matches “${query}”. Try a workout name, category, section or training focus, or clear the search.`;
+    } else {
+      heading.textContent = "No workouts match these filters";
+      copy.textContent = `None of the ${view.total} saved workout${view.total === 1 ? "" : "s"} fit the selected difficulty and time. Try a different combination or clear the filters.`;
+    }
+    const clearBtn = makeButton(
+      query && hasFilters ? "Clear search & filters" : query ? "Clear search" : "Clear filters",
+      { className: "primary" },
+    );
     clearBtn.addEventListener("click", () => {
-      this.pendingFilterFocus = "category:all";
-      this.filters = clearWorkoutFilters();
-      this.renderLibrary();
+      this.pendingExplorerFocus = query ? "#wk-explorer-search" : "#wk-explorer-difficulty";
+      this.explorerState = {
+        ...createDefaultExplorerState(),
+        // Stay in the same category when clearing; the resolver falls back to
+        // the first matching section if this one has no workouts at all.
+        sectionId: this.explorerState.sectionId,
+      };
+      this.refreshExplorer();
     });
     box.append(heading, copy, clearBtn);
     return box;
   }
 
-  private buildGroup(group: WorkoutGroup): HTMLElement {
-    const section = document.createElement("section");
-    section.className = "workout-group";
-    section.dataset.category = group.category.key;
-    section.setAttribute("aria-label", `${group.category.label} workouts`);
-
-    // A category with one visible section uses the category heading itself as
-    // the section button, avoiding a redundant heading + button stack.
-    if (group.subgroups.length === 1) {
-      const subgroup = group.subgroups[0];
-      const heading = document.createElement("h3");
-      heading.className = "workout-group-title workout-category-title";
-      heading.append(
-        this.buildSectionToggle({
-          subgroup,
-          label: group.category.label,
-          blurb: group.category.blurb,
-          count: group.workouts.length,
-          categoryToggle: true,
-        }),
-      );
-      section.append(heading);
-      section.append(
-        this.buildSectionPanel(
-          subgroup,
-          group.category.label,
-          this.sectionPanelId(subgroup.subcategory.id),
-        ),
-      );
-      return section;
-    }
-
-    const head = div("workout-group-head");
-    const title = document.createElement("h3");
-    title.className = "workout-group-title";
-    title.textContent = group.category.label;
-    const count = span("workout-group-count", String(group.workouts.length));
-    count.setAttribute("aria-label", `${group.workouts.length} workout${group.workouts.length === 1 ? "" : "s"}`);
-    const blurb = span("workout-group-blurb", group.category.blurb);
-    head.append(title, count, blurb);
-    section.append(head);
-
-    const sections = div("workout-sections");
-    for (const subgroup of group.subgroups) {
-      const wrapper = div("workout-section");
-      wrapper.dataset.subcategory = subgroup.subcategory.id;
-      wrapper.append(
-        this.buildSectionToggle({
-          subgroup,
-          label: subgroup.subcategory.label,
-          blurb: subgroup.subcategory.blurb,
-          count: subgroup.workouts.length,
-          categoryToggle: false,
-        }),
-      );
-      wrapper.append(
-        this.buildSectionPanel(
-          subgroup,
-          subgroup.subcategory.label,
-          this.sectionPanelId(subgroup.subcategory.id),
-        ),
-      );
-      sections.append(wrapper);
-    }
-    section.append(sections);
-    return section;
-  }
-
-  private sectionPanelId(subcategoryId: string): string {
-    return `wk-section-${subcategoryId}-panel`;
-  }
-
-  private buildSectionToggle(opts: {
-    subgroup: WorkoutSubgroup;
-    label: string;
-    blurb: string;
-    count: number;
-    categoryToggle: boolean;
-  }): HTMLButtonElement {
-    const id = opts.subgroup.subcategory.id;
-    const expanded = this.openSectionId === id;
-    const noun = opts.count === 1 ? "workout" : "workouts";
-    const toggle = makeButton("", {
-      className: `workout-section-toggle${opts.categoryToggle ? " workout-category-toggle" : ""}`,
-      ariaLabel: `${opts.label}, ${opts.count} ${noun}`,
-    });
-    toggle.dataset.sectionToggle = id;
-    toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.setAttribute("aria-controls", this.sectionPanelId(id));
-    toggle.title = expanded
-      ? `Hide the ${opts.count} ${noun} in ${opts.label}`
-      : `Show the ${opts.count} ${noun} in ${opts.label}`;
-
-    const chevron = span("workout-section-chevron");
-    chevron.setAttribute("aria-hidden", "true");
-    const main = span("workout-section-main");
-    main.append(
-      span("workout-section-name", opts.label),
-      span("workout-section-blurb", opts.blurb),
-    );
-    const count = span("workout-section-count", String(opts.count));
-    count.setAttribute("aria-hidden", "true");
-    toggle.append(chevron, main, count);
-
-    toggle.addEventListener("click", () => {
-      this.openSectionId = toggleOpenSection(this.openSectionId, id);
-      this.pendingSectionFocus = id;
-      this.renderLibrary();
-    });
-    return toggle;
-  }
-
-  // Only the open section renders its classic full workout card list; a
-  // collapsed section keeps an empty hidden panel as the button's
-  // aria-controls target and shows no workout rows.
-  private buildSectionPanel(
-    subgroup: WorkoutSubgroup,
-    label: string,
-    panelId: string,
-  ): HTMLElement {
-    const open = this.openSectionId === subgroup.subcategory.id;
-    const panel = div("workout-section-panel");
-    panel.id = panelId;
-    panel.dataset.sectionPanel = subgroup.subcategory.id;
-    panel.setAttribute("role", "region");
-    panel.setAttribute("aria-label", `${label} workouts`);
-    panel.hidden = !open;
-    if (open) {
-      const list = div("workout-group-list");
-      for (const w of subgroup.workouts) list.append(this.buildItem(w));
-      panel.append(list);
-    }
-    return panel;
+  private restoreExplorerFocus(): void {
+    const selector = this.pendingExplorerFocus;
+    this.pendingExplorerFocus = null;
+    if (!selector) return;
+    this.explorerEl?.querySelector<HTMLElement>(selector)?.focus();
   }
 
   private buildItem(w: Workout): HTMLElement {
@@ -677,7 +724,10 @@ export class WorkoutsScreen {
         `Load ${Math.round(effort.stressScore)}`,
       );
     }
-    metaLine.textContent = metaParts.join(" · ");
+    metaParts.forEach((part, index) => {
+      if (index > 0) metaLine.append(document.createTextNode(" · "));
+      metaLine.append(span("workout-meta-part", part));
+    });
     metaLine.title = workoutEffortSummary(effort);
     info.append(metaLine);
 
@@ -754,6 +804,12 @@ export class WorkoutsScreen {
     this.dragAnnouncement = "";
     this.editorEl.hidden = true;
     this.editorEl.innerHTML = "";
+    // The Explorer DOM is rebuilt when the creator closes: return focus to the
+    // search box when a query is active, otherwise to the selected category.
+    const activeSection = subcategoryInfo(this.explorerState.sectionId);
+    this.pendingExplorerFocus = this.explorerState.query.trim()
+      ? "#wk-explorer-search"
+      : `[data-cat-id="${workoutCategoryInfo(activeSection.category).key}"]`;
     this.renderLibrary();
   }
 
@@ -772,6 +828,11 @@ export class WorkoutsScreen {
     if (!draft) return;
 
     this.listEl.hidden = true;
+    // Drop the Explorer DOM while the creator is open; renderLibrary rebuilds
+    // it from state when the creator closes.
+    this.listEl.innerHTML = "";
+    this.resetExplorerDom();
+    this.pendingExplorerFocus = null;
     this.emptyEl.hidden = true;
     this.newBtn.hidden = true;
     this.editorEl.hidden = false;

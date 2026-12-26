@@ -29,13 +29,16 @@ import {
 } from "@caferide/core";
 import {
   clearWorkoutFilters,
+  difficultyFacetCounts,
+  filterWorkouts,
   groupWorkouts,
   groupWorkoutsBySubcategory,
-  pruneOpenSection,
-  selectWorkoutLibrary,
-  toggleOpenSection,
   type WorkoutFilters,
 } from "../../src/screens/workouts/workout-filters";
+import {
+  createDefaultExplorerState,
+  selectWorkoutExplorer,
+} from "../../src/screens/workouts/workout-explorer";
 
 function ergStep(durationS: number, powerW = 150): WorkoutStep {
   return {
@@ -611,7 +614,7 @@ describe("section fallback for custom, legacy and edited workouts", () => {
   });
 });
 
-describe("section grouping with filters, effective difficulty and accordion state", () => {
+describe("section grouping with filters, effective difficulty and Explorer selection", () => {
   const sweetSpot: Workout = {
     id: "preset-sweetspot",
     name: "Sweet Spot",
@@ -649,101 +652,74 @@ describe("section grouping with filters, effective difficulty and accordion stat
   };
   const LIBRARY = [sweetSpot, threshold, longRide, anaerobic, recovery];
 
-  it("shows only non-empty sections for the filtered workouts", () => {
-    const result = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
-      200,
-    );
-    expect(result.shown).toBe(3);
-    expect(result.total).toBe(5);
-    expect(subgroupSummary(result.groups)).toEqual([
+  it("groups only non-empty sections for the filtered workouts", () => {
+    const hard = filters({ difficulty: WORKOUT_DIFFICULTY_HARD });
+    const at200 = groupWorkouts(filterWorkouts(LIBRARY, hard, 200));
+    expect(subgroupSummary(at200)).toEqual([
       { category: "base", subgroups: [["base-endurance", "Endurance", 1]] },
       { category: "sweet-spot", subgroups: [["sweet-spot-classic", "Classic Blocks", 1]] },
       { category: "threshold", subgroups: [["threshold-classic", "Classic Blocks", 1]] },
     ]);
     // Facet counts remain FTP-aware and independent of section grouping.
-    expect(result.difficultyCounts).toEqual({
+    expect(difficultyFacetCounts(LIBRARY, hard, 200)).toEqual({
       [WORKOUT_DIFFICULTY_EASY]: 1,
       [WORKOUT_DIFFICULTY_MODERATE]: 0,
       [WORKOUT_DIFFICULTY_HARD]: 3,
       [WORKOUT_DIFFICULTY_EXTREME]: 1,
     });
 
-    const byCategory = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ category: WORKOUT_CATEGORY_SPRINT }),
-      200,
-    );
-    expect(byCategory.shown).toBe(1);
-    expect(subgroupSummary(byCategory.groups)).toEqual([
-      { category: "sprint", subgroups: [["sprint-intervals", "Sprints & Microbursts", 1]] },
-    ]);
+    // An Explorer difficulty filter selects the first matching section in
+    // catalog order when the default Sweet Spot section becomes empty.
+    const view = selectWorkoutExplorer(LIBRARY, {
+      ...createDefaultExplorerState(),
+      filters: hard,
+    }, 200);
+    expect(view.total).toBe(5);
+    expect(view.shown).toBe(3);
+    expect(view.category.category.key).toBe("sweet-spot");
+    expect(view.section.subcategory.id).toBe("sweet-spot-classic");
+    expect(view.workouts.map((w) => w.id)).toEqual(["preset-sweetspot"]);
 
-    const sweetSpotOnly = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ category: WORKOUT_CATEGORY_SWEET_SPOT }),
-      200,
-    );
-    expect(subgroupSummary(sweetSpotOnly.groups)).toEqual([
-      { category: "sweet-spot", subgroups: [["sweet-spot-classic", "Classic Blocks", 1]] },
-    ]);
+    const extreme = selectWorkoutExplorer(LIBRARY, {
+      ...createDefaultExplorerState(),
+      filters: filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }),
+    }, 200);
+    expect(extreme.shown).toBe(1);
+    expect(extreme.category.category.key).toBe("sprint");
+    expect(extreme.section.subcategory.id).toBe("sprint-intervals");
+    expect(extreme.workouts.map((w) => w.id)).toEqual(["preset-anaerobic"]);
 
-    const none = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ category: WORKOUT_CATEGORY_CLIMB }),
-      200,
-    );
+    const none = selectWorkoutExplorer(LIBRARY, {
+      ...createDefaultExplorerState(),
+      filters: filters({ duration: "60-plus", difficulty: WORKOUT_DIFFICULTY_EASY }),
+    }, 200);
     expect(none.shown).toBe(0);
-    expect(none.groups).toEqual([]);
+    expect(none.section.subcategory.id).toBe("sweet-spot-classic");
+    expect(none.workouts).toEqual([]);
   });
 
   it("re-groups section contents when FTP re-rates effective difficulty", () => {
     const hard = filters({ difficulty: WORKOUT_DIFFICULTY_HARD });
-    const at200 = selectWorkoutLibrary(LIBRARY, hard, 200);
-    expect(subgroupSummary(at200.groups)).toEqual([
+    const at200 = groupWorkouts(filterWorkouts(LIBRARY, hard, 200));
+    expect(subgroupSummary(at200)).toEqual([
       { category: "base", subgroups: [["base-endurance", "Endurance", 1]] },
       { category: "sweet-spot", subgroups: [["sweet-spot-classic", "Classic Blocks", 1]] },
       { category: "threshold", subgroups: [["threshold-classic", "Classic Blocks", 1]] },
     ]);
     // At 250 W sweet spot and threshold soften; only the long ride is Hard.
-    const at250 = selectWorkoutLibrary(LIBRARY, hard, 250);
-    expect(at250.shown).toBe(1);
-    expect(subgroupSummary(at250.groups)).toEqual([
+    const at250 = groupWorkouts(filterWorkouts(LIBRARY, hard, 250));
+    expect(subgroupSummary(at250)).toEqual([
       { category: "base", subgroups: [["base-endurance", "Endurance", 1]] },
     ]);
-    expect(at250.difficultyCounts[WORKOUT_DIFFICULTY_HARD]).toBe(1);
-  });
+    expect(difficultyFacetCounts(LIBRARY, hard, 250)[WORKOUT_DIFFICULTY_HARD]).toBe(1);
 
-  it("opens one section at a time and closes it when clicked again", () => {
-    expect(toggleOpenSection(null, "threshold-classic")).toBe("threshold-classic");
-    expect(toggleOpenSection("threshold-classic", "threshold-classic")).toBeNull();
-    expect(toggleOpenSection("threshold-classic", "sweet-spot-classic")).toBe(
-      "sweet-spot-classic",
-    );
-    expect(toggleOpenSection("sweet-spot-classic", "base-endurance")).toBe("base-endurance");
-  });
-
-  it("keeps a visible open section across re-renders and closes vanished ones", () => {
-    const at200 = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
-      200,
-    );
-    const at250 = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
-      250,
-    );
-
-    // Still visible after re-render / FTP change -> stays open.
-    expect(pruneOpenSection("base-endurance", at200.groups)).toBe("base-endurance");
-    expect(pruneOpenSection("base-endurance", at250.groups)).toBe("base-endurance");
-    expect(pruneOpenSection("threshold-classic", at200.groups)).toBe("threshold-classic");
-    // Hidden by the new filter/FTP result or removed -> closed.
-    expect(pruneOpenSection("threshold-classic", at250.groups)).toBeNull();
-    expect(pruneOpenSection("sweet-spot-classic", at250.groups)).toBeNull();
-    expect(pruneOpenSection("anything", [])).toBeNull();
-    expect(pruneOpenSection(null, at200.groups)).toBeNull();
+    // The Explorer keeps Sweet Spot selected at 200 W but falls back to Base /
+    // Endurance at 250 W, where Sweet Spot is no longer Hard.
+    const view200 = selectWorkoutExplorer(LIBRARY, { ...createDefaultExplorerState(), filters: hard }, 200);
+    expect(view200.section.subcategory.id).toBe("sweet-spot-classic");
+    const view250 = selectWorkoutExplorer(LIBRARY, { ...createDefaultExplorerState(), filters: hard }, 250);
+    expect(view250.section.subcategory.id).toBe("base-endurance");
+    expect(view250.workouts.map((w) => w.id)).toEqual(["preset-long-ride"]);
+    expect(view250.difficultyCounts[WORKOUT_DIFFICULTY_HARD]).toBe(1);
   });
 });

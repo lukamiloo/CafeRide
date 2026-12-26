@@ -1,14 +1,13 @@
-// Pure filtering, duration-bucketing and category-grouping for the Workouts
-// library. DOM-free so the screen and unit tests share exactly the same rules.
-// Difficulty matching always uses the FTP-aware effective difficulty, never
-// the stored difficulty metadata directly.
+// Pure difficulty/time filtering, duration bucketing and taxonomy grouping for
+// the Workouts library. DOM-free so the screen and unit tests share exactly the
+// same rules. Difficulty matching always uses the FTP-aware effective
+// difficulty, never the stored difficulty metadata directly.
 import {
   DEFAULT_RIDER_FTP_W,
   WORKOUT_CATEGORIES,
   WORKOUT_DIFFICULTIES,
   WORKOUT_SUBCATEGORIES,
   effectiveWorkoutDifficulty,
-  normalizeRiderFtpW,
   workoutCategoryInfo,
   workoutClassification,
   workoutSubcategory,
@@ -20,8 +19,6 @@ import {
 export type DurationBucketId = "under-20" | "20-40" | "40-60" | "60-plus";
 
 export interface WorkoutFilters {
-  /** WORKOUT_CATEGORY_* id, or "all". */
-  category: number | "all";
   /** Effective WORKOUT_DIFFICULTY_* id (at the rider's FTP), or "all". */
   difficulty: number | "all";
   /** Duration bucket id, or "all". */
@@ -29,7 +26,6 @@ export interface WorkoutFilters {
 }
 
 export const DEFAULT_WORKOUT_FILTERS: WorkoutFilters = {
-  category: "all",
   difficulty: "all",
   duration: "all",
 };
@@ -80,8 +76,6 @@ export function workoutMatchesFilters(
   filters: WorkoutFilters,
   ftpW: number = DEFAULT_RIDER_FTP_W,
 ): boolean {
-  const meta = workoutClassification(workout);
-  if (filters.category !== "all" && meta.category !== filters.category) return false;
   if (
     filters.difficulty !== "all" &&
     effectiveWorkoutDifficulty(workout, ftpW) !== filters.difficulty
@@ -102,9 +96,10 @@ export function filterWorkouts(
   return workouts.filter((workout) => workoutMatchesFilters(workout, filters, ftpW));
 }
 
-// Per-difficulty facet counts at the rider's FTP for the current category and
-// duration selection (the difficulty filter itself is ignored so riders can
-// see how many workouts sit in each tier for the other active filters).
+// Per-difficulty facet counts at the rider's FTP for the current duration
+// selection (the difficulty filter itself and the category/section selection
+// are ignored so riders can see how many workouts sit in each tier for the
+// other active filters). The library Explorer passes the search-matched subset.
 export function difficultyFacetCounts(
   workouts: readonly Workout[],
   filters: WorkoutFilters,
@@ -113,8 +108,6 @@ export function difficultyFacetCounts(
   const counts: WorkoutDifficultyCounts = {};
   for (const difficulty of WORKOUT_DIFFICULTIES) counts[difficulty.id] = 0;
   for (const workout of workouts) {
-    const meta = workoutClassification(workout);
-    if (filters.category !== "all" && meta.category !== filters.category) continue;
     if (
       filters.duration !== "all" &&
       durationBucketFor(workoutDurationS(workout)) !== filters.duration
@@ -195,68 +188,11 @@ export function groupWorkouts(workouts: readonly Workout[]): WorkoutGroup[] {
   return groups;
 }
 
-// ---- Accordion open-section state (pure, DOM-free) ------------------------
-
-// One section is open at a time library-wide. Clicking the open section's
-// button closes it; clicking another section's button switches to that section.
-export function toggleOpenSection(
-  openSectionId: string | null,
-  sectionId: string,
-): string | null {
-  return openSectionId === sectionId ? null : sectionId;
-}
-
-// Close the open section if a filter/FTP change makes it disappear (or empty);
-// an open section that is still visible stays open across re-renders.
-export function pruneOpenSection(
-  openSectionId: string | null,
-  groups: readonly WorkoutGroup[],
-): string | null {
-  if (openSectionId === null) return null;
-  for (const group of groups) {
-    for (const subgroup of group.subgroups) {
-      if (subgroup.subcategory.id === openSectionId) return openSectionId;
-    }
-  }
-  return null;
-}
-
 export function activeFilterCount(filters: WorkoutFilters): number {
   let count = 0;
-  if (filters.category !== "all") count += 1;
   if (filters.difficulty !== "all") count += 1;
   if (filters.duration !== "all") count += 1;
   return count;
-}
-
-export interface FilteredWorkoutLibrary {
-  filters: WorkoutFilters;
-  groups: WorkoutGroup[];
-  total: number;
-  shown: number;
-  activeFilters: number;
-  /** Rider FTP used to compute effective difficulty labels/filters. */
-  ftpW: number;
-  /** Effective-difficulty facet counts for the current category/time filters. */
-  difficultyCounts: WorkoutDifficultyCounts;
-}
-
-export function selectWorkoutLibrary(
-  workouts: readonly Workout[],
-  filters: WorkoutFilters,
-  ftpW: number = DEFAULT_RIDER_FTP_W,
-): FilteredWorkoutLibrary {
-  const ftp = normalizeRiderFtpW(ftpW);
-  const filtered = filterWorkouts(workouts, filters, ftp);
-  return {
-    filters,
-    groups: groupWorkouts(filtered),
-    total: workouts.length,
-    shown: filtered.length,
-    activeFilters: activeFilterCount(filters),
-    ftpW: ftp,
-    difficultyCounts: difficultyFacetCounts(workouts, filters, ftp),
-  };
 }
 
 export function clearWorkoutFilters(): WorkoutFilters {

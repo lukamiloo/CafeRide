@@ -28,7 +28,6 @@ import {
   durationBucketInfo,
   filterWorkouts,
   groupWorkouts,
-  selectWorkoutLibrary,
   workoutDurationS,
   workoutMatchesFilters,
   type WorkoutFilters,
@@ -195,17 +194,14 @@ describe("workout duration buckets", () => {
 });
 
 describe("workout filtering", () => {
-  it("returns everything for the default filters (All / All / Any length)", () => {
+  it("returns everything for the default filters (All difficulties / Any length)", () => {
     const all = filters();
     expect(activeFilterCount(all)).toBe(0);
     expect(ids(filterWorkouts(LIBRARY, all))).toEqual(ids(LIBRARY));
     expect(LIBRARY.every((w) => workoutMatchesFilters(w, all))).toBe(true);
   });
 
-  it("filters by category, effective difficulty (at default FTP 200 W) and duration independently and together", () => {
-    expect(ids(filterWorkouts(LIBRARY, filters({ category: WORKOUT_CATEGORY_THRESHOLD })))).toEqual([
-      "preset-threshold",
-    ]);
+  it("filters by effective difficulty (at default FTP 200 W) and duration independently and together", () => {
     expect(ids(filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EASY })))).toEqual([
       "preset-warmup",
       "preset-recovery",
@@ -245,20 +241,19 @@ describe("workout filtering", () => {
       "preset-long-ride",
     ]);
 
-    // Category + difficulty + duration combined.
+    // Difficulty + duration combined.
     const combined = filters({
-      category: WORKOUT_CATEGORY_SPRINT,
       difficulty: WORKOUT_DIFFICULTY_EXTREME,
       duration: "20-40",
     });
     expect(ids(filterWorkouts(LIBRARY, combined))).toEqual(["preset-anaerobic"]);
-    expect(activeFilterCount(combined)).toBe(3);
+    expect(activeFilterCount(combined)).toBe(2);
 
     // Combined filters with no match return an empty list.
     expect(
       filterWorkouts(
         LIBRARY,
-        filters({ category: WORKOUT_CATEGORY_MIXED, difficulty: WORKOUT_DIFFICULTY_EASY }),
+        filters({ difficulty: WORKOUT_DIFFICULTY_EASY, duration: "60-plus" }),
       ),
     ).toEqual([]);
   });
@@ -316,10 +311,6 @@ describe("workout filtering", () => {
   });
 
   it("uses computed difficulty for legacy/invalid metadata and stored difficulty only as a no-step fallback", () => {
-    for (const w of [legacy, invalidMeta, metadataOnly]) {
-      expect(workoutMatchesFilters(w, filters({ category: WORKOUT_CATEGORY_GENERAL }))).toBe(true);
-      expect(workoutMatchesFilters(w, filters({ category: WORKOUT_CATEGORY_THRESHOLD }))).toBe(false);
-    }
     // Legacy/invalid metadata no longer forces Moderate: steps decide.
     expect(workoutMatchesFilters(legacy, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }))).toBe(true);
     expect(workoutMatchesFilters(invalidMeta, filters({ difficulty: WORKOUT_DIFFICULTY_EASY }))).toBe(true);
@@ -327,9 +318,13 @@ describe("workout filtering", () => {
     // No timed steps -> saved Hard metadata is the safe fallback.
     expect(workoutMatchesFilters(metadataOnly, filters({ difficulty: WORKOUT_DIFFICULTY_HARD }))).toBe(true);
     expect(workoutMatchesFilters(metadataOnly, filters({ difficulty: WORKOUT_DIFFICULTY_MODERATE }))).toBe(false);
-    expect(
-      ids(filterWorkouts(LIBRARY, filters({ category: WORKOUT_CATEGORY_GENERAL }))),
-    ).toEqual(["w1", "w2", "w3"]);
+
+    // Legacy, invalid and metadata-only rows still group under General; the
+    // split-pane Explorer places them in the General / Custom section.
+    const general = groupWorkouts(
+      filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_HARD })),
+    ).find((group) => group.category.id === WORKOUT_CATEGORY_GENERAL);
+    expect(general ? ids(general.workouts) : []).toEqual(["w3"]);
   });
 });
 
@@ -355,37 +350,39 @@ describe("difficulty facets", () => {
     });
   });
 
-  it("respects category and duration filters but ignores the active difficulty chip", () => {
-    expect(
-      difficultyFacetCounts(LIBRARY, filters({ category: WORKOUT_CATEGORY_BASE }), 200),
-    ).toEqual({
-      [WORKOUT_DIFFICULTY_EASY]: 0,
-      [WORKOUT_DIFFICULTY_MODERATE]: 0,
-      [WORKOUT_DIFFICULTY_HARD]: 1,
-      [WORKOUT_DIFFICULTY_EXTREME]: 0,
-    });
+  it("respects the duration filter but ignores the active difficulty", () => {
     expect(difficultyFacetCounts(LIBRARY, filters({ duration: "under-20" }), 200)).toEqual({
       [WORKOUT_DIFFICULTY_EASY]: 3,
       [WORKOUT_DIFFICULTY_MODERATE]: 0,
       [WORKOUT_DIFFICULTY_HARD]: 1,
       [WORKOUT_DIFFICULTY_EXTREME]: 0,
     });
-    expect(
-      difficultyFacetCounts(
-        LIBRARY,
-        filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME, category: WORKOUT_CATEGORY_SPRINT }),
-        200,
-      ),
-    ).toEqual({
+    expect(difficultyFacetCounts(LIBRARY, filters({ duration: "40-60" }), 200)).toEqual({
       [WORKOUT_DIFFICULTY_EASY]: 0,
       [WORKOUT_DIFFICULTY_MODERATE]: 0,
-      [WORKOUT_DIFFICULTY_HARD]: 0,
+      [WORKOUT_DIFFICULTY_HARD]: 2,
+      [WORKOUT_DIFFICULTY_EXTREME]: 0,
+    });
+    // Selecting a difficulty never changes its own option counts.
+    expect(
+      difficultyFacetCounts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }), 200),
+    ).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 3,
+      [WORKOUT_DIFFICULTY_MODERATE]: 1,
+      [WORKOUT_DIFFICULTY_HARD]: 6,
       [WORKOUT_DIFFICULTY_EXTREME]: 1,
+    });
+    // Facets re-rate at a higher FTP for the same duration bucket.
+    expect(difficultyFacetCounts(LIBRARY, filters({ duration: "40-60" }), 250)).toEqual({
+      [WORKOUT_DIFFICULTY_EASY]: 0,
+      [WORKOUT_DIFFICULTY_MODERATE]: 1,
+      [WORKOUT_DIFFICULTY_HARD]: 1,
+      [WORKOUT_DIFFICULTY_EXTREME]: 0,
     });
   });
 });
 
-describe("workout grouping and library selection", () => {
+describe("workout grouping", () => {
   it("groups by category in catalog order, omitting empty groups", () => {
     const groups = groupWorkouts(LIBRARY);
     expect(groups.map((g) => g.category.key)).toEqual([
@@ -411,91 +408,22 @@ describe("workout grouping and library selection", () => {
     );
   });
 
-  it("groups only the filtered workouts when a category is selected", () => {
+  it("groups only the filtered workouts", () => {
     const groups = groupWorkouts(
-      filterWorkouts(LIBRARY, filters({ category: WORKOUT_CATEGORY_THRESHOLD })),
+      filterWorkouts(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME })),
     );
     expect(groups).toHaveLength(1);
-    expect(groups[0].category.id).toBe(WORKOUT_CATEGORY_THRESHOLD);
-    expect(ids(groups[0].workouts)).toEqual(["preset-threshold"]);
+    expect(groups[0].category.id).toBe(WORKOUT_CATEGORY_SPRINT);
+    expect(ids(groups[0].workouts)).toEqual(["preset-anaerobic"]);
     expect(groupWorkouts([])).toEqual([]);
   });
 
-  it("selectWorkoutLibrary reports totals, shown count, FTP, facet counts and active filters", () => {
-    const result = selectWorkoutLibrary(LIBRARY, filters({ difficulty: WORKOUT_DIFFICULTY_HARD }));
-    expect(result.total).toBe(11);
-    expect(result.shown).toBe(6);
-    expect(result.activeFilters).toBe(1);
-    expect(result.ftpW).toBe(200);
-    expect(result.difficultyCounts[WORKOUT_DIFFICULTY_HARD]).toBe(6);
-    expect(result.groups.map((g) => g.category.key)).toEqual([
-      "base",
-      "sweet-spot",
-      "threshold",
-      "climb",
-      "mixed",
-      "general",
-    ]);
-    expect(result.groups.flatMap((g) => ids(g.workouts))).toEqual([
-      "preset-long-ride",
-      "preset-sweetspot",
-      "preset-threshold",
-      "preset-alpine-climb",
-      "preset-mixed-race",
-      "w3",
-    ]);
-
-    // Same filter at a higher FTP re-groups the softened sessions.
-    const higher = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
-      250,
-    );
-    expect(higher.ftpW).toBe(250);
-    expect(higher.shown).toBe(4);
-    expect(higher.groups.map((g) => g.category.key)).toEqual(["base", "climb", "mixed", "general"]);
-    expect(higher.groups.flatMap((g) => ids(g.workouts))).toEqual([
-      "preset-long-ride",
-      "preset-alpine-climb",
-      "preset-mixed-race",
-      "w3",
-    ]);
-
-    // Lower FTP promotes more sessions to Extreme.
-    const lower = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ difficulty: WORKOUT_DIFFICULTY_EXTREME }),
-      150,
-    );
-    expect(lower.shown).toBe(4);
-    expect(lower.groups.map((g) => g.category.key)).toEqual([
-      "base",
-      "sweet-spot",
-      "threshold",
-      "sprint",
-    ]);
-    expect(lower.groups.flatMap((g) => ids(g.workouts))).toEqual([
-      "preset-long-ride",
-      "preset-sweetspot",
-      "preset-threshold",
-      "preset-anaerobic",
-    ]);
-
-    // FTP is clamped to the rider-preference bounds (50–600 W).
-    expect(selectWorkoutLibrary(LIBRARY, filters(), 1000).ftpW).toBe(600);
-    expect(selectWorkoutLibrary(LIBRARY, filters(), Number.NaN).ftpW).toBe(200);
-
-    const none = selectWorkoutLibrary(
-      LIBRARY,
-      filters({ category: WORKOUT_CATEGORY_CLIMB, difficulty: WORKOUT_DIFFICULTY_EASY }),
-    );
-    expect(none.shown).toBe(0);
-    expect(none.groups).toEqual([]);
-    expect(none.activeFilters).toBe(2);
-
+  it("clears filters to fresh default objects and counts active refinements", () => {
     const reset = clearWorkoutFilters();
-    expect(reset).toEqual({ category: "all", difficulty: "all", duration: "all" });
+    expect(reset).toEqual({ difficulty: "all", duration: "all" });
     expect(activeFilterCount(reset)).toBe(0);
+    expect(activeFilterCount(filters({ difficulty: WORKOUT_DIFFICULTY_HARD }))).toBe(1);
+    expect(activeFilterCount(filters({ difficulty: WORKOUT_DIFFICULTY_HARD, duration: "20-40" }))).toBe(2);
     // clearWorkoutFilters returns a fresh object each call.
     expect(clearWorkoutFilters()).not.toBe(reset);
   });

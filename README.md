@@ -40,12 +40,13 @@ handcrafted routes.
   route grade, while ERG workout targets keep priority.
 - **Workouts your way** — pick from 33 ready-to-ride sessions spanning recovery, base,
   tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days (5 to 120
-  minutes), organized into collapsible sections by training category and session type
-  (e.g. Threshold → Classic Blocks / Over-Under) — open a section button to see its
-  full workout cards. Difficulty labels adapt to your FTP and get stricter as you push
-  harder. Filter by category, difficulty or time, or build your own intervals in a
-  precise **Data entry** table or a **Drag & drop map** with ready-made blocks, mixing
-  ERG watt targets with SIM gradient ramps in the same workout.
+  minutes) in a split-pane library: search as you type, browse categories and their
+  sections (e.g. Threshold → Classic Blocks / Over-Under) with live counts, and refine
+  by difficulty or time. Every card shows its profile, focus, target zones and Start /
+  Edit / Delete actions. Difficulty labels adapt to your FTP and get stricter as you
+  push harder, or build your own intervals in a precise **Data entry** table or a
+  **Drag & drop map** with ready-made blocks, mixing ERG watt targets with SIM gradient
+  ramps in the same workout.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
   classic workout display or **Game mode** to ride the workout inside any map you choose,
   with targets, timers, workout map and controls overlaid on the world.
@@ -93,14 +94,13 @@ See [`LICENSE`](LICENSE) for license details.
 - **Game mode, perfectly lined up** — in Game mode the current interval card and the
   Workout map card are now the same size, sharing equal widths and heights across the
   top of the game view with aligned edges.
-- **A tidier workout library** — all 33 sessions now sit behind clean **section
-  buttons** under each training category. Most categories are a single one-tap
-  section (Base / Endurance, Recovery, Tempo, Sprint / Anaerobic, Mixed / Race,
-  Warm-up / Opener), while Sweet Spot and Threshold split into **Classic Blocks** and
-  **Over-Under**, VO2 Max into **Classic Intervals** and **Micro-intervals**, and
-  Climb / Gradient into **Hills & Repeats** and **Summit & Mixed**. Open a section to
-  see its classic full workout cards with profile, description, Start, Edit and
-  Delete — one section at a time, with no wall of workouts until you ask for it.
+- **A split-pane workout Explorer** — the Workout Library now keeps search, categories,
+  sections and filters in a dedicated sidebar beside your workout cards. Search as you
+  type, browse all 33 sessions by category with live counts, open multi-section
+  categories like Sweet Spot (Classic Blocks / Over-Under) or Climb (Hills & Repeats /
+  Summit & Mixed), and refine by **Difficulty** or **Time** — the library opens on Sweet
+  Spot / Classic Blocks with its full cards, profile, badges and Start, Edit and Delete
+  buttons.
 - **No-nonsense cockpit with a live effort graph** — classic workouts now live in one
   organized panel that fits the screen without scrolling: interval hero with power and
   cadence guidance, workout map and next set, a metrics dock with a **Gradient** tile
@@ -115,19 +115,20 @@ See [`LICENSE`](LICENSE) for license details.
   mountain up-and-down SIM climb and a mixed ERG + SIM low-cadence grind, alongside the
   existing favorites. **Difficulty labels now adapt to your FTP** (Settings → Rider):
   each workout is rated from its actual targets relative to your FTP, with stricter
-  Easy / Moderate / Hard / Extreme tiers, live card and filter re-rating, per-tier chip
-  counts and an `IF` / `Peak % FTP` / `Load` summary. The workout creator drops the
+  Easy / Moderate / Hard / Extreme tiers, live card and filter re-rating and live
+  per-tier counts in the library sidebar plus an `IF` / `Peak % FTP` / `Load` summary.
+  The workout creator drops the
   free-form difficulty picker in favor of a live
   auto-derived label, and existing libraries upgrade cleanly — v1/v2 files gain only the
   new sessions while keeping your custom workouts, edits and deletions.
 - **A full workout library, ready to ride** — built-in sessions cover every training
   goal: active recovery and base-building rides, tempo, sweet spot, threshold, VO2 max,
   sprint and anaerobic intervals, SIM-gradient climbs, and mixed ERG + SIM race
-  simulations. Filter by **category**, **difficulty** (Easy to Extreme, computed from
-  your FTP) or **time** (from quick 10-minute spins to a 2-hour long ride), browse
-  grouped cards with category, difficulty and duration badges plus a short focus note,
-  and tag your own workouts with category and focus so they slot right into the
-  library.
+  simulations. Browse them by category and section with live counts, refine by
+  **difficulty** (Easy to Extreme, computed from your FTP) or **time** (from quick
+  10-minute spins to a 2-hour long ride), and see category, difficulty and duration
+  badges plus a short focus note on each card — tag your own workouts with category
+  and focus so they slot right into the library.
 - **Universal workout creator** — build sessions in a **Data entry** table or a
   **Drag & drop map** with interval templates, reorderable blocks and a live workout
   profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,
