@@ -66,6 +66,25 @@ export const WORKOUT_PAUSE_TRAINER = 2;
 export const WORKOUT_STEP_MODE_ERG = 0;
 export const WORKOUT_STEP_MODE_SIM = 1;
 
+// ---- Workout categories ------------------------------------------
+export const WORKOUT_CATEGORY_GENERAL = 0;
+export const WORKOUT_CATEGORY_BASE = 1;
+export const WORKOUT_CATEGORY_RECOVERY = 2;
+export const WORKOUT_CATEGORY_TEMPO = 3;
+export const WORKOUT_CATEGORY_SWEET_SPOT = 4;
+export const WORKOUT_CATEGORY_THRESHOLD = 5;
+export const WORKOUT_CATEGORY_VO2_MAX = 6;
+export const WORKOUT_CATEGORY_SPRINT = 7;
+export const WORKOUT_CATEGORY_CLIMB = 8;
+export const WORKOUT_CATEGORY_MIXED = 9;
+export const WORKOUT_CATEGORY_WARMUP = 10;
+
+// ---- Workout difficulties ----------------------------------------
+export const WORKOUT_DIFFICULTY_EASY = 0;
+export const WORKOUT_DIFFICULTY_MODERATE = 1;
+export const WORKOUT_DIFFICULTY_HARD = 2;
+export const WORKOUT_DIFFICULTY_EXTREME = 3;
+
 // ---- Metric display metadata --------------------------------
 export const METRIC_NAMES: Record<number, string> = {
   [METRIC_POWER]: "Power",

@@ -25,6 +25,13 @@ import {
   TRAINER_CONTROL_ACQUIRED,
   TRAINER_MODE_ERG,
   TRAINER_MODE_SIM,
+  WORKOUT_CATEGORY_BASE,
+  WORKOUT_CATEGORY_CLIMB,
+  WORKOUT_CATEGORY_GENERAL,
+  WORKOUT_CATEGORY_THRESHOLD,
+  WORKOUT_DIFFICULTY_EASY,
+  WORKOUT_DIFFICULTY_HARD,
+  WORKOUT_DIFFICULTY_MODERATE,
   WORKOUT_PAUSE_USER,
   WORKOUT_STATUS_PAUSED,
   WORKOUT_STEP_MODE_ERG,
@@ -104,9 +111,14 @@ const SET_TRAINER_SIM_HEX = "1102008601";
 // TRAINER_STATE with trailing sim_grade_centi_pct = 390 (0x86 0x01), mode SIM.
 const TRAINER_STATE_SIM_HEX = "060600020000028601";
 
+// Default classification (General / Moderate / no description) keeps legacy
+// frames byte-identical: encodeSaveWorkout omits an all-default metadata block.
 const GOLDEN_WORKOUT: Workout = {
   id: "",
   name: "Café",
+  category: WORKOUT_CATEGORY_GENERAL,
+  difficulty: WORKOUT_DIFFICULTY_MODERATE,
+  description: "",
   steps: [
     {
       label: "Warm up",
@@ -300,6 +312,49 @@ describe("golden vectors decode for every message type", () => {
     expect(decodeHex("0f010000")?.workouts).toEqual([]);
   });
 
+  it("decodes trailing WORKOUT_LIST classification metadata and falls back for legacy frames", () => {
+    // The legacy golden frame has no trailing metadata block -> safe defaults.
+    const legacy = decodeHex(WORKOUT_LIST_HEX)?.workouts[0];
+    expect(legacy?.category).toBe(WORKOUT_CATEGORY_GENERAL);
+    expect(legacy?.difficulty).toBe(WORKOUT_DIFFICULTY_MODERATE);
+    expect(legacy?.description).toBe("");
+
+    // Append a classification block to the legacy frame: meta_count=1,
+    // category=CLIMB, difficulty=HARD, description "Hill day" (8 bytes).
+    const legacyBytes = bytesFromHex(WORKOUT_LIST_HEX);
+    const desc = Array.from(new TextEncoder().encode("Hill day"));
+    const taggedPayload = [
+      ...Array.from(legacyBytes.slice(3)),
+      1,
+      WORKOUT_CATEGORY_CLIMB,
+      WORKOUT_DIFFICULTY_HARD,
+      desc.length,
+      ...desc,
+    ];
+    const listFrame = (payload: number[]): Uint8Array =>
+      new Uint8Array([MSG_WORKOUT_LIST, payload.length & 0xff, (payload.length >> 8) & 0xff, ...payload]);
+    const tagged = decodeFrame(toBuffer(listFrame(taggedPayload)));
+    expect(tagged?.workouts).toHaveLength(1);
+    expect(tagged?.workouts[0].category).toBe(WORKOUT_CATEGORY_CLIMB);
+    expect(tagged?.workouts[0].difficulty).toBe(WORKOUT_DIFFICULTY_HARD);
+    expect(tagged?.workouts[0].description).toBe("Hill day");
+    // The legacy step data is untouched by the trailing block.
+    expect(tagged?.workouts[0].steps).toEqual(GOLDEN_WORKOUT.steps);
+
+    // Invalid/out-of-range category or difficulty normalizes to safe defaults.
+    const invalidMeta = [
+      ...Array.from(legacyBytes.slice(3)),
+      1,
+      99,
+      250,
+      0,
+    ];
+    const normalized = decodeFrame(toBuffer(listFrame(invalidMeta)));
+    expect(normalized?.workouts[0].category).toBe(WORKOUT_CATEGORY_GENERAL);
+    expect(normalized?.workouts[0].difficulty).toBe(WORKOUT_DIFFICULTY_MODERATE);
+    expect(normalized?.workouts[0].description).toBe("");
+  });
+
   it("decodes WORKOUT_STATE", () => {
     const msg = decodeHex(WORKOUT_STATE_HEX);
     expect(msg?.workoutState).toEqual({
@@ -365,6 +420,9 @@ describe("golden vectors decode for every message type", () => {
       {
         id: "w2",
         name: "Grades",
+        category: WORKOUT_CATEGORY_GENERAL,
+        difficulty: WORKOUT_DIFFICULTY_MODERATE,
+        description: "",
         steps: [
           {
             label: "Climb",
@@ -454,6 +512,51 @@ describe("client-to-server encoders", () => {
       "0a0600027731015800",
       MSG_SAVE_WORKOUT,
     );
+  });
+
+  it("encodeSaveWorkout appends classification metadata only when non-default", () => {
+    const base = bytesFromHex(SAVE_WORKOUT_HEX);
+    const tagged: Workout = {
+      ...GOLDEN_WORKOUT,
+      category: WORKOUT_CATEGORY_THRESHOLD,
+      difficulty: WORKOUT_DIFFICULTY_HARD,
+      description: "FTP",
+    };
+    const bytes = encodeSaveWorkout(tagged);
+    // Frame header/length changes with the longer payload; the legacy payload
+    // bytes before the appended metadata stay identical.
+    expect(bytes[0]).toBe(MSG_SAVE_WORKOUT);
+    expect(Array.from(bytes.slice(3, base.length))).toEqual(Array.from(base.slice(3)));
+    expect(Array.from(bytes.slice(base.length))).toEqual([
+      WORKOUT_CATEGORY_THRESHOLD,
+      WORKOUT_DIFFICULTY_HARD,
+      3,
+      0x46, // F
+      0x54, // T
+      0x50, // P
+    ]);
+    // Category or difficulty alone (empty description) also counts as non-default.
+    const onlyCategory = encodeSaveWorkout({
+      ...GOLDEN_WORKOUT,
+      category: WORKOUT_CATEGORY_BASE,
+    });
+    expect(Array.from(onlyCategory.slice(base.length))).toEqual([
+      WORKOUT_CATEGORY_BASE,
+      WORKOUT_DIFFICULTY_MODERATE,
+      0,
+    ]);
+    const onlyDifficulty = encodeSaveWorkout({
+      ...GOLDEN_WORKOUT,
+      difficulty: WORKOUT_DIFFICULTY_EASY,
+    });
+    expect(Array.from(onlyDifficulty.slice(base.length))).toEqual([
+      WORKOUT_CATEGORY_GENERAL,
+      WORKOUT_DIFFICULTY_EASY,
+      0,
+    ]);
+    // Missing metadata fields behave like defaults (no trailing block).
+    const minimal = encodeSaveWorkout({ id: "w1", name: "X", steps: [] });
+    expect(hexOf(minimal)).toBe("0a0600027731015800");
   });
 
   it("encodeDeleteWorkout / encodeStartWorkout carry a length-prefixed id", () => {

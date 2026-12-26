@@ -179,7 +179,9 @@ inline std::vector<uint8_t> build_device_list(const std::vector<DeviceInfo>& dev
 // step_count:u8, and per step: duration_s:u16, start_w:u16, end_w:u16,
 // cadence:u8, mode:u8 (0 = ERG, 1 = SIM), start_grade_centi_pct:i16,
 // end_grade_centi_pct:i16, label_len:u8, label:bytes. (Short strings carry a
-// length byte.)
+// length byte.) Then an additive trailing classification block:
+// meta_count:u8, per workout category:u8, difficulty:u8, description string.
+// Older decoders stop after the step records and ignore the trailing block.
 inline std::vector<uint8_t> build_workout_list(const std::vector<Workout>& workouts) {
     std::vector<uint8_t> out;
     out.reserve(3 + workouts.size() * 32);
@@ -218,6 +220,21 @@ inline std::vector<uint8_t> build_workout_list(const std::vector<Workout>& worko
                              kMaxSimGradeCentiPct)));
             put_str(st.label);
         }
+    }
+
+    // Trailing classification metadata for the same workouts (additive).
+    put_u8(out, static_cast<uint8_t>(count));
+    for (size_t i = 0; i < count; ++i) {
+        const auto& w = workouts[i];
+        const int cat = static_cast<int>(w.category);
+        const int diff = static_cast<int>(w.difficulty);
+        put_u8(out, is_valid_workout_category(cat)
+                        ? static_cast<uint8_t>(cat)
+                        : static_cast<uint8_t>(WORKOUT_CATEGORY_GENERAL));
+        put_u8(out, is_valid_workout_difficulty(diff)
+                        ? static_cast<uint8_t>(diff)
+                        : static_cast<uint8_t>(WORKOUT_DIFFICULTY_MODERATE));
+        put_str(w.description);
     }
 
     finish_frame(out, payload_start);

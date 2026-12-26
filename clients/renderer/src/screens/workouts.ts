@@ -3,10 +3,21 @@
 // persistence/validation authority stays in the backend. The creator supports
 // both data-entry and drag & drop map modes over the exact same draft.
 import {
+  DEFAULT_RIDER_FTP_W,
+  MAX_WORKOUT_DESCRIPTION_LEN,
+  WORKOUT_CATEGORIES,
+  WORKOUT_DIFFICULTIES,
   WORKOUT_STATUS_PAUSED,
   WORKOUT_STATUS_RUNNING,
   WORKOUT_STEP_MODE_ERG,
   WORKOUT_STEP_MODE_SIM,
+  workoutCategoryInfo,
+  workoutClassification,
+  workoutDifficultyInfo,
+  workoutEffort,
+  workoutEffortSummary,
+  subcategoryInfo,
+  workoutSubcategory,
   type Workout,
 } from "@caferide/core";
 import {
@@ -16,6 +27,7 @@ import {
   formatStepTarget,
   formatStepTargetWithMode,
 } from "../app/format";
+import { loadPreferences, onPreferencesChange } from "../app/preferences";
 import type { AppState, AppStore } from "../app/store";
 import { drawPowerProfile } from "../components/power-profile";
 import {
@@ -28,6 +40,8 @@ import {
   moveStep,
   removeStep,
   reorderStepToGap,
+  setDraftCategory,
+  setDraftDescription,
   setDraftName,
   setStepMode,
   summarizeDraft,
@@ -36,11 +50,23 @@ import {
   updateStep,
   validateDraft,
   validateDraftIssues,
+  withDerivedDifficulty,
   type DraftStep,
   type DraftStepInput,
   type StepTemplate,
   type WorkoutDraft,
 } from "./workouts/workout-draft";
+import {
+  DURATION_BUCKETS,
+  workoutDurationS,
+  type DurationBucketId,
+} from "./workouts/workout-filters";
+import {
+  createDefaultExplorerState,
+  selectWorkoutExplorer,
+  type WorkoutExplorerState,
+  type WorkoutExplorerView,
+} from "./workouts/workout-explorer";
 
 export interface WorkoutCallbacks {
   onSave(workout: Workout): void;
@@ -57,7 +83,10 @@ type DragState =
 interface EditorEls {
   nameField: HTMLElement;
   nameInput: HTMLInputElement;
+  descriptionField: HTMLElement;
+  descriptionInput: HTMLInputElement;
   summaryEl: HTMLElement;
+  difficultyEl: HTMLElement;
   chartCanvas: HTMLCanvasElement;
   viewEl: HTMLElement;
   saveBtn: HTMLButtonElement;
@@ -91,12 +120,6 @@ function makeButton(
   return btn;
 }
 
-function totalDuration(steps: { durationS: number }[]): number {
-  let total = 0;
-  for (const s of steps) total += Math.max(0, s.durationS);
-  return total;
-}
-
 function centiToGradeInput(centiPct: number): string {
   return String(Math.round(centiPct) / 100);
 }
@@ -121,6 +144,22 @@ export class WorkoutsScreen {
   private connected = false;
   private draft: WorkoutDraft | null = null;
   private saving = false;
+  /** Split-pane Explorer state: search query, selected section and selects. */
+  private explorerState: WorkoutExplorerState = createDefaultExplorerState();
+  /** Persistent Explorer shell; rebuilt only after leaving the editor. */
+  private explorerEl: HTMLElement | null = null;
+  private catListEl: HTMLElement | null = null;
+  private searchInput: HTMLInputElement | null = null;
+  private difficultySelect: HTMLSelectElement | null = null;
+  private durationSelect: HTMLSelectElement | null = null;
+  private paneTitleEl: HTMLElement | null = null;
+  private paneBlurbEl: HTMLElement | null = null;
+  private paneCountEl: HTMLElement | null = null;
+  private cardsEl: HTMLElement | null = null;
+  /** Selector of the rebuilt Explorer control to re-focus after a render. */
+  private pendingExplorerFocus: string | null = null;
+  /** Rider FTP used for effective difficulty labels (Settings → Rider). */
+  private ftpW: number = DEFAULT_RIDER_FTP_W;
 
   private editor: EditorEls | null = null;
   private editorMode: EditorMode = "data";
@@ -167,6 +206,7 @@ export class WorkoutsScreen {
     const emptyNewBtn = this.el.querySelector("[data-new-workout]");
     this.newBtn.addEventListener("click", onNew);
     emptyNewBtn?.addEventListener("click", onNew);
+    this.ftpW = loadPreferences().ftpW;
     this.disposers.push(
       () => this.newBtn.removeEventListener("click", onNew),
       () => emptyNewBtn?.removeEventListener("click", onNew),
@@ -174,6 +214,13 @@ export class WorkoutsScreen {
         ["connected", "workoutLibrary", "workoutState"],
         (state, prev) => this.sync(state, prev),
       ),
+      onPreferencesChange((prefs) => {
+        if (prefs.ftpW === this.ftpW) return;
+        this.ftpW = prefs.ftpW;
+        // Re-rate every label, facet count and the active filter live.
+        if (this.draft) this.refreshChrome();
+        else this.renderLibrary();
+      }),
     );
     this.sync(store.state);
   }
@@ -192,8 +239,25 @@ export class WorkoutsScreen {
 
     const libraryChanged = state.workoutLibrary !== prev?.workoutLibrary;
     if (libraryChanged) {
+      const savedDraft = this.draft;
       this.workouts = state.workoutLibrary;
-      if (this.saving) this.closeEditor();
+      if (this.saving) {
+        // Show the newly saved/updated workout by resetting the Explorer to its
+        // defaults (search cleared, difficulty/time All) and selecting the
+        // saved workout's category + section so it is immediately visible.
+        const saved = savedDraft
+          ? savedDraft.id
+            ? state.workoutLibrary.find((w) => w.id === savedDraft.id)
+            : [...state.workoutLibrary]
+                .reverse()
+                .find((w) => w.name === savedDraft.name.trim())
+          : undefined;
+        const defaults = createDefaultExplorerState();
+        this.explorerState = saved
+          ? { ...defaults, sectionId: workoutSubcategory(saved).id }
+          : defaults;
+        this.closeEditor();
+      }
       this.clearBanner();
     }
 
@@ -228,24 +292,379 @@ export class WorkoutsScreen {
     }
   }
 
-  // ---- Library -------------------------------------------------------------
+  // ---- Library (split-pane Explorer) ----------------------------------------
 
   private renderLibrary(): void {
     if (this.draft) return;
-    this.listEl.hidden = false;
     this.newBtn.hidden = false;
     this.newBtn.disabled = !this.connected;
-    this.listEl.innerHTML = "";
-    this.emptyEl.hidden = this.workouts.length > 0;
-
-    for (const w of this.workouts) {
-      this.listEl.appendChild(this.buildItem(w));
+    const hasWorkouts = this.workouts.length > 0;
+    this.emptyEl.hidden = hasWorkouts;
+    this.listEl.hidden = !hasWorkouts;
+    if (!hasWorkouts) {
+      this.listEl.innerHTML = "";
+      this.resetExplorerDom();
+      this.pendingExplorerFocus = null;
+      return;
     }
+    if (!this.explorerEl) this.buildExplorerShell();
+    this.refreshExplorer();
+  }
+
+  private resetExplorerDom(): void {
+    this.explorerEl = null;
+    this.catListEl = null;
+    this.searchInput = null;
+    this.difficultySelect = null;
+    this.durationSelect = null;
+    this.paneTitleEl = null;
+    this.paneBlurbEl = null;
+    this.paneCountEl = null;
+    this.cardsEl = null;
+  }
+
+  // Builds the persistent Explorer frame once: the search box, selects, pane
+  // header and cards container keep their element identity across refreshes so
+  // typing in the search box never loses focus or caret position.
+  private buildExplorerShell(): void {
+    this.listEl.innerHTML = "";
+
+    const explorer = div("library-explorer");
+
+    const sidebar = document.createElement("aside");
+    sidebar.className = "library-sidebar";
+    sidebar.setAttribute("aria-label", "Workout browser");
+
+    const search = div("library-search");
+    search.innerHTML =
+      '<svg class="library-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>';
+    const searchInput = document.createElement("input");
+    searchInput.type = "search";
+    searchInput.id = "wk-explorer-search";
+    searchInput.className = "library-search-input";
+    searchInput.placeholder = "Search workouts…";
+    searchInput.autocomplete = "off";
+    searchInput.spellcheck = false;
+    searchInput.setAttribute("aria-label", "Search workouts");
+    searchInput.addEventListener("input", () => {
+      this.setExplorerQuery(searchInput.value);
+    });
+    searchInput.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape" || searchInput.value === "") return;
+      ev.preventDefault();
+      searchInput.value = "";
+      this.setExplorerQuery("");
+    });
+    search.append(searchInput);
+
+    const categoryLabel = div("library-side-label");
+    categoryLabel.id = "wk-explorer-categories-label";
+    categoryLabel.textContent = "Categories";
+    const catList = div("library-cats");
+    catList.setAttribute("role", "group");
+    catList.setAttribute("aria-labelledby", categoryLabel.id);
+
+    const filterLabel = div("library-side-label");
+    filterLabel.id = "wk-explorer-filters-label";
+    filterLabel.textContent = "Filters";
+    const filters = div("library-side-filters");
+    filters.setAttribute("role", "group");
+    filters.setAttribute("aria-labelledby", filterLabel.id);
+    filters.append(filterLabel);
+
+    const makeSelect = (
+      id: string,
+      label: string,
+      onChange: (value: string) => void,
+    ): HTMLSelectElement => {
+      const row = div("library-select");
+      const text = document.createElement("label");
+      text.className = "library-select-label";
+      text.htmlFor = id;
+      text.textContent = label;
+      const control = span("library-select-control");
+      const select = document.createElement("select");
+      select.id = id;
+      select.className = "library-select-input";
+      select.addEventListener("change", () => onChange(select.value));
+      const caret = span("library-select-caret", "▾");
+      caret.setAttribute("aria-hidden", "true");
+      control.append(select, caret);
+      row.append(text, control);
+      filters.append(row);
+      return select;
+    };
+
+    const difficultySelect = makeSelect(
+      "wk-explorer-difficulty",
+      "Difficulty",
+      (value) => {
+        this.explorerState = {
+          ...this.explorerState,
+          filters: {
+            ...this.explorerState.filters,
+            difficulty: value === "all" ? "all" : Number(value),
+          },
+        };
+        this.refreshExplorer();
+      },
+    );
+    const durationSelect = makeSelect("wk-explorer-time", "Time", (value) => {
+      this.explorerState = {
+        ...this.explorerState,
+        filters: {
+          ...this.explorerState.filters,
+          duration: value === "all" ? "all" : (value as DurationBucketId),
+        },
+      };
+      this.refreshExplorer();
+    });
+
+    sidebar.append(search, categoryLabel, catList, filters);
+
+    const pane = div("library-pane");
+    const head = div("library-pane-head");
+    const titles = div("library-pane-titles");
+    const title = document.createElement("h2");
+    title.className = "library-pane-title";
+    const blurb = document.createElement("p");
+    blurb.className = "library-pane-blurb";
+    titles.append(title, blurb);
+    const count = span("library-pane-count");
+    count.setAttribute("aria-live", "polite");
+    head.append(titles, count);
+    const cards = div("library-cards");
+    pane.append(head, cards);
+
+    explorer.append(sidebar, pane);
+    this.listEl.append(explorer);
+    this.explorerEl = explorer;
+    this.catListEl = catList;
+    this.searchInput = searchInput;
+    this.difficultySelect = difficultySelect;
+    this.durationSelect = durationSelect;
+    this.paneTitleEl = title;
+    this.paneBlurbEl = blurb;
+    this.paneCountEl = count;
+    this.cardsEl = cards;
+  }
+
+  private setExplorerQuery(query: string): void {
+    if (this.explorerState.query === query) return;
+    this.explorerState = { ...this.explorerState, query };
+    this.refreshExplorer();
+  }
+
+  private refreshExplorer(): void {
+    if (!this.explorerEl || !this.catListEl || !this.cardsEl) return;
+    const view = selectWorkoutExplorer(this.workouts, this.explorerState, this.ftpW);
+    // Persist the resolved selection so an automatic fallback sticks while the
+    // rider keeps searching or filtering.
+    if (view.state.sectionId !== this.explorerState.sectionId) {
+      this.explorerState = { ...this.explorerState, sectionId: view.state.sectionId };
+    }
+    // Sync persistent controls when state changed from code (clear action, save
+    // reset, FTP re-rate); while typing, the DOM value already matches so the
+    // caret is never touched.
+    if (this.searchInput && this.searchInput.value !== this.explorerState.query) {
+      this.searchInput.value = this.explorerState.query;
+    }
+    this.updateExplorerSelects(view);
+    this.renderExplorerCategories(view);
+    this.renderExplorerPane(view);
+    this.restoreExplorerFocus();
+  }
+
+  private updateExplorerSelects(view: WorkoutExplorerView): void {
+    const difficulty = this.difficultySelect;
+    if (difficulty) {
+      const options: Array<[string, string]> = [
+        ["all", `All (${view.difficultyAllCount})`],
+        ...WORKOUT_DIFFICULTIES.map(
+          (d): [string, string] => [
+            String(d.id),
+            `${d.label} (${view.difficultyCounts[d.id] ?? 0})`,
+          ],
+        ),
+      ];
+      difficulty.replaceChildren(
+        ...options.map(([value, label]) => {
+          const opt = document.createElement("option");
+          opt.value = value;
+          opt.textContent = label;
+          return opt;
+        }),
+      );
+      difficulty.value = String(this.explorerState.filters.difficulty);
+    }
+    const duration = this.durationSelect;
+    if (duration) {
+      const options: Array<[string, string]> = [
+        ["all", "Any length"],
+        ...DURATION_BUCKETS.map((b): [string, string] => [b.id, b.label]),
+      ];
+      duration.replaceChildren(
+        ...options.map(([value, label]) => {
+          const opt = document.createElement("option");
+          opt.value = value;
+          opt.textContent = label;
+          return opt;
+        }),
+      );
+      duration.value = this.explorerState.filters.duration;
+    }
+  }
+
+  private renderExplorerCategories(view: WorkoutExplorerView): void {
+    const root = this.catListEl;
+    if (!root) return;
+    const fragment = document.createDocumentFragment();
+    const activeCategoryId = view.category.category.id;
+    const activeSectionId = view.section.subcategory.id;
+
+    for (const entry of view.categories) {
+      const active = entry.category.id === activeCategoryId;
+      const multiSection = entry.sections.length > 1;
+      const expanded = active && multiSection;
+      const group = div(`library-cat-group${expanded ? " is-expanded" : ""}`);
+
+      const catBtn = document.createElement("button");
+      catBtn.type = "button";
+      catBtn.className = "library-cat";
+      catBtn.dataset.catId = entry.category.key;
+      catBtn.classList.toggle("active", active);
+      catBtn.classList.toggle("is-empty", entry.count === 0);
+      catBtn.disabled = entry.count === 0;
+      catBtn.setAttribute("aria-pressed", String(active));
+      if (multiSection) {
+        catBtn.setAttribute("aria-expanded", String(expanded));
+        catBtn.setAttribute("aria-controls", `wk-sublist-${entry.category.key}`);
+      }
+      catBtn.setAttribute(
+        "aria-label",
+        `${entry.category.label}, ${entry.count} ${entry.count === 1 ? "workout" : "workouts"}`,
+      );
+      const main = span("library-cat-main");
+      const chevron = span("library-cat-chev", expanded ? "▾" : "▸");
+      chevron.setAttribute("aria-hidden", "true");
+      main.append(chevron, span("library-cat-label", entry.category.label));
+      const pill = span("library-count", String(entry.count));
+      pill.setAttribute("aria-hidden", "true");
+      catBtn.append(main, pill);
+      catBtn.addEventListener("click", () => {
+        const firstSectionId = entry.sections[0]?.subcategory.id;
+        if (active || !firstSectionId) return;
+        this.pendingExplorerFocus = `[data-cat-id="${entry.category.key}"]`;
+        this.explorerState = { ...this.explorerState, sectionId: firstSectionId };
+        this.refreshExplorer();
+      });
+      group.append(catBtn);
+
+      if (expanded) {
+        const sublist = div("library-sublist");
+        sublist.id = `wk-sublist-${entry.category.key}`;
+        for (const section of entry.sections) {
+          const activeSection = section.subcategory.id === activeSectionId;
+          const subBtn = document.createElement("button");
+          subBtn.type = "button";
+          subBtn.className = "library-sub";
+          subBtn.dataset.sectionId = section.subcategory.id;
+          subBtn.classList.toggle("active", activeSection);
+          subBtn.classList.toggle("is-empty", section.count === 0);
+          subBtn.disabled = section.count === 0;
+          subBtn.setAttribute("aria-pressed", String(activeSection));
+          subBtn.setAttribute(
+            "aria-label",
+            `${section.subcategory.label}, ${section.count} ${section.count === 1 ? "workout" : "workouts"}`,
+          );
+          const subPill = span("library-count", String(section.count));
+          subPill.setAttribute("aria-hidden", "true");
+          subBtn.append(span("library-sub-label", section.subcategory.label), subPill);
+          subBtn.addEventListener("click", () => {
+            if (activeSection) return;
+            this.pendingExplorerFocus = `[data-section-id="${section.subcategory.id}"]`;
+            this.explorerState = { ...this.explorerState, sectionId: section.subcategory.id };
+            this.refreshExplorer();
+          });
+          sublist.append(subBtn);
+        }
+        group.append(sublist);
+      }
+      fragment.append(group);
+    }
+    root.replaceChildren(fragment);
+  }
+
+  private renderExplorerPane(view: WorkoutExplorerView): void {
+    if (this.paneTitleEl) this.paneTitleEl.textContent = view.category.category.label;
+    if (this.paneBlurbEl) this.paneBlurbEl.textContent = view.category.category.blurb;
+    if (this.paneCountEl) {
+      const total = view.total;
+      this.paneCountEl.textContent = `Showing ${view.section.count} of ${total} workout${total === 1 ? "" : "s"}`;
+    }
+    const cards = this.cardsEl;
+    if (!cards) return;
+    if (view.section.count === 0) {
+      cards.replaceChildren(this.buildExplorerEmpty(view));
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const workout of view.workouts) fragment.append(this.buildItem(workout));
+    cards.replaceChildren(fragment);
+  }
+
+  private buildExplorerEmpty(view: WorkoutExplorerView): HTMLElement {
+    const box = div("library-empty");
+    box.setAttribute("role", "status");
+    const heading = document.createElement("h3");
+    const copy = document.createElement("p");
+    const query = this.explorerState.query.trim();
+    const hasFilters = view.activeFilters > 0;
+    if (query && hasFilters) {
+      heading.textContent = "No workouts match your search and filters";
+      copy.textContent = `Nothing in the library matches “${query}” with the selected difficulty and time. Try another search or clear both.`;
+    } else if (query) {
+      heading.textContent = "No workouts match your search";
+      copy.textContent = `No saved workout matches “${query}”. Try a workout name, category, section or training focus, or clear the search.`;
+    } else {
+      heading.textContent = "No workouts match these filters";
+      copy.textContent = `None of the ${view.total} saved workout${view.total === 1 ? "" : "s"} fit the selected difficulty and time. Try a different combination or clear the filters.`;
+    }
+    const clearBtn = makeButton(
+      query && hasFilters ? "Clear search & filters" : query ? "Clear search" : "Clear filters",
+      { className: "primary" },
+    );
+    clearBtn.addEventListener("click", () => {
+      this.pendingExplorerFocus = query ? "#wk-explorer-search" : "#wk-explorer-difficulty";
+      this.explorerState = {
+        ...createDefaultExplorerState(),
+        // Stay in the same category when clearing; the resolver falls back to
+        // the first matching section if this one has no workouts at all.
+        sectionId: this.explorerState.sectionId,
+      };
+      this.refreshExplorer();
+    });
+    box.append(heading, copy, clearBtn);
+    return box;
+  }
+
+  private restoreExplorerFocus(): void {
+    const selector = this.pendingExplorerFocus;
+    this.pendingExplorerFocus = null;
+    if (!selector) return;
+    this.explorerEl?.querySelector<HTMLElement>(selector)?.focus();
   }
 
   private buildItem(w: Workout): HTMLElement {
     const item = div("workout-item");
     const summary = summarizeSteps(w.steps);
+    const meta = workoutClassification(w);
+    const category = workoutCategoryInfo(meta.category);
+    const effort = workoutEffort(w, this.ftpW);
+    const difficulty = workoutDifficultyInfo(effort.difficulty);
+    const isActive = w.id === this.activeId;
+    item.classList.toggle("active", isActive);
+    if (isActive) item.dataset.active = "true";
 
     const info = div("workout-info");
     const nameRow = div("workout-name");
@@ -256,14 +675,40 @@ export class WorkoutsScreen {
       badge.textContent = "preset";
       nameRow.append(badge);
     }
+    if (isActive) {
+      nameRow.append(span("badge active-badge", "active"));
+    }
     if (summary.simCount > 0) {
       nameRow.append(
         modeBadge(WORKOUT_STEP_MODE_SIM, summary.ergCount > 0 ? "ERG + SIM" : "SIM"),
       );
     }
-    const meta = div("workout-meta");
+
+    const categoryBadge = span(`badge category-badge cat-${category.key}`, category.label);
+    categoryBadge.title = category.blurb;
+    const difficultyBadge = span(
+      `badge difficulty-badge diff-${difficulty.key}`,
+      difficulty.label,
+    );
+    difficultyBadge.title = `Difficulty: ${workoutEffortSummary(effort)}`;
+    difficultyBadge.dataset.difficulty = difficulty.key;
+    const badges = div("workout-badges");
+    badges.append(
+      categoryBadge,
+      difficultyBadge,
+      span("badge time-badge", formatClock(workoutDurationS(w))),
+    );
+
+    info.append(nameRow, badges);
+    if (meta.description) {
+      const description = document.createElement("p");
+      description.className = "workout-description";
+      description.textContent = meta.description;
+      info.append(description);
+    }
+
+    const metaLine = div("workout-meta");
     const metaParts = [
-      formatClock(totalDuration(w.steps)),
       `${w.steps.length} step${w.steps.length === 1 ? "" : "s"}`,
       summary.modeLabel,
     ];
@@ -272,8 +717,19 @@ export class WorkoutsScreen {
         `${formatGradePct(summary.gradeMinCentiPct)} → ${formatGradePct(summary.gradeMaxCentiPct)}`,
       );
     }
-    meta.textContent = metaParts.join(" · ");
-    info.append(nameRow, meta);
+    if (effort.source === "steps") {
+      metaParts.push(
+        `IF ${effort.intensity.toFixed(2)}`,
+        `Peak ${Math.round(effort.peakIntensity * 100)}% FTP`,
+        `Load ${Math.round(effort.stressScore)}`,
+      );
+    }
+    metaParts.forEach((part, index) => {
+      if (index > 0) metaLine.append(document.createTextNode(" · "));
+      metaLine.append(span("workout-meta-part", part));
+    });
+    metaLine.title = workoutEffortSummary(effort);
+    info.append(metaLine);
 
     const canvas = document.createElement("canvas");
     canvas.className = "workout-profile";
@@ -348,6 +804,12 @@ export class WorkoutsScreen {
     this.dragAnnouncement = "";
     this.editorEl.hidden = true;
     this.editorEl.innerHTML = "";
+    // The Explorer DOM is rebuilt when the creator closes: return focus to the
+    // search box when a query is active, otherwise to the selected category.
+    const activeSection = subcategoryInfo(this.explorerState.sectionId);
+    this.pendingExplorerFocus = this.explorerState.query.trim()
+      ? "#wk-explorer-search"
+      : `[data-cat-id="${workoutCategoryInfo(activeSection.category).key}"]`;
     this.renderLibrary();
   }
 
@@ -366,6 +828,11 @@ export class WorkoutsScreen {
     if (!draft) return;
 
     this.listEl.hidden = true;
+    // Drop the Explorer DOM while the creator is open; renderLibrary rebuilds
+    // it from state when the creator closes.
+    this.listEl.innerHTML = "";
+    this.resetExplorerDom();
+    this.pendingExplorerFocus = null;
     this.emptyEl.hidden = true;
     this.newBtn.hidden = true;
     this.editorEl.hidden = false;
@@ -435,6 +902,57 @@ export class WorkoutsScreen {
     summaryEl.setAttribute("aria-live", "polite");
     top.append(nameField, summaryEl);
 
+    // Classification metadata: category, difficulty and a short focus note.
+    const metaRow = div("editor-meta");
+
+    const categoryField = document.createElement("label");
+    categoryField.className = "field meta-field";
+    categoryField.htmlFor = "wk-category";
+    const categoryLabel = span("field-label", "Category");
+    const categorySelect = document.createElement("select");
+    categorySelect.id = "wk-category";
+    for (const category of WORKOUT_CATEGORIES) {
+      const opt = document.createElement("option");
+      opt.value = String(category.id);
+      opt.textContent = category.label;
+      categorySelect.append(opt);
+    }
+    categorySelect.value = String(draft.category);
+    categorySelect.addEventListener("change", () => {
+      if (!this.draft) return;
+      this.draft = setDraftCategory(this.draft, Number(categorySelect.value));
+      this.onDraftEdited();
+    });
+    categoryField.append(categoryLabel, categorySelect);
+
+    // Difficulty is derived live from the step targets at the rider's FTP; the
+    // free-form selector is gone so labels cannot be misassigned.
+    const difficultyField = div("field meta-field difficulty-field");
+    const difficultyLabel = span("field-label", "Difficulty (auto)");
+    const difficultyEl = div("difficulty-readout");
+    difficultyEl.id = "wk-difficulty";
+    difficultyField.append(difficultyLabel, difficultyEl);
+
+    const descriptionField = document.createElement("label");
+    descriptionField.className = "field meta-field description-field";
+    descriptionField.htmlFor = "wk-description";
+    const descriptionLabel = span("field-label", "Focus / description");
+    const descriptionInput = document.createElement("input");
+    descriptionInput.type = "text";
+    descriptionInput.id = "wk-description";
+    descriptionInput.placeholder = "What is this workout for? (optional)";
+    descriptionInput.maxLength = MAX_WORKOUT_DESCRIPTION_LEN;
+    descriptionInput.autocomplete = "off";
+    descriptionInput.value = draft.description;
+    descriptionInput.addEventListener("input", () => {
+      if (!this.draft) return;
+      this.draft = setDraftDescription(this.draft, descriptionInput.value);
+      this.onDraftEdited();
+    });
+    descriptionField.append(descriptionLabel, descriptionInput);
+
+    metaRow.append(categoryField, difficultyField, descriptionField);
+
     // Live mixed-mode profile preview.
     const chartWrap = div("editor-profile-wrap");
     const chartCanvas = document.createElement("canvas");
@@ -465,13 +983,16 @@ export class WorkoutsScreen {
     const errEl = div("editor-error");
     errEl.setAttribute("role", "alert");
 
-    card.append(head, top, chartWrap, viewEl, actions, errEl);
+    card.append(head, top, metaRow, chartWrap, viewEl, actions, errEl);
     this.editorEl.append(card);
 
     this.editor = {
       nameField,
       nameInput,
+      descriptionField,
+      descriptionInput,
       summaryEl,
+      difficultyEl,
       chartCanvas,
       viewEl,
       saveBtn,
@@ -511,6 +1032,7 @@ export class WorkoutsScreen {
       addSummary(`SIM ${gradeText}`);
     }
 
+    this.renderDifficultyReadout(ed.difficultyEl, draft);
     drawPowerProfile(ed.chartCanvas, draft.steps);
 
     const issues = validateDraftIssues(draft);
@@ -525,6 +1047,13 @@ export class WorkoutsScreen {
       "invalid",
       showIssues && issues.some((i) => i.path === "name"),
     );
+    const descriptionInvalid =
+      showIssues && issues.some((i) => i.path === "description");
+    ed.descriptionInput.setAttribute(
+      "aria-invalid",
+      descriptionInvalid ? "true" : "false",
+    );
+    ed.descriptionField.classList.toggle("invalid", descriptionInvalid);
     ed.viewEl.querySelectorAll<HTMLElement>("tr.step-row").forEach((row) => {
       row.classList.toggle("invalid", invalidStep(Number(row.dataset.stepIndex)));
     });
@@ -538,6 +1067,23 @@ export class WorkoutsScreen {
     } else {
       this.setEditorError("");
     }
+  }
+
+  private renderDifficultyReadout(el: HTMLElement, draft: WorkoutDraft): void {
+    const effort = workoutEffort(
+      { steps: draft.steps, difficulty: draft.difficulty },
+      this.ftpW,
+    );
+    const info = workoutDifficultyInfo(effort.difficulty);
+    el.innerHTML = "";
+    const badge = span(`badge difficulty-badge diff-${info.key}`, info.label);
+    const noteText =
+      effort.source === "steps"
+        ? `${Math.round(effort.averageIntensity * 100)}% FTP avg · IF ${effort.intensity.toFixed(2)} · Peak ${Math.round(effort.peakIntensity * 100)}% FTP`
+        : "Add timed steps to compute";
+    const note = span("difficulty-note", noteText);
+    el.title = `Difficulty: ${workoutEffortSummary(effort)}`;
+    el.append(badge, note);
   }
 
   private renderActiveView(): void {
@@ -1268,6 +1814,6 @@ export class WorkoutsScreen {
       this.editor.saveBtn.disabled = true;
       this.editor.saveBtn.textContent = "Saving…";
     }
-    this.callbacks.onSave(toWorkout(draft));
+    this.callbacks.onSave(toWorkout(withDerivedDifficulty(draft, this.ftpW)));
   }
 }

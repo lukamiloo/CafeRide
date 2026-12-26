@@ -163,7 +163,7 @@ export class SettingsScreen {
               <div class="settings-row">
                 <div class="settings-row-label">
                   <span id="set-hud-size-label" class="settings-row-title">HUD size</span>
-                  <span>Compact fits small screens; Large makes targets easier to read</span>
+                  <span>Compact is the tightest strip; Large widens the HUD and enlarges targets</span>
                 </div>
                 <div class="segmented hud-size" id="set-hud-size" role="group"
                   aria-labelledby="set-hud-size-label">
@@ -205,7 +205,7 @@ export class SettingsScreen {
               <div class="settings-row">
                 <div class="settings-row-label">
                   <label for="set-hud-metrics">Live metrics</label>
-                  <span>Show the Power, HR, Cadence, Speed, Dist and Incline grid</span>
+                  <span>Show the Power, HR, Cadence, Speed, Dist and Incline strip</span>
                 </div>
                 <label class="switch">
                   <input id="set-hud-metrics" type="checkbox" />

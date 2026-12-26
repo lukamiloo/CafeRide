@@ -258,6 +258,47 @@ function renderSigns(trail: Trail, d: number) {
   return { layout, ...rec };
 }
 
+// Short rolling trail with two section boundaries so the start arch, section
+// arches and checkered finish gantry are all on screen and on curved terrain.
+function gatingTrail(): Trail {
+  const distanceM = 12;
+  const biome = TRAILS.find((trail) => trail.id === "city-trail")!.biome;
+  const amplitudeM = 0.25;
+  const wavelengthM = 30;
+  const elevation = (m: number): number =>
+    amplitudeM * Math.sin((TAU * m) / wavelengthM);
+  return {
+    id: "gate-test",
+    name: "Gate Test",
+    tagline: "",
+    difficulty: "Easy",
+    biome,
+    distanceM,
+    elevationGainM: 0,
+    maxGradePct: 5.3,
+    estimatedMin: 1,
+    accent: "#ffffff",
+    sections: [
+      { name: "One", startM: 0, endM: 4, gainM: 1, maxGradePct: 2, minGradePct: 2 },
+      { name: "Two", startM: 4, endM: 8, gainM: 1, maxGradePct: 2, minGradePct: 2 },
+      { name: "Three", startM: 8, endM: 12, gainM: 1, maxGradePct: 2, minGradePct: 2 },
+    ],
+    elevationAt: (m) =>
+      elevation(Math.max(0, Math.min(distanceM, m))) - elevation(0),
+    gradePctAt: (m) => {
+      const d = Math.max(0, Math.min(distanceM, m));
+      return 100 * ((amplitudeM * TAU) / wavelengthM) * Math.cos((TAU * d) / wavelengthM);
+    },
+  };
+}
+
+function renderGates(trail: Trail, d: number) {
+  const layout = planScene(worldInfo(trail, d), d * 28);
+  const rec = framingCtx();
+  drawScene(rec.ctx, worldInfo(trail, d), VISUAL, 0.7, d * 28);
+  return { layout, ...rec };
+}
+
 describe("sign art and writing stay anchored together on inclines", () => {
   const trail = signingTrail();
 
@@ -442,6 +483,192 @@ describe("sign art and writing stay anchored together on inclines", () => {
         );
         expect(frameRects.length).toBeGreaterThan(4);
       }
+    }
+  });
+});
+
+describe("route gate art stays rigidly anchored to the sliding terrain", () => {
+  const trail = gatingTrail();
+  const POST_EMBED = 1;
+  // Arch: 2 posts + 2 stripes + 2 plates + banner (bg, 2 trims, 2 side posts)
+  // + 9 bunting pennants x 3 rects = 38. Finish: strip 6 + posts 2 + stripes 2
+  // + plates 2 + checker board 17x3 = 51 + gold cap + bottom trim = 65.
+  const gateRectCount = (style: string) => (style === "finish" ? 65 : 38);
+
+  function gateFrame(rendered: ReturnType<typeof renderGates>, gate: { x: number; style: string }) {
+    const anchorY = terrainLineY(rendered.layout.terrainLine, gate.x);
+    const rects = rendered.rects.filter((r) => r.tx === gate.x && r.ty === anchorY);
+    return { anchorY, rects };
+  }
+
+  // Rigid art (banner, checkers, bunting, strip, caps, side posts) never
+  // changes local pixels; only the foot-tracking rects do (post/stripe heights
+  // and the base plate row that follows the fractional terrain under its foot).
+  function isFootRect(r: RectOp): boolean {
+    return (
+      (r.color === "#101624" && r.lw === 3) ||
+      (r.lw === 1 && r.ly === -55) ||
+      (r.color === "#0b1019" && r.lw === 9 && r.lh === 2)
+    );
+  }
+  function rigidLocal(rects: RectOp[]) {
+    return rects.filter((r) => !isFootRect(r)).map((r) => [r.lx, r.ly, r.lw, r.lh, r.color]);
+  }
+
+  function expectGateRigidOnTerrain(rendered: ReturnType<typeof renderGates>) {
+    const terrain = rendered.layout.terrainLine;
+    for (const gate of rendered.layout.gates) {
+      const { anchorY, rects } = gateFrame(rendered, gate);
+      expect(rects.length, `${gate.style} gate paints all art in its anchor frame`).toBe(
+        gateRectCount(gate.style),
+      );
+
+      // Posts (3px dark) and base plates (9x2) reach the terrain under their
+      // own foot, 1px embedded and fractionally placed (no absolute rounding).
+      const posts = rects.filter((r) => r.color === "#101624" && r.lw === 3);
+      expect(posts.map((p) => p.lx)).toEqual([-33, 30]);
+      const plates = rects.filter((r) => r.color === "#0b1019" && r.lw === 9 && r.lh === 2);
+      expect(plates.map((p) => p.lx)).toEqual([-36, 27]);
+      for (const post of posts) {
+        expect(post.ly).toBe(-58);
+        const footX = post.tx + post.lx + 1.5;
+        expect(post.ty + post.ly + post.lh).toBeCloseTo(
+          terrainLineY(terrain, footX) + POST_EMBED,
+          9,
+        );
+      }
+      for (const plate of plates) {
+        const footX = plate.tx + plate.lx + 4.5;
+        expect(plate.ty + plate.ly + plate.lh).toBeCloseTo(
+          terrainLineY(terrain, footX) + POST_EMBED,
+          9,
+        );
+      }
+
+      // Banner / checker board top sits a stable 58px above the terrain under
+      // the gate centre; its frame carries the true fractional anchor y.
+      const boardTop = rects.find(
+        (r) =>
+          r.ly === -58 && r.color === (gate.style === "finish" ? "#f1e4cf" : "#1a2236"),
+      );
+      expect(boardTop).toBeDefined();
+      expect(boardTop!.ty).toBeCloseTo(anchorY, 12);
+      expect(boardTop!.ty + boardTop!.ly - anchorY).toBeCloseTo(-58, 12);
+      expect(boardTop!.tx).toBeCloseTo(gate.x, 12);
+
+      // Checkered finish strip is part of the same frame and planted on the
+      // terrain under the gate centre (local y = 2, 6, 10), not a separate
+      // rounded baseline.
+      if (gate.style === "finish") {
+        const strip = rects.filter(
+          (r) => r.lw === 4 && r.lh === 4 && r.ly >= 2 && r.ly <= 10,
+        );
+        expect(strip).toHaveLength(6);
+        for (const cell of strip) {
+          expect(cell.lx === -4 || cell.lx === 0).toBe(true);
+          expect([2, 6, 10]).toContain(cell.ly);
+          expect(cell.ty + cell.ly - terrainLineY(terrain, gate.x)).toBeCloseTo(cell.ly, 12);
+        }
+      }
+    }
+  }
+
+  it("draws start, section and finish gates inside one fractional terrain anchor frame", () => {
+    const rendered = renderGates(trail, 0.1);
+    expect(rendered.layout.gates.map((g) => g.style)).toEqual([
+      "start",
+      "section",
+      "section",
+      "finish",
+    ]);
+    for (const gate of rendered.layout.gates) {
+      const anchorY = terrainLineY(rendered.layout.terrainLine, gate.x);
+      expect(Math.abs(anchorY - Math.round(anchorY))).toBeGreaterThan(1e-6);
+      expect(Math.abs(gate.x - Math.round(gate.x))).toBeGreaterThan(1e-6);
+    }
+    expectGateRigidOnTerrain(rendered);
+  });
+
+  it("slides gate boards, strip and feet smoothly with terrain across fractional scroll steps", () => {
+    const frames = [0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16].map((d) =>
+      renderGates(trail, d),
+    );
+    for (const frame of frames) expectGateRigidOnTerrain(frame);
+
+    const startFrames = frames.map((frame) => {
+      const gate = frame.layout.gates[0]!;
+      expect(gate.style).toBe("start");
+      const { anchorY, rects } = gateFrame(frame, gate);
+      const banner = rects.find((r) => r.color === "#1a2236" && r.lh === 12)!;
+      return {
+        anchorY,
+        gateX: gate.x,
+        bannerGlobalY: banner.ty + banner.ly,
+        rigid: rigidLocal(rects),
+      };
+    });
+
+    let sawSubpixelDx = false;
+    let sawSubpixelDy = false;
+    for (let i = 1; i < startFrames.length; i++) {
+      const prev = startFrames[i - 1]!;
+      const cur = startFrames[i]!;
+      const dx = cur.gateX - prev.gateX;
+      const dy = cur.anchorY - prev.anchorY;
+      expect(Math.abs(dx)).toBeCloseTo(0.01 * 28 * 0.8, 9);
+      expect(Math.abs(dy)).toBeGreaterThan(0);
+      expect(Math.abs(dy)).toBeLessThan(1);
+      if (Math.abs(dx - Math.round(dx)) > 1e-6) sawSubpixelDx = true;
+      if (Math.abs(dy - Math.round(dy)) > 1e-6) sawSubpixelDy = true;
+      // Banner top glides by the exact fractional terrain delta frame-to-frame,
+      // so no 1px snap relative to the smoothly moving ground can appear.
+      expect(cur.bannerGlobalY - prev.bannerGlobalY).toBeCloseTo(dy, 12);
+      // Rigid banner/bunting rows stay identical inside their frame.
+      expect(cur.rigid).toEqual(prev.rigid);
+    }
+    expect(sawSubpixelDx).toBe(true);
+    expect(sawSubpixelDy).toBe(true);
+
+    // Foot geometry is kept fractional (no local Math.round stepping): some
+    // post height and some base plate row land off the integer pixel grid.
+    const startRects = frames.map((frame) => gateFrame(frame, frame.layout.gates[0]!).rects);
+    expect(
+      startRects.some((rects) =>
+        rects.some(
+          (r) =>
+            r.color === "#101624" &&
+            r.lw === 3 &&
+            Math.abs(r.lh - Math.round(r.lh)) > 1e-6,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      startRects.some((rects) =>
+        rects.some(
+          (r) =>
+            r.color === "#0b1019" &&
+            r.lw === 9 &&
+            Math.abs(r.ly - Math.round(r.ly)) > 1e-6,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps Mount Neverest and Pinewood Ultra gates locked on steep and descending terrain", () => {
+    const neverest = TRAILS.find((t) => t.id === "mount-neverest")!;
+    const pinewood = TRAILS.find((t) => t.id === "pinewood-ultra")!;
+    for (const [realTrail, d] of [
+      [neverest, 0.4],
+      [neverest, 0.52],
+      [pinewood, 0.4],
+      [pinewood, 0.52],
+    ] as Array<[Trail, number]>) {
+      const rendered = renderGates(realTrail, d);
+      const start = rendered.layout.gates.find((g) => g.style === "start");
+      expect(start, `${realTrail.id} start gate visible`).toBeDefined();
+      const { anchorY } = gateFrame(rendered, start!);
+      expect(Math.abs(anchorY - Math.round(anchorY))).toBeGreaterThan(1e-6);
+      expectGateRigidOnTerrain(rendered);
     }
   });
 });

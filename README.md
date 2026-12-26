@@ -38,7 +38,13 @@ handcrafted routes.
 - **Trainer-true physics** — speed and progress are modelled from your power against
   rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
   route grade, while ERG workout targets keep priority.
-- **Workouts your way** — build intervals in a precise **Data entry** table or a
+- **Workouts your way** — pick from 38 ready-to-ride sessions spanning recovery, base,
+  tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days (5 to 120
+  minutes) in a split-pane library: search as you type, browse categories and their
+  sections (e.g. Threshold → Classic Blocks / Over-Under) with live counts, and refine
+  by difficulty or time. Every card shows its profile, focus, target zones and Start /
+  Edit / Delete actions. Difficulty labels adapt to your FTP and get stricter as you
+  push harder, or build your own intervals in a precise **Data entry** table or a
   **Drag & drop map** with ready-made blocks, mixing ERG watt targets with SIM gradient
   ramps in the same workout.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
@@ -83,8 +89,67 @@ See [`LICENSE`](LICENSE) for license details.
 
 ## Latest updates
 
+### 2026-12-26
+
+- **Five new gradient sessions** — the climb shelf grows to **ten presets** (38 sessions
+  in total): **Twin Peaks** (two sustained SIM climbs with a valley between),
+  **Tempo Climbs 3x6** (three six-minute moderate gradient climbs with valley spins),
+  **Rolling Descents** (rolling SIM kickers with long −5% descents), **Staircase
+  Summit** (five five-minute SIM steps from 2% to 10%) and **Power Climbs** (mixed SIM
+  gradient pitches with ERG torque and tempo pushes). Existing libraries upgrade
+  automatically to the new `V|4` seed, keeping your edits, custom workouts and
+  deletions.
+- **A roomier No-nonsense cockpit** — the classic workout view now uses far more of
+  your screen: the panel and top bar widen to fill a desktop window, the Power/Cadence
+  guidance cards show noticeably **bigger target values**, the stats card gets taller,
+  more readable metrics cells, and the workout map and Power × Heart Rate graph grow
+  to use the extra height. Everything stays centered in its card, pauses without
+  jumping, and still fits without scrolling at 1280×768, 1280×700, 1280×650 and
+  1000px widths (wrapping cleanly on narrower windows).
+
 ### 2026-12-25
 
+- **Game mode, perfectly lined up** — in Game mode the current interval card and the
+  Workout map card are now the same size, sharing equal widths and heights across the
+  top of the game view with aligned edges.
+- **A split-pane workout Explorer** — the Workout Library now keeps search, categories,
+  sections and filters in a dedicated sidebar beside your workout cards. Search as you
+  type, browse all 38 sessions by category with live counts, open multi-section
+  categories like Sweet Spot (Classic Blocks / Over-Under) or Climb (Hills & Repeats /
+  Summit & Mixed), and refine by **Difficulty** or **Time** — the library opens on Sweet
+  Spot / Classic Blocks with its full cards, profile, badges and Start, Edit and Delete
+  buttons.
+- **No-nonsense cockpit with a live effort graph** — classic workouts live in one
+  organized panel that fits the screen without scrolling. The top strip pairs a
+  centered interval card with big, readable Power and Cadence guidance targets and a
+  header-less stats card: Heart Rate, Speed, Distance, **Avg Watts** and **Avg Speed**
+  as clean centered readouts (no tiny sparklines), plus a plain **Gradient** value cell
+  on SIM climbs — the separate bottom metrics panel is gone. Below sit the crisp,
+  high-DPI workout map with the next set and a full-width **Power × Heart Rate** graph:
+  Power draws as zone-colored filled volumes against your FTP, while Heart Rate is a
+  bold magenta line with its own legend swatch, over a rolling 3-minute window with
+  live values and graceful handling of missing HR or paused rides.
+- **More workouts, smarter labels** — the built-in library grows to **33 sessions**
+  (5–120 minutes): a 10-minute recovery flush, cadence drills, a 2-hour progressive
+  long ride, tempo surges, 2×15 / over-under / staircase sweet spot, 2×20 and ramp
+  threshold sets, 4×4 and 40/20 VO2 micros, neuromuscular sprints, microbursts, a
+  mountain up-and-down SIM climb and a mixed ERG + SIM low-cadence grind, alongside the
+  existing favorites. **Difficulty labels now adapt to your FTP** (Settings → Rider):
+  each workout is rated from its actual targets relative to your FTP, with stricter
+  Easy / Moderate / Hard / Extreme tiers, live card and filter re-rating and live
+  per-tier counts in the library sidebar plus an `IF` / `Peak % FTP` / `Load` summary.
+  The workout creator drops the
+  free-form difficulty picker in favor of a live
+  auto-derived label, and existing libraries upgrade cleanly — v1/v2 files gain only the
+  new sessions while keeping your custom workouts, edits and deletions.
+- **A full workout library, ready to ride** — built-in sessions cover every training
+  goal: active recovery and base-building rides, tempo, sweet spot, threshold, VO2 max,
+  sprint and anaerobic intervals, SIM-gradient climbs, and mixed ERG + SIM race
+  simulations. Browse them by category and section with live counts, refine by
+  **difficulty** (Easy to Extreme, computed from your FTP) or **time** (from quick
+  10-minute spins to a 2-hour long ride), and see category, difficulty and duration
+  badges plus a short focus note on each card — tag your own workouts with category
+  and focus so they slot right into the library under **Custom**.
 - **Universal workout creator** — build sessions in a **Data entry** table or a
   **Drag & drop map** with interval templates, reorderable blocks and a live workout
   profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,
@@ -93,14 +158,17 @@ See [`LICENSE`](LICENSE) for license details.
   panel) or **Game mode**: choose any of the 17 maps and ride your workout inside it
   with the interval map, countdown, ERG/SIM target guidance, pause/stop and live metrics
   overlaid on the game.
-- **A smarter pop-out HUD** — pause or resume the active workout right from the floating
-  HUD, read the current target and next set as bold hero cards (mixed ERG/SIM and ramps
-  included), follow your ride on a live **gradient map** (the workout's ERG/SIM interval
-  profile with a step marker, or the trail's elevation profile with your position), and
-  customize HUD size (Compact / Standard / Large) plus gradient map, Cade cam, next set
-  and live metrics live from **Settings → Ride**. The Cade cam now matches the biome
-  you're riding — Brew Bay, London, the pines, redwoods, snowy peaks, Toronto,
-  Vancouver, Montreal or the prairie — including game-mode workout maps.
+- **A wider, shorter pop-out HUD** — the floating HUD is now a wide, low cockpit strip
+  designed to sit above or beside a video without hogging screen height: aligned,
+  equal-height cards with one consistent look — step and countdown with pause/resume,
+  a combined **Target & Power** card (ERG/SIM target, ramp range, live watts and
+  cadence together), a compact next-set card, a compact live **gradient map** (workout
+  interval profile or trail elevation with your position), and a small biome-matched
+  **Cade live cam** — above a full-width row of compact Power, HR, Cadence, Speed, Dist
+  and Incline tiles. Pick Compact, Standard or Large in **Settings → Ride** to scale
+  the strip's width and density, and toggle gradient map, Cade cam, next set or live
+  metrics with the layout reflowing cleanly. Cade's mini-cam still matches the biome
+  you're riding, including game-mode workout maps.
 - **HUD that stops when the ride does** — closing or leaving a Free Ride clears the
   pop-out HUD's ride state, incline and trail context, idle returns to a neutral
   `0:00 ready` line, and Cade coasts to a stop in the live cam whenever the ride is
@@ -135,5 +203,5 @@ See [`LICENSE`](LICENSE) for license details.
   descents and dense on steep climbs.
 - **A smoother, richer world** — hills and inclines now slide into view along the
   route's real elevation profile while Cade leans to the road beneath him, static
-  props and sign art stay locked to the terrain and their lettering, and scrolling
+  props, sign art and start/finish arches stay locked to the terrain while scrolling
   stays calm across every biome.

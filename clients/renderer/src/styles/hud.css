@@ -10,76 +10,127 @@ body {
 }
 [hidden] { display: none !important; }
 
-/* ---- HUD shell + size presets (Settings → Ride → Pop-out HUD) ---- */
+/* ---- HUD shell + size presets (Settings → Ride → Pop-out HUD) ----
+   Wide, short cockpit strip built from one card system: consistent padding,
+   radius, border, header row and type scale across step/countdown, combined
+   Target & Power, gradient map, next set and the small Cade cam, with a
+   full-width metrics row + status chip in the footer. Electron targets compact
+   920px, standard 1120px and large 1280px wide windows; height shrink-wraps. */
 .hud {
-  --hud-pad-y: 12px;
+  --hud-pad-top: 14px;
+  --hud-pad-bottom: 13px;
   --hud-pad-x: 14px;
   --hud-gap: 8px;
+  --hud-card-py: 7px;
+  --hud-card-px: 10px;
+  --hud-card-gap: 4px;
+  --hud-radius: 8px;
+  --hud-head-h: 14px;
   --hud-kicker: 0.5rem;
+  --hud-meta: 0.52rem;
   --hud-guide: 0.58rem;
-  --hud-target-size: 2.6rem;
+  --hud-target-size: 2.45rem;
   --hud-target-range: 0.68rem;
-  --hud-live-size: 1.5rem;
-  --hud-next-title: 0.98rem;
-  --hud-next-target: 0.8rem;
-  --hud-metric-value: 1.02rem;
-  --hud-metric-label: 0.48rem;
-  --hud-metric-unit: 0.5rem;
-  --hud-cam-w: 192px;
-  --hud-cam-h: 88px;
-  --hud-timer: 1.2rem;
-  --hud-step-label: 0.82rem;
-  --hud-step-chip: 0.58rem;
-  --hud-gradient-h: 76px;
+  --hud-live-size: 1.65rem;
+  --hud-next-title: 0.9rem;
+  --hud-next-target: 0.76rem;
+  --hud-metric-value: 1.14rem;
+  --hud-metric-label: 0.52rem;
+  --hud-metric-unit: 0.52rem;
+  --hud-cam-w: 150px;
+  --hud-timer: 1.4rem;
+  --hud-step-label: 0.84rem;
+  --hud-gradient-h: 56px;
+  --hud-btn-font: 0.56rem;
+  --hud-btn-py: 0.24rem;
+  --hud-btn-px: 0.5rem;
+  --hud-step-basis: 180px;
+  --hud-step-max: 240px;
+  --hud-tp-basis: 300px;
+  --hud-tp-max: 400px;
+  --hud-gradient-basis: 190px;
+  --hud-next-basis: 140px;
+  --hud-next-max: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap);
   position: relative;
   background: linear-gradient(165deg, #182238 0%, #0c1220 100%);
   border: 2px solid rgba(246, 200, 95, 0.35);
   border-radius: 12px;
-  padding: var(--hud-pad-y) var(--hud-pad-x) calc(var(--hud-pad-y) - 1px);
+  padding: var(--hud-pad-top) var(--hud-pad-x) var(--hud-pad-bottom);
   -webkit-app-region: drag; /* drag anywhere outside interactive controls */
   box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45), 0 14px 34px rgba(0, 0, 0, 0.45);
 }
 .hud[data-size="compact"] {
-  --hud-pad-y: 8px;
+  --hud-pad-top: 8px;
+  --hud-pad-bottom: 7px;
   --hud-pad-x: 10px;
   --hud-gap: 6px;
+  --hud-card-py: 5px;
+  --hud-card-px: 8px;
+  --hud-card-gap: 3px;
+  --hud-head-h: 12px;
   --hud-kicker: 0.44rem;
+  --hud-meta: 0.46rem;
   --hud-guide: 0.52rem;
   --hud-target-size: 1.9rem;
-  --hud-target-range: 0.6rem;
-  --hud-live-size: 1.2rem;
-  --hud-next-title: 0.8rem;
-  --hud-next-target: 0.66rem;
-  --hud-metric-value: 0.86rem;
-  --hud-metric-label: 0.42rem;
-  --hud-metric-unit: 0.44rem;
-  --hud-cam-w: 144px;
-  --hud-cam-h: 66px;
-  --hud-timer: 1.02rem;
+  --hud-target-range: 0.58rem;
+  --hud-live-size: 1.32rem;
+  --hud-next-title: 0.76rem;
+  --hud-next-target: 0.62rem;
+  --hud-metric-value: 0.96rem;
+  --hud-metric-label: 0.46rem;
+  --hud-metric-unit: 0.46rem;
+  --hud-cam-w: 124px;
+  --hud-timer: 1.1rem;
   --hud-step-label: 0.72rem;
-  --hud-step-chip: 0.52rem;
-  --hud-gradient-h: 58px;
+  --hud-gradient-h: 44px;
+  --hud-btn-font: 0.48rem;
+  --hud-btn-py: 0.18rem;
+  --hud-btn-px: 0.36rem;
+  --hud-step-basis: 150px;
+  --hud-step-max: 200px;
+  --hud-tp-basis: 250px;
+  --hud-tp-max: 330px;
+  --hud-gradient-basis: 160px;
+  --hud-next-basis: 120px;
+  --hud-next-max: 180px;
 }
 .hud[data-size="large"] {
-  --hud-pad-y: 15px;
+  --hud-pad-top: 16px;
+  --hud-pad-bottom: 15px;
   --hud-pad-x: 18px;
   --hud-gap: 10px;
+  --hud-card-py: 9px;
+  --hud-card-px: 12px;
+  --hud-card-gap: 6px;
+  --hud-head-h: 16px;
   --hud-kicker: 0.56rem;
+  --hud-meta: 0.6rem;
   --hud-guide: 0.66rem;
-  --hud-target-size: 3.55rem;
+  --hud-target-size: 3rem;
   --hud-target-range: 0.82rem;
-  --hud-live-size: 1.9rem;
-  --hud-next-title: 1.2rem;
-  --hud-next-target: 0.94rem;
-  --hud-metric-value: 1.22rem;
-  --hud-metric-label: 0.54rem;
+  --hud-live-size: 2.05rem;
+  --hud-next-title: 1.05rem;
+  --hud-next-target: 0.86rem;
+  --hud-metric-value: 1.36rem;
+  --hud-metric-label: 0.6rem;
   --hud-metric-unit: 0.58rem;
-  --hud-cam-w: 232px;
-  --hud-cam-h: 106px;
-  --hud-timer: 1.5rem;
+  --hud-cam-w: 178px;
+  --hud-timer: 1.7rem;
   --hud-step-label: 0.95rem;
-  --hud-step-chip: 0.64rem;
-  --hud-gradient-h: 98px;
+  --hud-gradient-h: 72px;
+  --hud-btn-font: 0.64rem;
+  --hud-btn-py: 0.3rem;
+  --hud-btn-px: 0.6rem;
+  --hud-step-basis: 225px;
+  --hud-step-max: 290px;
+  --hud-tp-basis: 350px;
+  --hud-tp-max: 460px;
+  --hud-gradient-basis: 230px;
+  --hud-next-basis: 170px;
+  --hud-next-max: 260px;
 }
 .hud::before {
   content: "";
@@ -93,31 +144,91 @@ body {
 }
 .hud button { -webkit-app-region: no-drag; }
 
-/* ---- Workout hero ---- */
-.hw-head {
+/* ---- Shared card system + aligned single-row grid ---- */
+.hud-columns {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--hud-gap);
+  min-width: 0;
+}
+.hud-columns:not(:has(> :not([hidden]))) { display: none; }
+.hud-workout-group { display: contents; }
+.hud-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-card-gap);
+  padding: var(--hud-card-py) var(--hud-card-px);
+  background: linear-gradient(160deg, rgba(7, 10, 18, 0.78), rgba(7, 10, 18, 0.5));
+  border: 2px solid var(--line);
+  border-radius: var(--hud-radius);
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.hud-card-head {
   display: flex;
   align-items: center;
-  gap: var(--hud-gap);
-  margin-bottom: var(--hud-gap);
+  justify-content: space-between;
+  gap: 6px;
+  height: var(--hud-head-h);
   min-width: 0;
-}
-.hw-step {
-  font-family: var(--font-display);
-  font-size: var(--hud-step-chip);
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--effort, var(--accent));
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--line-strong);
-  padding: 0.16rem 0.45rem;
-  border-radius: 0.22rem;
-  white-space: nowrap;
   flex-shrink: 0;
 }
-#hud-step-label {
-  flex: 1 1 auto;
+.hud-card-kicker {
   min-width: 0;
+  font-family: var(--font-display);
+  font-size: var(--hud-kicker);
+  font-weight: 800;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-card-meta {
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-size: var(--hud-meta);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- Step + countdown card ---- */
+.hud-step-card {
+  flex: 0.85 1 var(--hud-step-basis);
+  max-width: var(--hud-step-max);
+}
+.hud-step-card .hud-card-kicker { color: var(--effort, var(--accent)); }
+.hw-paused {
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-size: var(--hud-meta);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  line-height: 1.1;
+  color: #14101d;
+  background: var(--amber);
+  border-radius: 0.2rem;
+  padding: 0.12rem 0.36rem;
+  white-space: nowrap;
+}
+.hw-step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+#hud-step-label {
+  font-family: var(--font);
   font-size: var(--hud-step-label);
   font-weight: 650;
   color: var(--cream);
@@ -125,42 +236,42 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#hud-total {
-  font-family: var(--font-display);
-  font-size: 0.58rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex-shrink: 0;
+.hw-timer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 #hud-remaining {
+  flex-shrink: 0;
   font-family: var(--font-display);
   font-size: var(--hud-timer);
   font-weight: 900;
+  line-height: 1.05;
   letter-spacing: -0.01em;
   color: var(--cream);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  flex-shrink: 0;
 }
-.hw-paused {
+#hud-total {
+  min-width: 0;
+  flex: 0 1 auto;
   font-family: var(--font-display);
-  font-size: 0.54rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  color: #14101d;
-  background: var(--amber);
-  border-radius: 0.2rem;
-  padding: 0.15rem 0.42rem;
+  font-size: var(--hud-meta);
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .hw-pause-btn {
   appearance: none;
   flex-shrink: 0;
+  margin-left: auto;
   cursor: pointer;
   font-family: var(--font-display);
-  font-size: clamp(0.52rem, calc(var(--hud-step-chip) + 0.04rem), 0.68rem);
+  font-size: var(--hud-btn-font);
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -169,7 +280,7 @@ body {
   background: rgba(246, 200, 95, 0.12);
   border: 1.5px solid rgba(246, 200, 95, 0.48);
   border-radius: 0.3rem;
-  padding: 0.28rem 0.56rem;
+  padding: var(--hud-btn-py) var(--hud-btn-px);
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s, color 0.12s, opacity 0.12s;
 }
@@ -182,63 +293,50 @@ body {
 }
 .hw-pause-btn:disabled { opacity: 0.55; cursor: default; }
 
-/* Current target hero: the most prominent workout item after timer/label. */
-.hw-hero {
-  display: flex;
-  align-items: stretch;
-  flex-wrap: wrap;
-  gap: var(--hud-gap);
-  margin-bottom: var(--hud-gap);
-  min-width: 0;
-}
-.hw-target-hero {
-  flex: 1 1 15rem;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  padding: 6px 10px 7px 10px;
-  background: linear-gradient(160deg, rgba(7, 10, 18, 0.74), rgba(7, 10, 18, 0.5));
-  border: 2px solid var(--line);
+/* ---- Combined Target & Power card (target + live power in one container) ---- */
+.hud-target-power {
+  flex: 1.25 1 var(--hud-tp-basis);
+  max-width: var(--hud-tp-max);
   border-left: 4px solid var(--effort, var(--accent));
-  border-radius: 8px;
   transition: border-color 0.15s;
 }
-.hw-target-hero.sim { border-color: rgba(79, 209, 197, 0.38); border-left-color: var(--accent); }
-.hw-target-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.hw-target-kicker {
-  font-family: var(--font-display);
-  font-size: var(--hud-kicker);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
+.hud-target-power.sim { border-color: rgba(79, 209, 197, 0.38); border-left-color: var(--accent); }
 .hw-mode {
+  flex-shrink: 0;
   font-family: var(--font-display);
-  font-size: 0.5rem;
+  font-size: var(--hud-meta);
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   border: 1px solid var(--line-strong);
   border-radius: 0.2rem;
-  padding: 0.13rem 0.36rem;
+  padding: 0.08rem 0.3rem;
+  line-height: 1.1;
   white-space: nowrap;
-  line-height: 1.2;
 }
 .hw-mode.erg { color: var(--amber); border-color: rgba(246, 200, 95, 0.45); background: rgba(246, 200, 95, 0.1); }
 .hw-mode.sim { color: var(--accent); border-color: rgba(79, 209, 197, 0.45); background: rgba(79, 209, 197, 0.12); }
+.hw-duo {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.hw-target-hero {
+  flex: 1.35 1 0;
+  min-width: 0;
+  padding-right: var(--hud-card-px);
+  border-right: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
 .hw-target-main {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 2px 9px;
+  gap: 0 8px;
   min-width: 0;
 }
 .hw-target-value {
@@ -269,7 +367,12 @@ body {
   font-size: var(--hud-guide);
   font-variant-numeric: tabular-nums;
 }
-.hw-guide { font-family: var(--font-display); font-size: var(--hud-guide); font-weight: 700; min-height: 0.9em; color: var(--muted); }
+.hw-guide {
+  font-family: var(--font-display);
+  font-size: var(--hud-guide);
+  font-weight: 700;
+  color: var(--muted);
+}
 .hw-guide.on { color: var(--accent); }
 .hw-guide.off { color: var(--danger); }
 #hud-target-guide { font-weight: 800; }
@@ -277,43 +380,30 @@ body {
 #hud-target-delta.on { color: var(--accent); }
 #hud-target-delta.off { color: var(--danger); }
 .hw-target-cadence { font-weight: 700; color: var(--muted); white-space: nowrap; }
-
-/* Live power/cadence cards sit beside the target hero on wide HUDs. */
-.hw-live-strip {
-  flex: 1 1 11rem;
+.hw-power {
+  flex: 0.85 1 0;
   min-width: 0;
-  display: flex;
-  gap: var(--hud-gap);
-  align-items: stretch;
-}
-.hw-live {
-  flex: 1;
-  min-width: 0;
-  background: rgba(7, 10, 18, 0.58);
-  border: 2px solid var(--line);
-  border-radius: 8px;
-  padding: 5px 6px 5px;
-  text-align: center;
+  padding-left: var(--hud-card-px);
   display: flex;
   flex-direction: column;
   justify-content: center;
-  transition: border-color 0.15s;
+  align-items: flex-start;
+  gap: 1px;
+  text-align: left;
 }
-.hw-live.off { border-color: rgba(251, 113, 133, 0.55); }
-.hw-live.sim { border-color: rgba(79, 209, 197, 0.45); }
 .hw-live-label {
   font-family: var(--font-display);
-  font-size: 0.48rem;
+  font-size: var(--hud-kicker);
   font-weight: 800;
   letter-spacing: 0.13em;
   text-transform: uppercase;
   color: var(--muted);
+  white-space: nowrap;
 }
 .hw-live-value {
   display: flex;
   align-items: baseline;
-  justify-content: center;
-  gap: 0.18rem;
+  gap: 0.16rem;
   font-family: var(--font-display);
   font-size: var(--hud-live-size);
   font-weight: 900;
@@ -321,64 +411,106 @@ body {
   letter-spacing: -0.03em;
   color: var(--cream);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.hw-live.off .hw-live-value { color: var(--danger); }
+.hw-power.off .hw-live-value { color: var(--danger); }
+.hw-power.sim .hw-live-value { color: var(--accent); }
+.hw-power .hw-guide { font-size: var(--hud-guide); }
 .hw-unit { font-size: 0.62rem; font-weight: 700; color: var(--muted); letter-spacing: 0; }
+.hw-cadence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px 7px;
+  min-width: 0;
+  padding-top: var(--hud-card-gap);
+  border-top: 1px dashed var(--line-strong);
+}
+.hw-cadence-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.15rem;
+  font-family: var(--font-display);
+  font-size: calc(var(--hud-live-size) * 0.68);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--cream);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hw-cadence.off .hw-cadence-value { color: var(--danger); }
 .hw-target-sub {
   font-family: var(--font-display);
-  font-size: 0.56rem;
+  font-size: var(--hud-meta);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.hw-target-sub b { color: var(--effort, var(--accent)); font-weight: 800; font-size: 0.62rem; }
-.hw-live.sim .hw-target-sub b { color: var(--accent); }
+.hw-target-sub b { color: var(--effort, var(--accent)); font-weight: 800; }
+.hw-cadence .hw-guide { font-weight: 800; }
 
-/* Next set card — a distinct, larger card under the target hero. */
-#hud-next {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-bottom: var(--hud-gap);
-  padding: 6px 10px 7px;
-  background: linear-gradient(160deg, rgba(246, 200, 95, 0.11), rgba(7, 10, 18, 0.6));
-  border: 2px solid var(--line);
-  border-left: 4px solid var(--amber);
-  border-radius: 8px;
-  font-family: var(--font-display);
-  font-variant-numeric: tabular-nums;
+/* ---- Gradient map card (workout interval map / trail elevation) ---- */
+.hud-gradient {
+  flex: 1 1 var(--hud-gradient-basis);
+  gap: 0;
+}
+.hud-gradient-kicker { color: var(--accent); }
+.hud-gradient-title {
+  flex: 1 1 auto;
   min-width: 0;
-}
-.hud.hide-next #hud-next { display: none !important; }
-.next-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.next-kicker {
-  font-size: var(--hud-kicker);
+  font-family: var(--font-display);
+  font-size: 0.66rem;
   font-weight: 800;
-  letter-spacing: 0.14em;
-  color: var(--amber);
-  text-transform: uppercase;
-}
-.next-in {
-  font-size: 0.6rem;
-  font-weight: 700;
-  color: var(--muted);
+  color: var(--cream);
+  text-align: right;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.hud[data-size="compact"] .hud-gradient-title { font-size: 0.58rem; }
+.hud[data-size="large"] .hud-gradient-title { font-size: 0.78rem; }
+.hud-gradient-meta {
+  min-width: 0;
+  margin-top: 1px;
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: var(--hud-meta);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-gradient canvas {
+  display: block;
+  width: 100%;
+  height: var(--hud-gradient-h);
+  min-width: 0;
+  margin-top: auto;
+}
+.hud.hide-gradient-map .hud-gradient { display: none !important; }
+
+/* ---- Next set card ---- */
+.hud-next {
+  flex: 0.85 1 var(--hud-next-basis);
+  max-width: var(--hud-next-max);
+}
+.hud.hide-next .hud-next { display: none !important; }
+.next-kicker { color: var(--amber); }
 .next-body {
+  flex: 1;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 7px;
   min-width: 0;
 }
 .next-dot {
-  width: 9px;
-  height: 9px;
-  margin-top: 4px;
+  width: 8px;
+  height: 8px;
   flex: 0 0 auto;
   border-radius: 2px;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
@@ -388,7 +520,7 @@ body {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 1px 8px;
+  gap: 0 6px;
   min-width: 0;
 }
 .next-label {
@@ -399,7 +531,7 @@ body {
   overflow-wrap: anywhere;
 }
 .next-meta {
-  font-size: 0.6rem;
+  font-size: var(--hud-meta);
   font-weight: 700;
   color: var(--muted);
   white-space: nowrap;
@@ -413,86 +545,70 @@ body {
 }
 .next-target.sim { color: var(--accent); }
 .next-final {
+  flex: 1;
+  display: flex;
+  align-items: center;
   font-size: var(--hud-next-title);
   font-weight: 900;
   line-height: 1.2;
   color: var(--cream);
 }
 
-/* ---- Cade live cam + metrics grid ---- */
-.hud-main { display: flex; gap: var(--hud-gap); align-items: stretch; min-width: 0; }
+/* ---- Compact Cade live cam card ---- */
 .hud-cade {
-  position: relative;
   flex: 0 0 var(--hud-cam-w);
   width: var(--hud-cam-w);
-  height: var(--hud-cam-h);
-  border: 2px solid var(--line-strong);
-  border-radius: 8px;
+}
+.hud-cade-kicker,
+.hud-cade-tag { color: var(--amber); }
+.hud-cade-screen {
+  width: 100%;
+  aspect-ratio: 192 / 88;
+  margin-top: auto;
+  margin-bottom: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
   overflow: hidden;
   background: #0b101b;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
 }
-.hud-cade canvas {
+.hud-cade-screen canvas {
   display: block;
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
-.hud-cade-tag {
-  position: absolute;
-  top: 4px;
-  left: 5px;
-  font-family: var(--font-display);
-  font-size: 0.44rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--amber);
-  background: rgba(9, 12, 20, 0.72);
-  border: 1px solid rgba(246, 200, 95, 0.35);
-  border-radius: 0.2rem;
-  padding: 1px 4px;
-  pointer-events: none;
-  max-width: calc(100% - 10px);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.hud.hide-cade .hud-cade { display: none !important; }
+
+/* ---- Footer: compact metrics row + idle/Free Ride status chip ---- */
+.hud-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--hud-gap);
+  min-width: 0;
 }
-.hud.hide-cade .hud-main { justify-content: center; }
-.hud.hide-metrics .metrics { display: none !important; }
-.hud.hide-metrics .hud-main { justify-content: center; }
-.hud.hide-metrics .hud-cade {
-  flex: 0 1 var(--hud-cam-w);
-  width: var(--hud-cam-w);
-  max-width: 100%;
-}
-.hud.hide-metrics.hide-cade .hud-main { display: none; }
-.hud.hide-metrics.hide-cade #hud-workout { margin-bottom: calc(var(--hud-gap) * -1); }
-.hud.hide-metrics.hide-cade .progress {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: none;
-}
-.hud-main .metrics {
-  flex: 1;
+.metrics {
+  flex: 1000 1 420px;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-auto-rows: 1fr;
-  gap: 5px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--hud-gap);
 }
 .metric {
   min-width: 0;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 3px 3px 2px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   text-align: center;
+  padding: 4px 6px;
+  background: linear-gradient(160deg, rgba(7, 10, 18, 0.78), rgba(7, 10, 18, 0.5));
+  border: 2px solid var(--line);
+  border-radius: var(--hud-radius);
 }
+.hud[data-size="compact"] .metric { padding: 3px 4px; }
+.hud[data-size="large"] .metric { padding: 6px 8px; }
 .metric .label {
   font-family: var(--font-display);
   font-size: var(--hud-metric-label);
@@ -518,78 +634,48 @@ body {
 .metric.incline.up .value { color: var(--amber); }
 .metric.incline.down .value { color: var(--blue); }
 .metric .unit { font-size: var(--hud-metric-unit); color: var(--muted); margin-left: 1px; }
+.hud.hide-metrics .metrics { display: none !important; }
+.hud.hide-metrics .hud-footer { justify-content: center; }
 
-/* ---- Gradient map panel (workout interval map / trail elevation) ---- */
-.hud-gradient {
-  margin-top: var(--hud-gap);
-  padding: 6px 10px 7px;
-  background: linear-gradient(160deg, rgba(7, 10, 18, 0.74), rgba(7, 10, 18, 0.5));
-  border: 2px solid var(--line);
-  border-radius: 8px;
+.progress {
+  flex: 1 1 200px;
+  max-width: 280px;
   min-width: 0;
-}
-.hud[data-size="compact"] .hud-gradient { padding: 5px 8px 5px; }
-.hud[data-size="large"] .hud-gradient { padding: 8px 12px 9px; }
-.hud-gradient-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 4px;
-  min-width: 0;
-}
-.hud-gradient-kicker {
-  flex-shrink: 0;
+  padding: 4px 10px;
+  background: linear-gradient(160deg, rgba(7, 10, 18, 0.78), rgba(7, 10, 18, 0.5));
+  border: 2px solid var(--line);
+  border-radius: var(--hud-radius);
   font-family: var(--font-display);
-  font-size: var(--hud-kicker);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--accent);
-  white-space: nowrap;
-}
-.hud-gradient-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-family: var(--font-display);
-  font-size: 0.66rem;
-  font-weight: 800;
-  color: var(--cream);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.hud[data-size="compact"] .hud-gradient-title { font-size: 0.58rem; }
-.hud[data-size="large"] .hud-gradient-title { font-size: 0.76rem; }
-.hud-gradient-meta {
-  flex-shrink: 0;
-  font-family: var(--font-display);
-  font-size: 0.56rem;
+  font-size: var(--hud-meta);
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+#status-dot { width: 8px; height: 8px; border-radius: 50%; background: #4b5563; flex-shrink: 0; }
+#status-dot.on { background: var(--accent); box-shadow: 0 0 6px rgba(79, 209, 197, 0.7); }
+#elapsed { font-weight: 700; color: var(--cream); flex-shrink: 0; }
+#erg-status {
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hud[data-size="compact"] .hud-gradient-meta { font-size: 0.5rem; }
-.hud[data-size="large"] .hud-gradient-meta { font-size: 0.62rem; }
-.hud-gradient canvas {
-  display: block;
-  width: 100%;
-  height: var(--hud-gradient-h);
-  min-width: 0;
-}
-.hud.hide-gradient-map .hud-gradient { display: none !important; }
+#erg-status.on { color: var(--accent); }
 
 /* ---- Finished workout / finished trail state ---- */
 .hud-ended {
-  margin-top: 8px;
-  padding: 7px 10px 6px;
+  padding: 8px 10px 7px;
   text-align: center;
   font-family: var(--font-display);
   background: linear-gradient(165deg, rgba(246, 200, 95, 0.16), rgba(7, 10, 18, 0.55));
-  border: 1px solid rgba(246, 200, 95, 0.42);
-  border-radius: 8px;
+  border: 2px solid rgba(246, 200, 95, 0.42);
+  border-radius: var(--hud-radius);
 }
 .hud-ended-kicker {
   font-size: 0.54rem;
@@ -616,38 +702,13 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- Idle / free-ride progress line ---- */
-.progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: var(--hud-gap);
-  padding-top: var(--hud-gap);
-  border-top: 1px dashed var(--line-strong);
-  font-family: var(--font-display);
-  font-size: 0.62rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+/* ---- Narrower displays / manually resized widths ---- */
+@media (max-width: 680px) {
+  .hud-card-head { height: auto; min-height: var(--hud-head-h); }
 }
-#status-dot { width: 8px; height: 8px; border-radius: 50%; background: #4b5563; flex-shrink: 0; }
-#status-dot.on { background: var(--accent); box-shadow: 0 0 6px rgba(79, 209, 197, 0.7); }
-#elapsed { font-weight: 700; color: var(--cream); }
-#erg-status { font-weight: 700; }
-#erg-status.on { color: var(--accent); }
-
-/* ---- Narrow widths (compact HUD resized slim) ---- */
-@media (max-width: 400px) {
-  #hud-total { display: none; }
-  .hud-main { flex-direction: column; align-items: stretch; }
-  .hud-cade,
-  .hud.hide-metrics .hud-cade {
-    align-self: center;
-    flex: 0 0 var(--hud-cam-w);
-    width: var(--hud-cam-w);
-    max-width: 100%;
-  }
-  .hud-main .metrics { width: 100%; }
-  .hw-target-value { letter-spacing: -0.03em; }
+@media (max-width: 560px) {
+  .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .progress { max-width: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

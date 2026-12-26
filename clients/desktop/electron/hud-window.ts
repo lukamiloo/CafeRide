@@ -11,68 +11,63 @@ import {
   type HudRideStateJson,
   type MainToHudChannel,
 } from "./hud-contract";
+import {
+  DEFAULT_HUD_VISIBILITY,
+  HUD_DEFAULT_SIZE,
+  HUD_MIN_HEIGHT,
+  HUD_MIN_WIDTH,
+  computeHudBounds,
+  computePresetResize,
+  fitHudContentSize,
+  type HudSize,
+  type HudVisibility,
+} from "./hud-layout";
 import { Window } from "./window";
 
-const WIDTH = 580;
-// Narrow enough for the Compact HUD preset side by side with another app.
-const MIN_WIDTH = 320;
-const HEIGHT = 140;
-const MIN_HEIGHT = 56;
-// Large HUD + ramp target + next set can wrap taller than the old 640 cap.
-const MAX_HEIGHT = 900;
-const MARGIN = 20;
-
 export interface HudWindowOptions {
+  // HUD size preset from preferences (width + nominal starting height).
+  size?: HudSize;
+  // Visibility toggles from preferences (initial height estimate only).
+  visibility?: HudVisibility;
   // Last position/size while hidden (recreated lazily on pop-out).
   restoreBounds?: Rectangle | null;
+  // Preset the restored bounds were saved under.
+  restoreSize?: HudSize | null;
   // Anchor display to the dashboard's display for first pop-out.
   anchorBounds?: Rectangle | null;
 }
 
-function clamp(n: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, n));
-}
-
-function initialBounds(options: HudWindowOptions): Rectangle {
-  const saved = options.restoreBounds;
-  if (saved) {
-    const width = Math.max(MIN_WIDTH, saved.width);
-    const height = clamp(saved.height, MIN_HEIGHT, MAX_HEIGHT);
-    const display = screen.getDisplayNearestPoint({
-      x: Math.round(saved.x + saved.width / 2),
-      y: Math.round(saved.y + saved.height / 2),
-    });
-    const area = display.workArea;
-    return {
-      x: clamp(saved.x, area.x, area.x + area.width - width),
-      y: clamp(saved.y, area.y, area.y + area.height - height),
-      width,
-      height,
-    };
-  }
-
-  const display = options.anchorBounds
-    ? screen.getDisplayMatching(options.anchorBounds)
-    : screen.getPrimaryDisplay();
-  const area = display.workArea;
-  return {
-    x: area.x + area.width - WIDTH - MARGIN,
-    y: area.y + MARGIN,
-    width: WIDTH,
-    height: HEIGHT,
-  };
+function displayContaining(bounds: Rectangle) {
+  return screen.getDisplayNearestPoint({
+    x: Math.round(bounds.x + bounds.width / 2),
+    y: Math.round(bounds.y + bounds.height / 2),
+  });
 }
 
 export class HudWindow extends Window {
   private ready = false;
+  private hudSize: HudSize;
   private readonly readyCallbacks: Array<() => void> = [];
 
   constructor(options: HudWindowOptions = {}) {
-    const bounds = initialBounds(options);
+    const size = options.size ?? HUD_DEFAULT_SIZE;
+    const visibility = options.visibility ?? DEFAULT_HUD_VISIBILITY;
+    const display = options.restoreBounds
+      ? displayContaining(options.restoreBounds)
+      : options.anchorBounds
+        ? screen.getDisplayMatching(options.anchorBounds)
+        : screen.getPrimaryDisplay();
+    const bounds = computeHudBounds({
+      size,
+      visibility,
+      workArea: display.workArea,
+      restoreBounds: options.restoreBounds,
+      restoreSize: options.restoreSize,
+    });
     super({
       ...bounds,
-      minWidth: MIN_WIDTH,
-      minHeight: MIN_HEIGHT,
+      minWidth: HUD_MIN_WIDTH,
+      minHeight: HUD_MIN_HEIGHT,
       frameless: true,
       transparent: true,
       alwaysOnTop: true,
@@ -86,6 +81,7 @@ export class HudWindow extends Window {
       type: process.platform === "darwin" ? "panel" : undefined,
       preload: path.join(__dirname, "preload-hud.js"),
     });
+    this.hudSize = size;
 
     this.lockAboveVideo();
     this.win.webContents.on("did-finish-load", () => {
@@ -96,6 +92,10 @@ export class HudWindow extends Window {
         callback();
       }
     });
+  }
+
+  getSize(): HudSize {
+    return this.hudSize;
   }
 
   // One-shot callback for when the HUD page has finished loading; runs
@@ -157,12 +157,28 @@ export class HudWindow extends Window {
     }
   }
 
+  // Apply a different HUD size preset (Compact/Standard/Large) live: adopt the
+  // new wide-strip target bounds, clamped to the current display work area.
+  applyPreset(
+    size: HudSize,
+    visibility: HudVisibility = DEFAULT_HUD_VISIBILITY,
+  ): void {
+    if (size === this.hudSize || this.win.isDestroyed()) {
+      this.hudSize = size;
+      return;
+    }
+    this.hudSize = size;
+    const current = this.win.getBounds();
+    const next = computePresetResize(current, size, displayContaining(current).workArea, visibility);
+    this.win.setBounds(next);
+  }
+
   // Shrink-wrap the window height to the renderer content height, preserving
-  // any width the user has resized the HUD to.
+  // any width the user has resized the HUD to and clamping to the work area.
   setContentHeight(height: number): void {
-    const h = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.round(height)));
+    if (this.win.isDestroyed()) return;
     const [currentW] = this.win.getContentSize();
-    const w = Math.max(MIN_WIDTH, currentW);
-    this.win.setContentSize(w, h);
+    const next = fitHudContentSize(currentW, height, displayContaining(this.win.getBounds()).workArea);
+    this.win.setContentSize(next.width, next.height);
   }
 }

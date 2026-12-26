@@ -30,7 +30,14 @@ import {
   MSG_SET_TRAINER_SIM,
   WORKOUT_STEP_MODE_ERG,
   WORKOUT_STEP_MODE_SIM,
+  WORKOUT_CATEGORY_GENERAL,
+  WORKOUT_DIFFICULTY_MODERATE,
 } from "./protocol.generated";
+import {
+  normalizeWorkoutCategory,
+  normalizeWorkoutDifficulty,
+  workoutClassification,
+} from "./workout";
 
 export * from "./protocol.generated";
 
@@ -83,6 +90,12 @@ export interface Workout {
   id: string;
   name: string;
   steps: WorkoutStep[];
+  /** WORKOUT_CATEGORY_* classification; omitted/unknown reads as GENERAL. */
+  category?: number;
+  /** WORKOUT_DIFFICULTY_* classification; omitted/unknown reads as MODERATE. */
+  difficulty?: number;
+  /** Optional short focus/outcome text (max 160 UTF-8 bytes). */
+  description?: string;
 }
 
 export interface WorkoutState {
@@ -298,6 +311,32 @@ export function decodeFrame(bytes: ArrayBuffer): DecodedMessage | null {
         if (!ok) break;
         msg.workouts.push({ id: idR[0], name: nameR[0], steps });
       }
+      // Optional trailing classification block (additive): meta_count:u8, then
+      // per workout category:u8, difficulty:u8, description string. Legacy
+      // frames end after the step records and keep safe defaults below.
+      if (off < end) {
+        const metaCount = view.getUint8(off++);
+        for (let i = 0; i < metaCount; ++i) {
+          if (off + 2 > end) break;
+          const category = view.getUint8(off);
+          const difficulty = view.getUint8(off + 1);
+          off += 2;
+          const descR = readStr(off);
+          if (!descR) break;
+          off = descR[1];
+          const target = msg.workouts[i];
+          if (target) {
+            target.category = category;
+            target.difficulty = difficulty;
+            target.description = descR[0];
+          }
+        }
+      }
+      for (const w of msg.workouts) {
+        w.category = normalizeWorkoutCategory(w.category);
+        w.difficulty = normalizeWorkoutDifficulty(w.difficulty);
+        if (typeof w.description !== "string") w.description = "";
+      }
       break;
     }
 
@@ -441,7 +480,10 @@ function buildFrame(type: number, payload: number[]): Uint8Array {
   return out;
 }
 
-// SAVE_WORKOUT: id ("" = create), name, then steps.
+// SAVE_WORKOUT: id ("" = create), name, then steps, then an optional trailing
+// classification block (category:u8, difficulty:u8, description string).
+// Blocks that are entirely defaults are omitted so legacy frames stay
+// byte-identical; older servers simply ignore trailing bytes.
 export function encodeSaveWorkout(workout: Workout): Uint8Array {
   const p: number[] = [];
   pushStr(p, workout.id);
@@ -459,6 +501,16 @@ export function encodeSaveWorkout(workout: Workout): Uint8Array {
     pushI16(p, s.startGradeCentiPct ?? 0);
     pushI16(p, s.endGradeCentiPct ?? s.startGradeCentiPct ?? 0);
     pushStr(p, s.label);
+  }
+  const meta = workoutClassification(workout);
+  const hasMeta =
+    meta.category !== WORKOUT_CATEGORY_GENERAL ||
+    meta.difficulty !== WORKOUT_DIFFICULTY_MODERATE ||
+    meta.description.length > 0;
+  if (hasMeta) {
+    p.push(meta.category & 0xff);
+    p.push(meta.difficulty & 0xff);
+    pushStr(p, meta.description);
   }
   return buildFrame(MSG_SAVE_WORKOUT, p);
 }

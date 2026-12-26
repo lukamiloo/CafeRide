@@ -19,12 +19,12 @@ enum : uint8_t {
     MSG_DEVICE_LIST = 0x07, // server->client: Discovered BLE devices (count:u8, repeated device records).
     MSG_SCAN = 0x08, // client->server: Request a fresh one-shot BLE scan (no payload).
     MSG_SELECT_DEVICE = 0x09, // client->server: Connect a device slot to a discovered id (kind:u8, id_len:u8, id bytes).
-    MSG_SAVE_WORKOUT = 0x0A, // client->server: Create (empty id) or update a workout (id string, name string, step_count:u8, steps with duration, ERG power or SIM grade targets, cadence, label).
+    MSG_SAVE_WORKOUT = 0x0A, // client->server: Create (empty id) or update a workout (id string, name string, step_count:u8, steps with duration, ERG power or SIM grade targets, cadence, label, then optional trailing category:u8, difficulty:u8, description string).
     MSG_DELETE_WORKOUT = 0x0B, // client->server: Delete a saved workout by id (id string).
     MSG_START_WORKOUT = 0x0C, // client->server: Start a saved workout by id (id string), replacing any active workout.
     MSG_STOP_WORKOUT = 0x0D, // client->server: Stop the active workout and release resistance (no payload).
     MSG_SET_WORKOUT_PAUSED = 0x0E, // client->server: Manually pause or resume the active workout (paused:u8, 0=resume, 1=pause).
-    MSG_WORKOUT_LIST = 0x0F, // server->client: Full workout library snapshot (count:u8, repeated id/name/step records with mode and ERG power / SIM grade targets).
+    MSG_WORKOUT_LIST = 0x0F, // server->client: Full workout library snapshot (count:u8, repeated id/name/step records with mode and ERG power / SIM grade targets, then optional trailing classification metadata for each workout).
     MSG_WORKOUT_STATE = 0x10, // server->client: Progress snapshot for the active workout (status, pause reason, step progress, target mode with ERG power or SIM grade, timers).
     MSG_SET_TRAINER_SIM = 0x11, // client->server: Virtual grade simulation (grade_centi_pct:i16, 0.01% units, clamped to +-2000). Rejected while a workout is active.
 };
@@ -91,6 +91,29 @@ enum : uint8_t {
 enum : uint8_t {
     WORKOUT_STEP_MODE_ERG = 0, // Interval targets ERG power in watts (start_power_w to end_power_w).
     WORKOUT_STEP_MODE_SIM = 1, // Interval targets SIM gradient in 0.01 % units (start_grade_centi_pct to end_grade_centi_pct, -2000..+2000).
+};
+
+// ---- Workout categories ------------------------------------------------
+enum : uint8_t {
+    WORKOUT_CATEGORY_GENERAL = 0, // General / uncategorized (default when metadata is absent).
+    WORKOUT_CATEGORY_BASE = 1, // Base / endurance aerobic work.
+    WORKOUT_CATEGORY_RECOVERY = 2, // Active recovery and easy spinning.
+    WORKOUT_CATEGORY_TEMPO = 3, // Tempo (steady aerobic power).
+    WORKOUT_CATEGORY_SWEET_SPOT = 4, // Sweet spot (just below threshold).
+    WORKOUT_CATEGORY_THRESHOLD = 5, // Threshold / FTP work.
+    WORKOUT_CATEGORY_VO2_MAX = 6, // VO2 max intervals.
+    WORKOUT_CATEGORY_SPRINT = 7, // Sprint / anaerobic power.
+    WORKOUT_CATEGORY_CLIMB = 8, // Climbing and gradient (SIM) sessions.
+    WORKOUT_CATEGORY_MIXED = 9, // Mixed / race simulation.
+    WORKOUT_CATEGORY_WARMUP = 10, // Warm-up / opener.
+};
+
+// ---- Workout difficulties ----------------------------------------------
+enum : uint8_t {
+    WORKOUT_DIFFICULTY_EASY = 0, // Easy — conversational effort, recovery or gentle introduction.
+    WORKOUT_DIFFICULTY_MODERATE = 1, // Moderate — steady work, default when metadata is absent.
+    WORKOUT_DIFFICULTY_HARD = 2, // Hard — demanding intervals or a long session.
+    WORKOUT_DIFFICULTY_EXTREME = 3, // Extreme — very demanding, for experienced riders.
 };
 
 } // namespace caferide

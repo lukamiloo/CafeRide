@@ -1,8 +1,11 @@
 import {
-  METRIC_NAMES,
-  METRIC_UNITS,
-  METRIC_SPEED,
+  METRIC_CADENCE,
   METRIC_DISTANCE,
+  METRIC_HEART_RATE,
+  METRIC_NAMES,
+  METRIC_POWER,
+  METRIC_SPEED,
+  METRIC_UNITS,
   type SensorSample,
 } from "@caferide/core";
 import {
@@ -13,7 +16,13 @@ import {
   type Units,
 } from "../app/preferences";
 
-const HISTORY_LEN = 120; // ~12s at 10 Hz
+const METRIC_DECIMALS: Record<number, number> = {
+  [METRIC_POWER]: 0,
+  [METRIC_HEART_RATE]: 0,
+  [METRIC_CADENCE]: 0,
+  [METRIC_SPEED]: 1,
+  [METRIC_DISTANCE]: 2,
+};
 
 // Wire values are SI; convert to the display units advertised in METRIC_UNITS.
 function displayValue(metric: number, value: number, units: Units): number {
@@ -27,33 +36,39 @@ function displayValue(metric: number, value: number, units: Units): number {
   }
 }
 
-// One live metric card: value readout + fixed-size sparkline ring buffer.
+// Readout text for one metric: whole watts/rpm/bpm, one decimal for speed and
+// two for distance; "--" for non-finite readings.
+export function formatMetricReadout(metric: number, value: number, units: Units): string {
+  const display = displayValue(metric, value, units);
+  if (!Number.isFinite(display)) return "--";
+  const digits = METRIC_DECIMALS[metric] ?? 1;
+  return Math.max(0, display).toFixed(digits);
+}
+
+// One live metric tile: label, value readout and unit. The tiles are clean
+// number readouts only — history plots live in the cockpit's Power × Heart
+// Rate graph, and the SIM-only Gradient tile draws its own grade gauge.
 export class MetricCard {
   readonly el: HTMLElement;
   private readonly metric: number;
-  private readonly history = new Float64Array(HISTORY_LEN);
-  private head = 0;
-  private count = 0;
   private latest: number | null = null;
   private units: Units;
   private readonly valueEl: HTMLElement;
   private readonly unitEl: HTMLElement;
-  private readonly spark: HTMLCanvasElement;
 
   constructor(metric: number, units: Units = "metric") {
     this.metric = metric;
     this.units = units;
     this.el = document.createElement("div");
-    this.el.className = "card";
+    this.el.className = "card metric-card";
     this.el.id = `card-${metric}`;
+    this.el.dataset.metric = String(metric);
     this.el.innerHTML = `
       <div class="label">${METRIC_NAMES[metric] ?? `metric ${metric}`}</div>
-      <div><span class="value" data-role="value">--</span> <span class="unit" data-role="unit"></span></div>
-      <canvas data-role="spark" width="200" height="48"></canvas>
+      <div class="metric-read"><span class="value" data-role="value">--</span> <span class="unit" data-role="unit"></span></div>
     `;
     this.valueEl = this.el.querySelector('[data-role="value"]') as HTMLElement;
     this.unitEl = this.el.querySelector('[data-role="unit"]') as HTMLElement;
-    this.spark = this.el.querySelector('[data-role="spark"]') as HTMLCanvasElement;
     this.applyUnits();
   }
 
@@ -74,52 +89,11 @@ export class MetricCard {
 
   ingest(sample: SensorSample): void {
     this.latest = sample.value;
-    this.history[this.head] = sample.value;
-    this.head = (this.head + 1) % this.history.length;
-    if (this.count < this.history.length) ++this.count;
   }
 
   render(): void {
     if (this.latest !== null) {
-      this.valueEl.textContent = displayValue(this.metric, this.latest, this.units).toFixed(1);
+      this.valueEl.textContent = formatMetricReadout(this.metric, this.latest, this.units);
     }
-    this.drawSparkline();
-  }
-
-  private drawSparkline(): void {
-    const ctx = this.spark.getContext("2d");
-    if (!ctx) return;
-    const w = this.spark.width;
-    const h = this.spark.height;
-    ctx.clearRect(0, 0, w, h);
-    if (this.count < 2) return;
-
-    const len = this.history.length;
-    const at = (i: number) => this.history[(this.head - this.count + i + len) % len];
-
-    let min = Infinity;
-    let max = -Infinity;
-    for (let i = 0; i < this.count; ++i) {
-      const v = at(i);
-      if (v < min) min = v;
-      if (v > max) max = v;
-    }
-    if (max - min < 1e-6) {
-      min -= 0.5;
-      max += 0.5;
-    }
-
-    ctx.beginPath();
-    const step = w / (HISTORY_LEN - 1);
-    for (let i = 0; i < this.count; ++i) {
-      const v = at(i);
-      const x = i * step;
-      const y = h - ((v - min) / (max - min)) * (h - 4) - 2;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = "#4fd1c5";
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
   }
 }

@@ -31,6 +31,14 @@ bool is_valid_mode(WorkoutStepMode mode) {
 
 } // namespace
 
+bool is_valid_workout_category(int value) {
+    return value >= WORKOUT_CATEGORY_GENERAL && value <= WORKOUT_CATEGORY_WARMUP;
+}
+
+bool is_valid_workout_difficulty(int value) {
+    return value >= WORKOUT_DIFFICULTY_EASY && value <= WORKOUT_DIFFICULTY_EXTREME;
+}
+
 bool validate_workout(const Workout& workout, std::string& error_out) {
     const std::string& name = workout.name;
     if (name.empty()) {
@@ -43,6 +51,22 @@ bool validate_workout(const Workout& workout, std::string& error_out) {
     }
     if (has_forbidden(name)) {
         error_out = "workout name cannot contain | or newlines";
+        return false;
+    }
+    if (!is_valid_workout_category(static_cast<int>(workout.category))) {
+        error_out = "workout category is invalid";
+        return false;
+    }
+    if (!is_valid_workout_difficulty(static_cast<int>(workout.difficulty))) {
+        error_out = "workout difficulty is invalid";
+        return false;
+    }
+    if (workout.description.size() > kMaxWorkoutDescriptionLen) {
+        error_out = "workout description is too long (max 160)";
+        return false;
+    }
+    if (has_forbidden(workout.description)) {
+        error_out = "workout description cannot contain | or newlines";
         return false;
     }
     if (workout.steps.empty()) {

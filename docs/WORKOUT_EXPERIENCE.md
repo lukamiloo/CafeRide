@@ -1,6 +1,6 @@
 # CafeRide — User Workout Experience
 
-> **Status:** Living design document · **Updated:** 2026-12-21  
+> **Status:** Living design document · **Updated:** 2026-12-26  
 > Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`protocol.md`](protocol.md)
 
 This document tracks the design of the rider's workout journey: creating workouts,
@@ -52,9 +52,52 @@ Use explicit labels while this is still being designed:
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
-- **Workouts library** — preset and custom workouts with metadata, colored mixed
-  ERG/SIM profile strips, summary badges (e.g. `ERG + SIM`, ramp ranges), Start / Edit /
-  Delete.
+- **Workouts library** — seeded sample catalog of **38 presets** covering all ten
+  training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
+  VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
+  Custom for rider-made workouts, spanning Easy → Extreme and 5–120 minutes. Presets are
+  fixed-watt ERG sessions (with ramps), SIM-gradient climbs/hills, or mixed ERG+SIM
+  (`Mixed Race Sim`, `Low-Cadence Grind`, `Power Climbs`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
+  **Difficulty labels are FTP-aware and stricter:** every card computes an effective
+  tier from its step targets relative to the rider's FTP preference (Settings → Rider,
+  default 200 W), so the same threshold session reads Hard at 200 W, Extreme at 150 W
+  and Moderate at 250 W. The library is a **split-pane Explorer**: a dark sidebar holds
+  a live **Search workouts…** box (case-insensitive word-prefix matching over workout
+  names/ids, focus descriptions, category and section labels, effective difficulty
+  label, preset/custom tag, duration clock and ERG/SIM mode words), the **Categories**
+  tree and stacked **Difficulty** / **Time** selects. Every category is always listed
+  with a live count pill (zero-match rows dim and disable, and Custom stays visible at
+  0) and the active category is teal-highlighted. Sweet Spot, Threshold, VO2 Max and
+  Climb / Gradient expand into nested section buttons — **Sweet Spot / Threshold:**
+  Classic Blocks (incl. 2×15, 2×20, FTP Builder, Staircase and Ramps) and Over-Under;
+  **VO2 Max:** Classic Intervals and Micro-intervals; **Climb / Gradient:** Hills &
+  Repeats (rolling hills, tempo climbs, rolling descents and hill repeats) and Summit
+  & Mixed (summit climbs/descents, Twin Peaks, Staircase Summit and mixed ERG + SIM
+  grind/Power Climbs). Single-section categories (Base / Endurance, Recovery,
+  Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, Custom) skip the
+  redundant nested button and show their cards directly. The taxonomy has 15 sections
+  across the ten categories and Custom (at most two per category), derived in the pure
+  `workout-subcategories.ts` helper keyed by stable preset ids with structural fallbacks
+  for custom and legacy workouts. The main pane shows the selected category name and
+  blurb with a right-aligned “Showing X of Y workouts” count and that section's classic
+  full cards (colored mixed ERG/SIM profile strip, category/difficulty/time badges with
+  `Hard · 88% FTP avg · IF 0.90 · Peak 125% FTP · Load 67` tooltips, focus description,
+  steps/mode/IF/peak/load meta, and Start / Edit / Delete). The sidebar **Difficulty**
+  select (All / Easy / Moderate / Hard / Extreme, each with a live count across the
+  current search + time pool) and **Time** select (Any length / ≤ 20 min / 20–40 min /
+  40–60 min / 60+ min) refine the cards and sidebar counts, and a matching empty panel
+  offers a clear search/filters action. The library opens on **Sweet Spot → Classic
+  Blocks** (the mockup-approved default) when available, falling back to the first
+  section/category with matches. Explicit selections stay put while they still have
+  matches; when a search or filter empties the selected section the Explorer switches to
+  another matching section in the same category, then the first matching
+  category/section, and when nothing matches it keeps the selection and shows the empty
+  state. Typing never loses focus or caret position (the Explorer frame is persistent,
+  only the sidebar list and pane re-render). Editing FTP in Settings re-rates badges,
+  cards, sidebar counts and difficulty options live (no reload needed). Saving a workout
+  clears search and filters and selects the saved workout's category + section so it is
+  visible immediately; cancelling Edit keeps the Explorer state, and deleting the
+  selected workout falls back gracefully.
 - **Universal workout creator [implemented]** — `New workout` / `Edit` opens a full-width
   creator with two synced authoring tabs over the same draft: **Data entry** (editable
   table of intervals: label, `mm:ss` duration, ERG power / SIM grade mode, start→end
@@ -63,7 +106,14 @@ Use explicit labels while this is still being designed:
   badges, drag-to-reorder blocks with gap drop targets, and a palette of draggable /
   insertable templates — Warm-up, Endurance, Tempo, Recovery, Sprint, Grade Climb,
   Grade Descent — with accessible button fallbacks). A live preview renders ERG power
-  bars and SIM grade ramps as separate lanes; Save/Cancel unchanged.
+  bars and SIM grade ramps as separate lanes; Save/Cancel unchanged. The creator also
+  carries workout **classification metadata** — **Category** (Custom default for new
+  custom workouts), an auto-derived **Difficulty** readout (live effective tier + %FTP /
+  IF / peak preview computed from the draft steps and rider FTP; the free-form selector
+  is gone so labels cannot be misassigned) and an optional **Focus / description**
+  (max 160 characters) — with inline validation and safe defaults when editing legacy
+  workouts. Saving refreshes the stored difficulty to the derived tier at the current
+  FTP so stored metadata and the library label stay coherent.
 - **Ride screen** — Free Ride starts with a full-viewport **trail picker** ("Choose a
   trail") showing a pixel-art preview, difficulty/time, distance/climb/max grade and the
   full elevation profile for each finite route. After choosing, the **full-frame 16:9
@@ -73,10 +123,47 @@ Use explicit labels while this is still being designed:
   current position, grade, next section) sits above it. A finish line ends the route
   with a TRAIL COMPLETE summary (Ride again / Choose trail / Home). The external metric
   cards are hidden in Free Ride. Pressing **Start** on a workout opens a **"No-nonsense
-  or game mode?"** launch dialog: **No-nonsense mode** keeps the classic full-screen
-  workout panel (step/countdown, live power/cadence with target guidance ±5 W, progress
-  bar, colored mixed-mode profile with per-set labels + power/grade/cadence/time, Next
-  card, Pause/Stop, live metric cards below). **Game mode** additionally asks the rider
+  or game mode?"** launch dialog: **No-nonsense mode** opens the full-screen workout
+  cockpit that uses more of a desktop display — its `.screen` column (and top bar)
+  widens to `min(74rem, calc(100vw - 3rem))` while Free Ride, game mode, Home, Workouts
+  and Settings keep their own widths (header with Pause/Stop, then a single top strip
+  with everything centered in its card: a centered interval card with step chip,
+  ERG/SIM mode badge, countdown, total elapsed/remaining and progress bar; centered
+  Power and Cadence guidance cards with enlarged, brighter targets (0.72rem target line
+  with a 1.2rem/900 value, 0.86rem unit and 0.96rem ramp end; ERG ±5 W target with ramp
+  end, or plain grade
+  values such as `+0.0% → +0.5%` on SIM steps with neutral `Power free` guidance (no
+  SIM-grade captions on the metrics) — plus cadence target/advice and a colored guide
+  pill; and a header-less stats card of centered cells with slightly taller metrics
+  rows (desktop hero strip ~125px tall), with Heart Rate, Speed
+  and Distance on the first row and **Avg Watts** + **Avg Speed** on the second row.
+  Avg Watts/Avg Speed are running means over valid samples since the workout started,
+  reset on a new workout/Repeat/idle, ignore missing/invalid readings, show `—` until
+  data arrives and format speed in the selected metric/imperial units (one decimal).
+  On SIM steps a third equal cell joins the second row for **Gradient** — just the
+  label and live interpolated grade value; it is hidden entirely on ERG steps, where
+  the two average cells widen to fill the row. Heart Rate, Speed and Distance are
+  clean readouts with no sparklines, and there is no separate bottom metrics panel).
+  Below the strip sit the colored mixed-mode workout map (labels drawn in device-pixel
+  space at whole-pixel sizes so they stay crisp at 1× and 2× and redraw when the
+  display DPR changes) with per-set labels + power/grade/cadence/time and a Next card,
+  and the full-width live graph at the bottom. The **Power × Heart Rate** graph draws
+  Power as translucent zone-colored filled volumes (power by %FTP zones from the
+  stored FTP preference) with a crisp solid top edge, and Heart Rate as one bold
+  continuous magenta line with a dark casing and no fill — a separate colour family
+  from the power ramp so the two series stay clearly distinct where they overlap —
+  over a rolling 3:00 window with auto-scaled dual axes, a current-value legend
+  (zone-colored Power value, magenta Heart rate swatch/value), a “Power zones” chip
+  row for the fill ramp; it resets per workout, freezes with a paused overlay, handles
+  missing HR/stale sensors gracefully and redraws only on updates/resize. The wider
+  cockpit fills the desktop viewport with a taller map and graph canvas, and fits
+  without scrolling at typical desktop sizes (1280×768 panel 1184px wide ending
+  ~715px, 1280×700, 1280×650, 1000×768/700) via height tiers (≤790px, ≤720px, ≤670px)
+  that keep the larger targets and shrink only canvases/padding; pausing keeps the
+  interval card height stable (no scroll jump). Below ~800px it wraps into compact
+  rows (interval full width, Power + Cadence side by side, stats card full width
+  beneath) that still fit 760×768. **Game
+  mode** additionally asks the rider
   to pick any map from the 17-route catalog and runs the workout inside that full-frame
   Pixel Trail world with the workout details overlaid (see 5.6); the last mode/map is
   remembered. Escape/Cancel starts nothing; the backend runner owns ERG/SIM targets in
@@ -84,24 +171,36 @@ Use explicit labels while this is still being designed:
 - **Completion card** — Repeat / Back to Home.
 - **Leave guard** — Cancel / Exit without saving / End & Save (currently calls a
   `saveRidePlaceholder()` no-op).
-- **HUD** — compact always-on-top overlay with active workout step, countdown, a
-  **Pause/Resume** button wired to the backend workout runner, a prominent current
-  **Target** hero card (ERG/SIM mode badge, large live target value, ramp range, target
-  guidance + cadence cue), live Power/Cadence cards, a larger **Next Set** card
-  (`NEXT SET` kicker, label/index, duration, ERG/SIM target summary or final-step
-  message), a **Gradient map** panel (active workout: mixed ERG/SIM interval map with
-  current-step highlight and live progress marker; Free Ride: selected trail's elevation
-  profile with live rider marker; hidden when idle/finished/unavailable), a **Cade live
-  cam** (pixel canvas: 1:1 cadence pedaling, speed wheel/ground motion, incline
-  slope/rider tilt, and a biome-specific pixel backdrop matching the active trail map —
-  Free Ride, game-mode workout map, or remembered/deterministic fallback for standard
-  workouts), a six-tile metrics grid (Power, HR, Cadence, Speed, Dist, Incline — real
-  route grade when riding) and idle status/free-ride line. Settings → Ride customizes
-  HUD size (Compact/Standard/Large) and Gradient map / Cade cam / Next set / Live
-  metrics visibility; see the pop-out HUD controls table in §5.6.
+- **HUD** — wide, short, always-on-top cockpit strip (Compact 920px / Standard 1120px
+  / Large 1280px wide; active-workout height ~165 / ~195 / ~239 px, shrink-wrapping to
+  measured content) built from one aligned card system: equal-height cards in a row
+  sharing padding, corner radius, border weight, header row height and type scale.
+  Left to right: a **Step & timer** card (step chip + `PAUSED` badge, step label, large
+  remaining countdown, total time and the **Pause/Resume** button wired to the backend
+  workout runner), a **combined Target & Power** card (one container with the ERG/SIM
+  mode badge, large live target value + ramp range + guidance/delta/cadence cue, live
+  power value + guidance, and a compact cadence strip with live cadence, target rpm and
+  cadence guidance), a compact **Gradient map** card (active workout: mixed ERG/SIM
+  interval map with current-step highlight and live marker; Free Ride: trail elevation
+  profile with live rider marker; hidden when idle/finished/unavailable), a compact
+  **Next set** card (`Next set` + `in m:ss`, label, step index/duration, ERG/SIM target
+  summary or final-step message), and a small **Cade live cam** card (scaled-down pixel
+  canvas with a `Cade live` header + biome tag: 1:1 cadence pedaling, speed motion,
+  incline slope/rider tilt, biome-specific backdrop — Free Ride, game-mode workout map,
+  or remembered/deterministic fallback for standard workouts). A full-width footer row
+  holds six compact metric tiles (Power, HR, Cadence, Speed, Dist, Incline — real route
+  grade when riding) and an idle/Free Ride status chip. Settings → Ride customizes HUD
+  size (Compact/Standard/Large) and Gradient map / Cade cam / Next set / Live metrics
+  visibility; hidden sections reflow without holes. See the pop-out HUD controls table
+  in §5.6.
 - **Windowed dashboard** — content scales fluidly with viewport; Free Ride and
   game-mode workouts take the full frame with the Pixel Trail stage (16:9 in-world stats
-  and controls), while No-nonsense workouts keep the classic panel + metric cards.
+  and controls), while No-nonsense workouts use the wider classic cockpit panel
+  (`min(74rem, calc(100vw - 3rem))` with a matching top bar) and its single top strip
+  (centered interval card, Power/Cadence guidance cards with larger targets and the
+  header-less stats card with taller centered cells, Avg Watts/Avg Speed plus the plain
+  SIM-only Gradient cell), crisp workout map and bottom Power × Heart Rate graph.
+  Other screens keep the shared 65rem `.screen` column.
 - **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; dedicated
   cadence owns the cadence metric while connected, otherwise trainer cadence is used.
 
@@ -115,7 +214,7 @@ Use explicit labels while this is still being designed:
 - Re-entering the Ride screen mid-workout restarts the game-mode map scenery from the
   start (backend workout progress is unaffected); map elevation is cosmetic in game
   mode while the workout runner owns the ERG/SIM targets.
-- Storage is JSON files (`~/.caferide/workouts`, prefs) with no accounts/sync.
+- Storage is local line-based files (`~/.caferide/workouts`, prefs) with no accounts/sync.
 
 ---
 
@@ -151,6 +250,31 @@ Home → Workouts → New workout (or Edit on an existing workout)
 | Grade | `i16` centi-percent (`start`/`end`; flat when equal; ±2000 = ±20.00%) |
 | Cadence target | `u8` rpm (`0` = no cue) |
 | Name / label | length-prefixed UTF-8 strings |
+| Category | `u8` (`workoutCategories`); `0` Custom default (legacy/uncategorized, id/key still `general`), `1`–`10` training categories |
+| Difficulty | `u8` (`workoutDifficulties`); `0` Easy, `1` Moderate (default), `2` Hard, `3` Extreme — stored intent/fallback; the **displayed** label is the FTP-aware effective difficulty |
+| Description / focus | optional UTF-8 string; max 160 bytes, no `|` or newlines |
+
+Classification rules:
+
+- Every workout — preset or custom — carries normalized `category`, `difficulty` and
+  `description` metadata. Missing/unknown values on older stored files or old wire
+  payloads load as `Custom` / `Moderate` / empty description; presets are read-only and
+  carry accurate metadata.
+- **Effective difficulty (FTP-aware, stricter):** the library cards, sidebar counts /
+  difficulty options and creator preview show a difficulty tier computed from the workout's timed steps
+  relative to the rider's FTP preference (`workoutEffort` / `effectiveWorkoutDifficulty`
+  in `@caferide/core`): time-weighted average %FTP, a 4th-power IF-like intensity, peak
+  %FTP, duration × intensity² load score and tier thresholds documented in §4.6. Stored
+  `difficulty` is persisted intent/fallback only — used when a workout has no timed
+  steps — so legacy/custom metadata can never make a hard session look Easy. The
+  numeric wire/store layout is unchanged.
+- The editor sets category and description on the shared draft, shows a live
+  auto-derived Difficulty readout (badge + `% FTP avg · IF · Peak`) instead of a manual
+  selector, keeps the draft's stored `difficulty` synced to the derived tier on Save,
+  and survives switching between Data entry / Drag & drop map and round-trip through
+  Save.
+- Backend validation stays authoritative: invalid category/difficulty ids, descriptions
+  over 160 UTF-8 bytes or containing `|`/newlines are rejected with `ERR_WORKOUT_INVALID`.
 
 ### 3.2 Start & ride
 
@@ -213,8 +337,11 @@ overwrite an unfinished session.
 **universal workout creator** (`workouts.ts` + `workouts/workout-draft.ts`): a synced
 **Data entry** table and **Drag & drop map** (blocks, gap drops, template palette),
 mixed **ERG power / SIM gradient** interval targets with ramps, a live dual-lane
-profile preview, validation, Save/Cancel, and backend persistence. Edge-drag duration
-resize, undo/redo, repeat groups and generators remain proposed below.
+profile preview, validation, Save/Cancel, and backend persistence. Workouts also carry
+persisted classification metadata (category, difficulty, description) editable in the
+creator — see 4.6 — and the seeded library now ships a researched 38-preset catalog
+with FTP-aware, stricter effective difficulty labels. Edge-drag duration resize,
+undo/redo, repeat groups and generators remain proposed below.
 
 ### 4.1 Goals
 
@@ -295,6 +422,194 @@ Library ──► New / Duplicate / Edit
 2. **Phase 2 — Direct manipulation:** draggable blocks/handles, zoom, undo/redo, snaps.
 3. **Phase 3 — Authoring depth:** templates/duplicate presets, groups/repeats, generators,
    richer targets (requires protocol + backend runner changes).
+
+### 4.6 Classification metadata & seeded preset catalog [Implemented]
+
+**Status (2026-12-25):** workout classification is persisted end-to-end (core types +
+protocol tail fields, server validation/store, library UI and creator).
+
+**Metadata fields**
+
+| Field | Values | Default when absent/unknown | Where set |
+|---|---|---|---|
+| `category` | Custom, Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold, VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener | Custom (`0`, internal id `general`) | Seeded presets; creator **Category** select; wire `SAVE_WORKOUT` trailing byte |
+| `difficulty` | Easy, Moderate, Hard, Extreme (ranks 1–4) | Moderate (`1`) | Seeded presets (matched to the 200 W reference label); stored intent/fallback on custom workouts; derived from steps + FTP on Save via `withDerivedDifficulty`; wire trailing byte |
+| `description` | Short focus/outcome text, max 160 UTF-8 bytes, no `|`/newlines | empty string | Seeded presets; creator **Focus / description** input |
+
+- **Persistence:** `~/.caferide/workouts` writes `W|<id>|<name>|<category>|<difficulty>|<description>`;
+  older `W|<id>|<name>` files and legacy `S` step rows load with safe defaults; old
+  readers ignore the extra `W` fields. The displayed difficulty is **not** read blindly
+  from this field: it is computed from the steps + rider FTP (stored difficulty is the
+  fallback when there are no timed steps).
+- **Wire:** `SAVE_WORKOUT` appends `category:u8, difficulty:u8, description_str` only
+  when non-default (legacy frames stay byte-identical); `WORKOUT_LIST` appends an
+  additive `meta_count:u8` + per-workout metadata block after the step records so older
+  decoders ignore it and newer decoders default legacy frames. See `docs/protocol.md`.
+  The wire/store layout is unchanged by FTP-aware difficulty.
+- **Library Explorer helpers:** pure helpers in
+  `screens/workouts/workout-filters.ts` (`workoutDurationS`, `durationBucketFor`,
+  `workoutMatchesFilters`, `filterWorkouts`, `difficultyFacetCounts`, `groupWorkouts`,
+  `groupWorkoutsBySubcategory`, `activeFilterCount`, `clearWorkoutFilters`) cover
+  difficulty/time filtering, duration buckets and taxonomy grouping.
+  `workoutMatchesFilters`, `filterWorkouts` and `difficultyFacetCounts` take an optional
+  `ftpW` (default `DEFAULT_RIDER_FTP_W = 200`, clamped 50–600) and match/count using
+  **effective** difficulty (`effectiveWorkoutDifficulty(workout, ftpW)`), never raw
+  `meta.difficulty`; `difficultyFacetCounts` respects duration and ignores the active
+  difficulty. Time buckets: ≤ 20 min (≤ 1200 s), 20–40 min (> 1200–2400 s), 40–60 min
+  (> 2400–3600 s), 60+ min (> 3600 s). `screens/workouts/workout-explorer.ts`
+  (`createDefaultExplorerState`, `searchTokens`, `workoutMatchesSearch`,
+  `selectWorkoutExplorer`) owns the Explorer state (`query`, `sectionId`, difficulty/time
+  filters). Search tokenizes query and document into lowercase letter/digit words and
+  requires every query token to prefix-match a word in the workout's name/id,
+  description, category label, section label, effective difficulty label, preset/custom
+  tag, duration clock or ERG/SIM/mixed mode words; punctuation-only queries count as no
+  search. `selectWorkoutExplorer` returns every category and all 15 sections in catalog
+  order with counts (empty rows stay visible), computes sidebar counts from search +
+  difficulty + time, difficulty-option counts from search + time (ignoring difficulty),
+  resolves the effective selection with the fallback rules above and returns the
+  section's matching workouts plus totals (`total`, `shown`, `activeFilters`,
+  `hasQuery`, `difficultyCounts`, `difficultyAllCount`, `ftpW`). `groupWorkouts` /
+  `groupWorkoutsBySubcategory` attach ordered non-empty `subgroups` using
+  `workoutSubcategory` from `packages/core/src/workout-subcategories.ts`
+  (`WORKOUT_SUBCATEGORIES`, `PRESET_SUBCATEGORY_IDS`, `subcategoryInfo`,
+  `subcategoriesForCategory`); the taxonomy is 15 sections with at most two per
+  category. The previous top-of-page chip filter rows and one-open-section accordion
+  helpers were removed.
+- **Creator UX:** a metadata row under the name/summary holds the Category select, an
+  auto-derived **Difficulty (auto)** readout and the Focus / description input. The
+  readout (badge + `% FTP avg · IF · Peak % FTP`, with the full summary in its tooltip)
+  updates live as steps change and whenever FTP changes; the free-form difficulty
+  selector was removed so labels cannot be misassigned. On Save, `withDerivedDifficulty`
+  writes the derived tier into the stored `difficulty` field at the current FTP (with no
+  timed steps the validated fallback is kept). Category/difficulty/description are
+  validated deterministically in `workout-draft.ts` and again in the backend.
+
+**FTP-aware effective difficulty model (`packages/core/src/workout-effort.ts`)**
+
+The user complaint was that labels were assigned too generously and ignored the rider.
+`workoutEffort(workout, ftpW)` computes (pure, tested in
+`tests/app/workout-effort.test.ts`):
+
+| Metric | Definition |
+|---|---|
+| `durationS` | Sum of positive, finite step durations |
+| `averageIntensity` | Duration-weighted average of each step's midpoint intensity as a fraction of FTP |
+| `intensity` (IF-like) | 4th root of the duration-weighted 4th-power mean step intensity (ramps integrated analytically) |
+| `peakIntensity` | Highest endpoint intensity across ERG targets / estimated SIM grades |
+| `stressScore` (Load) | `(durationS / 3600) × intensity² × 100` — a TSS-like workload score |
+| `difficulty` | Effective `WORKOUT_DIFFICULTY_*` tier from the mapping below |
+| `source` | `"steps"` when computed from timed targets, `"metadata"` fallback otherwise |
+
+- **ERG steps:** intensity = target watts ÷ rider FTP (default 200 W, clamped 50–600 W
+  like the preference). For a ramp `a → b` the time-weighted average is `(a + b) / 2`
+  and the 4th-power mean is `(a⁴ + a³b + a²b² + ab³ + b⁴) / 5`. Higher FTP lowers every
+  ERG intensity/load (labels soften); lower FTP raises them (labels harden).
+- **SIM steps:** no power target exists, so effort is estimated from grade severity:
+  `clamp(58 + 7.5 × gradePct, 30, 180)` % of FTP (0% ≈ 58%, +1% ≈ 65.5%, +4% ≈ 88%,
+  +8% ≈ 118%, +10% ≈ 133%; steep descents clamp to 30%). Ramps use both grade
+  endpoints. SIM-only sessions are therefore grade/duration-driven and do **not** shift
+  with FTP preference (documented limitation until more personalization/tracking lands).
+- **Mixed workouts:** ERG and SIM steps are combined by time with the same weighting.
+- **Zero/invalid rows:** zero, negative or non-finite durations are ignored; negative
+  or non-finite powers clamp to 0. A workout with no timed steps falls back to the
+  stored/normalized `difficulty` metadata (`source: "metadata"`, summary
+  `Hard · saved difficulty (no timed steps)`), so legacy/custom payloads stay safe.
+- **Tier mapping (stricter than the old static labels):**
+  1. **Extreme** when (`stress ≥ 90` and `intensity ≥ 0.85`) or (`intensity ≥ 1.0` and
+     `stress ≥ 75`);
+  2. else **Hard** when `stress ≥ 40` or (`peak ≥ 1.0` and `stress ≥ 25`);
+  3. else **Moderate** when `stress ≥ 15` or (`peak ≥ 0.85` and `stress ≥ 8`);
+  4. else **Easy**.
+
+  Rationale: load (`stress`) scales with duration × intensity², so a 30-minute Zone 2
+  spin stays Moderate while a 60-minute Zone 2 ride (≈53 load) is Hard; a very long
+  low-intensity ride stays Hard because stress-driven Extreme also requires IF ≥ 0.85.
+  Threshold / sweet spot sessions land Hard, a classic VO2 5×4 (IF ≈ 1.03, load ≈ 83)
+  and anaerobic 8×1 are Extreme, while a short race-day opener (peak 130% FTP, load ≈ 18)
+  stays Moderate. Changing FTP moves the same fixed-watt workout across tiers (2×10
+  threshold: Extreme at 150 W, Hard at 200 W, Moderate at 250 W). Thresholds are exported
+  as `WORKOUT_EFFORT_CALIBRATION`.
+
+| FTP | Easy | Moderate | Hard | Extreme |
+|---:|---:|---:|---:|---:|
+| 150 W | 2 | 5 | 5 | 26 |
+| 200 W (default) | 3 | 6 | 26 | 3 |
+| 250 W | 3 | 15 | 19 | 1 |
+
+(Distribution across the 38 seeded presets; the catalog is deliberately stricter at the
+200 W reference and softens for stronger riders.)
+
+**Seed version 4 migration:**
+
+- The store header is now `V|4` (`kWorkoutSeedVersion = 4`) and every preset in
+  `server/src/workout_store.cpp` carries `introduced_version` (`1` starter, `2` first
+  expanded catalog, `3` variety catalog, `4` gradient climbs).
+- On load, migration only appends catalog entries with `introduced_version > seedVersion`
+  (file without `V` = v1): **v1 files** gain v2 + v3 + v4 presets while keeping legacy
+  v1 preset steps/names, filling missing classification metadata on untouched legacy
+  rows and never resurrecting deleted legacy presets; **v2 files** gain v3 + v4 presets;
+  **v3 files** gain only the five v4 gradient presets — previously deleted presets stay
+  deleted and edited preset names/steps/metadata plus custom workouts are preserved;
+  **v4 files** are never re-seeded. After migration `V|4` is saved, so later deletions
+  stick.
+
+**Seeded sample catalog (default 200 W FTP, fixed watts, `preset-*` ids, seed v4 = 38 presets)**
+
+Researched against standard cycling workout structures: sweet-spot blocks (2–4 × 8–15
+min just below FTP), classic threshold intervals (2–3 × 8–20 min at FTP), over-unders
+(above/below FTP alternations and sweet-spot over-unders), VO2 max sets (30/15
+short-short, 40/20 micro-intervals and 4–5 min efforts), neuromuscular sprints (10–15 s
+with full recovery), anaerobic repeats and microbursts, plus cadence drills, endurance/
+tempo progressions, threshold and sweet-spot staircases/ramps and SIM-gradient climbing
+sessions (including a mountain up-and-down and a mixed ERG+SIM low-cadence grind).
+Difficulty below is the stored metadata, matched to the effective tier at the 200 W
+reference FTP.
+
+| Preset ID | Name | Category | Difficulty | Duration | Steps | Target type & structure |
+|---|---|---|---|---|---:|---|
+| `preset-warmup` | Warm Up | Warm-up / Opener | Easy | 5:00 | 2 | ERG · 75 W easy spin → 75–150 W build |
+| `preset-opener` | Race Day Opener | Warm-up / Opener | Moderate | 18:30 | 7 | ERG · warm-up, 2 min @ 175 W, 2 min @ 200 W, 30 s surge @ 260 W |
+| `preset-recovery` | Active Recovery Spin | Recovery | Easy | 20:00 | 3 | ERG · 80–110 W easy spin ramps |
+| `preset-endurance` | Zone 2 Endurance | Base / Endurance | Hard | 64:00 | 5 | ERG · 140–145 W endurance with a 10 min cadence lift |
+| `preset-long-ride` | Long Ride 90 | Base / Endurance | Hard | 90:00 | 6 | ERG · 145 W endurance, 10 min @ 165 W tempo, 150–160 W build |
+| `preset-tempo` | Tempo Cruise | Tempo | Hard | 46:00 | 7 | ERG · 3 × 10 min @ 170 W |
+| `preset-sweetspot` | Sweet Spot | Sweet Spot | Hard | 42:00 | 8 | ERG · 3 × 8 min @ 175 W |
+| `preset-threshold` | 2x10 Threshold | Threshold | Hard | 32:00 | 5 | ERG · 2 × 10 min @ 200 W |
+| `preset-overunders` | Over-Under Threshold | Threshold | Hard | 52:00 | 28 | ERG · 3 × 4 × (1 min @ 215 W / 2 min @ 185 W) |
+| `preset-ftp-builder` | FTP Builder 3x12 | Threshold | Hard | 56:00 | 7 | ERG · 3 × 12 min @ 205 W |
+| `preset-vo2-short` | VO2 Max 30/15s | VO2 Max | Hard | 33:00 | 45 | ERG · 2 × 10 × (30 s @ 260 W / 15 s @ 120 W) |
+| `preset-vo2-long` | VO2 Max 5x4 | VO2 Max | Extreme | 47:00 | 12 | ERG · 5 × 4 min @ 250 W |
+| `preset-sprint` | Sprint Starts 6x15s | Sprint / Anaerobic | Hard | 29:00 | 14 | ERG · 6 × 15 s @ 480 W with 2:45 recovery |
+| `preset-anaerobic` | Anaerobic Power 8x1 | Sprint / Anaerobic | Extreme | 40:00 | 18 | ERG · 8 × 1 min @ 350 W with 2:30 recovery |
+| `preset-rolling-hills` | Rolling Hills | Climb / Gradient | Moderate | 34:00 | 17 | SIM · 5 rolling ramps 0.5% ↔ 4.5% (peaks +4.50%) |
+| `preset-alpine-climb` | Alpine Climb | Climb / Gradient | Extreme | 56:00 | 7 | SIM · 0% → +10.00% climb then descent to −4.00% |
+| `preset-hill-repeats` | Hill Repeats | Climb / Gradient | Moderate | 18:30 | 8 | SIM · 3 × 90 s @ +5.00% → +8.00% with valley spins |
+| `preset-mixed-race` | Mixed Race Sim | Mixed / Race | Hard | 37:30 | 9 | Mixed · ERG warm-up/surges/sprint finish + SIM rolling road, climb and descent |
+| `preset-recovery-spin-10` | Ten-Minute Flush | Recovery | Easy | 10:00 | 3 | ERG · 80–100 W easy spin ramps (seed v3) |
+| `preset-cadence-drills` | Cadence Drill Spin | Base / Endurance | Moderate | 45:00 | 18 | ERG · 4 × (3 min @ 140 W 102 rpm / 90 s easy / 3 min @ 150 W 72 rpm torque / 90 s easy) (v3) |
+| `preset-progressive-long-ride` | Progressive Long Ride | Base / Endurance | Hard | 120:00 | 8 | ERG · 2 h: 145 W endurance → 160/166 W tempo blocks → 158–175 W build (v3) |
+| `preset-tempo-surges` | Tempo With Surges | Tempo | Hard | 52:00 | 28 | ERG · 3 × 4 × (2:30 @ 168 W / 0:30 surge @ 215 W) (v3) |
+| `preset-sweetspot-2x15` | Sweet Spot 2x15 | Sweet Spot | Hard | 44:00 | 5 | ERG · 2 × 15 min @ 175 W with 4 min recoveries (v3) |
+| `preset-sweetspot-overunders` | Sweet Spot Over-Under | Sweet Spot | Hard | 43:00 | 22 | ERG · 3 × 3 × (2 min @ 190 W / 1 min @ 165 W) (v3) |
+| `preset-sweetspot-staircase` | Sweet Spot Staircase | Sweet Spot | Hard | 41:00 | 11 | ERG · 5 × 5 min ascending 158 → 166 → 174 → 182 → 190 W with 90 s recoveries (v3) |
+| `preset-threshold-2x20` | Threshold 2x20 | Threshold | Hard | 56:00 | 5 | ERG · 2 × 20 min @ 200–202 W with 5 min recovery (v3) |
+| `preset-threshold-ramps` | Threshold Ramps | Threshold | Hard | 44:00 | 7 | ERG · ascending 185→215 W, descending 215→185 W, final 190→220 W ramp (v3) |
+| `preset-vo2-4x4` | VO2 Max 4x4 | VO2 Max | Hard | 39:00 | 10 | ERG · 4 × 4 min @ 250 W with 3 min recoveries (v3) |
+| `preset-vo2-40-20` | VO2 40/20 Micros | VO2 Max | Hard | 34:00 | 37 | ERG · 2 × 8 × (40 s @ 270 W / 20 s @ 110 W) (v3) |
+| `preset-neuro-sprints` | Neuromuscular Sprints | Sprint / Anaerobic | Hard | 32:00 | 18 | ERG · 8 × 10 s @ 500 W with 2:20 full recovery (v3) |
+| `preset-microbursts` | Microbursts 2x8 | Sprint / Anaerobic | Hard | 31:00 | 35 | ERG · 2 × 8 × (20 s @ 330 W / 40 s @ 120 W) with 3 min set recovery (v3) |
+| `preset-mountain-updown` | Mountain Up & Down | Climb / Gradient | Hard | 59:00 | 7 | SIM · 0% → +10.00% climb, crest, descent to −5.00%, valley return (v3) |
+| `preset-low-cadence-grind` | Low-Cadence Grind | Climb / Gradient | Hard | 46:00 | 11 | Mixed · 3 × (6 min ERG @ 175 W 55 rpm + 4 min SIM 4% → 7% + 2 min ERG easy spin) (v3) |
+| `preset-twin-peaks` | Twin Peaks | Climb / Gradient | Hard | 57:00 | 9 | SIM · 0% → +9% climb, crest, descent to −4.5%, valley road, second climb +1% → +10%, descent to −4%, valley run-in (v4) |
+| `preset-tempo-climbs-3x6` | Tempo Climbs 3x6 | Climb / Gradient | Moderate | 35:00 | 8 | SIM · 3 × (6 min tempo climb +3.5% → +5% / 3 min valley spin +0.5%) (v4) |
+| `preset-rolling-descents` | Rolling Descents | Climb / Gradient | Moderate | 31:00 | 14 | SIM · 3 × (2 min kicker +2% → +5%, crest, 3 min descent to −5%, 2 min valley return), flat finish (v4) |
+| `preset-staircase-summit` | Staircase Summit | Climb / Gradient | Hard | 47:00 | 13 | SIM · 5 × 5 min steps @ +2% / +4% / +6% / +8% / +10% with 1 min valley recoveries, crest, descent to −4% (v4) |
+| `preset-power-climbs` | Power Climbs | Climb / Gradient | Hard | 50:30 | 17 | Mixed · 3 × (3 min SIM +3% → +6%, 3 min ERG 180 W @ 60 rpm, 2:30 SIM +5% → +8%, 3 min ERG 170 W, 2 min ERG easy spin) (v4) |
+
+All 38 presets pass `validate_workout()` (≤ 100 steps, 1–3600 s steps, ≤ 48-byte names,
+≤ 32-byte labels, 0–2000 W, cadence blank or 30–200 rpm, grades within ±20.00%),
+keep the existing `preset-warmup`, `preset-threshold` and `preset-sweetspot` ids, and
+cover 27 ERG-only, 8 SIM-only and 3 mixed ERG+SIM sessions spanning 5–120 minutes.
 
 ---
 
@@ -830,20 +1145,30 @@ stable internal biome id `city`.
   target/next-set content reuses the shared `describeWorkoutStepTarget` /
   `formatStepTargetWithMode` helpers so mixed ERG/SIM steps and ramps match the ride
   views. Changes save through `updatePreferences` (`hud:preferences` JSON) and apply
-  live; the HUD re-renders and shrink-wraps its Electron window to the new content
-  height (window clamps raised/lowered for Compact through Large).
+  live; the HUD re-renders and shrink-wraps its Electron window to the new measured
+  content height (preset widths 920/1120/1280 px for Compact/Standard/Large).
+
+The HUD is a **wide, short cockpit strip** (not a tall stack): one row of five aligned
+equal-height cards — Step & timer, combined **Target & Power**, compact Gradient map,
+compact Next set, and a small Cade live cam card — above a full-width footer with six
+compact metric tiles and the status chip. All cards share padding, 8px corner radius,
+2px border, a 14px (Standard) header row (`height: --hud-head-h`) with uppercase
+kickers/meta, and one type scale driven by `--hud-*` tokens per size. Hiding cards
+reflows the single row (grow + max-width caps keep remaining cards proportional);
+narrower displays wrap cards into centred rows.
 
 | HUD control | Behavior |
 |---|---|
-| Pause / Resume button | Calls `TelemetryClient.setWorkoutPaused` from the HUD window (`true` while running, `false` while user-paused); live label/`aria-pressed`; disabled while offline or a command is in flight; trainer auto-pause shows disabled **Waiting for trainer** (backend auto-resumes on reconnect); hidden once finished/idle |
-| Target hero card | Mode badge (`ERG` / `SIM`), large bold live target (`140 W` / `+4.2%`), ramp range when different (`100 → 140 W` / `+2.0% → +6.5%`), guidance (`On target` / `More power` / signed delta W / `Grade sim · power free`) and cadence cue when set; screen-reader label mirrors the target + guidance |
-| Live Power / Cadence cards | Preserve live readouts, ±5 guidance and colors; SIM power stays advisory (`Grade sim`) |
-| Next Set card (`#hud-next`) | Distinct card with `NEXT SET` kicker + `in <time>`, next step label, step index/duration, ERG W or SIM grade/ramp target (+ cadence) or **Final step — finish strong**; hidden by **Next set** toggle |
-| Gradient map (`#hud-gradient`) | Header (`GRADIENT MAP`, title, step/time or climb/progress) plus a crisp canvas: active workouts draw the mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker (`drawPowerProfile` compact mode); Free Ride draws the selected trail elevation profile with live rider marker (`drawElevationProfile`); hidden when idle/finished/unresolved, during a finished ride/workout, or when the **Gradient map** toggle is off; canvas `aria-label` summarizes progress/intervals |
-| Cade live cam | 192×88 pixel canvas: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay; he only pedals while a workout is running or a Free Ride is riding with sensors online — paused/finished workouts, finished/closed Free Rides and offline sensors freeze him (crank/wheels/scroll/scene time frozen, no dust/wind/effort streaks) and he resumes on resume / `Ride again` / `Loop forever` / new ride |
+| Pause / Resume button | Lives in the **Step & timer** card; calls `TelemetryClient.setWorkoutPaused` from the HUD window (`true` while running, `false` while user-paused); live label/`aria-pressed`; disabled while offline or a command is in flight; trainer auto-pause shows disabled **Waiting for trainer** (backend auto-resumes on reconnect); hidden once finished/idle |
+| Step & timer card (`#hud-step-card`) | Header shows the step chip (`STEP 2/5`, effort color) and `PAUSED` badge when paused; body shows the step label, large remaining countdown, total elapsed, and the Pause/Resume button |
+| Combined Target & Power card (`#hud-target-power`) | One shared card (accent effort left border) containing `#hud-target-card` (mode badge `ERG` / `SIM`, large live target `140 W` / `+4.2%`, ramp range `100 → 140 W` / `+2.0% → +6.5%` when different, guidance `On target` / `More power` / signed delta W / `Grade sim · power free`, cadence cue when set; screen-reader label mirrors target + guidance), `#hud-power-card` (live power watts, ±5 guidance, off/SIM states), and the `#hud-cadence-card` strip (live cadence rpm, target rpm, cadence guidance) |
+| Next set card (`#hud-next`) | Compact equal-height card with `Next set` kicker + `in <time>`, next step label, step index/duration, ERG W or SIM grade/ramp target (+ cadence) or **Final step — finish strong**; hidden by **Next set** toggle |
+| Gradient map (`#hud-gradient`) | Compact equal-height card: header (`Gradient map` kicker + title), meta line (step/time or climb/progress), and a crisp canvas 44/56/72 px high (Compact/Standard/Large): active workouts draw the mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker (`drawPowerProfile` compact mode); Free Ride draws the selected trail elevation profile with live rider marker (`drawElevationProfile`); hidden when idle/finished/unresolved, during a finished ride/workout, or when the **Gradient map** toggle is off; canvas `aria-label` summarizes progress/intervals. In Free Ride it widens into the main card beside the mini cam |
+| Cade live cam (`#hud-cade-canvas`) | Small equal-height card (124/150/178 px wide for Compact/Standard/Large → ~104×48 / ~126×58 / ~150×69 px canvas) with a `Cade live` header + current biome tag; 192×88 logical pixel canvas scaled with `image-rendering: pixelated`: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay; he only pedals while a workout is running or a Free Ride is riding with sensors online — paused/finished workouts, finished/closed Free Rides and offline sensors freeze him (crank/wheels/scroll/scene time frozen, no dust/wind/effort streaks) and he resumes on resume / `Ride again` / `Loop forever` / new ride |
+| Footer metrics + status (`#hud-footer`, `#hud-progress`) | Six equal compact tiles (Power, HR, Cadence, Speed, Dist, Incline) sharing the card border/radius/background, plus the status chip (trainer dot, Free Ride elapsed, `ready`/`ERG n W`/`free ride · trail`) aligned to the same height; footer disappears when metrics are off and the status line is hidden (active/finished workout), pausing/finishing shows `PAUSED` or the **WORKOUT/TRAIL COMPLETE** card |
 | Settings → Ride → Pop-out HUD | **HUD size** segmented control (`Compact` / `Standard` / `Large`) and **Gradient map**, **Cade live cam**, **Next set**, **Live metrics** toggles; persisted in `caferide.preferences.v1` and synced live to the open HUD |
-| Root layout hooks | `.hud[data-size]`, `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; compact scales padding/type/cam/metrics/gradient height, large enlarges target/next set/gradient map, hidden cards reflow Cade/metrics cleanly; reduced-motion disables HUD transitions and freezes time-driven cam/backdrop motion |
-| Electron window sizing | `hud-window.ts` allows narrower/taller bounds (min 320×56, max height 900) so Compact doesn't clip and Large/ramp/next/gradient cards fit; `ResizeObserver` + preference-triggered render keeps `hud:height` in sync |
+| Root layout hooks | `.hud[data-size]` (Compact 920px / Standard 1120px / Large 1280px target widths, scaled card padding, header height, type scale, canvas heights, cam width, metrics type), `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; hidden cards drop out of the flex row (no holes) and remaining cards grow up to proportional max-widths; `@media (max-width: 560px)` stacks metrics 3×2; reduced-motion disables HUD transitions and freezes time-driven cam/backdrop motion |
+| Electron window sizing | Pure `hud-layout.ts` owns presets (920×nominal 165 / 1120×195 / 1280×239 with all sections visible), visibility-aware height estimates, `HUD_WINDOW_MARGIN = 16`, work-area clamps (min 420×120, max height 640), first-pop-out top-right anchoring, restore-by-size, live preset resize and content-size fit. `hud-window.ts` uses these for creation, `applyPreset` and `setContentHeight`; `hud-session.ts` parses preferences, applies presets on `hud:show`/`hud:preferences`, and caches bounds with their size; the renderer's `ResizeObserver` keeps `hud:height` in sync with measured content |
 - **Pop-out HUD gradient map + biome Cade cam [implemented]:** pure selection/formatting
   lives in `app/hud-gradient.ts` (`resolveHudGradientMap` → `workout` / `route` / `none`)
   and `app/hud-biome.ts` (`resolveHudTrailId` / `resolveHudWorkoutTrailId`), with
@@ -1520,3 +1845,17 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Pop-out HUD lifecycle: **WORKOUT COMPLETE** / **TRAIL COMPLETE** states; auto-closes on workout stop / leaving Ride / returning to trail picker; route state + incline cached/cleared over IPC (`hud:ride-state`, `hud:incline`) | Implemented (`screens/ride.ts`, `screens/hud.ts`, `app/hud-state.ts`, Electron IPC) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |
 | 2026-12-24 | Physical trainer grade resistance via FTMS `0x11` simulation mode: locked `wind 0` / `Crr 0.005 (50)` / `Cw 0.21 (21)` constants, live trail grade only clamped ±20 %, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM` + trailing sim grade, ERG/workout priority, renderer `TrainerClient` eligibility/0.1 % + 500 ms throttle/≤1 Hz retry/release on picker/Home/finish, ERG pod `SIM · +x.x%` status | Implemented (`protocol/spec.json`, core protocol/client, `server/src/*`, `trainer-client.ts`, `pixel-trail.ts`, `free-ride-flow.ts`, `ride.ts`, `erg-pod-view.ts`); see `docs/plans/TRAINER_GRADE_RESISTANCE.md`; real-trainer feature bit 13 / weight validation remains |
+| 2026-12-25 | **General category relabelled Custom**: the uncategorized/custom-rider category (wire value `0`, internal key `general`, preset/legacy fallback) now displays as **Custom** with the blurb "Your own workouts and anything without a focused category" across the library sidebar, category badges/headers, creator Category select and search labels; the General section inside it remains `Custom`, and wire/store formats and the `WORKOUT_CATEGORY_GENERAL` constant are unchanged | Implemented (`packages/core/src/workout.ts`, tests, docs) |
+| 2026-12-25 | **Game mode equal-size workout cards**: the Game mode top HUD now places the current interval card and the Workout map card in two equal-width, stretched-height columns (`repeat(2, minmax(0, 1fr))`, `align-items: stretch`) instead of uneven 1.08fr/0.92fr columns, so their edges and heights align; the interval card centers its countdown/target block and the map keeps its per-set profile canvas with Next set pinned to the bottom edge. Responsive collapse below 880px is unchanged | Implemented (`styles/workout-game.css`, `tests/app/workout-game-layout.test.ts`, docs, README) |
+| 2026-12-25 | **Workout library section buttons + classic full list (simplified taxonomy)**: pruned the 25 subcategories to 15 sections (at most two per category) — single-section categories (Base / Endurance, Recovery, Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, General) render the category heading itself as one toggle button, while Sweet Spot and Threshold split into Classic Blocks (staircase/ramps folded in) + Over-Under, VO2 Max into Classic Intervals + Micro-intervals, and Climb / Gradient into Hills & Repeats (rolling hills + hill repeats) + Summit & Mixed (summits/descents + mixed ERG + SIM); all 33 presets still map via stable ids with category-guarded structural fallbacks for custom/legacy/edited workouts in pure `workout-subcategories.ts`. The earlier compact quick-start rows and per-section List mode wording are removed: sections start collapsed as accessible buttons (label, blurb, count, chevron, `aria-expanded`/`aria-controls`) and opening a button renders that section's workouts with the classic full `.workout-item` cards (profile, badges, description, meta, Start/Edit/Delete); one section opens at a time (accordion), the open section survives re-renders and live FTP re-rating while visible, closes when filtered away, and saving a workout opens its section. Category/difficulty/time filters, live counts, creator, active badge and wire/store layouts are unchanged | Superseded 2026-12-25 by the split-pane Explorer; originally implemented (`packages/core/src/workout-subcategories.ts`, `screens/workouts.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-subcategories.test.ts`, docs, README) |
+| 2026-12-25 | **No-nonsense workout cockpit + live Power × Heart Rate graph**: classic mode is reorganized into one compact panel (hero interval + power/cadence guidance, workout map + next, metrics dock, bottom graph) that fits ~1280×768 without scrolling; the metrics dock adds a live **Gradient** tile only for SIM steps (interpolated grade, ramp arrow/end, mini gauge, SIM badge) and hides it on ERG steps; a full-width canvas at the bottom overlays **Power and Heart Rate as filled volumes** colored per effort zone (power zones from stored FTP preference; HR bpm zones) over a rolling 3:00 window with sparse axes, current-value legend and zone chips, resetting per workout, freezing while paused, handling missing HR/stale samples, updating live (no rAF loop; skips hidden/paused redraws) and honoring reduced motion. Pure logic lives in `workout-live-chart.ts` / `workout-zones.ts` / `workout-gradient.ts` with unit tests; no "live" label, no protocol/store changes | Implemented (`screens/ride/workout-ride-view.ts`, `screens/ride.ts`, `components/{metric-card,workout-live-graph}.ts`, `app/{workout-live-chart,workout-zones,workout-gradient}.ts`, `styles/workout-ride.css`, tests, docs, README) |
+| 2026-12-25 | **No-nonsense cockpit Option 3 top strip, averages, crisp map, distinct graph series**: the top band is now one row of cards with all content centered in each card — the interval card (step chip + ERG/SIM mode badge, countdown, totals, progress bar), Power and Cadence guidance cards with enlarged targets (0.66rem/700 target line, 0.98rem/900 value, 0.82rem ramp end; SIM steps show only grade values like `+0.0% → +0.5%` with neutral `Power free` guidance, no SIM-grade captions on the metrics), and a header-less stats card (no "Ride stats"/"Live" header) of compact centered cells: Heart Rate, Speed and Distance readouts in row 1 (clean label/value/unit, no sparklines), Avg Watts + Avg Speed running averages in row 2 (`app/workout-averages.ts`, reset on new workout/Repeat/idle, ignores missing/invalid samples, `—` placeholder, 1-decimal km/h or mph), and on SIM steps a third equal Gradient cell showing only the label + live grade value (gauge, needle, SIM badge, ramp detail removed; cell hidden entirely on ERG). The old bottom metrics dock ("Metrics · From your sensors") is removed; the workout map canvas draws its labels in device-pixel space with pixel-snapped sizes and redraws on DPR changes for crisp 1×/2× output; the bottom **Power × Heart Rate** graph draws Power as zone-filled volume columns with a crisp solid top edge and Heart Rate as one bold continuous magenta line (`HR_LINE_COLOR` / `--wp-hr-line`) with a dark casing, no HR fill, a magenta legend swatch/value and a "Power zones" chip row; layout wraps below ~800px and fits without scrolling at 1280×768/700/650 and 1000×768/700 for ERG and SIM | Implemented (`screens/ride/workout-ride-view.ts`, `screens/ride.ts`, `components/{metric-card,power-profile,workout-live-graph}.ts`, `app/{workout-averages,workout-gradient,workout-zones}.ts`, `styles/workout-ride.css`, `tests/app/workout-cockpit-layout.test.ts`, `tests/app/workout-averages.test.ts`, `tests/app/workout-gradient.test.ts`, `tests/app/workout-zones.test.ts`, docs, README) |
+| 2026-12-25 | **Existing workout libraries gain the expanded sample catalog**: `workout_store.cpp` now writes a `V|2` seed-version header and migrates legacy `v1` files (the original three starter presets) once on load — appending the 15 newer classified presets, filling missing category/difficulty/description metadata on untouched legacy preset rows, preserving custom workouts, and leaving previously deleted legacy presets deleted; after the `V|2` save, deleting any preset persists on later loads | Implemented (`workout_store.cpp`, `workout_store.hpp`, `server/tests/unit_tests.cpp`, docs) |
+| 2026-12-25 | **Route gates locked to sliding terrain**: start, section and finish gantries (plus the checkered finish strip) now draw in one fractional anchor frame at `translate(gate.x, terrainLineY(terrainLine, gate.x))` instead of rounding left/right/centre baselines and `topY` in absolute screen coordinates each frame. Posts/plates reach the local terrain under their feet with fractional heights, banner/bunting/checkers use stable local rows, and the finish strip shares the gate frame — eliminating whole-pixel vertical bounce of start/finish lines on inclines and descents | Implemented (`renderer.ts`, `renderer.test.ts`) |
+| 2026-12-25 | **Workout classification & library filtering + 18-preset sample catalog**: persisted `category` (10 training categories + General), `difficulty` (Easy/Moderate/Hard/Extreme) and optional `description` for every workout (wire tail fields in `SAVE_WORKOUT`/`WORKOUT_LIST`, extended `W` store lines, legacy defaults General/Moderate/empty), creator metadata row (category/difficulty/focus) with validation, and keyboard-accessible library filter chips by category/difficulty/time (≤20 / 20–40 / 40–60 / 60+ min) grouping cards by category with badges, descriptions, live counts, clear-filters and empty-filter states. Seeded catalog grows from 3 to 18 presets (14 ERG with ramps, 3 SIM-gradient climbs/hills, 1 mixed ERG+SIM race simulation) keeping `preset-warmup`, `preset-threshold` and `preset-sweetspot` intact and covering every category, difficulty and duration bucket | Implemented (`packages/core/src/{workout,protocol}.ts`, `protocol/spec.json`, generated protocol, `server/include/{workout,workout_store,protocol}.hpp`, `server/src/{workout,workout_store,session}.cpp`, `screens/workouts.ts`, `screens/workouts/{workout-draft,workout-filters}.ts`, `styles/workouts.css`, `scripts/protocol_smoke.mjs`, tests, `docs/protocol.md`, `docs/WORKOUT_EXPERIENCE.md`, `README.md`) |
+| 2026-12-25 | **Workout variety catalog + version-aware seed v3 migration**: seeded catalog grows 18 → 33 presets (+15 v3: Ten-Minute Flush recovery, Cadence Drill Spin, 2 h Progressive Long Ride, Tempo With Surges, Sweet Spot 2x15 / Over-Under / Staircase, Threshold 2x20 / Ramps, VO2 4x4 / 40-20 Micros, Neuromuscular Sprints, Microbursts 2x8, SIM Mountain Up & Down, mixed Low-Cadence Grind), spanning 5–120 min with 27 ERG / 4 SIM / 2 mixed; store header is now `V|3` and every catalog preset carries `introduced_version` so v1 files gain v2 + v3 presets without resurrecting deleted legacy presets, v2 files gain only v3 presets (deleted v2 presets stay deleted; edited preset steps/metadata and custom workouts preserved), and v3 files are never re-seeded; stored preset difficulties are refreshed to the stricter 200 W reference labels | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, docs) |
+| 2026-12-25 | **FTP-aware, stricter difficulty labels**: `workoutEffort` / `effectiveWorkoutDifficulty` / `workoutEffortSummary` (core) compute duration-weighted avg %FTP, 4th-power IF-like intensity, peak %FTP and TSS-like load (hours × IF² × 100) from ERG targets/ramps, SIM grade estimates (clamp(58 + 7.5 × grade%, 30, 180)) and mixed steps; effective tier thresholds: Extreme when (load ≥ 90 and IF ≥ 0.85) or (IF ≥ 1.0 and load ≥ 75), Hard when load ≥ 40 or (peak ≥ 1.0 and load ≥ 25), Moderate when load ≥ 15 or (peak ≥ 0.85 and load ≥ 8), else Easy — with stored difficulty used only as a no-timed-steps fallback. Library cards, difficulty chips (with live facet counts), empty states and the creator preview use effective difficulty at the rider's stored FTP preference (no on-screen FTP banner) and re-rate live via `onPreferencesChange` when FTP changes in Settings; the creator's manual difficulty selector is replaced by a live auto readout and `withDerivedDifficulty` syncs stored difficulty on Save; wire/store layouts are unchanged | Implemented (`packages/core/src/{workout-effort,index}.ts`, `screens/workouts.ts`, `screens/workouts/{workout-filters,workout-draft}.ts`, `styles/workouts.css`, tests, docs) |
+| 2026-12-25 | **Wider, shorter pop-out HUD cockpit**: replaced the tall 580px-wide single-column HUD (Compact 580×361, Standard 580×436, Large 580×526 active workout) with a wide, short strip of aligned equal-height cards (Compact 920×~165, Standard 1120×~195, Large 1280×~239 active workout; content-driven height): shared card system (padding, 8px radius, 2px border, header row, type scale) across Step & timer, a **combined Target & Power** card (target + mode badge/ramp, live power, cadence strip in one container), compact Gradient map card (44/56/72px canvas), compact Next set card, and a small Cade live cam mini-card; full-width six-tile metrics footer + status chip; pure `hud-layout.ts` presets, visibility height estimates, work-area clamps, anchor/restore-by-size and live preset resize (`hud-window.ts`, `hud-session.ts`), responsive centered card wrapping on narrow displays; all visibility toggles, pause/resume, Free Ride, finished and reduced-motion behavior preserved | Implemented (`clients/desktop/electron/{hud-layout.ts,hud-window.ts,hud-session.ts}`, `screens/hud.ts`, `styles/hud.css`, `screens/settings.ts`, `tests/app/hud-layout.test.ts`, docs, README) |
+| 2026-12-25 | **Split-pane Explorer workout library (Option B)**: replaced the top chip-filter panel + category accordion with a two-pane Explorer — a 15.2rem sidebar (live case-insensitive token-prefix **Search workouts…**, **Categories** tree with count pills and teal active state, nested Classic Blocks / Over-Under / Micro-intervals / Hills & Repeats / Summit & Mixed section buttons for multi-section categories, and stacked accessible **Difficulty** / **Time** `<select>` rows with live FTP-aware difficulty counts) beside a max-65rem main pane (selected category title/blurb, live “Showing X of Y workouts” count, compact classic `.workout-item` cards with 140px profile strip, badges, description, nowrap meta segments, Start/Edit/Delete and active state, 0.6rem gaps, and an empty panel with a clear search/filters button). Pure `workout-explorer.ts` (`createDefaultExplorerState`, `searchTokens`, `workoutMatchesSearch`, `selectWorkoutExplorer`) handles search over names/ids, descriptions, category/section labels, effective difficulty, preset/custom tag, clock and ERG/SIM/mixed mode words, sidebar counts from search + difficulty + time, difficulty-option counts from search + time (ignoring difficulty), and selection fallback (explicit selection kept while non-empty; then a matching sibling section in the same category; then the first matching category/section in catalog order; zero matches keeps the selection and shows the empty state). Default view is **Sweet Spot → Classic Blocks** (3 cards, 33 total). Typing keeps focus/caret (persistent Explorer frame; only sidebar/pane contents re-render); saving clears search/filters and selects the saved workout's category/section, cancelling Edit keeps state, deleting falls back gracefully; FTP changes re-rate cards/counts/options live; responsive below 840px stacks the sidebar with a two-column category grid and side-by-side filters, collapsing to one column below 440px. Removed obsolete chip/accordion helpers, CSS and redundant category bucket param; `workout-subcategories.ts`, creator, protocol/backend and wire layout unchanged | Implemented (`screens/workouts.ts`, `screens/workouts/workout-explorer.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-explorer.test.ts`, `tests/app/workout-filters.test.ts`, `tests/app/workout-subcategories.test.ts`, docs, README) |
+| 2026-12-26 | **Roomier, wider No-nonsense cockpit with bigger targets**: the classic workout screen widens to `min(74rem, calc(100vw - 3rem))` (class `workout-standard-mode`, top bar aligned; Free Ride/game mode/Home/Workouts/Settings keep their widths); the hero strip grows to ~125px on desktop with taller centered stat cells, larger guidance targets (target line 0.66→0.72rem, value 0.98→1.2rem at weight 900, unit 0.74→0.86rem, ramp end 0.82→0.96rem; 1.14rem on ≤720px-tall windows), wider/taller map and graph canvases, and height tiers (≤790px, ≤720px, ≤670px) so 1280×768 (panel 1184×~629px ending ~715px, hero 124.8px), 1280×700, 1280×650 and 1000×768/700 fit with no scroll; the countdown row no longer wraps so pausing keeps the hero height stable, and the ≤800px wrapped layout is compacted to fit 760×768 without overflow | Implemented (`screens/ride.ts`, `styles/workout-ride.css`, `tests/app/workout-cockpit-layout.test.ts`, docs, README) |
+| 2026-12-26 | **Gradient climb catalog + seed v4 migration**: seeded catalog grows 33 → 38 presets with five new Climb / Gradient sessions (SIM Twin Peaks, Tempo Climbs 3x6, Rolling Descents and Staircase Summit plus mixed ERG+SIM Power Climbs), mapped into the existing Hills & Repeats (4) and Summit & Mixed (6) sections so the library keeps 15 sections; store header is `V|4` with per-preset `introduced_version` 4 so v1/v2 files gain newer presets, v3 files gain only the five new gradient presets, v4 files never re-seed, and deletions/edits/custom workouts are preserved | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, `packages/core/src/workout-subcategories.ts`, renderer tests, docs/README) |

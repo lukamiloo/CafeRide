@@ -213,10 +213,15 @@ function drawLandmarkSign(
 
 // Map-style route markers drawn in the world: a start arch, a district arch at
 // every section boundary, and a checkered finish gantry (with finish strip).
+// The caller has already translated into the gate's single fractional anchor
+// frame at (anchorX, anchorY), where local y = 0 is the terrain under the gate
+// centre, so every rect below is an integer local pixel that glides together
+// with the world instead of snapping to absolute rounded screen rows.
 function drawGate(
   ctx: Ctx,
   b: Biome,
-  x: number,
+  anchorX: number,
+  anchorY: number,
   style: GateStyle,
   terrainLine: readonly SceneTerrainPoint[],
 ): void {
@@ -224,23 +229,26 @@ function drawGate(
   const height = 58;
   const bannerH = 12;
   const postW = 3;
-  const cx = Math.round(x);
-  const lx = Math.round(x - halfW);
-  const rx = Math.round(x + halfW) - postW;
-  // Posts plant on the world-anchored terrain curve under their own feet.
-  const baseL = Math.round(terrainLineY(terrainLine, lx + postW / 2));
-  const baseR = Math.round(terrainLineY(terrainLine, rx + postW / 2));
-  const baseC = Math.round(terrainLineY(terrainLine, cx));
-  const topY = Math.round((baseL + baseR) / 2) - height;
+  const lx = -halfW;
+  const rx = halfW - postW;
+  // Post feet follow the world-anchored terrain curve under each post's own
+  // global x, expressed fractionally in the anchor frame (1px embedded so the
+  // plates/posts never float on a climb or descent).
+  const embed = 1;
+  const footL = terrainLineY(terrainLine, anchorX + lx + postW / 2) - anchorY + embed;
+  const footR = terrainLineY(terrainLine, anchorX + rx + postW / 2) - anchorY + embed;
+  // Stable local height for the banner/top above the anchor ground.
+  const topY = -height;
 
-  // Checkered strip across the road surface (finish only).
+  // Checkered strip across the road surface (finish only), planted on the
+  // terrain under the gate centre in the same rigid anchor frame.
   if (style === "finish") {
     for (let row = 0; row < 3; row++) {
       for (let col = 0; col < 2; col++) {
         px(
           ctx,
-          cx - 4 + col * 4,
-          baseC + 2 + row * 4,
+          -4 + col * 4,
+          2 + row * 4,
           4,
           4,
           (row + col) % 2 === 0 ? "#f1e4cf" : "#101624",
@@ -251,12 +259,16 @@ function drawGate(
 
   // Posts anchored on the terrain curve.
   const stripe = style === "finish" ? "#f1e4cf" : style === "start" ? "#f6c85f" : b.accent;
-  px(ctx, lx, topY, postW, baseL - topY, "#101624");
-  px(ctx, rx, topY, postW, baseR - topY, "#101624");
-  px(ctx, lx + 1, topY + 3, 1, Math.max(0, baseL - topY - 4), stripe);
-  px(ctx, rx + 1, topY + 3, 1, Math.max(0, baseR - topY - 4), stripe);
-  px(ctx, lx - 3, baseL - 2, 9, 2, "#0b1019");
-  px(ctx, rx - 3, baseR - 2, 9, 2, "#0b1019");
+  px(ctx, lx, topY, postW, footL - topY, "#101624");
+  px(ctx, rx, topY, postW, footR - topY, "#101624");
+  px(ctx, lx + 1, topY + 3, 1, Math.max(0, footL - topY - 4), stripe);
+  px(ctx, rx + 1, topY + 3, 1, Math.max(0, footR - topY - 4), stripe);
+  // Base plates ride at the fractional foot height: paint them directly so
+  // px()'s local rounding cannot step them against the smoothly sliding post
+  // and terrain contact.
+  ctx.fillStyle = "#0b1019";
+  ctx.fillRect(lx - 3, footL - 2, 9, 2);
+  ctx.fillRect(rx - 3, footR - 2, 9, 2);
 
   // Banner board.
   const bx = lx - 1;
@@ -463,13 +475,14 @@ function drawRouteGates(
   terrainLine: readonly SceneTerrainPoint[],
 ): void {
   for (const gate of gates) {
-    // Draw gate art on integer pixels but translate by the fractional part so
-    // the arch glides smoothly as it scrolls past.
-    const baseX = Math.round(gate.x);
-    const fractionalX = gate.x - baseX;
+    // One fractional anchor frame per gate at (gate.x, terrain under the gate
+    // centre): posts, banner, bunting and finish strip all glide together with
+    // the world curve, with no per-frame absolute Y rounding to make the
+    // gantry or strip bounce on inclines.
+    const anchorY = terrainLineY(terrainLine, gate.x);
     ctx.save();
-    if (fractionalX !== 0) ctx.translate(fractionalX, 0);
-    drawGate(ctx, b, baseX, gate.style, terrainLine);
+    ctx.translate(gate.x, anchorY);
+    drawGate(ctx, b, gate.x, anchorY, gate.style, terrainLine);
     ctx.restore();
   }
 }

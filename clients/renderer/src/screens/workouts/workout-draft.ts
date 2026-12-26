@@ -2,8 +2,16 @@
 // DOM-free and immutable so both editor modes (data entry + drag & drop) and
 // the unit tests operate on the same draft transformations.
 import {
+  DEFAULT_RIDER_FTP_W,
+  MAX_WORKOUT_DESCRIPTION_LEN,
   WORKOUT_STEP_MODE_ERG,
   WORKOUT_STEP_MODE_SIM,
+  isValidWorkoutCategory,
+  isValidWorkoutDifficulty,
+  normalizeWorkoutCategory,
+  normalizeWorkoutDifficulty,
+  workoutClassification,
+  workoutEffort,
   workoutStepMode,
   isSimStep,
   type Workout,
@@ -13,6 +21,7 @@ import {
 export const MAX_STEPS = 100;
 export const MAX_NAME_LEN = 48;
 export const MAX_LABEL_LEN = 32;
+export const MAX_DESCRIPTION_LEN = MAX_WORKOUT_DESCRIPTION_LEN;
 export const MIN_DURATION_S = 1;
 export const MAX_DURATION_S = 3600;
 export const MAX_POWER_W = 2000;
@@ -40,6 +49,12 @@ export type DraftStepInput = Partial<Omit<DraftStep, "id">>;
 export interface WorkoutDraft {
   id: string;
   name: string;
+  /** WORKOUT_CATEGORY_* classification (defaults to General). */
+  category: number;
+  /** WORKOUT_DIFFICULTY_* classification (defaults to Moderate). */
+  difficulty: number;
+  /** Short optional focus/outcome text. */
+  description: string;
   steps: DraftStep[];
   nextStepId: number;
 }
@@ -193,13 +208,17 @@ export function createDraft(): WorkoutDraft {
   return {
     id: "",
     name: "",
+    category: normalizeWorkoutCategory(undefined),
+    difficulty: normalizeWorkoutDifficulty(undefined),
+    description: "",
     steps: [makeStep("s1")],
     nextStepId: 2,
   };
 }
 
-// Load an existing workout into the editor draft. Old ERG-only workouts and
-// steps without grade fields normalize to ERG with 0 grades.
+// Load an existing workout into the editor draft. Old ERG-only workouts,
+// steps without grade fields and workouts without classification metadata
+// normalize to ERG / 0 grades / General / Moderate / empty description.
 export function draftFromWorkout(workout: Workout): WorkoutDraft {
   const steps: DraftStep[] = workout.steps.map((s, i) => ({
     id: `s${i + 1}`,
@@ -212,20 +231,28 @@ export function draftFromWorkout(workout: Workout): WorkoutDraft {
     endGradeCentiPct: s.endGradeCentiPct ?? s.startGradeCentiPct ?? 0,
     targetCadenceRpm: s.targetCadenceRpm ?? 0,
   }));
+  const meta = workoutClassification(workout);
   return {
     id: workout.id,
     name: workout.name,
+    category: meta.category,
+    difficulty: meta.difficulty,
+    description: meta.description,
     steps,
     nextStepId: steps.length + 1,
   };
 }
 
-// Serialize the draft to the wire/backend Workout shape. Name is trimmed as
-// the backend requires; every step carries explicit mode + grade fields.
+// Serialize the draft to the wire/backend Workout shape. Name and description
+// are trimmed as the backend requires; every step carries explicit mode +
+// grade fields, and classification metadata travels with the workout.
 export function toWorkout(draft: WorkoutDraft): Workout {
   return {
     id: draft.id,
     name: draft.name.trim(),
+    category: normalizeWorkoutCategory(draft.category),
+    difficulty: normalizeWorkoutDifficulty(draft.difficulty),
+    description: draft.description.trim(),
     steps: draft.steps.map((s) => ({
       label: s.label,
       durationS: s.durationS,
@@ -241,6 +268,34 @@ export function toWorkout(draft: WorkoutDraft): Workout {
 
 export function setDraftName(draft: WorkoutDraft, name: string): WorkoutDraft {
   return { ...draft, name };
+}
+
+export function setDraftCategory(draft: WorkoutDraft, category: number): WorkoutDraft {
+  return { ...draft, category: normalizeWorkoutCategory(category) };
+}
+
+export function setDraftDifficulty(draft: WorkoutDraft, difficulty: number): WorkoutDraft {
+  return { ...draft, difficulty: normalizeWorkoutDifficulty(difficulty) };
+}
+
+// The creator no longer offers a free-form difficulty picker: the stored
+// difficulty written on Save is derived from the draft's steps relative to the
+// rider's FTP, so saved metadata matches the FTP-aware library label. With no
+// timed steps the existing (validated) draft difficulty is kept as fallback.
+export function withDerivedDifficulty(
+  draft: WorkoutDraft,
+  ftpW: number = DEFAULT_RIDER_FTP_W,
+): WorkoutDraft {
+  const difficulty = workoutEffort(
+    { steps: draft.steps, difficulty: draft.difficulty },
+    ftpW,
+  ).difficulty;
+  if (difficulty === draft.difficulty) return draft;
+  return { ...draft, difficulty };
+}
+
+export function setDraftDescription(draft: WorkoutDraft, description: string): WorkoutDraft {
+  return { ...draft, description };
 }
 
 export function addStep(draft: WorkoutDraft, overrides: DraftStepInput = {}, at?: number): WorkoutDraft {
@@ -409,7 +464,13 @@ export function summarizeDraft(draft: WorkoutDraft): WorkoutSummary {
   return summarizeSteps(draft.steps);
 }
 
-export type DraftIssuePath = "name" | "steps" | "step";
+export type DraftIssuePath =
+  | "name"
+  | "category"
+  | "difficulty"
+  | "description"
+  | "steps"
+  | "step";
 
 export interface DraftValidationIssue {
   path: DraftIssuePath;
@@ -421,6 +482,12 @@ function isForbiddenText(value: string): boolean {
   return FORBIDDEN_TEXT.test(value);
 }
 
+// The backend limits stored strings by UTF-8 byte length; mirror that here so
+// non-ASCII descriptions fail inline before Save.
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
 export function validateDraftIssues(draft: WorkoutDraft): DraftValidationIssue[] {
   const issues: DraftValidationIssue[] = [];
   const name = draft.name.trim();
@@ -430,6 +497,25 @@ export function validateDraftIssues(draft: WorkoutDraft): DraftValidationIssue[]
     issues.push({ path: "name", message: "Name is too long (max 48)." });
   } else if (isForbiddenText(name)) {
     issues.push({ path: "name", message: "Name cannot contain | or newlines." });
+  }
+
+  if (!isValidWorkoutCategory(draft.category)) {
+    issues.push({ path: "category", message: "Choose a valid workout category." });
+  }
+  if (!isValidWorkoutDifficulty(draft.difficulty)) {
+    issues.push({ path: "difficulty", message: "Choose a valid difficulty." });
+  }
+  const description = draft.description.trim();
+  if (utf8ByteLength(description) > MAX_DESCRIPTION_LEN) {
+    issues.push({
+      path: "description",
+      message: "Description is too long (max 160).",
+    });
+  } else if (isForbiddenText(description)) {
+    issues.push({
+      path: "description",
+      message: "Description cannot contain | or newlines.",
+    });
   }
 
   if (draft.steps.length < 1) {

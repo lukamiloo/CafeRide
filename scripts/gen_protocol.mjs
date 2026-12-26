@@ -50,6 +50,8 @@ function cppLines(spec) {
     ["Workout statuses", "workoutStatuses", "uint8_t", false],
     ["Workout pause reasons", "workoutPauseReasons", "uint8_t", false],
     ["Workout step modes", "workoutStepModes", "uint8_t", false],
+    ["Workout categories", "workoutCategories", "uint8_t", false],
+    ["Workout difficulties", "workoutDifficulties", "uint8_t", false],
   ];
 
   for (const [heading, key, underlying, isMessage] of groups) {
@@ -88,6 +90,8 @@ function tsLines(spec) {
     ["Metric codes", spec.enums.metrics],
     ["Workout statuses and pause reasons", { ...spec.enums.workoutStatuses, ...spec.enums.workoutPauseReasons }],
     ["Workout step modes", spec.enums.workoutStepModes],
+    ["Workout categories", spec.enums.workoutCategories],
+    ["Workout difficulties", spec.enums.workoutDifficulties],
   ];
 
   for (const [heading, entries] of groups) {

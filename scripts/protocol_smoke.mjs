@@ -66,6 +66,10 @@ const WS_FINISHED = enumValue("workoutStatuses", "WORKOUT_STATUS_FINISHED");
 const ERR_WORKOUT_ACTIVE = enumValue("errorCodes", "ERR_WORKOUT_ACTIVE");
 const MODE_STEP_ERG = enumValue("workoutStepModes", "WORKOUT_STEP_MODE_ERG");
 const MODE_STEP_SIM = enumValue("workoutStepModes", "WORKOUT_STEP_MODE_SIM");
+const CATEGORY_GENERAL = enumValue("workoutCategories", "WORKOUT_CATEGORY_GENERAL");
+const CATEGORY_MIXED = enumValue("workoutCategories", "WORKOUT_CATEGORY_MIXED");
+const DIFFICULTY_MODERATE = enumValue("workoutDifficulties", "WORKOUT_DIFFICULTY_MODERATE");
+const DIFFICULTY_HARD = enumValue("workoutDifficulties", "WORKOUT_DIFFICULTY_HARD");
 
 // ---- frame helpers --------------------------------------------------------
 function frame(type, payload = new Uint8Array(0)) {
@@ -135,11 +139,26 @@ function saveWorkoutPayload(workout) {
     pushI16(p, s.endGradeCentiPct ?? s.startGradeCentiPct ?? 0);
     pushStr(p, s.label);
   }
+  // Optional trailing classification block (omitted when all defaults, so
+  // legacy-shape payloads stay byte-identical). Older servers ignore it.
+  const category = workout.category ?? CATEGORY_GENERAL;
+  const difficulty = workout.difficulty ?? DIFFICULTY_MODERATE;
+  const description = workout.description ?? "";
+  if (
+    category !== CATEGORY_GENERAL ||
+    difficulty !== DIFFICULTY_MODERATE ||
+    description.length > 0
+  ) {
+    p.push(category & 0xff);
+    p.push(difficulty & 0xff);
+    pushStr(p, description);
+  }
   return new Uint8Array(p);
 }
 
 function parseWorkoutList(buf) {
   const count = buf[3];
+  const end = 3 + (buf[1] | (buf[2] << 8));
   let off = 4;
   const readStr = () => {
     const n = buf[off++];
@@ -182,6 +201,22 @@ function parseWorkoutList(buf) {
       });
     }
     out.push({ id, name, steps });
+  }
+  // Additive trailing classification block: meta_count:u8, then per workout
+  // category:u8, difficulty:u8, description string. Legacy frames lack it.
+  if (off < end) {
+    const metaCount = buf[off++];
+    for (let i = 0; i < metaCount; i++) {
+      if (off + 2 > end) break;
+      const category = buf[off++];
+      const difficulty = buf[off++];
+      if (off >= end) break;
+      const n = buf[off++];
+      if (off + n > end) break;
+      const description = dec.decode(buf.subarray(off, off + n));
+      off += n;
+      if (out[i]) out[i] = { ...out[i], category, difficulty, description };
+    }
   }
   return out;
 }
@@ -424,6 +459,9 @@ ws.onopen = () => {
     const workout = {
       id: "",
       name: createdName,
+      category: CATEGORY_MIXED,
+      difficulty: DIFFICULTY_HARD,
+      description: "Smoke mixed session",
       steps: [
         {
           label: "Flat",
@@ -721,7 +759,29 @@ function evaluate() {
     initialList.some((w) => w.id.startsWith("preset-")),
     `${initialList.length} workout(s)`
   );
+  check(
+    "WORKOUT_LIST presets carry classification metadata",
+    initialList.some(
+      (w) =>
+        w.id.startsWith("preset-") &&
+        typeof w.category === "number" &&
+        typeof w.difficulty === "number" &&
+        typeof w.description === "string" &&
+        w.description.length > 0
+    ),
+    `${new Set(initialList.map((w) => w.category)).size} categories`
+  );
   check("SAVE_WORKOUT created the workout", !!savedCreated && savedCreated.steps.length === 3);
+  check(
+    "created workout round-tripped classification metadata",
+    !!savedCreated &&
+      savedCreated.category === CATEGORY_MIXED &&
+      savedCreated.difficulty === DIFFICULTY_HARD &&
+      savedCreated.description === "Smoke mixed session",
+    savedCreated
+      ? `cat=${savedCreated.category} diff=${savedCreated.difficulty} desc=${savedCreated.description}`
+      : "missing"
+  );
   if (savedCreated) {
     const [a, b, c] = savedCreated.steps;
     check(

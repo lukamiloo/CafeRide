@@ -526,7 +526,10 @@
   white-space: nowrap;
 }
 
-/* Top HUD: interval panel + workout profile */
+/* Top HUD: current interval panel + workout map as one matched pair of cards.
+   Both share the same column width (repeat(2, 1fr)) and stretch to the same
+   row height, so the Workout map reads as the same size as the current set box
+   with aligned top, bottom and side edges over the world. */
 .wg-hud-top {
   position: absolute;
   top: 2.1rem;
@@ -534,9 +537,9 @@
   right: 0.7rem;
   z-index: 3;
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.55rem;
-  align-items: start;
+  align-items: stretch;
   pointer-events: none;
 }
 .wg-panel {
@@ -549,7 +552,11 @@
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
 }
-.wg-workout { border-left: 0.22rem solid var(--wg-effort); }
+.wg-workout {
+  display: flex;
+  flex-direction: column;
+  border-left: 0.22rem solid var(--wg-effort);
+}
 .wg-workout-head {
   display: flex;
   align-items: baseline;
@@ -602,6 +609,7 @@
   text-overflow: ellipsis;
 }
 .wg-hero {
+  flex: 1 1 auto;
   display: flex;
   align-items: stretch;
   gap: 0.55rem;
@@ -613,6 +621,9 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  /* Vertically centred so the countdown, totals and bar sit balanced inside
+     the card's matched height beside the taller Workout map. */
+  justify-content: center;
   gap: 0.12rem;
 }
 .wg-countdown {
@@ -726,6 +737,9 @@
   flex-direction: column;
   gap: 0.2rem;
 }
+/* If the interval card is ever the taller one (e.g. wrapped totals or a ramp
+   range line), keep the map at the top and pin Next set to the bottom edge. */
+.wg-profile-card .wg-next { margin-top: auto; }
 .wg-profile-head {
   display: flex;
   align-items: baseline;
