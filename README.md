@@ -90,6 +90,9 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-25
 
+- **Game mode, perfectly lined up** — in Game mode the current interval card and the
+  Workout map card are now the same size, sharing equal widths and heights across the
+  top of the game view with aligned edges.
 - **A tidier workout library** — all 33 sessions now sit behind clean **section
   buttons** under each training category. Most categories are a single one-tap
   section (Base / Endurance, Recovery, Tempo, Sprint / Anaerobic, Mixed / Race,
