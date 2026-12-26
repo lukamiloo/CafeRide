@@ -1,6 +1,6 @@
 # User Accounts, Progress & Bike Locker — Architecture Plan
 
-> **Status:** Phase 1 Steps 1–5 implemented — local SQLite ride-history store + typed IPC bridge (Step 1), self-hosted Supabase schema/RLS scaffold (Step 2), local Bike Locker shell with History / Progress and Rider views (Step 3), the main-process Supabase auth foundation with the encrypted session store and Bike Locker Account tab (Step 4), and cloud ride sync: main-process upload with retry queue, paginated download/merge, account-scoped History and sync status/controls in History and Account (Step 5). Profile/rider sync, gear/appearance/friends/leaderboards and Strava pending.
+> **Status:** Phase 1 Steps 1–5 implemented and verified — local SQLite ride-history store + typed IPC bridge (Step 1), self-hosted Supabase schema/RLS scaffold (Step 2), local Bike Locker shell with History / Progress and Rider views (Step 3), the main-process Supabase auth foundation with the encrypted session store and Bike Locker Account tab (Step 4), and cloud ride sync: main-process upload with retry queue, paginated download/merge, account-scoped History and sync status/controls in History and Account (Step 5). **Emergency checkpoint (2026-12-26):** current `home+user` build is green (847 tests, builds pass); the partially-implemented Step 6 Gear/cloud-sync WIP is parked on branch `wip/step6-gear` (`4288e43`) after an emergency revert (`33dfca3`). Profile/rider sync, gear/appearance/friends/leaderboards and Strava remain pending; see §17 emergency checkpoint notes.
 > **Updated:** 2026-12-26  
 > **Scope:** Account system, saved ride stats/history, Bike Locker (rider/gear/customization), friends & leaderboards, Strava upload, and the architectural hooks for later sync/realtime features.
 
@@ -595,6 +595,9 @@ Watch-outs:
 | 2026-12-26 | **Step 5 download/merge is paginated by `started_at`/`id` and never clobbers dirty local rides** | Own rows are fetched with `.eq("user_id", me).order("started_at", desc).order("id", desc).range(...)`, 200 per page up to 5 000 rows per pass. Cloud-only rides insert with `origin='cloud'`, `upload_state='synced'`, `synced_at`, `cloud_updated_at` and a UUID PK and never create queue rows. Existing rows: local soft-deleted tombstone wins (skip), other owner/unowned skip, `upload_state='local'` skip, `pending`/`failed` skip (local work wins), `synced` updates only when the cloud `updated_at` is newer or the local cloud revision is unknown/equal-unknown; same/older is a no-op. Cloud rows are summaries only; there are no cloud tombstones yet, so local soft-deletes are not propagated and cloud deletes are not observed. Gear links are kept only if the cloud gear id exists locally. |
 | 2026-12-26 | **Step 5 local SQLite migration v2 is additive: `origin`, `cloud_updated_at`, `synced_at`, `claimed_at`** | New columns default `origin='local'` and NULL timestamps plus two partial/simple indexes; v1 databases upgrade in place without losing rides or queue rows (fixture-tested). `ActivityService.setViewer` scopes `list/get/count/stats`; `LocalActivity` gains the four provenance fields; History provenance labels cloud copies "Synced from cloud" and synced local rides "On this device · synced to cloud". |
 | 2026-12-26 | **Step 5 UI adds a subtle History sync strip + Sync now and an Account Ride sync row without fake states** | Signed out / no bridge: History strip reads "Saved on this device" with no action; signed in shows "Synced · just now", "Syncing…", "N rides waiting to upload", "Offline · N rides waiting to upload" or "N rides couldn't upload" with Sync now / Retry sync disabled while syncing. A sync that goes syncing → non-syncing, or an account change, reloads History without restart; empty state clears stale ride DOM. Account shows a "Ride sync" detail row, last-synced/pending detail, Sync now/Retry sync and a manual-failure alert; without a sync bridge it says "Unavailable in this build" and hides the action. Copy updated to reflect ride sync (rider details/gear still local). |
+| 2026-12-26 | **Emergency checkpoint: Step 6 gear WIP parked, green build restored on `home+user`** | The interrupted Step 6 gear/cloud-sync WIP was committed as-is (`4288e43`) and then reverted in a new commit (`33dfca3`, `Revert "Start Bike Locker gear management and cloud sync (WIP)"`) because the checkpoint failed typecheck (`tests/app/gear-view.test.ts` errors) and 10 tests; the original work is preserved on branch `wip/step6-gear` at `4288e43` for continuation. Current `home+user` HEAD builds cleanly: renderer `tsc --noEmit`, 66 test files / 847 tests, renderer build, desktop build, `npm run protocol:check`. Gear remains unimplemented on the working branch; resume Step 6 from `wip/step6-gear` or redo with tests/E2E/docs. |
+| 2026-12-26 | **Local build environment note: stale `build/CMakeCache.txt` after repo relocation** | The repository folder was moved (iCloud Documents sync) to a path containing spaces and a typographic apostrophe, so the existing `build/CMakeCache.txt` pointed at the old source directory and `./scripts/dev.sh` aborted during CMake configure before npm/Electron steps. Deleting `build/` fixed it; `BACKEND_ARGS="--mock" ./scripts/dev.sh` then built backend/renderer/desktop and launched the app successfully; renderer/decktop npm tests/builds also run cleanly from the new path. If moving the repo again, remove `build/` once (or keep the repo in a simple path without spaces). No source/config changes were needed. |
+
 ---
 
 ## 17. Implementation Progress
@@ -1029,3 +1032,31 @@ Scope delivered: while signed in, completed local rides upload automatically to 
 3. Should gear links upload now as `gear_id: null` (current) or wait until gear sync and then backfill cloud gear references? Same question for per-activity visibility.
 4. Do we want speed columns added to cloud `activities` instead of the `summary_json` extension, and should cloud history download be incremental (`updated_at > last`) rather than re-paging up to 5 000 rows?
 5. Should exhausted/permanently failed rides auto-retry on app restart/focus with a reset budget, or always wait for manual Sync now? Should there be a status/activity log in Account instead of only counts?
+
+---
+
+## 18. Emergency Checkpoint — Green Build Restored & Step 6 WIP Parked (2026-12-26)
+
+**Current branch state (`home+user`, not pushed):**
+
+- `33dfca3` — `Revert "Start Bike Locker gear management and cloud sync (WIP)"` (current green HEAD)
+- `4288e43` — `Start Bike Locker gear management and cloud sync (WIP)` (parked WIP; preserved on branch `wip/step6-gear`)
+- Prior verified commits: `232d1b1` cloud ride sync, `b12b08e` auth/Account tab, `ab33db2` Bike Locker History/Rider, `0fd9fc4` Supabase CLI ignore, `cf50aa4` Supabase schema/RLS/Oracle scaffold, `adf644f` CafeRide naming, `953c4f7` local ride history, `d4d7317` architecture plan.
+
+**Why the revert:** after committing the interrupted Step 6 WIP as-is, the checkpoint did not build cleanly — `tests/app/gear-view.test.ts` had 2 TypeScript errors and 10 failing tests (stale expectations/missing UI controls relative to the WIP `gear-view.ts`). To provide a checkpoint where the app builds/runs reliably, the WIP was reverted on `home+user`; the full WIP remains available on `wip/step6-gear` (`4288e43`) to finish later.
+
+**Verified green build at `33dfca3`:**
+
+- Renderer `npx tsc --noEmit` — passed
+- Renderer `npm test` — **66 test files / 847 tests passed**
+- Renderer `npm run build` — passed
+- Desktop `npm run build` — passed
+- Root `npm run protocol:check` — passed
+- Runtime launch: `BACKEND_ARGS="--mock" ./scripts/dev.sh` — backend :9002, Vite :5173 and Electron started and connected (after clearing stale `build/` CMake cache; see below)
+
+**Build-environment note:** the repo folder was relocated (iCloud Documents sync) to a path containing spaces and a typographic apostrophe (`Documents/Documents - Luka’s MacBook Pro/dev/C++/CafeRide`). The previous `build/CMakeCache.txt` still referenced `/Users/lukamilosevic/Documents/dev/C++/CafeRide`, so `dev.sh` failed at `cmake -S ... -B ...` with "CMakeCache.txt directory ... is different". Removing `build/` let CMake reconfigure; no source changes were needed. Recommendation: keep the repo in a simple path without spaces/apostrophes and remove `build/` after any move.
+
+**What is parked on `wip/step6-gear` (`4288e43`):** local `gear-contract.ts` / `gear-service.ts` / `gear-runtime.ts` and `gear-bridge.ts`; Gear tab `gear-model.ts` / `gear-view.ts` + CSS additions; gear rows/user scoping/migration work in local-store; sync-service/client/mapping extensions for gear upload/download ordering and activity gear links; gear unit/view/sync tests. Still needed to finish Step 6: fix stale `gear-view.test.ts` expectations and complete missing controls/behaviors (`#locker-gear-default`, retire/reactivate toggle, delete confirm action, sync strip wiring), run full renderer/desktop tests/builds, Electron E2E against local Supabase (guest/local gear, claim/upload, device 2 download, default gear on rides, account isolation), and docs updates. Alternative: redo Step 6 fresh from `33dfca3` using the WIP branch as reference.
+
+**Resume order:** Step 6 Gear (local + cloud, hydration on rides, mileage) → Step 7 rider profile cloud sync + Appearance colour customization (in-game) → Step 8 Friends + leaderboards/privacy opt-out UI → Step 9 Strava upload-only → later Apple Sign In, raw streams, GPX import/TrainingPeaks.
+
