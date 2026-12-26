@@ -51,29 +51,24 @@ function ruleBody(source: string, selector: string): string {
 }
 
 describe("Bike Locker section registry", () => {
-  it("exposes the implemented History, Rider, Gear and Account sections, History first", () => {
-    expect(LOCKER_SECTIONS.map((section) => section.id)).toEqual(["history", "rider", "gear", "account"]);
-    expect(LOCKER_SECTIONS.map((section) => section.title)).toEqual(["History", "Rider", "Gear", "Account"]);
+  it("exposes only the implemented History, Rider and Account sections, History first", () => {
+    expect(LOCKER_SECTIONS.map((section) => section.id)).toEqual(["history", "rider", "account"]);
+    expect(LOCKER_SECTIONS.map((section) => section.title)).toEqual(["History", "Rider", "Account"]);
     expect(LOCKER_SECTIONS[0]?.hint).toBe("Rides & progress");
     expect(LOCKER_SECTIONS[1]?.hint).toBe("Profile, FTP & units");
-    expect(LOCKER_SECTIONS[2]?.hint).toBe("Bikes, mileage & defaults");
-    expect(LOCKER_SECTIONS[3]?.hint).toBe("Sign in & cloud sync");
+    expect(LOCKER_SECTIONS[2]?.hint).toBe("Sign in & cloud sync");
     expect(DEFAULT_LOCKER_SECTION).toBe("history");
     expect(isLockerSectionId("account")).toBe(true);
-    expect(isLockerSectionId("gear")).toBe(true);
-    expect(isLockerSectionId("appearance")).toBe(false);
+    expect(isLockerSectionId("gear")).toBe(false);
     expect(isLockerSectionId(null)).toBe(false);
   });
 
-  it("ships Gear and Account from the registry while Appearance stays unrendered (no dead tabs)", () => {
-    for (const dead of ["Appearance"]) {
+  it("ships Account from the registry while Gear / Appearance stay unrendered (no dead tabs)", () => {
+    for (const dead of ["Gear", "Appearance"]) {
       expect(lockerTs).not.toContain(`>${dead}<`);
       expect(lockerTs).not.toContain(`"${dead.toLowerCase()}"`);
       expect(historyViewTs).not.toContain(`${dead} tab`);
     }
-    expect(lockerTs).toContain("new GearView()");
-    expect(lockerTs).toContain("gearPanel.appendChild(this.gear.el)");
-    expect(lockerTs).toContain("this.gear.dispose()");
     // Tabs and panels are generated from the registry, not hard-coded copies.
     expect(lockerTs).toContain("LOCKER_SECTIONS.map(");
     expect(lockerTs).toContain('role="tablist"');
@@ -131,9 +126,7 @@ describe("Bike Locker shell screen", () => {
     expect(onShow).toContain("void this.history.refresh()");
     expect(onShow).toContain('this.activeSection === "rider"');
     expect(onShow).toContain('this.activeSection === "history"');
-    expect(onShow).toContain('this.activeSection === "gear"');
     expect(onShow).toContain('this.activeSection === "account"');
-    expect(onShow).toContain("this.gear.onShow()");
     expect(onShow).toContain("this.account.onShow()");
     expect(lockerTs).toContain('window.addEventListener("focus", this.onWindowFocus)');
     expect(lockerTs).toContain("this.history.refreshIfStale(3000)");
@@ -413,8 +406,7 @@ describe("Account tab + auth bridge contract", () => {
     expect(desktopMainTs).toContain("syncRuntime?.handleAuthState(state)");
     expect(desktopMainTs).toContain("syncRuntime = registerSyncIpc({");
     expect(desktopMainTs).toContain("authService: authRuntime.service");
-    expect(desktopMainTs).toContain("activityService.setViewer(userId)");
-    expect(desktopMainTs).toContain("gearService.setViewer(userId)");
+    expect(desktopMainTs).toContain("onViewerChange: (userId) => activityService.setViewer(userId)");
     expect(desktopMainTs).toContain("win.webContents.send(SYNC_CHANNELS.statusChanged, status)");
     expect(desktopMainTs).toContain("syncRuntime?.notifyActivityRecorded()");
     expect(desktopMainTs).toContain("syncRuntime?.dispose()");
@@ -431,13 +423,11 @@ describe("Account tab + auth bridge contract", () => {
     // Uploads upsert on the UUID primary key and always scope reads to user_id.
     expect(syncClientTs).toContain('upsert(rows, { onConflict: "id" })');
     expect(syncClientTs).toContain('.eq("user_id", userId)');
-    expect(syncClientTs).toContain("safeOffset(offset) + safeLimit(limit) - 1");
+    expect(syncClientTs).toContain('.range(safeOffset, safeOffset + safeLimit - 1)');
     expect(syncMappingTs).not.toMatch(/from ["']electron["']/);
-    // Activity IPC records for the active viewer (filling the default gear when
-    // the summary has none) and History scopes reads.
+    // Activity IPC records for the active viewer and History scopes reads.
     expect(activityServiceTs).toContain("setViewer(userId: string | null)");
-    expect(activityServiceTs).toContain("store.getDefaultGear(this.getViewer())");
-    expect(activityServiceTs).toContain("{ userId: this.viewerUserId }");
+    expect(activityServiceTs).toContain("store.recordActivity(payload, { userId: this.viewerUserId })");
     expect(activityServiceTs).toContain("store.listActivities(normalized.value, viewer)");
     expect(activityServiceTs).toContain("store.activityStats(this.getViewer())");
   });
@@ -459,8 +449,8 @@ describe("Account tab + auth bridge contract", () => {
     expect(accountViewTs).toContain("Your account");
     expect(accountViewTs).toContain("Signed in");
     expect(accountViewTs).toContain("Sign out");
-    expect(accountViewTs).toContain("Ride history and gear sync to your account while you're signed in.");
-    expect(accountViewTs).toContain("Sign in to back up your rides and gear to your account.");
+    expect(accountViewTs).toContain("Ride history syncs to your account while you're signed in.");
+    expect(accountViewTs).toContain("Sign in to back up your rides to your account.");
     expect(accountViewTs).toContain('data-account-sync-status');
     expect(accountViewTs).toContain('data-account-sync-detail');
     expect(accountViewTs).toContain('data-account-action="sync-now"');
@@ -557,150 +547,5 @@ describe("Bike Locker styles", () => {
     expect(lockerCss).toContain(".account-sync {");
     expect(lockerCss).toContain(".account-sync-detail {");
     expect(lockerCss).toContain(".account-sync-btn {");
-  });
-});
-
-describe("Gear tab + local gear bridge contract", () => {
-  const repoFile = (relative: string): string =>
-    readFileSync(path.resolve(here, "../../../..", relative), "utf8");
-  const gearViewTs = src("screens/bike-locker/gear-view.ts");
-  const gearModelTs = src("screens/bike-locker/gear-model.ts");
-  const gearBridgeTs = src("app/gear-bridge.ts");
-  const historyViewTsLatest = src("screens/bike-locker/history-view.ts");
-  const preloadTs = repoFile("clients/desktop/electron/preload.ts");
-  const hudContractTs = repoFile("clients/desktop/electron/hud-contract.ts");
-  const gearContractTs = repoFile("clients/desktop/electron/gear-contract.ts");
-  const gearServiceTs = repoFile("clients/desktop/electron/gear-service.ts");
-  const gearRuntimeTs = repoFile("clients/desktop/electron/gear-runtime.ts");
-  const desktopMainTs = repoFile("clients/desktop/electron/main.ts");
-  const sectionsTs = src("screens/bike-locker/sections.ts");
-
-  it("exposes a typed, sandbox-safe gear bridge from preload with no secrets or supabase in renderer code", () => {
-    expect(sectionsTs).toContain('{ id: "gear", title: "Gear", hint: "Bikes, mileage & defaults" }');
-    expect(gearContractTs).toContain('list: "gear:list"');
-    expect(gearContractTs).toContain('save: "gear:save"');
-    expect(gearContractTs).toContain('remove: "gear:remove"');
-    expect(gearContractTs).toContain('setDefault: "gear:set-default"');
-    expect(gearContractTs).toContain("interface CaferideGearBridge");
-    expect(preloadTs).toContain('const CH_GEAR_LIST: GearChannel = "gear:list";');
-    expect(preloadTs).toContain('const CH_GEAR_SAVE: GearChannel = "gear:save";');
-    expect(preloadTs).toContain('const CH_GEAR_REMOVE: GearChannel = "gear:remove";');
-    expect(preloadTs).toContain('const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";');
-    expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SAVE, input)");
-    expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SET_DEFAULT, id)");
-    expect(preloadTs).toContain("gear,\n};");
-    expect(hudContractTs).toContain("gear: CaferideGearBridge;");
-    expect(gearBridgeTs).toContain("window.caferide?.gear ?? null");
-    expect(gearViewTs).not.toMatch(/@supabase|safeStorage|ipcRenderer|refresh_token|access_token|service_role/i);
-    expect(gearModelTs).not.toMatch(/localStorage|sessionStorage/);
-    // Main owns validation, SQLite and sync queueing; IPC never throws.
-    expect(gearRuntimeTs).toContain("ipcMain.handle(GEAR_CHANNELS.save");
-    expect(gearRuntimeTs).toContain("ipcMain.handle(GEAR_CHANNELS.setDefault");
-    expect(gearRuntimeTs).toContain("hooks.onChanged?.()");
-    expect(gearServiceTs).toContain("openLocalActivityStore");
-    expect(gearServiceTs).toContain("store.saveGear(");
-    expect(gearServiceTs).toContain("store.setDefaultGear(");
-    expect(gearServiceTs).toContain("store.removeGear(");
-    expect(gearServiceTs).toContain('code: "not_found"');
-    expect(desktopMainTs).toContain("const gearService = new GearService();");
-    expect(desktopMainTs).toContain("registerGearIpc(gearService, {");
-    expect(desktopMainTs).toContain("syncRuntime?.notifyGearChanged()");
-    expect(desktopMainTs).toContain("unregisterGearIpc();");
-  });
-
-  it("renders accessible gear states, form controls and safe text-only content", () => {
-    expect(gearViewTs).toContain("Loading your gear…");
-    expect(gearViewTs).toContain("Gear lives in the desktop app");
-    expect(gearViewTs).toContain("Couldn't load your gear");
-    expect(gearViewTs).toContain("Try again");
-    expect(gearViewTs).toContain("No gear yet");
-    expect(gearViewTs).toContain("Add gear");
-    expect(gearViewTs).toContain("data-gear-form");
-    expect(gearViewTs).toContain('data-gear-view="loading"');
-    expect(gearViewTs).toContain('data-gear-view="unavailable"');
-    expect(gearViewTs).toContain('data-gear-view="error"');
-    expect(gearViewTs).toContain('data-gear-view="content"');
-    expect(gearViewTs).toContain('data-gear-empty');
-    expect(gearViewTs).toContain('data-gear-list');
-    expect(gearViewTs).toContain("data-gear-sync-text");
-    expect(gearViewTs).toContain('role="alert"');
-    expect(gearViewTs).toContain('role="status" aria-live="polite"');
-    expect(gearViewTs).toContain('aria-busy');
-    expect(gearViewTs).toContain('aria-pressed');
-    expect(gearViewTs).toContain('aria-invalid');
-    expect(gearViewTs).toContain("novalidate");
-    // Accessible labels + fields for the add/edit form.
-    for (const id of [
-      "locker-gear-name",
-      "locker-gear-brand",
-      "locker-gear-model",
-      "locker-gear-color",
-    ]) {
-      expect(gearViewTs).toContain(`for="${id}"`);
-    }
-    expect(gearViewTs).toContain('for="locker-gear-name"');
-    expect(gearViewTs).toContain("data-gear-kind");
-    expect(gearViewTs).toContain("data-gear-swatches");
-    expect(gearViewTs).toContain("data-gear-default");
-    expect(gearViewTs).toContain("data-gear-retired");
-    expect(gearViewTs).toContain('data-gear-action="save"');
-    expect(gearViewTs).toContain('data-gear-action="cancel"');
-    // Two-step inline delete confirmation + default/retire actions.
-    expect(gearViewTs).toContain('"confirm-delete"');
-    expect(gearViewTs).toContain('"cancel-delete"');
-    expect(gearViewTs).toContain('dataset.gearAction = action');
-    expect(gearViewTs).toContain('confirm.dataset.gearConfirm = "true"');
-    expect(gearViewTs).toContain("gear-swatch");
-    expect(gearViewTs).toContain("gear-mileage-value");
-    expect(gearViewTs).toContain("gearMileageText(gear, this.units, 1)");
-    // User-entered values are written with textContent, never injected as HTML.
-    expect(gearViewTs).toContain("name.textContent = gear.name");
-    expect(gearViewTs).toContain("kindBadge.textContent = gearKindLabel(gear.kind)");
-    expect(gearViewTs).not.toMatch(/innerHTML\s*\+?=\s*[^`]*\$\{gear\./);
-    // Sync strip + units refresh + auth scope change are wired.
-    expect(gearViewTs).toContain("gearSyncModel({");
-    expect(gearViewTs).toContain("localSyncBridge()");
-    expect(gearViewTs).toContain("localAuthBridge()");
-    expect(gearViewTs).toContain("localGearBridge()");
-    expect(gearViewTs).toContain("onPreferencesChange((prefs) => {");
-    expect(gearViewTs).toContain("this.units = prefs.units;");
-    expect(gearViewTs).toContain("this.pendingDeleteId = null;");
-    expect(gearViewTs).toContain("this.closeForm(true);");
-  });
-
-  it("shows the linked gear name in History ride detail via the gear bridge", () => {
-    expect(historyViewTsLatest).toContain("localGearBridge()");
-    expect(historyViewTsLatest).toContain("this.gearNames.get(activity.gearId)");
-    expect(historyViewTsLatest).toContain("rideDetail(activity, this.units, gearName)");
-    expect(historyViewTsLatest).toContain("refreshGearNames()");
-    expect(historyModelTs).toContain('{ label: "Gear", value: activity.gearId !== null && linkedGear ? linkedGear : EMPTY_VALUE }');
-  });
-
-  it("styles the Gear cards, form, swatches and responsive layout", () => {
-    expect(lockerCss).toContain(".gear { max-width: 42rem; margin: 0 auto; }");
-    expect(lockerCss).toContain(".gear-card {");
-    expect(lockerCss).toContain(".gear-card.is-default");
-    expect(lockerCss).toContain(".gear-card.is-retired");
-    expect(lockerCss).toContain(".gear-swatch {");
-    expect(lockerCss).toContain(".gear-swatch.is-none");
-    expect(lockerCss).toContain(".gear-badge--default");
-    expect(lockerCss).toContain(".gear-badge--retired");
-    expect(lockerCss).toContain(".gear-kind[data-kind=\"trainer\"]");
-    expect(lockerCss).toContain(".gear-mileage-value {");
-    expect(lockerCss).toContain(".gear-confirm {");
-    expect(lockerCss).toContain(".gear-form-grid {");
-    expect(lockerCss).toContain(".gear-swatch-btn[aria-pressed=\"true\"]");
-    expect(lockerCss).toContain(".gear-swatch-btn:focus-visible");
-    expect(lockerCss).toContain(".gear-check input:focus-visible");
-    expect(lockerCss).toContain(".gear-toggles {");
-    expect(lockerCss).toContain(".gear-action--danger");
-    const mobile = atRuleBody(lockerCss, "@media (max-width: 680px)");
-    expect(mobile).toContain(".gear-form-grid { grid-template-columns: 1fr; }");
-    expect(mobile).toContain(".gear-toggles { grid-template-columns: 1fr; }");
-    expect(mobile).toContain(".gear-add-btn { width: 100%; }");
-    const narrow = atRuleBody(lockerCss, "@media (max-width: 420px)");
-    expect(narrow).toContain(".gear-action { flex: 1 1 auto; }");
-    const reduced = atRuleBody(lockerCss, "@media (prefers-reduced-motion: reduce)");
-    expect(reduced).toContain(".gear-swatch-btn { transition: none; }");
   });
 });

@@ -865,7 +865,6 @@ describe("ride list view models", () => {
       { label: "Finished", value: "Dec 20, 2026 · 07:42" },
       { label: "Completion", value: "Completed" },
       { label: "Source", value: "CafeRide" },
-      { label: "Gear", value: "—" },
       { label: "Distance", value: "From route" },
       { label: "Elevation", value: "From route" },
       { label: "Saved", value: "On this device" },

@@ -5,7 +5,6 @@
 
 import type { CaferideActivitiesBridge } from "./activity-contract";
 import type { CaferideAuthBridge } from "./auth-contract";
-import type { CaferideGearBridge } from "./gear-contract";
 import type { CaferideSyncBridge } from "./sync-contract";
 
 export const HUD_CHANNELS = {
@@ -84,8 +83,6 @@ export interface CaferideBridge {
   auth: CaferideAuthBridge;
   // Cloud ride-sync status/controls (status is counts + generic messages only).
   sync: CaferideSyncBridge;
-  // Local Bike Locker gear CRUD/default (validated + owner-scoped in main).
-  gear: CaferideGearBridge;
 }
 
 export interface CaferideHudBridge {

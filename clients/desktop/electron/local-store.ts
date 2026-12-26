@@ -23,12 +23,7 @@ import {
   type SyncOperation,
   type SyncQueueEntry,
 } from "./activity-contract";
-import {
-  decideActivityMerge,
-  decideGearMerge,
-  type MappedCloudActivity,
-  type MappedCloudGear,
-} from "./sync-mapping";
+import { decideActivityMerge, type MappedCloudActivity } from "./sync-mapping";
 
 type SqliteValue = string | number | bigint | null | Uint8Array;
 
@@ -74,19 +69,6 @@ export class LocalStoreValidationError extends Error {
 
 export function isLocalStoreValidationError(error: unknown): error is LocalStoreValidationError {
   return error instanceof LocalStoreValidationError;
-}
-
-// Visible-to-viewer lookups fail with this when the row is missing, belongs to
-// another account/scope, or is a pending-delete tombstone.
-export class LocalStoreNotFoundError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "LocalStoreNotFoundError";
-  }
-}
-
-export function isLocalStoreNotFoundError(error: unknown): error is LocalStoreNotFoundError {
-  return error instanceof LocalStoreNotFoundError;
 }
 
 // Resolve Electron's `node:sqlite` through the runtime builtin hook so the
@@ -257,37 +239,6 @@ export const LOCAL_MIGRATIONS: readonly LocalMigration[] = [
       CREATE INDEX idx_activities_origin ON activities (origin);
     `,
   },
-  {
-    version: 3,
-    name: "gear_sync_metadata",
-    sql: `
-      ALTER TABLE gear ADD COLUMN brand TEXT NULL;
-      ALTER TABLE gear ADD COLUMN model TEXT NULL;
-      ALTER TABLE gear ADD COLUMN color TEXT NULL;
-      ALTER TABLE gear ADD COLUMN user_id TEXT NULL;
-      ALTER TABLE gear ADD COLUMN origin TEXT NOT NULL DEFAULT 'local'
-        CHECK (origin IN ('local', 'cloud'));
-      ALTER TABLE gear ADD COLUMN upload_state TEXT NOT NULL DEFAULT 'pending'
-        CHECK (upload_state IN ('local', 'pending', 'synced', 'failed'));
-      ALTER TABLE gear ADD COLUMN cloud_updated_at TEXT NULL;
-      ALTER TABLE gear ADD COLUMN synced_at TEXT NULL;
-      ALTER TABLE gear ADD COLUMN claimed_at TEXT NULL;
-      ALTER TABLE gear ADD COLUMN deleted_at TEXT NULL;
-
-      -- One default per owner scope (each account, plus the unclaimed guest
-      -- scope). COALESCE keeps the guest scope (user_id NULL) unique too.
-      DROP INDEX idx_gear_single_default;
-      CREATE UNIQUE INDEX idx_gear_single_default_per_owner
-        ON gear (COALESCE(user_id, '')) WHERE is_default = 1;
-
-      CREATE INDEX idx_gear_user ON gear (user_id);
-      CREATE INDEX idx_gear_user_upload ON gear (user_id, upload_state)
-        WHERE deleted_at IS NULL;
-      CREATE INDEX idx_gear_origin ON gear (origin);
-      CREATE INDEX idx_activities_gear_id ON activities (gear_id)
-        WHERE gear_id IS NOT NULL;
-    `,
-  },
 ];
 
 export const LATEST_LOCAL_SCHEMA_VERSION =
@@ -448,56 +399,8 @@ const INSERT_SYNC_QUEUE_SQL = `
   ON CONFLICT(entity_type, entity_id, operation) DO NOTHING
 `;
 
-const GEAR_RAW_COLUMNS = `id, user_id, name, kind, brand, model, color,
-  is_default, appearance_json, mileage_m, retired_at, origin, upload_state,
-  cloud_updated_at, synced_at, claimed_at, created_at, updated_at, deleted_at`;
-
-// Gear reads derive total mileage + ride count from linked, non-deleted rides
-// (local and cloud-downloaded) so mileage updates as soon as a ride is
-// recorded or synced, without a denormalized counter to keep in step.
-const GEAR_SELECT_SQL = `
-  SELECT g.id, g.user_id, g.name, g.kind, g.brand, g.model, g.color,
-         g.is_default, g.appearance_json, g.mileage_m, g.retired_at,
-         g.origin, g.upload_state, g.cloud_updated_at, g.synced_at,
-         g.claimed_at, g.created_at, g.updated_at, g.deleted_at,
-         COALESCE((
-           SELECT SUM(a.distance_m) FROM activities a
-           WHERE a.gear_id = g.id AND a.deleted_at IS NULL
-         ), 0) AS total_mileage_m,
-         (
-           SELECT COUNT(*) FROM activities a
-           WHERE a.gear_id = g.id AND a.deleted_at IS NULL
-         ) AS ride_count
-  FROM gear g`;
-
-const INSERT_GEAR_SQL = `
-  INSERT INTO gear (${GEAR_RAW_COLUMNS})
-  VALUES (${GEAR_RAW_COLUMNS.split(",").map(() => "?").join(", ")})
-`;
-
-const UPDATE_GEAR_SQL = `
-  UPDATE gear SET
-    name = ?,
-    kind = ?,
-    brand = ?,
-    model = ?,
-    color = ?,
-    is_default = ?,
-    appearance_json = ?,
-    mileage_m = ?,
-    retired_at = ?,
-    upload_state = ?,
-    updated_at = ?,
-    deleted_at = NULL
-  WHERE id = ?
-`;
-
-const INSERT_GEAR_QUEUE_SQL = `
-  INSERT INTO sync_queue
-    (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
-  VALUES ('gear', ?, ?, '{}', 0, NULL, NULL, ?)
-  ON CONFLICT(entity_type, entity_id, operation) DO NOTHING
-`;
+const GEAR_COLUMNS = `id, name, kind, is_default, appearance_json, mileage_m,
+  retired_at, created_at, updated_at`;
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : String(value ?? "");
@@ -536,10 +439,6 @@ function asUploadState(value: unknown): ActivityUploadState {
   return value === "local" || value === "pending" || value === "synced" || value === "failed"
     ? value
     : DEFAULT_UPLOAD_STATE;
-}
-
-function isUploadState(value: unknown): value is ActivityUploadState {
-  return value === "local" || value === "pending" || value === "synced" || value === "failed";
 }
 
 function requireUuid(value: string, field: string): string {
@@ -590,62 +489,18 @@ function mapGearRow(row: Record<string, unknown>): LocalGear {
   const kind = row.kind;
   return {
     id: asString(row.id),
-    userId: asOptionalString(row.user_id),
     name: asString(row.name),
     kind:
       kind === "bike" || kind === "shoes" || kind === "trainer" || kind === "other"
         ? kind
         : "bike",
-    brand: asOptionalString(row.brand),
-    model: asOptionalString(row.model),
-    color: asOptionalString(row.color),
     isDefault: asNumber(row.is_default) === 1,
     appearance: parseJsonObject(row.appearance_json),
     mileageM: asNumber(row.mileage_m),
-    totalMileageM: asNumber(row.total_mileage_m),
-    rideCount: asNumber(row.ride_count),
     retiredAt: asOptionalString(row.retired_at),
-    origin: row.origin === "cloud" ? "cloud" : "local",
-    uploadState: asUploadState(row.upload_state),
-    cloudUpdatedAt: asOptionalString(row.cloud_updated_at),
-    syncedAt: asOptionalString(row.synced_at),
-    claimedAt: asOptionalString(row.claimed_at),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
-    deletedAt: asOptionalString(row.deleted_at),
   };
-}
-
-// Owner scoping for gear mirrors account privacy: signed out only the guest
-// scope (unclaimed, local-origin) is visible; signed in only that account's
-// gear. undefined = unscoped (sync worker / repository tests).
-function gearScope(viewer: ActivityViewer | undefined): ActivityScopeSql {
-  // Unscoped repository/sync reads include pending-delete tombstones; list and
-  // default queries always exclude them explicitly.
-  if (!viewer) return { where: "1 = 1", params: [] };
-  const owner = viewer.userId === null ? null : normalizeUuid(viewer.userId);
-  if (!owner) {
-    return { where: "g.deleted_at IS NULL AND g.user_id IS NULL AND g.origin = 'local'", params: [] };
-  }
-  return { where: "g.deleted_at IS NULL AND g.user_id = ?", params: [owner] };
-}
-
-function normalizeOwnerId(value: string): string {
-  const owner = normalizeUuid(value);
-  if (!owner) throw new LocalStoreValidationError("userId must be a UUID.");
-  return owner;
-}
-
-// SQL fragment matching one owner scope (account uuid or the guest scope).
-function gearOwnerWhere(ownerId: string | null): { where: string; params: SqliteValue[] } {
-  return ownerId === null
-    ? { where: "user_id IS NULL", params: [] }
-    : { where: "user_id = ?", params: [ownerId] };
-}
-
-function toNullableOwner(value: string | null | undefined): string | null {
-  if (value === undefined || value === null) return null;
-  return normalizeOwnerId(value);
 }
 
 function mapSyncQueueRow(row: Record<string, unknown>): SyncQueueEntry {
@@ -741,49 +596,9 @@ export interface EnqueueSyncResult {
 }
 
 export interface GearListOptions {
-  // `listGear()` returns every visible row (default first, then active, then
-  // retired); pass includeRetired: false for picker-style lists.
+  // Active gear only by default? `listGear()` returns every row (default
+  // first); pass includeRetired: false for picker-style lists.
   includeRetired?: boolean;
-  // Same viewer scoping as History: omitted = unscoped (sync/repository
-  // tests), { userId: null } = signed-out guest scope, { userId: uuid } = one
-  // account's own gear.
-  viewer?: ActivityViewer;
-}
-
-export interface GearUpsertOptions {
-  // Owner for new rows (omitted/null = guest scope). On update the existing
-  // owner always wins; passing a different owner is rejected.
-  userId?: string | null;
-  uploadState?: ActivityUploadState;
-  origin?: "local" | "cloud";
-  cloudUpdatedAt?: string | null;
-  syncedAt?: string | null;
-}
-
-export interface DueGearUpload {
-  gear: LocalGear;
-  attempts: number;
-}
-
-export interface CompleteGearUploadResult {
-  applied: boolean;
-  firstSync: boolean;
-}
-
-export interface RecordGearUploadFailureInput {
-  userId: string;
-  gearId: string;
-  operation: "upsert" | "delete";
-  expectedUpdatedAt: string;
-  attempts: number;
-  nextAttemptAt: string | null;
-  lastError: string;
-  failed: boolean;
-  nowIso?: string;
-}
-
-export interface ReconcileGearDeletesResult {
-  deleted: number;
 }
 
 export class LocalActivityStore {
@@ -1024,401 +839,90 @@ export class LocalActivityStore {
 
   // ---- Gear ----------------------------------------------------------------
 
-  // Low-level validated write (repository primitive; no sync queue entries).
-  // New rows default to `pending`/`local`; updates keep the existing owner,
-  // origin, cloud revision and upload state unless options override them.
-  // Enforces one default per owner scope, clears/reassigns the default when
-  // retiring the default gear, and never lets retired gear stay default.
-  upsertGear(input: unknown, options: GearUpsertOptions = {}): LocalGear {
+  upsertGear(input: unknown): LocalGear {
     const normalized = normalizeGearInput(input);
     if (!normalized.ok) throw new LocalStoreValidationError(normalized.error);
     const gear = normalized.value;
-    const requestedOwner = toNullableOwner(options.userId);
-    if (options.uploadState !== undefined && !isUploadState(options.uploadState)) {
-      throw new LocalStoreValidationError("uploadState is invalid.");
-    }
-    if (options.origin !== undefined && options.origin !== "local" && options.origin !== "cloud") {
-      throw new LocalStoreValidationError("origin is invalid.");
-    }
     const now = this.nowIso();
+    const appearanceJson = JSON.stringify(gear.appearance);
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const existing = this.findGearRow(gear.id);
-      if (existing && options.userId !== undefined && existing.userId !== requestedOwner) {
-        throw new LocalStoreValidationError("Gear belongs to another owner.");
+      const existing = this.db.prepare("SELECT id FROM gear WHERE id = ?").get(gear.id);
+      if (gear.isDefault) {
+        this.db
+          .prepare("UPDATE gear SET is_default = 0, updated_at = ? WHERE is_default = 1 AND id <> ?")
+          .run(now, gear.id);
       }
-      const ownerId = existing ? existing.userId : requestedOwner;
-      const uploadState = options.uploadState ?? existing?.uploadState ?? "pending";
-      const origin = options.origin ?? existing?.origin ?? "local";
-      const cloudUpdatedAt =
-        options.cloudUpdatedAt !== undefined ? options.cloudUpdatedAt : existing?.cloudUpdatedAt ?? null;
-      const syncedAt = options.syncedAt !== undefined ? options.syncedAt : existing?.syncedAt ?? null;
-      const nowRetired = gear.retiredAt !== null;
-      const wasDefault = existing?.isDefault === true;
-      let isDefault = gear.isDefault && !nowRetired;
-      if (isDefault) this.clearOtherDefaults(ownerId, gear.id, now);
-
       if (!existing) {
         this.db
-          .prepare(INSERT_GEAR_SQL)
+          .prepare(
+            `INSERT INTO gear (${GEAR_COLUMNS})
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
           .run(
             gear.id,
-            ownerId,
             gear.name,
             gear.kind,
-            gear.brand,
-            gear.model,
-            gear.color,
-            isDefault ? 1 : 0,
-            JSON.stringify(gear.appearance),
+            gear.isDefault ? 1 : 0,
+            appearanceJson,
             gear.mileageM,
             gear.retiredAt,
-            origin,
-            uploadState,
-            cloudUpdatedAt,
-            syncedAt,
-            null,
             now,
             now,
-            null,
           );
       } else {
-        if (nowRetired) isDefault = false;
-        this.db
-          .prepare(UPDATE_GEAR_SQL)
-          .run(
-            gear.name,
-            gear.kind,
-            gear.brand,
-            gear.model,
-            gear.color,
-            isDefault ? 1 : 0,
-            JSON.stringify(gear.appearance),
-            gear.mileageM,
-            gear.retiredAt,
-            uploadState,
-            now,
-            gear.id,
-          );
-      }
-
-      // Retiring (or deleting) the current default promotes the oldest active
-      // gear of the same owner so new rides keep getting a default; retired
-      // gear can never remain the default.
-      if (existing && wasDefault && nowRetired) {
-        this.promoteDefaultAfterLoss(ownerId, gear.id, now);
-      }
-
-      const row = this.selectGearRow(gear.id);
-      this.db.exec("COMMIT");
-      if (!row) throw new Error("Upserted gear could not be read back.");
-      return row;
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  // UI/service write: creates (client UUID preserved) or edits gear within the
-  // viewer's scope, keeps the single-default invariant, promotes a new default
-  // when the default is retired, and queues one gear upsert for cloud sync.
-  saveGear(
-    input: unknown,
-    viewer: ActivityViewer,
-    options: { uploadState?: ActivityUploadState } = {},
-  ): LocalGear {
-    const normalized = normalizeGearInput(input);
-    if (!normalized.ok) throw new LocalStoreValidationError(normalized.error);
-    const gear = normalized.value;
-    const viewerOwner = viewer.userId === null ? null : normalizeOwnerId(viewer.userId);
-    if (options.uploadState !== undefined && !isUploadState(options.uploadState)) {
-      throw new LocalStoreValidationError("uploadState is invalid.");
-    }
-    const now = this.nowIso();
-
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const existing = this.findGearRow(gear.id);
-      if (existing) this.requireWritableGear(existing, viewerOwner);
-      const ownerId = existing ? existing.userId : viewerOwner;
-      const nowRetired = gear.retiredAt !== null;
-      const wasDefault = existing?.isDefault === true;
-      const isDefault = gear.isDefault && !nowRetired;
-      if (isDefault) this.clearOtherDefaults(ownerId, gear.id, now);
-
-      const uploadState: ActivityUploadState = existing
-        ? (options.uploadState ?? (existing.uploadState === "local" ? "local" : "pending"))
-        : (options.uploadState ?? "pending");
-
-      if (!existing) {
-        this.db
-          .prepare(INSERT_GEAR_SQL)
-          .run(
-            gear.id,
-            ownerId,
-            gear.name,
-            gear.kind,
-            gear.brand,
-            gear.model,
-            gear.color,
-            isDefault ? 1 : 0,
-            JSON.stringify(gear.appearance),
-            gear.mileageM,
-            gear.retiredAt,
-            "local",
-            uploadState,
-            null,
-            null,
-            null,
-            now,
-            now,
-            null,
-          );
-      } else {
-        this.db
-          .prepare(UPDATE_GEAR_SQL)
-          .run(
-            gear.name,
-            gear.kind,
-            gear.brand,
-            gear.model,
-            gear.color,
-            isDefault ? 1 : 0,
-            JSON.stringify(gear.appearance),
-            existing.mileageM,
-            gear.retiredAt,
-            uploadState,
-            now,
-            gear.id,
-          );
-      }
-
-      if (uploadState === "local") {
-        this.deleteGearQueueRows(gear.id);
-      } else {
-        this.queueGearUpsert(gear.id, now);
-      }
-
-      if (existing && wasDefault && nowRetired) {
-        this.promoteDefaultAfterLoss(ownerId, gear.id, now);
-      }
-
-      const row = this.selectGearRow(gear.id);
-      this.db.exec("COMMIT");
-      if (!row) throw new Error("Saved gear could not be read back.");
-      return row;
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  // Makes one visible, non-retired gear item the single default of its owner
-  // scope and queues it for sync (the cloud applies the switch through the
-  // set_default_gear RPC so the previous cloud default is cleared atomically).
-  setDefaultGear(id: string, viewer: ActivityViewer): LocalGear {
-    const gearId = requireUuid(id, "gearId");
-    const viewerOwner = viewer.userId === null ? null : normalizeOwnerId(viewer.userId);
-    const now = this.nowIso();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const existing = this.findGearRow(gearId);
-      if (!existing) throw new LocalStoreNotFoundError("Gear not found.");
-      this.requireWritableGear(existing, viewerOwner);
-      if (existing.retiredAt !== null) {
-        throw new LocalStoreValidationError("Retired gear can't be the default.");
-      }
-      if (existing.isDefault) {
-        const unchanged = this.selectGearRow(gearId);
-        this.db.exec("COMMIT");
-        if (!unchanged) throw new Error("Gear could not be read back.");
-        return unchanged;
-      }
-      this.clearOtherDefaults(existing.userId, gearId, now);
-      const uploadState = existing.uploadState === "local" ? "local" : "pending";
-      this.db
-        .prepare(
-          `UPDATE gear SET is_default = 1, upload_state = ?, updated_at = ? WHERE id = ?`,
-        )
-        .run(uploadState, now, gearId);
-      if (uploadState === "local") this.deleteGearQueueRows(gearId);
-      else this.queueGearUpsert(gearId, now);
-      const row = this.selectGearRow(gearId);
-      this.db.exec("COMMIT");
-      if (!row) throw new Error("Gear could not be read back.");
-      return row;
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  // Deletes gear within the viewer's scope. Rides linked to it are unlinked
-  // immediately (gear_id -> NULL, mirroring the FK ON DELETE SET NULL). Guest
-  // (never-uploaded) gear is hard-deleted; account gear becomes a hidden
-  // tombstone and a cloud delete is queued so other devices drop it too. If
-  // the deleted item was the default, the oldest active gear is promoted.
-  removeGear(id: string, viewer: ActivityViewer): { id: string } {
-    const gearId = requireUuid(id, "gearId");
-    const viewerOwner = viewer.userId === null ? null : normalizeOwnerId(viewer.userId);
-    const now = this.nowIso();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const existing = this.findGearRow(gearId);
-      if (!existing) throw new LocalStoreNotFoundError("Gear not found.");
-      this.requireWritableGear(existing, viewerOwner);
-
-      this.db.prepare("UPDATE activities SET gear_id = NULL WHERE gear_id = ?").run(gearId);
-
-      if (existing.userId === null) {
-        // Guest gear has never left this device: remove it outright.
-        this.db.prepare("DELETE FROM gear WHERE id = ?").run(gearId);
-        this.deleteGearQueueRows(gearId);
-      } else {
-        const uploadState: ActivityUploadState = existing.uploadState === "local" ? "local" : "pending";
         this.db
           .prepare(
             `UPDATE gear SET
-               is_default = 0,
-               upload_state = ?,
-               updated_at = ?,
-               deleted_at = ?
+               name = ?,
+               kind = ?,
+               is_default = ?,
+               appearance_json = ?,
+               mileage_m = ?,
+               retired_at = ?,
+               updated_at = ?
              WHERE id = ?`,
           )
-          .run(uploadState, now, now, gearId);
-        if (uploadState === "local") {
-          this.deleteGearQueueRows(gearId);
-          this.db.prepare("DELETE FROM gear WHERE id = ?").run(gearId);
-        } else {
-          this.queueGearDelete(gearId, now);
-        }
-        if (existing.isDefault) this.promoteDefaultAfterLoss(existing.userId, gearId, now);
+          .run(
+            gear.name,
+            gear.kind,
+            gear.isDefault ? 1 : 0,
+            appearanceJson,
+            gear.mileageM,
+            gear.retiredAt,
+            now,
+            gear.id,
+          );
       }
+      const row = this.db
+        .prepare(`SELECT ${GEAR_COLUMNS} FROM gear WHERE id = ?`)
+        .get(gear.id);
       this.db.exec("COMMIT");
-      return { id: gearId };
+      if (!row) throw new Error("Upserted gear could not be read back.");
+      return mapGearRow(row);
     } catch (error) {
-      this.rollbackQuietly();
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback failures; keep the original error.
+      }
       throw error;
     }
   }
 
   listGear(options: GearListOptions = {}): LocalGear[] {
     const includeRetired = options.includeRetired ?? true;
-    const scope = gearScope(options.viewer);
     const rows = this.db
       .prepare(
-        `${GEAR_SELECT_SQL}
-         WHERE ${scope.where} AND g.deleted_at IS NULL AND (? = 1 OR g.retired_at IS NULL)
-         ORDER BY g.is_default DESC, (g.retired_at IS NULL) DESC, g.name COLLATE NOCASE ASC, g.id ASC`,
+        `SELECT ${GEAR_COLUMNS}
+         FROM gear
+         WHERE (? = 1 OR retired_at IS NULL)
+         ORDER BY is_default DESC, (retired_at IS NULL) DESC, name COLLATE NOCASE ASC, id ASC`,
       )
-      .all(...scope.params, includeRetired ? 1 : 0);
+      .all(includeRetired ? 1 : 0);
     return rows.map(mapGearRow);
   }
-
-  getGear(id: string, viewer?: ActivityViewer): LocalGear | null {
-    const gearId = normalizeUuid(id);
-    if (!gearId) return null;
-    const scope = gearScope(viewer);
-    const row = this.db
-      .prepare(`${GEAR_SELECT_SQL} WHERE g.id = ? AND ${scope.where}`)
-      .get(gearId, ...scope.params);
-    return row ? mapGearRow(row) : null;
-  }
-
-  // Default gear for new rides in one viewer scope (active, non-deleted).
-  getDefaultGear(viewer: ActivityViewer): LocalGear | null {
-    const scope = gearScope(viewer);
-    const row = this.db
-      .prepare(
-        `${GEAR_SELECT_SQL}
-         WHERE ${scope.where} AND g.is_default = 1 AND g.retired_at IS NULL
-           AND g.deleted_at IS NULL
-         LIMIT 1`,
-      )
-      .get(...scope.params);
-    return row ? mapGearRow(row) : null;
-  }
-
-  private findGearRow(id: string): LocalGear | null {
-    const row = this.db
-      .prepare(`SELECT ${GEAR_RAW_COLUMNS} FROM gear WHERE id = ?`)
-      .get(id);
-    return row ? mapGearRow(row) : null;
-  }
-
-  private selectGearRow(id: string): LocalGear | null {
-    const row = this.db.prepare(`${GEAR_SELECT_SQL} WHERE g.id = ?`).get(id);
-    return row ? mapGearRow(row) : null;
-  }
-
-  private requireWritableGear(existing: LocalGear, viewerOwner: string | null): void {
-    if (existing.deletedAt !== null) throw new LocalStoreNotFoundError("Gear not found.");
-    if (viewerOwner === null) {
-      if (existing.userId !== null || existing.origin !== "local") {
-        throw new LocalStoreNotFoundError("Gear not found.");
-      }
-      return;
-    }
-    if (existing.userId !== viewerOwner) throw new LocalStoreNotFoundError("Gear not found.");
-  }
-
-  private clearOtherDefaults(ownerId: string | null, keepId: string, now: string): void {
-    const owner = gearOwnerWhere(ownerId);
-    this.db
-      .prepare(
-        `UPDATE gear SET is_default = 0, updated_at = ?
-         WHERE ${owner.where} AND is_default = 1 AND id <> ?`,
-      )
-      .run(now, ...owner.params, keepId);
-  }
-
-  // Promotes the oldest active gear of the owner scope to default after the
-  // previous default was retired/deleted, marking it dirty for cloud sync.
-  private promoteDefaultAfterLoss(ownerId: string | null, lostId: string, now: string): string | null {
-    const owner = gearOwnerWhere(ownerId);
-    const candidate = this.db
-      .prepare(
-        `SELECT id, upload_state FROM gear
-         WHERE ${owner.where} AND retired_at IS NULL AND deleted_at IS NULL AND id <> ?
-         ORDER BY created_at ASC, id ASC
-         LIMIT 1`,
-      )
-      .get(...owner.params, lostId);
-    if (!candidate) return null;
-    const promotedId = asString(candidate.id);
-    const uploadState = asString(candidate.upload_state) === "local" ? "local" : "pending";
-    this.db
-      .prepare("UPDATE gear SET is_default = 1, upload_state = ?, updated_at = ? WHERE id = ?")
-      .run(uploadState, now, promotedId);
-    if (uploadState !== "local") this.queueGearUpsert(promotedId, now);
-    return promotedId;
-  }
-
-  private queueGearUpsert(gearId: string, now: string): void {
-    this.db
-      .prepare(
-        "DELETE FROM sync_queue WHERE entity_type = 'gear' AND entity_id = ? AND operation = 'delete'",
-      )
-      .run(gearId);
-    this.db.prepare(INSERT_GEAR_QUEUE_SQL).run(gearId, "upsert", now);
-  }
-
-  private queueGearDelete(gearId: string, now: string): void {
-    this.db
-      .prepare(
-        "DELETE FROM sync_queue WHERE entity_type = 'gear' AND entity_id = ? AND operation = 'upsert'",
-      )
-      .run(gearId);
-    this.db.prepare(INSERT_GEAR_QUEUE_SQL).run(gearId, "delete", now);
-  }
-
-  private deleteGearQueueRows(gearId: string): void {
-    this.db
-      .prepare("DELETE FROM sync_queue WHERE entity_type = 'gear' AND entity_id = ?")
-      .run(gearId);
-  }
-
 
   // ---- Sync queue ----------------------------------------------------------
 
@@ -1761,605 +1265,8 @@ export class LocalActivityStore {
   hasGear(id: string): boolean {
     const normalized = normalizeUuid(id);
     if (!normalized) return false;
-    const row = this.db
-      .prepare("SELECT 1 AS found FROM gear WHERE id = ? AND deleted_at IS NULL")
-      .get(normalized);
+    const row = this.db.prepare("SELECT 1 AS found FROM gear WHERE id = ?").get(normalized);
     return row !== undefined;
-  }
-
-  // ---- Gear cloud sync support (Step 6) -------------------------------------
-
-  // Claims every unowned guest gear item (user_id NULL, local origin) for the
-  // signed-in account: pins user_id + claimed_at and keeps one pending upsert
-  // queue entry per pending item. If the account already has a default gear,
-  // claimed guest defaults are demoted so the per-owner single-default
-  // invariant holds (the account's existing default wins). Already-owned gear,
-  // another account's rows and cloud cache rows are never touched.
-  claimGuestGearForUser(userId: string, claimedAt: string = this.nowIso()): string[] {
-    const owner = requireUuid(userId, "userId");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const rows = this.db
-        .prepare(
-          `SELECT id FROM gear
-           WHERE user_id IS NULL AND origin = 'local' AND deleted_at IS NULL
-           ORDER BY id ASC`,
-        )
-        .all();
-      const ids = rows.map((row) => asString(row.id));
-      if (ids.length > 0) {
-        const existingDefault = this.db
-          .prepare("SELECT 1 AS found FROM gear WHERE user_id = ? AND is_default = 1 AND deleted_at IS NULL")
-          .get(owner);
-        if (existingDefault) {
-          this.db
-            .prepare("UPDATE gear SET is_default = 0, updated_at = ? WHERE user_id IS NULL AND is_default = 1")
-            .run(claimedAt);
-        }
-        this.db
-          .prepare(
-            `UPDATE gear SET user_id = ?, claimed_at = ?
-             WHERE user_id IS NULL AND origin = 'local' AND deleted_at IS NULL`,
-          )
-          .run(owner, claimedAt);
-        for (const id of ids) {
-          const row = this.db.prepare("SELECT upload_state FROM gear WHERE id = ?").get(id);
-          if (row && asString(row.upload_state) === "pending") {
-            this.insertGearQueueRow(id, "upsert", claimedAt);
-          }
-        }
-      }
-      this.db.exec("COMMIT");
-      return ids;
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  gearSyncCountsForUser(userId: string): SyncCounts {
-    const owner = requireUuid(userId, "userId");
-    const row = this.db
-      .prepare(
-        `SELECT
-           COALESCE(SUM(CASE WHEN upload_state = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
-           COALESCE(SUM(CASE WHEN upload_state = 'failed' THEN 1 ELSE 0 END), 0) AS failed
-         FROM gear
-         WHERE user_id = ?`,
-      )
-      .get(owner);
-    return { pending: row ? asNumber(row.pending) : 0, failed: row ? asNumber(row.failed) : 0 };
-  }
-
-  // Guest gear that will be claimed + uploaded at the next sign-in.
-  gearSyncCountsForGuest(): SyncCounts {
-    const row = this.db
-      .prepare(
-        `SELECT
-           COALESCE(SUM(CASE WHEN upload_state = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
-           COALESCE(SUM(CASE WHEN upload_state = 'failed' THEN 1 ELSE 0 END), 0) AS failed
-         FROM gear
-         WHERE user_id IS NULL AND origin = 'local' AND deleted_at IS NULL`,
-      )
-      .get();
-    return { pending: row ? asNumber(row.pending) : 0, failed: row ? asNumber(row.failed) : 0 };
-  }
-
-  // Pending gear deletes (tombstones) due for the owner, oldest first.
-  listDueGearDeletes(userId: string, nowIso: string, limit: number): DueGearUpload[] {
-    return this.listDueGear(userId, nowIso, limit, "delete");
-  }
-
-  // Pending gear upserts due for the owner, oldest change first.
-  listDueGearUpserts(userId: string, nowIso: string, limit: number): DueGearUpload[] {
-    return this.listDueGear(userId, nowIso, limit, "upsert");
-  }
-
-  private listDueGear(
-    userId: string,
-    nowIso: string,
-    limit: number,
-    operation: "upsert" | "delete",
-  ): DueGearUpload[] {
-    const owner = requireUuid(userId, "userId");
-    const nowMs = Date.parse(nowIso);
-    const now = Number.isFinite(nowMs) ? new Date(nowMs).toISOString() : nowIso;
-    const capped = Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 1));
-    const tombstone = operation === "delete" ? "IS NOT NULL" : "IS NULL";
-    const rows = this.db
-      .prepare(
-        `SELECT g.id AS id, COALESCE(q.attempts, 0) AS attempts
-         FROM gear g
-         LEFT JOIN sync_queue q
-           ON q.entity_type = 'gear' AND q.entity_id = g.id AND q.operation = ?
-         WHERE g.user_id = ? AND g.deleted_at ${tombstone} AND g.upload_state = 'pending'
-           AND (q.id IS NULL OR q.next_attempt_at IS NULL OR q.next_attempt_at <= ?)
-         ORDER BY g.updated_at ASC, g.id ASC
-         LIMIT ?`,
-      )
-      .all(operation, owner, now, capped);
-    const due: DueGearUpload[] = [];
-    for (const row of rows) {
-      const gear = this.selectGearRow(asString(row.id));
-      if (gear) due.push({ gear, attempts: asNumber(row.attempts) });
-    }
-    return due;
-  }
-
-  // Marks a gear upload synced only while it is still the exact local version
-  // that was uploaded. `firstSync` is true when this was the gear's first
-  // successful upload (callers then backfill linked rides' cloud gear_id).
-  completeGearUpload(
-    userId: string,
-    gearId: string,
-    expectedUpdatedAt: string,
-    syncedAt: string,
-    cloudUpdatedAt: string | null,
-  ): CompleteGearUploadResult {
-    const owner = requireUuid(userId, "userId");
-    const id = requireUuid(gearId, "gearId");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const row = this.findGearRow(id);
-      if (!row) {
-        this.deleteGearQueueRows(id);
-        this.db.exec("COMMIT");
-        return { applied: false, firstSync: false };
-      }
-      if (row.userId !== owner) {
-        this.db.exec("COMMIT");
-        return { applied: false, firstSync: false };
-      }
-      if (row.deletedAt !== null) {
-        // Deleted while uploading: the tombstone's delete queue row takes over.
-        this.db
-          .prepare(
-            "DELETE FROM sync_queue WHERE entity_type = 'gear' AND entity_id = ? AND operation = 'upsert'",
-          )
-          .run(id);
-        this.db.exec("COMMIT");
-        return { applied: false, firstSync: false };
-      }
-      const firstSync = row.cloudUpdatedAt === null;
-      if (row.uploadState === "pending" && row.updatedAt === expectedUpdatedAt) {
-        this.db
-          .prepare(
-            `UPDATE gear SET
-               upload_state = 'synced',
-               synced_at = ?,
-               cloud_updated_at = COALESCE(?, cloud_updated_at)
-             WHERE id = ? AND user_id = ?`,
-          )
-          .run(syncedAt, cloudUpdatedAt, id, owner);
-        this.db
-          .prepare(
-            "DELETE FROM sync_queue WHERE entity_type = 'gear' AND entity_id = ? AND operation = 'upsert'",
-          )
-          .run(id);
-        this.db.exec("COMMIT");
-        return { applied: true, firstSync };
-      }
-      if (row.uploadState === "pending") {
-        // Edited while uploading: keep pending, reset backoff and let the
-        // caller run another pass with the newer local version.
-        this.resetGearQueueRow(id, "upsert");
-        this.db.exec("COMMIT");
-        return { applied: false, firstSync };
-      }
-      if (row.uploadState === "synced" || row.uploadState === "local") {
-        this.db
-          .prepare(
-            "DELETE FROM sync_queue WHERE entity_type = 'gear' AND entity_id = ? AND operation = 'upsert'",
-          )
-          .run(id);
-      }
-      this.db.exec("COMMIT");
-      return { applied: false, firstSync };
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  recordGearUploadFailure(
-    input: RecordGearUploadFailureInput,
-  ): "recorded" | "superseded" | "ignored" {
-    const owner = requireUuid(input.userId, "userId");
-    const id = requireUuid(input.gearId, "gearId");
-    const now = input.nowIso ?? this.nowIso();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const row = this.findGearRow(id);
-      if (!row) {
-        this.deleteGearQueueRows(id);
-        this.db.exec("COMMIT");
-        return "ignored";
-      }
-      if (row.userId !== owner) {
-        this.db.exec("COMMIT");
-        return "ignored";
-      }
-      const deleted = row.deletedAt !== null;
-      if ((input.operation === "delete") !== deleted) {
-        this.db.exec("COMMIT");
-        return "ignored";
-      }
-      const rowUpdatedAt = row.updatedAt;
-      if (row.uploadState === "pending" && rowUpdatedAt === input.expectedUpdatedAt) {
-        this.db
-          .prepare(
-            `INSERT INTO sync_queue
-               (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
-             VALUES ('gear', ?, ?, '{}', ?, ?, ?, ?)
-             ON CONFLICT(entity_type, entity_id, operation) DO UPDATE SET
-               attempts = excluded.attempts,
-               next_attempt_at = excluded.next_attempt_at,
-               last_error = excluded.last_error`,
-          )
-          .run(
-            id,
-            input.operation,
-            Math.max(0, Math.floor(input.attempts)),
-            input.nextAttemptAt,
-            input.lastError,
-            now,
-          );
-        if (input.failed) {
-          this.db
-            .prepare(
-              "UPDATE gear SET upload_state = 'failed' WHERE id = ? AND user_id = ? AND upload_state = 'pending'",
-            )
-            .run(id, owner);
-        }
-        this.db.exec("COMMIT");
-        return "recorded";
-      }
-      if (row.uploadState === "pending") {
-        this.resetGearQueueRow(id, input.operation);
-        this.db.exec("COMMIT");
-        return "superseded";
-      }
-      this.db.exec("COMMIT");
-      return "ignored";
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  // Deletes the local tombstone after the cloud delete succeeded (or the row
-  // never existed in the cloud). Returns true when a tombstone row was removed.
-  completeGearDelete(userId: string, gearId: string): boolean {
-    const owner = requireUuid(userId, "userId");
-    const id = requireUuid(gearId, "gearId");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const row = this.findGearRow(id);
-      this.deleteGearQueueRows(id);
-      if (!row || row.userId !== owner || row.deletedAt === null) {
-        this.db.exec("COMMIT");
-        return false;
-      }
-      this.db.prepare("UPDATE activities SET gear_id = NULL WHERE gear_id = ?").run(id);
-      const result = this.db
-        .prepare("DELETE FROM gear WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL")
-        .run(id, owner);
-      this.db.exec("COMMIT");
-      return result.changes > 0;
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  // Manual "Sync now": turns failed gear items (uploads and pending deletes)
-  // back into pending, ensures the matching queue row exists and clears the
-  // retry budget/backoff. Returns how many failed items were revived.
-  resetFailedGearForUser(userId: string, nowIso: string = this.nowIso()): number {
-    const owner = requireUuid(userId, "userId");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const revived = this.db
-        .prepare(
-          "UPDATE gear SET upload_state = 'pending' WHERE user_id = ? AND upload_state = 'failed'",
-        )
-        .run(owner);
-      this.db
-        .prepare(
-          `INSERT INTO sync_queue
-             (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
-           SELECT 'gear', g.id, CASE WHEN g.deleted_at IS NOT NULL THEN 'delete' ELSE 'upsert' END,
-                  '{}', 0, NULL, NULL, ?
-           FROM gear g
-           WHERE g.user_id = ? AND g.upload_state = 'pending'
-           ON CONFLICT(entity_type, entity_id, operation) DO NOTHING`,
-        )
-        .run(nowIso, owner);
-      this.db
-        .prepare(
-          `UPDATE sync_queue SET attempts = 0, next_attempt_at = NULL, last_error = NULL
-           WHERE entity_type = 'gear'
-             AND entity_id IN (
-               SELECT id FROM gear WHERE user_id = ? AND upload_state = 'pending'
-             )`,
-        )
-        .run(owner);
-      this.db.exec("COMMIT");
-      return revived.changes;
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  // Removes gear outbox rows that no longer match an uploadable gear state
-  // (missing rows, wrong operation for a tombstone / live row, synced/local).
-  cleanupGearSyncQueue(): number {
-    const result = this.db
-      .prepare(
-        `DELETE FROM sync_queue
-         WHERE entity_type = 'gear'
-           AND NOT EXISTS (
-             SELECT 1 FROM gear g
-             WHERE g.id = sync_queue.entity_id
-               AND g.upload_state IN ('pending', 'failed')
-               AND ((sync_queue.operation = 'upsert' AND g.deleted_at IS NULL)
-                 OR (sync_queue.operation = 'delete' AND g.deleted_at IS NOT NULL))
-           )`,
-      )
-      .run();
-    return result.changes;
-  }
-
-  // Next due retry for the owner across rides and gear so the sync timer wakes
-  // for whichever entity backs off first.
-  nextPendingGearUpload(userId: string): NextPendingUpload {
-    const owner = requireUuid(userId, "userId");
-    const row = this.db
-      .prepare(
-        `SELECT
-           COUNT(*) AS pending,
-           COALESCE(SUM(CASE WHEN q.id IS NULL OR q.next_attempt_at IS NULL THEN 1 ELSE 0 END), 0)
-             AS immediate_count,
-           MIN(CASE WHEN q.id IS NOT NULL AND q.next_attempt_at IS NOT NULL
-                    THEN q.next_attempt_at END) AS earliest
-         FROM gear g
-         LEFT JOIN sync_queue q
-           ON q.entity_type = 'gear' AND q.entity_id = g.id
-          AND q.operation = CASE WHEN g.deleted_at IS NOT NULL THEN 'delete' ELSE 'upsert' END
-         WHERE g.user_id = ? AND g.upload_state = 'pending'`,
-      )
-      .get(owner);
-    const pending = row ? asNumber(row.pending) : 0;
-    const immediate = row ? asNumber(row.immediate_count) > 0 : false;
-    return {
-      pending,
-      immediate,
-      earliest: row ? asOptionalString(row.earliest) : null,
-    };
-  }
-
-  // After a gear uploads for the first time, rides that were uploaded while the
-  // gear was not yet in the cloud are re-queued so their cloud gear_id is
-  // backfilled (upsert is idempotent). Cloud copies are included so an earlier
-  // null gear link from another device can also be healed.
-  requeueSyncedActivitiesForGear(
-    userId: string,
-    gearId: string,
-    nowIso: string = this.nowIso(),
-  ): number {
-    const owner = requireUuid(userId, "userId");
-    const id = requireUuid(gearId, "gearId");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const updated = this.db
-        .prepare(
-          `UPDATE activities SET upload_state = 'pending'
-           WHERE user_id = ? AND gear_id = ? AND upload_state = 'synced' AND deleted_at IS NULL`,
-        )
-        .run(owner, id);
-      if (updated.changes > 0) {
-        this.db
-          .prepare(
-            `INSERT INTO sync_queue
-               (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
-             SELECT 'activity', a.id, 'upsert', '{}', 0, NULL, NULL, ?
-             FROM activities a
-             WHERE a.user_id = ? AND a.gear_id = ? AND a.upload_state = 'pending' AND a.deleted_at IS NULL
-             ON CONFLICT(entity_type, entity_id, operation) DO UPDATE SET
-               attempts = 0,
-               next_attempt_at = NULL,
-               last_error = NULL`,
-          )
-          .run(nowIso, owner, id);
-      }
-      this.db.exec("COMMIT");
-      return updated.changes;
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  // Idempotent cloud -> local gear merge by UUID (see decideGearMerge()). Never
-  // enqueues uploads and never touches other accounts' rows or tombstones.
-  mergeCloudGear(
-    userId: string,
-    incoming: readonly MappedCloudGear[],
-    syncedAt: string = this.nowIso(),
-  ): MergeCloudResult {
-    const owner = requireUuid(userId, "userId");
-    const result: MergeCloudResult = { inserted: 0, updated: 0, unchanged: 0, skipped: 0 };
-    if (incoming.length === 0) return result;
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      for (const gear of incoming) {
-        const id = normalizeUuid(gear.id);
-        if (!id) {
-          result.skipped += 1;
-          continue;
-        }
-        const existing = this.findGearRow(id);
-        const decision = decideGearMerge(
-          existing
-            ? {
-                userId: existing.userId,
-                uploadState: existing.uploadState,
-                deletedAt: existing.deletedAt,
-                cloudUpdatedAt: existing.cloudUpdatedAt,
-              }
-            : null,
-          { cloudUpdatedAt: gear.cloudUpdatedAt },
-          owner,
-        );
-        if (decision.action === "skip") {
-          result.skipped += 1;
-          continue;
-        }
-        if (decision.action === "noop") {
-          result.unchanged += 1;
-          continue;
-        }
-        // A different local dirty default (pending/failed) wins over the cloud
-        // default flag until it uploads; otherwise apply the cloud default and
-        // clear any stale local default of the same owner first.
-        const wantsDefault = gear.isDefault && !this.hasDirtyGearDefault(owner, id);
-        if (wantsDefault) {
-          this.db
-            .prepare(
-              `UPDATE gear SET is_default = 0, updated_at = ?
-               WHERE user_id = ? AND is_default = 1 AND id <> ?`,
-            )
-            .run(syncedAt, owner, id);
-        }
-        const appearanceJson = JSON.stringify(gear.appearance ?? {});
-        if (decision.action === "insert") {
-          this.db
-            .prepare(INSERT_GEAR_SQL)
-            .run(
-              id,
-              owner,
-              gear.name,
-              gear.kind,
-              gear.brand,
-              gear.model,
-              gear.color,
-              wantsDefault ? 1 : 0,
-              appearanceJson,
-              gear.mileageM,
-              gear.retiredAt,
-              "cloud",
-              "synced",
-              gear.cloudUpdatedAt,
-              syncedAt,
-              null,
-              gear.createdAt,
-              gear.cloudUpdatedAt,
-              null,
-            );
-          result.inserted += 1;
-        } else {
-          this.db
-            .prepare(
-              `UPDATE gear SET
-                 name = ?,
-                 kind = ?,
-                 brand = ?,
-                 model = ?,
-                 color = ?,
-                 is_default = ?,
-                 appearance_json = ?,
-                 mileage_m = ?,
-                 retired_at = ?,
-                 upload_state = 'synced',
-                 cloud_updated_at = ?,
-                 synced_at = ?
-               WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
-            )
-            .run(
-              gear.name,
-              gear.kind,
-              gear.brand,
-              gear.model,
-              gear.color,
-              wantsDefault ? 1 : 0,
-              appearanceJson,
-              gear.mileageM,
-              gear.retiredAt,
-              gear.cloudUpdatedAt,
-              syncedAt,
-              id,
-              owner,
-            );
-          result.updated += 1;
-        }
-      }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-    return result;
-  }
-
-  private hasDirtyGearDefault(ownerId: string, exceptId: string): boolean {
-    const row = this.db
-      .prepare(
-        `SELECT 1 AS found FROM gear
-         WHERE user_id = ? AND is_default = 1 AND id <> ? AND deleted_at IS NULL
-           AND upload_state IN ('pending', 'failed')
-         LIMIT 1`,
-      )
-      .get(ownerId, exceptId);
-    return row !== undefined;
-  }
-
-  // Cloud-deleted gear reconciliation (run only after a complete gear download):
-  // locally synced rows missing from the cloud were deleted on another device,
-  // so drop them here too (rides are unlinked by the FK / explicit update).
-  reconcileCloudGearDeletes(
-    userId: string,
-    cloudGearIds: ReadonlySet<string>,
-  ): ReconcileGearDeletesResult {
-    const owner = requireUuid(userId, "userId");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const rows = this.db
-        .prepare(
-          `SELECT id FROM gear
-           WHERE user_id = ? AND upload_state = 'synced' AND deleted_at IS NULL`,
-        )
-        .all(owner);
-      let deleted = 0;
-      for (const row of rows) {
-        const id = asString(row.id);
-        if (cloudGearIds.has(id)) continue;
-        this.db.prepare("UPDATE activities SET gear_id = NULL WHERE gear_id = ?").run(id);
-        this.db.prepare("DELETE FROM gear WHERE id = ? AND user_id = ?").run(id, owner);
-        deleted += 1;
-      }
-      // The cloud is authoritative for defaults on a complete download, so no
-      // local promotion happens when a cloud-deleted default disappears; new
-      // rides simply record no gear until the rider picks a default.
-      this.db.exec("COMMIT");
-      return { deleted };
-    } catch (error) {
-      this.rollbackQuietly();
-      throw error;
-    }
-  }
-
-  private insertGearQueueRow(gearId: string, operation: "upsert" | "delete", createdAt: string): void {
-    this.db.prepare(INSERT_GEAR_QUEUE_SQL).run(gearId, operation, createdAt);
-  }
-
-  private resetGearQueueRow(gearId: string, operation: "upsert" | "delete"): void {
-    this.db
-      .prepare(
-        `UPDATE sync_queue SET attempts = 0, next_attempt_at = NULL, last_error = NULL
-         WHERE entity_type = 'gear' AND entity_id = ? AND operation = ?`,
-      )
-      .run(gearId, operation);
   }
 
   // Idempotent cloud -> local merge by UUID. See decideActivityMerge() for the

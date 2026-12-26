@@ -82,8 +82,6 @@ function syncStatus(overrides: Partial<SyncStatus> = {}): SyncStatus {
     state: "synced",
     pendingCount: 0,
     failedCount: 0,
-    pendingGearCount: 0,
-    failedGearCount: 0,
     lastSyncedAt: new Date().toISOString(),
     lastRunAt: new Date().toISOString(),
     lastError: null,
@@ -559,7 +557,7 @@ describe("Account tab sync row (jsdom)", () => {
     expect(q('[data-account-panel="signed_in"]').hidden).toBe(true);
     expect(q('[data-account-panel="signed_out"]').hidden).toBe(false);
     expect(view.el.textContent).toContain(
-      "Sign in to back up your rides and gear to your account. Without an account, rides, gear and rider details stay on this device and CafeRide keeps working offline.",
+      "Sign in to back up your rides to your account. Without an account, rides and rider details stay on this device and CafeRide keeps working offline.",
     );
     // Sync status is only rendered in the signed-in panel.
     sync.emit(

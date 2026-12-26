@@ -14,17 +14,13 @@ import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
 import { ActivityService } from "./activity-service";
 import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
 import { registerAuthIpc } from "./auth-runtime";
-import { GearService } from "./gear-service";
-import { registerGearIpc } from "./gear-runtime";
 import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
 import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
 
 let mainWindow: MainWindow | null = null;
-// Local SQLite ride history and Bike Locker gear live only in the main
-// process; opened lazily so a storage failure never blocks window creation or
-// ride recording.
+// Local SQLite ride history lives only in the main process; opened lazily so
+// a storage failure never blocks window creation or ride recording.
 const activityService = new ActivityService();
-const gearService = new GearService();
 // HUD is created only while popped out and destroyed on hide so no hidden
 // always-on-top panel lingers on every Space/display.
 const hudSession = new HudSession({
@@ -134,12 +130,6 @@ let syncRuntime: SyncRuntime | null = null;
 const unregisterActivityIpc = registerActivityIpc(activityService, {
   onRecorded: () => syncRuntime?.notifyActivityRecorded(),
 });
-// Bike Locker gear: validated local CRUD over `window.caferide.gear`. A gear
-// change while signed in triggers a background sync pass so the item uploads
-// before any ride that links to it.
-const unregisterGearIpc = registerGearIpc(gearService, {
-  onChanged: () => syncRuntime?.notifyGearChanged(),
-});
 
 // Cloud accounts: the Supabase client, tokens and encrypted session file live
 // only in main. The renderer receives the projected AuthState (never tokens)
@@ -167,10 +157,7 @@ const authRuntime = registerAuthIpc({
 syncRuntime = registerSyncIpc({
   authService: authRuntime.service,
   onStatusChange: broadcastSyncStatus,
-  onViewerChange: (userId) => {
-    activityService.setViewer(userId);
-    gearService.setViewer(userId);
-  },
+  onViewerChange: (userId) => activityService.setViewer(userId),
 });
 
 function buildApplicationMenu(): void {
@@ -270,7 +257,6 @@ app.whenReady().then(() => {
 app.on("before-quit", () => {
   unregisterIpcHandlers();
   unregisterActivityIpc();
-  unregisterGearIpc();
   syncRuntime?.dispose();
   syncRuntime = null;
   authRuntime.dispose();

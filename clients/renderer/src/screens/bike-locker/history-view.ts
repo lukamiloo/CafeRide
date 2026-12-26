@@ -5,7 +5,6 @@
 // refreshes rides when a background or manual sync finishes.
 import { loadPreferences, onPreferencesChange, type Units } from "../../app/preferences";
 import { localAuthBridge } from "../../app/auth-bridge";
-import { localGearBridge } from "../../app/gear-bridge";
 import { localSyncBridge } from "../../app/sync-bridge";
 import type { ActivityStats, LocalActivity } from "../../../../desktop/electron/activity-contract";
 import type { AuthState, CaferideAuthBridge } from "../../../../desktop/electron/auth-contract";
@@ -151,9 +150,6 @@ export class HistoryView {
   private authKnown = false;
   private syncRequestBusy = false;
   private syncRequestError: string | null = null;
-  // Gear id -> name for the expanded ride detail's Gear row (from the local
-  // gear bridge, scoped to the same viewer as History).
-  private gearNames = new Map<string, string>();
   private readonly disposers: Array<() => void> = [];
   private disposed = false;
 
@@ -501,43 +497,6 @@ export class HistoryView {
     if (this.state === "ready" && this.activities.length > 0) {
       if (this.chartSlotEl.clientWidth > 0) this.renderChart();
     }
-    // Gear could have been renamed/added/deleted on the Gear tab while History
-    // was hidden: refresh the id->name map and repaint ride details if it moved.
-    void this.refreshGearNames().then((changed) => {
-      if (changed && !this.disposed && this.state === "ready" && this.activities.length > 0) {
-        this.renderRides();
-      }
-    });
-  }
-
-  // Loads the viewer's gear list (all states, including retired) for ride
-  // detail names. Without a gear bridge or on error the last known names stay.
-  private async refreshGearNames(): Promise<boolean> {
-    const bridge = localGearBridge();
-    if (!bridge) return false;
-    try {
-      const result = await Promise.resolve(bridge.list());
-      if (this.disposed || !result || !result.ok || !Array.isArray(result.gear)) return false;
-      const next = new Map<string, string>();
-      for (const gear of result.gear) {
-        if (typeof gear.id === "string" && typeof gear.name === "string") {
-          next.set(gear.id, gear.name);
-        }
-      }
-      let changed = next.size !== this.gearNames.size;
-      if (!changed) {
-        for (const [id, name] of next) {
-          if (this.gearNames.get(id) !== name) {
-            changed = true;
-            break;
-          }
-        }
-      }
-      this.gearNames = next;
-      return changed;
-    } catch {
-      return false;
-    }
   }
 
   // Refresh used on window focus: cheap no-op while a load is running or
@@ -565,7 +524,7 @@ export class HistoryView {
     } else {
       this.renderToolbar();
     }
-    const [result] = await Promise.all([loadHistoryData(bridge), this.refreshGearNames()]);
+    const result = await loadHistoryData(bridge);
     if (this.disposed || seq !== this.loadSeq) return;
     this.loading = false;
     if (!result.ok) {
@@ -837,8 +796,7 @@ export class HistoryView {
     detail.id = detailId;
     detail.hidden = !expanded;
 
-    const gearName = activity.gearId !== null ? this.gearNames.get(activity.gearId) ?? null : null;
-    const model = rideDetail(activity, this.units, gearName);
+    const model = rideDetail(activity, this.units);
 
     const stats = document.createElement("dl");
     stats.className = "ride-detail-stats";

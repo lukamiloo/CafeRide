@@ -1,15 +1,13 @@
 // Bike Locker — the rider's personal hub. Ships the shell, local History /
-// Progress, Rider, Gear (bikes/shoes/trainers with mileage + cloud sync) and
-// the Account tab (sign in / create account / cloud profile, backed by the
-// main-process auth bridge). Appearance is added later as an extra
-// LOCKER_SECTIONS entry + panel; the shell only renders sections that
-// actually exist so there are no dead tabs.
+// Progress, Rider and the Account tab (sign in / create account / cloud
+// profile, backed by the main-process auth bridge). Gear and Appearance are
+// added later as extra LOCKER_SECTIONS entries + panels; the shell only
+// renders sections that actually exist so there are no dead tabs.
 import type { AuthState, CaferideAuthBridge } from "../../../desktop/electron/auth-contract";
 import { localAuthBridge } from "../app/auth-bridge";
 import type { ScreenHandle } from "../app/router";
 import { AccountView } from "./bike-locker/account-view";
 import { accountDisplayName, accountPillLabel } from "./bike-locker/account-model";
-import { GearView } from "./bike-locker/gear-view";
 import { HistoryView } from "./bike-locker/history-view";
 import { BIKE_LOCKER_ICON } from "./bike-locker/icon";
 import { RiderView } from "./bike-locker/rider-view";
@@ -27,7 +25,6 @@ export class BikeLockerScreen implements ScreenHandle {
   private readonly panels: HTMLElement[] = [];
   private readonly history: HistoryView;
   private readonly rider: RiderView;
-  private readonly gear: GearView;
   private readonly account: AccountView;
   private readonly authBridge: CaferideAuthBridge | null;
   private readonly authPillEl: HTMLElement;
@@ -89,15 +86,12 @@ export class BikeLockerScreen implements ScreenHandle {
 
     const historyPanel = this.el.querySelector('[data-locker-panel="history"]') as HTMLElement;
     const riderPanel = this.el.querySelector('[data-locker-panel="rider"]') as HTMLElement;
-    const gearPanel = this.el.querySelector('[data-locker-panel="gear"]') as HTMLElement;
     const accountPanel = this.el.querySelector('[data-locker-panel="account"]') as HTMLElement;
     this.history = new HistoryView();
     this.rider = new RiderView();
-    this.gear = new GearView();
     this.account = new AccountView();
     historyPanel.appendChild(this.history.el);
     riderPanel.appendChild(this.rider.el);
-    gearPanel.appendChild(this.gear.el);
     accountPanel.appendChild(this.account.el);
 
     this.authPillEl = this.el.querySelector("[data-auth-pill]") as HTMLElement;
@@ -175,7 +169,6 @@ export class BikeLockerScreen implements ScreenHandle {
     this.disposers.length = 0;
     this.history.dispose();
     this.rider.dispose();
-    this.gear.dispose();
     this.account.dispose();
   }
 
@@ -183,7 +176,6 @@ export class BikeLockerScreen implements ScreenHandle {
     this.visible = true;
     if (this.activeSection === "rider") this.rider.onShow();
     if (this.activeSection === "history") this.history.onShown();
-    if (this.activeSection === "gear") this.gear.onShow();
     if (this.activeSection === "account") this.account.onShow();
     // Refresh on every entry so a ride finished since last visit appears
     // without restarting the app; the active section selection is preserved.
@@ -223,7 +215,6 @@ export class BikeLockerScreen implements ScreenHandle {
     }
     if (section === "history") this.history.onShown();
     if (section === "rider") this.rider.onShow();
-    if (section === "gear") this.gear.onShow();
     if (section === "account") this.account.onShow();
   }
 }

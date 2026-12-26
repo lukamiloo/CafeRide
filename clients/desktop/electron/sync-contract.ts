@@ -32,11 +32,6 @@ export interface SyncStatus {
   pendingCount: number;
   // Rides whose upload was rejected or ran out of retries (manual retry resets).
   failedCount: number;
-  // Bike Locker gear items (including pending deletes) waiting to sync for the
-  // current scope.
-  pendingGearCount: number;
-  // Gear items whose upload/delete was rejected or ran out of retries.
-  failedGearCount: number;
   // Newest local sync timestamp for the signed-in owner (ISO) — null if none.
   lastSyncedAt: string | null;
   // When the last fully successful pass finished in this app run (ISO).
@@ -58,8 +53,6 @@ export function idleSyncStatus(overrides: Partial<SyncStatus> = {}): SyncStatus 
     state: "idle",
     pendingCount: 0,
     failedCount: 0,
-    pendingGearCount: 0,
-    failedGearCount: 0,
     lastSyncedAt: null,
     lastRunAt: null,
     lastError: null,
