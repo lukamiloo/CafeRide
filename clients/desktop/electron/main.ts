@@ -1,5 +1,5 @@
 // Desktop app entry: creates the window set and manages the app lifecycle.
-import { app, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, ipcMain, Menu } from "electron";
 import type { IpcMainEvent, MenuItemConstructorOptions } from "electron";
 import {
   HUD_CHANNELS,
@@ -10,8 +10,17 @@ import {
 } from "./hud-contract";
 import { HudSession } from "./hud-session";
 import { MainWindow } from "./main-window";
+import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
+import { ActivityService } from "./activity-service";
+import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
+import { registerAuthIpc } from "./auth-runtime";
+import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
+import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
 
 let mainWindow: MainWindow | null = null;
+// Local SQLite ride history lives only in the main process; opened lazily so
+// a storage failure never blocks window creation or ride recording.
+const activityService = new ActivityService();
 // HUD is created only while popped out and destroyed on hide so no hidden
 // always-on-top panel lingers on every Space/display.
 const hudSession = new HudSession({
@@ -77,7 +86,79 @@ function registerIpcHandlers(): () => void {
   };
 }
 
+function registerActivityIpc(
+  service: ActivityService,
+  hooks: { onRecorded?: () => void } = {},
+): () => void {
+  // Every handler returns a typed result object and never rejects: renderer
+  // ride completion must keep working even if the local database is broken.
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.record);
+  ipcMain.handle(ACTIVITY_CHANNELS.record, (_event, payload: unknown) => {
+    const result = service.record(payload);
+    // A finished ride triggers a background sync pass while signed in; sync
+    // errors are swallowed inside syncRuntime and never affect recording.
+    if (result.ok) {
+      try {
+        hooks.onRecorded?.();
+      } catch {
+        // Sync triggering must never break ride recording.
+      }
+    }
+    return result;
+  });
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.list);
+  ipcMain.handle(ACTIVITY_CHANNELS.list, (_event, query: unknown) => service.list(query));
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.get);
+  ipcMain.handle(ACTIVITY_CHANNELS.get, (_event, id: unknown) => service.get(id));
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.stats);
+  ipcMain.handle(ACTIVITY_CHANNELS.stats, () => service.stats());
+
+  const channels: ActivityChannel[] = [
+    ACTIVITY_CHANNELS.record,
+    ACTIVITY_CHANNELS.list,
+    ACTIVITY_CHANNELS.get,
+    ACTIVITY_CHANNELS.stats,
+  ];
+  return () => {
+    for (const channel of channels) ipcMain.removeHandler(channel);
+    service.close();
+  };
+}
+
 const unregisterIpcHandlers = registerIpcHandlers();
+let syncRuntime: SyncRuntime | null = null;
+const unregisterActivityIpc = registerActivityIpc(activityService, {
+  onRecorded: () => syncRuntime?.notifyActivityRecorded(),
+});
+
+// Cloud accounts: the Supabase client, tokens and encrypted session file live
+// only in main. The renderer receives the projected AuthState (never tokens)
+// through auth:* invoke handlers plus change broadcasts.
+function broadcastAuthState(state: AuthState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(AUTH_CHANNELS.stateChanged, state);
+  }
+}
+function broadcastSyncStatus(status: SyncStatus): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(SYNC_CHANNELS.statusChanged, status);
+  }
+}
+const authRuntime = registerAuthIpc({
+  onStateChange: (state) => {
+    // Sync reacts synchronously (claim guest rides, update the History viewer
+    // scope, start/stop timers) before the window hears about the new state.
+    syncRuntime?.handleAuthState(state);
+    broadcastAuthState(state);
+  },
+});
+// Cloud ride sync: main-process SQLite outbox + Supabase activities; the
+// renderer only gets sync:get-status / sync:sync-now / sync:status-changed.
+syncRuntime = registerSyncIpc({
+  authService: authRuntime.service,
+  onStatusChange: broadcastSyncStatus,
+  onViewerChange: (userId) => activityService.setViewer(userId),
+});
 
 function buildApplicationMenu(): void {
   const isMac = process.platform === "darwin";
@@ -152,8 +233,17 @@ function buildApplicationMenu(): void {
 }
 
 app.whenReady().then(() => {
+  // Restore + validate any saved session in the background; the window opens
+  // immediately and the Account tab updates when restoration settles.
+  void authRuntime.service.init();
   mainWindow = createMainWindow();
   buildApplicationMenu();
+
+  // Focus refresh is throttled in the sync service; picking the window back up
+  // also catches rides saved on another device.
+  app.on("browser-window-focus", () => {
+    syncRuntime?.notifyWindowFocus();
+  });
 
   app.on("activate", () => {
     if (mainWindow) {
@@ -166,6 +256,10 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   unregisterIpcHandlers();
+  unregisterActivityIpc();
+  syncRuntime?.dispose();
+  syncRuntime = null;
+  authRuntime.dispose();
   hudSession.dispose();
 });
 

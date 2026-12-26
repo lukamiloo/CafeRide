@@ -15,6 +15,9 @@ import {
   type SensorSample,
   type TelemetryClient,
 } from "@caferide/core";
+import type { ActivitySummaryInput } from "../../../desktop/electron/activity-contract";
+import { RideCaptureController } from "../app/ride-capture";
+import { routeElevationGainM } from "../app/ride-summary";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -67,6 +70,9 @@ export class RideScreen {
   private readonly gameView: WorkoutGameView;
   private readonly freeRide: FreeRideFlow;
   private readonly hud: HudLauncher;
+  // Ride-summary capture: pure lifecycle controller fed by store/sample/Free
+  // Ride signals and backed by the Electron main-process local store.
+  private readonly capture: RideCaptureController;
   // Launch-dialog choice for the current/next workout: standard keeps the
   // classic workout panel, game rides it inside the chosen Pixel Trail map.
   // Pending choices wait for the backend WORKOUT_STATE that starts the ride;
@@ -91,6 +97,9 @@ export class RideScreen {
     client: TelemetryClient,
     private readonly callbacks: RideCallbacks,
   ) {
+    this.capture = new RideCaptureController({
+      save: (summary) => this.recordActivity(summary),
+    });
     this.el = document.createElement("section");
     this.el.id = "screen-ride";
     this.el.className = "screen";
@@ -145,6 +154,7 @@ export class RideScreen {
         onHome: () => this.callbacks.onHome(),
         onOpenPicker: () => this.handlePickerOpen(),
         onRideState: (state) => this.handleRideState(state),
+        onResumeRide: () => this.capture.onFreeRideResume(),
       },
       this.telemetry,
     );
@@ -224,7 +234,32 @@ export class RideScreen {
   // otherwise it waits for the new workout's state to arrive.
   setWorkoutLaunch(launch: ActiveWorkoutLaunch | null): void {
     this.workoutLaunch = launch;
+    // A deliberate new launch of the same workout id starts a new capture
+    // session even if we were still suppressing a late state from a prior one.
+    if (launch) this.capture.clearWorkoutEndSuppression();
     if (this.isWorkoutActive()) this.syncWorkout();
+  }
+
+  // ---- Ride capture (leave guard / local ride history) ---------------------
+
+  hasSavableFreeRide(): boolean {
+    return this.capture.hasSavableFreeRide;
+  }
+
+  // Leave-modal "End & Save" for an unfinished workout; already-finished
+  // workouts were saved naturally and return false (no duplicate write).
+  saveActiveWorkoutRide(): boolean {
+    return this.capture.saveActiveWorkoutRide();
+  }
+
+  // Leave-modal "End & Save" for an in-progress Free Ride.
+  saveActiveFreeRide(): boolean {
+    return this.capture.saveActiveFreeRide();
+  }
+
+  // Leave-modal "Exit without saving": discard the in-progress capture only.
+  discardActiveRide(): void {
+    this.capture.discardActiveRide();
   }
 
   dispose(): void {
@@ -253,6 +288,16 @@ export class RideScreen {
   }
 
   private handleRideState(state: FreeRideRideState): void {
+    // Capture first so a natural trail completion is saved in the same tick
+    // that shows the finish overlay; idle/abandon signals discard unsaved rides.
+    this.capture.onFreeRideState({
+      status: state.riding ? "riding" : state.finished ? "finished" : "idle",
+      trailId: state.trailId,
+      trailName: state.trailName,
+      distanceM: state.distanceM,
+      elapsedS: state.elapsedS,
+      elevationGainM: state.elevationGainM,
+    });
     // Track whether Free Ride currently owns the HUD ride state so a workout
     // taking over can drop it without re-sending nulls on every store update.
     this.hud.markFreeRideRideState(state.riding || state.finished);
@@ -336,6 +381,13 @@ export class RideScreen {
       this.hud.endFreeRideState();
     }
     const gameTrail = activeWorkout ? this.activeGameTrail() : null;
+    // Feed ride-summary capture after the game stage state is known: game-mode
+    // workouts carry their map route + world distance, classic ones do not.
+    if (gameTrail) this.syncCaptureRouteProgress();
+    this.capture.onWorkoutState(this.store.state.workoutState, {
+      library: this.store.state.workoutLibrary,
+      route: gameTrail ? { id: gameTrail.id, name: gameTrail.name } : null,
+    });
     const wantStandardHud = activeWorkout && gameTrail === null;
     // Drop a classic-workout HUD biome before game mode / Free Ride takes over.
     if (!wantStandardHud && this.standardHudTrailId !== null) {
@@ -425,6 +477,9 @@ export class RideScreen {
 
   private onSamples(samples: SensorSample[]): void {
     this.telemetry.onSamples(samples);
+    // Ingest before route progress so the batch belongs to the current session.
+    this.capture.onSamples(samples);
+    this.syncCaptureRouteProgress();
     for (const s of samples) {
       const card = this.ensureCard(s.metric);
       if (card) card.ingest(s);
@@ -432,6 +487,38 @@ export class RideScreen {
     for (const card of this.cards.values()) card.render();
     this.workoutView.updateLive(samples);
     this.gameView.updateLive();
+  }
+
+  // Game-mode workouts (and only the visible game stage) report their actual
+  // world distance/elevation to the ride summary; classic workouts keep the
+  // telemetry-distance fallback.
+  private syncCaptureRouteProgress(): void {
+    if (this.gameView.el.hidden) return;
+    const trail = this.activeGameTrail();
+    if (!trail) return;
+    const distanceM = this.gameView.distanceM;
+    this.capture.updateWorkoutRouteProgress(distanceM, routeElevationGainM(trail, distanceM));
+  }
+
+  // Best-effort local persistence: plain browser dev has no Electron bridge,
+  // and IPC/DB failures are logged only — they never interrupt the ride flow.
+  private recordActivity(summary: ActivitySummaryInput): void {
+    try {
+      const activities = window.caferide?.activities;
+      if (!activities) return;
+      void activities
+        .record(summary)
+        .then((result) => {
+          if (!result.ok) {
+            console.warn(`[caferide] ride summary was not saved: ${result.error.message}`);
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn("[caferide] ride summary was not saved:", error);
+        });
+    } catch (error) {
+      console.warn("[caferide] ride summary was not saved:", error);
+    }
   }
 
   // Power and cadence samples feed the cockpit's guidance cards (via the shared

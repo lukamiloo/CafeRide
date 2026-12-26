@@ -31,6 +31,9 @@ export interface PixelTrailOptions {
   // Live ride status/grade changes for an owner that mirrors resistance (e.g.
   // the trainer simulation coordinator). PixelTrail stays transport-agnostic.
   onRideSignal?: (signal: PixelTrailRideSignal) => void;
+  // Completion overlay "Loop forever": the same ride session continues. Lets
+  // the owner resume ride-summary capture under the original activity id.
+  onResumeFromFinish?: () => void;
 }
 
 // Free Ride pixel trail module: lifecycle/controller glue. Route state lives in
@@ -57,6 +60,7 @@ export class PixelTrail {
   private sessionActive = false;
   private rideState: PixelTrailRideStatus = "idle";
   private readonly onRideSignal: PixelTrailOptions["onRideSignal"];
+  private readonly onResumeFromFinish: PixelTrailOptions["onResumeFromFinish"];
   private rafId = 0;
   private lastNow = 0;
   private lastHud = 0;
@@ -96,6 +100,20 @@ export class PixelTrail {
     return this.rideState;
   }
 
+  get trail(): Trail {
+    return this.session.trail;
+  }
+
+  // Cumulative distance across completed loops + current lap (metres).
+  get totalDistanceM(): number {
+    return this.session.totalDistanceM;
+  }
+
+  // Active ride time in seconds (excludes offline/frozen stretches).
+  get elapsedS(): number {
+    return this.session.elapsedS;
+  }
+
   get currentGradePct(): number {
     return this.session.trail.gradePctAt(this.session.distanceM);
   }
@@ -116,6 +134,7 @@ export class PixelTrail {
     this.hud = new TrailHudView();
     this.session = new RideSession(TRAILS[0]);
     this.onRideSignal = options.onRideSignal;
+    this.onResumeFromFinish = options.onResumeFromFinish;
     const sharedTelemetry = options.telemetry;
     this.telemetry = sharedTelemetry ?? new RiderTelemetry();
     this.canvas = this.hud.canvas;
@@ -290,6 +309,9 @@ export class PixelTrail {
     this.sessionActive = true;
     this.lastHud = 0;
     this.lastNow = performance.now();
+    // The same session keeps going: let summary capture resume before the
+    // next riding signal is emitted.
+    this.onResumeFromFinish?.();
     this.rideState = "riding";
     this.pushHudRideState("riding");
     this.updateHud(this.session.info);

@@ -2,12 +2,27 @@
 // the page can pop the HUD window out / hide it. The page accesses it as
 // `window.caferide`; in a plain browser it simply doesn't exist.
 import { contextBridge, ipcRenderer } from "electron";
+import type { IpcRendererEvent } from "electron";
 import type {
   CaferideBridge,
   DashboardToMainChannel,
   HudPreferencesJson,
   HudRideStateJson,
 } from "./hud-contract";
+import type {
+  ActivityChannel,
+  CaferideActivitiesBridge,
+} from "./activity-contract";
+import type {
+  AuthChannel,
+  AuthState,
+  CaferideAuthBridge,
+} from "./auth-contract";
+import type {
+  CaferideSyncBridge,
+  SyncChannel,
+  SyncStatus,
+} from "./sync-contract";
 
 // Sandboxed preloads cannot require local modules at runtime, so channel names
 // stay literal here; the type-only contract import keeps them checked.
@@ -18,6 +33,67 @@ const CH_INCLINE: DashboardToMainChannel = "hud:incline";
 const CH_RIDE_STATE: DashboardToMainChannel = "hud:ride-state";
 const CH_TOGGLE_FULLSCREEN: DashboardToMainChannel = "window:toggle-fullscreen";
 const CH_EXIT_FULLSCREEN: DashboardToMainChannel = "window:exit-fullscreen";
+const CH_ACTIVITY_RECORD: ActivityChannel = "activities:record";
+const CH_ACTIVITY_LIST: ActivityChannel = "activities:list";
+const CH_ACTIVITY_GET: ActivityChannel = "activities:get";
+const CH_ACTIVITY_STATS: ActivityChannel = "activities:stats";
+const CH_AUTH_GET_STATE: AuthChannel = "auth:get-state";
+const CH_AUTH_SIGN_UP: AuthChannel = "auth:sign-up";
+const CH_AUTH_SIGN_IN_PASSWORD: AuthChannel = "auth:sign-in-password";
+const CH_AUTH_SIGN_IN_MAGIC_LINK: AuthChannel = "auth:sign-in-magic-link";
+const CH_AUTH_SIGN_IN_GOOGLE: AuthChannel = "auth:sign-in-google";
+const CH_AUTH_SIGN_OUT: AuthChannel = "auth:sign-out";
+const CH_AUTH_CANCEL_PENDING: AuthChannel = "auth:cancel-pending";
+const CH_AUTH_STATE_CHANGED: AuthChannel = "auth:state-changed";
+const CH_SYNC_GET_STATUS: SyncChannel = "sync:get-status";
+const CH_SYNC_NOW: SyncChannel = "sync:sync-now";
+const CH_SYNC_STATUS_CHANGED: SyncChannel = "sync:status-changed";
+
+const activities: CaferideActivitiesBridge = {
+  record: (summary) => ipcRenderer.invoke(CH_ACTIVITY_RECORD, summary),
+  list: (query) => ipcRenderer.invoke(CH_ACTIVITY_LIST, query),
+  get: (id) => ipcRenderer.invoke(CH_ACTIVITY_GET, id),
+  stats: () => ipcRenderer.invoke(CH_ACTIVITY_STATS),
+};
+
+// Main-process auth state is the only thing sent over this channel; tokens
+// and keys stay in main. The listener ignores malformed payloads and returns
+// an unsubscribe function that removes exactly its own handler.
+const auth: CaferideAuthBridge = {
+  getState: () => ipcRenderer.invoke(CH_AUTH_GET_STATE),
+  onChange: (callback: (state: AuthState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, state: AuthState): void => {
+      if (state && typeof state === "object") callback(state);
+    };
+    ipcRenderer.on(CH_AUTH_STATE_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_AUTH_STATE_CHANGED, listener);
+    };
+  },
+  signUp: (input) => ipcRenderer.invoke(CH_AUTH_SIGN_UP, input),
+  signInWithPassword: (input) => ipcRenderer.invoke(CH_AUTH_SIGN_IN_PASSWORD, input),
+  signInWithMagicLink: (input) => ipcRenderer.invoke(CH_AUTH_SIGN_IN_MAGIC_LINK, input),
+  signInWithGoogle: () => ipcRenderer.invoke(CH_AUTH_SIGN_IN_GOOGLE),
+  signOut: () => ipcRenderer.invoke(CH_AUTH_SIGN_OUT),
+  cancelPending: () => ipcRenderer.invoke(CH_AUTH_CANCEL_PENDING),
+};
+
+// Sync status is a projected snapshot (counts, timestamps, generic messages);
+// tokens/errors stay in main. Malformed payloads are ignored and the returned
+// function removes exactly this listener.
+const sync: CaferideSyncBridge = {
+  getStatus: () => ipcRenderer.invoke(CH_SYNC_GET_STATUS),
+  syncNow: () => ipcRenderer.invoke(CH_SYNC_NOW),
+  onChange: (callback: (status: SyncStatus) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, status: SyncStatus): void => {
+      if (status && typeof status === "object") callback(status);
+    };
+    ipcRenderer.on(CH_SYNC_STATUS_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_SYNC_STATUS_CHANGED, listener);
+    };
+  },
+};
 
 const bridge: CaferideBridge = {
   showHud: (preferencesJson?: HudPreferencesJson): void =>
@@ -31,6 +107,9 @@ const bridge: CaferideBridge = {
     ipcRenderer.send(CH_RIDE_STATE, stateJson),
   toggleFullscreen: (): void => ipcRenderer.send(CH_TOGGLE_FULLSCREEN),
   exitFullscreen: (): void => ipcRenderer.send(CH_EXIT_FULLSCREEN),
+  activities,
+  auth,
+  sync,
 };
 
 contextBridge.exposeInMainWorld("caferide", bridge);

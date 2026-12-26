@@ -1,0 +1,14 @@
+# Real secrets and generated runtime state for the self-hosted stack — never commit.
+.env
+.env.*
+!.env.example
+
+# Local backups produced by scripts/backup.sh (contains user data).
+backups/
+
+# Rclone/age/GPG scratch files, logs and temp archives.
+*.age
+*.gpg
+*.enc
+*.tmp
+*.log

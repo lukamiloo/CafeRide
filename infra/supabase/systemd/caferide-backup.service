@@ -1,0 +1,21 @@
+# CafeRide Supabase nightly backup — systemd unit.
+# Install (adjust paths if the repo is not at /opt/caferide):
+#   sudo cp systemd/caferide-backup.service systemd/caferide-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now caferide-backup.timer
+#   sudo systemctl start caferide-backup.service   # test one run now
+#   journalctl -u caferide-backup.service -n 50
+[Unit]
+Description=CafeRide Supabase backup (pg_dump + storage archive, encrypted off-box copy)
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/caferide/infra/supabase
+ExecStart=/opt/caferide/infra/supabase/scripts/backup.sh
+# Runs as root: needs Docker access and read access to ./data/storage.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+PrivateTmp=true

@@ -97,7 +97,7 @@ CafeRide/
 │   │       ├── main.ts, hud-main.ts ← bootstraps
 │   │       ├── app/           ← store, telemetry wiring, router, formatters
 │   │       ├── components/    ← modal, metric card, power profile
-│   │       ├── screens/       ← home, ride, workouts, settings, hud
+│   │       ├── screens/       ← home, ride, workouts, settings, bike-locker, hud
 │   │       └── styles/        ← tokens (theme) + per-screen CSS
 │   └── desktop/             ← Electron shell (main process, preloads, windows)
 ├── packages/
@@ -115,6 +115,64 @@ CafeRide/
     ├── dev.sh               ← protocol check + build + test + run the whole stack
     └── protocol_smoke.mjs   ← end-to-end protocol smoke test (loads protocol/spec.json)
 ```
+
+---
+
+### 3.1 Desktop shell, local ride history & IPC (2026-12-26)
+
+- **Ownership:** the Electron main process (`clients/desktop/electron/local-store.ts`)
+  is the only writer of local ride history. It uses Node's built-in `node:sqlite`
+  (`DatabaseSync`, loaded via `process.getBuiltinModule`), avoiding native addon
+  rebuild/packaging. The DB defaults to `~/.caferide/caferide.db` and is overridable
+  with `CAFERIDE_DB_FILE`. Each open enables WAL, foreign keys and a 5 s busy timeout;
+  versioned migrations (`schema_migrations` + `PRAGMA user_version`) create
+  `activities`, `gear` and `sync_queue`.
+- **Capture path (renderer):** `RideScreen` feeds pure `RideSummaryAccumulator`
+  (`app/ride-summary.ts`) and `RideCaptureController` (`app/ride-capture.ts`) from live
+  samples, workout transitions and Free Ride route progress (`FreeRideFlow` /
+  `PixelTrail`). One UUID is generated per ride session; natural completions save once,
+  End & Save records unfinished rides, Exit without saving / Stop / idle discard, and
+  Free Ride “Loop forever” resumes the same activity id. `summary_json` stores
+  provenance (`kind`, `completed`, `distanceSource`, `elevationSource`); absent sensor
+  metrics stay `null`.
+- **IPC boundary:** `activity-contract.ts` holds shared types, channel names and
+  payload sanitizers; `preload.ts` exposes promise-based
+  `window.caferide.activities.{record,list,get,stats}` via `ipcRenderer.invoke` with
+  literal channel names; `main.ts` registers `ipcMain.handle` handlers backed by
+  `ActivityService`, which lazily opens the store and converts validation/storage/open
+  failures into typed `{ ok: false, error }` results (it never rejects or throws into the
+  ride flow). Plain browser dev has no bridge and capture saves are silent no-ops.
+- **Readiness for later phases:** `sync_queue` already receives an activity `upsert` row
+  for every pending record (one per entity/operation) and `activities.upload_state`
+  defaults to `pending`; no network/cloud/auth code exists yet. `gear` has minimal
+  repository CRUD only. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision log,
+  verification and open questions.
+
+### 3.2 Bike Locker / History UI (2026-12-26)
+
+- **Shell:** `screens/bike-locker.ts` is registered in `main.ts` as the `bike-locker`
+  route (Home card, third in row 1; Settings starts row 2 of the same 3-column grid so a
+  future Friends card can fill column 2). Sections come from `LOCKER_SECTIONS`
+  (`screens/bike-locker/sections.ts`) — only **History** (default) and **Rider** exist
+  now; Gear, Appearance and Account are later entries, not placeholder tabs.
+- **History data flow:** `bike-locker/history-data.ts` calls
+  `window.caferide.activities.list({ limit, offset })` (200 per page, newest first, up
+  to 1,000 rides) and `stats()` in parallel through the Step 1 preload bridge; missing
+  bridge → unavailable card, `{ ok: false }`/thrown list failures → error card, stats
+  failure alone is non-fatal. No network or Supabase client is involved. Refresh runs on
+  screen entry, on the Refresh button and on window focus (3 s throttle).
+- **Pure model & view:** `history-model.ts` owns calendar-day period windows (7 days =
+  today + previous 6 local days; 30 days = today + previous 29; All time = every ride),
+  duration-weighted summaries, unit-aware formatting, ride-card/detail view models and
+  chart buckets (7/30 daily bars; All time 12 seven-day bars ending today).
+  `history-chart.ts` computes pure geometry and renders dependency-free SVG sized to the
+  slot width; `history-view.ts` updates only the affected sections on period/unit
+  changes, keeps expanded cards, and renders user data via `textContent`.
+- **Rider:** `rider-model.ts` + `rider-view.ts` buffer a validated draft (name, units,
+  weight 30–250 kg / 66.1–551.2 lb, FTP 50–600 W) and save it through the existing
+  `app/preferences.ts` store (`updatePreferences`), so Settings, Home, HUD and History
+  stay in sync through `onPreferencesChange`. Details and verification live in
+  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 (Step 3).
 
 ---
 

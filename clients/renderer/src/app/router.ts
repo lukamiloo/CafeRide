@@ -1,7 +1,7 @@
 // Single-page screen switcher for the dashboard window. Clicks on elements with
 // [data-screen] request navigation; `beforeNavigate` can intercept (e.g. to ask
 // about ending an active workout first).
-export type ScreenName = "home" | "ride" | "workouts" | "settings";
+export type ScreenName = "home" | "ride" | "workouts" | "settings" | "bike-locker";
 
 export interface ScreenHandle {
   readonly el: HTMLElement;
@@ -22,8 +22,12 @@ export class Router {
     if (!target?.dataset.screen) return;
     const screen = target.dataset.screen as ScreenName;
     if (!(screen in this.screens)) return;
-    const isHomeCard = target.classList.contains("home-card");
-    this.request(screen, { freeRide: isHomeCard && screen === "ride" });
+    // Home's Free Ride card and explicit data-free-ride triggers open the Free
+    // Ride picker/flow; other [data-screen] buttons navigate normally.
+    const freeRide =
+      (target.classList.contains("home-card") && screen === "ride") ||
+      target.dataset.freeRide === "true";
+    this.request(screen, { freeRide });
   };
 
   constructor(

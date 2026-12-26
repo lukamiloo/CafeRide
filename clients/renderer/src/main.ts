@@ -4,6 +4,7 @@ import "./styles/home.css";
 import "./styles/ride.css";
 import "./styles/workouts.css";
 import "./styles/settings.css";
+import "./styles/bike-locker.css";
 import "./styles/trail-picker.css";
 
 import {
@@ -23,6 +24,7 @@ import {
   type ActiveWorkoutLaunch,
 } from "./app/workout-launch";
 import { Modal } from "./components/modal";
+import { BikeLockerScreen } from "./screens/bike-locker";
 import { HomeScreen } from "./screens/home";
 import { RideScreen } from "./screens/ride";
 import { WorkoutLaunchDialog } from "./screens/ride/workout-launch-dialog";
@@ -51,29 +53,53 @@ const workoutLaunchDialog = new WorkoutLaunchDialog();
 const SENSOR_MODAL_NOTE = "Your workout will resume automatically once the sensor is back.";
 const SENSOR_SCANNING_NOTE = "Scanning for sensors… keep your trainer awake.";
 
-// ---- Leaving a workout --------------------------------------------------------
-type PendingNavigation = { target: ScreenName; freeRide: boolean };
+// ---- Leaving a ride (workout or Free Ride) -----------------------------------
+type PendingNavigation = {
+  target: ScreenName;
+  freeRide: boolean;
+  kind: "workout" | "free-ride";
+};
 let pendingNavigation: PendingNavigation | null = null;
+const LOCAL_SAVE_NOTE = "Your ride summary is saved locally on this computer.";
 
 function hasActiveWorkout(): boolean {
   const ws = store.state.workoutState;
   return ws !== null && ws.status !== WORKOUT_STATUS_IDLE;
 }
 
-// Placeholder for persisting/exporting a ride. Saving will be implemented later.
-function saveRidePlaceholder(): void {
-  // TODO: save the current ride once ride recording exists.
-}
-
 function openEndWorkoutModal(next: PendingNavigation): void {
   pendingNavigation = next;
-  const finished = store.state.workoutState?.status === WORKOUT_STATUS_FINISHED;
+  const finished =
+    next.kind === "workout" && store.state.workoutState?.status === WORKOUT_STATUS_FINISHED;
+
+  if (finished) {
+    // Completed workouts are saved automatically when the runner finishes;
+    // leaving must not pretend it can discard or re-save the same ride.
+    endWorkoutModal.open({
+      title: "Leave ride?",
+      body: "Your workout is complete and saved to ride history.",
+      note: LOCAL_SAVE_NOTE,
+      buttons: [
+        { id: "end-workout-cancel", label: "Cancel", onClick: closeEndWorkoutModal },
+        {
+          id: "end-workout-confirm",
+          label: "Leave",
+          variant: "primary",
+          onClick: confirmEndWorkout,
+        },
+      ],
+      onDismiss: closeEndWorkoutModal,
+    });
+    return;
+  }
+
+  const freeRide = next.kind === "free-ride";
   endWorkoutModal.open({
-    title: finished ? "Save your ride?" : "End workout?",
-    body: finished
-      ? "Your workout is complete. Do you want to save this ride before leaving?"
-      : "Do you want to end this workout and save your ride before leaving?",
-    note: "Saving your ride is a placeholder for now — nothing is written yet.",
+    title: freeRide ? "End Free Ride?" : "End workout?",
+    body: freeRide
+      ? "Save this Free Ride before leaving? Rides left without saving are not added to history."
+      : "Save this workout before leaving? Unfinished workouts are only kept if you choose End & Save.",
+    note: LOCAL_SAVE_NOTE,
     buttons: [
       { id: "end-workout-cancel", label: "Cancel", onClick: closeEndWorkoutModal },
       {
@@ -84,7 +110,7 @@ function openEndWorkoutModal(next: PendingNavigation): void {
       },
       {
         id: "end-workout-confirm",
-        label: finished ? "Save & exit" : "End & Save",
+        label: "End & Save",
         variant: "primary",
         onClick: confirmEndWorkout,
       },
@@ -102,19 +128,25 @@ function endWorkoutAndExit(save: boolean): void {
   const next = pendingNavigation;
   pendingNavigation = null;
   endWorkoutModal.close();
+  if (!next) return;
 
-  // Ride-saving placeholder: replace with real persistence/export later.
-  // "Exit without saving" skips this.
-  if (save) saveRidePlaceholder();
+  if (save) {
+    if (next.kind === "workout") rideScreen.saveActiveWorkoutRide();
+    else rideScreen.saveActiveFreeRide();
+  } else {
+    rideScreen.discardActiveRide();
+  }
 
-  // End the workout and clear local state optimistically so the destination
-  // screen never flashes the old workout panel while the server's Idle state
-  // is in flight.
-  client.stopWorkout();
-  store.update({ workoutState: null });
+  if (next.kind === "workout") {
+    // End the workout and clear local state optimistically so the destination
+    // screen never flashes the old workout panel while the server's Idle state
+    // is in flight.
+    client.stopWorkout();
+    store.update({ workoutState: null });
+  }
   rideScreen.clearError();
 
-  if (next) router.show(next.target);
+  router.show(next.target);
 }
 
 function confirmEndWorkout(): void {
@@ -127,9 +159,15 @@ function discardEndWorkout(): void {
 
 function beforeNavigate(target: ScreenName, freeRide: boolean): boolean {
   const leavingRide = router.current === "ride" && target !== "ride";
-  const needsEnd = (leavingRide || freeRide) && hasActiveWorkout();
-  if (needsEnd) {
-    openEndWorkoutModal({ target, freeRide });
+  const workoutNeedsEnd = (leavingRide || freeRide) && hasActiveWorkout();
+  if (workoutNeedsEnd) {
+    openEndWorkoutModal({ target, freeRide, kind: "workout" });
+    return false;
+  }
+  // Leaving an in-progress Free Ride via its Home button asks before
+  // discarding; a completed trail has already been saved and leaves directly.
+  if (leavingRide && rideScreen.hasSavableFreeRide()) {
+    openEndWorkoutModal({ target, freeRide, kind: "free-ride" });
     return false;
   }
   if (target === "ride" && freeRide) {
@@ -229,8 +267,15 @@ workoutsScreen = new WorkoutsScreen(store, {
   onDelete: (id) => client.deleteWorkout(id),
   onStart: (id) => requestWorkoutStart(id),
 });
+const bikeLockerScreen = new BikeLockerScreen();
 
-root.append(homeScreen.el, rideScreen.el, workoutsScreen.el, settingsScreen.el);
+root.append(
+  homeScreen.el,
+  rideScreen.el,
+  workoutsScreen.el,
+  settingsScreen.el,
+  bikeLockerScreen.el,
+);
 
 router = new Router(
   {
@@ -238,6 +283,7 @@ router = new Router(
     ride: rideScreen,
     workouts: workoutsScreen,
     settings: settingsScreen,
+    "bike-locker": bikeLockerScreen,
   },
   beforeNavigate,
 );

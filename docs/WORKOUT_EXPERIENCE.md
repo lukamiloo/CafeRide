@@ -40,9 +40,13 @@ Use explicit labels while this is still being designed:
   clouds, lighthouse headland, sailboat, boardwalk with palms and the striped beach
   café). Pixel-art **Cade head logo** (coffee-cup mascot with steam, face, bean sleeve,
   handle), `CafeRide` wordmark, short tagline, optional "Welcome back, <name>" greeting
-  from the rider profile, three large game-menu tiles (Free Ride / Workouts / Settings —
-  icon, title, one-line subtitle, arrow) and a small connection status pill. Animation
-  pauses when Home is hidden and freezes under `prefers-reduced-motion`.
+  from the rider profile, four game-menu tiles in a three-column grid — **Free Ride /
+  Workouts / Bike Locker** across the first row and **Settings** starting the second row
+  in column 1 at the same card size (column 2 is kept free for a future Friends card; no
+  spanning or stretching, no placeholder card) — each with icon, title, one-line
+  subtitle and arrow, plus a small connection status pill. At ≤760px the cards stack
+  vertically in the same order. Animation pauses when Home is hidden and freezes under
+  `prefers-reduced-motion`.
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
@@ -52,6 +56,15 @@ Use explicit labels while this is still being designed:
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
+- **Bike Locker** — personal hub opened from the third Home card. The sidebar renders
+  only implemented sections: **History** (default) and **Rider** (Gear, Appearance and
+  Account arrive in later steps). History reads local ride history through the Step 1
+  Electron bridge, shows 7-day / 30-day / All-time progress tiles and an SVG distance
+  chart, and lists rides newest first with expandable stats + provenance; loading,
+  empty, desktop-only unavailable (plain browser) and error/retry states are handled.
+  Rider edits name, units, weight and FTP through the existing shared preferences store,
+  keeping Settings, Home and the HUD in sync. Details and decisions live in
+  `docs/ACCOUNTS_AND_BIKE_LOCKER.md`.
 - **Workouts library** — seeded sample catalog of **38 presets** covering all ten
   training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
   VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
@@ -169,8 +182,10 @@ Use explicit labels while this is still being designed:
   remembered. Escape/Cancel starts nothing; the backend runner owns ERG/SIM targets in
   both modes.
 - **Completion card** — Repeat / Back to Home.
-- **Leave guard** — Cancel / Exit without saving / End & Save (currently calls a
-  `saveRidePlaceholder()` no-op).
+- **Leave guard** — Cancel / Exit without saving / End & Save for unfinished workouts
+  and in-progress Free Rides. Completed workouts are auto-saved when they finish, so
+  their modal only offers Cancel / Leave. Leaving without saving discards the local
+  capture; saved summaries go to the main-process SQLite store (Step 1, §3.4).
 - **HUD** — wide, short, always-on-top cockpit strip (Compact 920px / Standard 1120px
   / Large 1280px wide; active-workout height ~165 / ~195 / ~239 px, shrink-wrapping to
   measured content) built from one aligned card system: equal-height cards in a row
@@ -208,9 +223,9 @@ Use explicit labels while this is still being designed:
 
 - Builder extras beyond v1 (drag-edge duration resize, undo/redo, repeat groups,
   generators/import) are still planned.
-- Completed workouts are not recorded; "End & Save" is a placeholder.
-- Pixel Trail progression is session-only; no ride history, progress totals, streaks,
-  goals, or personal records persisted yet.
+- Local ride summaries are recorded (Step 1: `activities` SQLite store + typed IPC),
+  but there is no History/Progress UI, cloud sync, or postcard/progression persistence
+  yet; calories/TSS and raw streams are not stored.
 - Re-entering the Ride screen mid-workout restarts the game-mode map scenery from the
   start (backend workout progress is unaffected); map elevation is cosmetic in game
   mode while the workout runner owns the ERG/SIM targets.
@@ -306,20 +321,32 @@ Workout reaches final step → Completed state
                       → Home
 ```
 
-When ride recording lands, **End & Save / Save & exit** becomes real:
+Ride saving (Step 1 implementation, local summaries only — see
+`docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17):
 
-1. Stop/pause trainer ERG and finalize the ride session.
-2. Persist ride summary, step summaries, samples/aggregates, and derived progress.
-3. Show summary (time, distance, avg power, work/kJ, HR, cadence, completion, PRs).
-4. Clear the active ride session; resume normal Home state.
+1. A workout reaching FINISHED is saved once automatically (`completed: true`); a
+   natural Free Ride trail finish likewise saves with trail id/name, distance, ascent
+   and active time.
+2. **End & Save** on an unfinished workout saves its summary with `completed: false`;
+   **End & Save** on an in-progress Free Ride does the same. **Loop forever** resumes
+   the naturally finished Free Ride under the same activity id so End & Save extends
+   that row rather than duplicating it.
+3. The summary is written to local SQLite by Electron main and queued in `sync_queue`;
+   no step summaries, raw samples, calories/TSS or derived progression are persisted
+   yet, and there is no History screen/summary card or cloud upload yet.
+4. Stop/Exit without saving discards the in-progress capture with no write.
 
 ### 3.4 Leave while a workout is active
 
-- Opening leave navigation presents: **Cancel** / **Exit without saving** / **End & Save**
-  (wording for finished workouts: Save & exit).
-- Exit without saving ends the workout; if ride recording exists, discard the in-progress
-  session explicitly (no silent save).
+- Opening leave navigation (or Home while an unfinished Free Ride is riding) presents:
+  **Cancel** / **Exit without saving** / **End & Save**. A finished workout is already
+  saved automatically; its modal offers **Cancel** / **Leave** only.
+- Exit without saving ends the workout and discards the in-progress capture explicitly
+  (no write/switched-off session); late runner state frames for that stopping session
+  are suppressed and never auto-save.
 - Cancel returns to the active ride.
+- Choosing **Trails** from the Free Ride menubar mid-ride still opens the trail picker
+  and discards the in-progress Free Ride (existing picker behavior; no save prompt yet).
 - If sensor disconnects during a workout: trainer loss auto-pauses and shows "Sensor
   disconnected" (Dismiss / Scan); companion HR/cadence loss does not pause the workout.
 
@@ -1859,3 +1886,5 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Split-pane Explorer workout library (Option B)**: replaced the top chip-filter panel + category accordion with a two-pane Explorer — a 15.2rem sidebar (live case-insensitive token-prefix **Search workouts…**, **Categories** tree with count pills and teal active state, nested Classic Blocks / Over-Under / Micro-intervals / Hills & Repeats / Summit & Mixed section buttons for multi-section categories, and stacked accessible **Difficulty** / **Time** `<select>` rows with live FTP-aware difficulty counts) beside a max-65rem main pane (selected category title/blurb, live “Showing X of Y workouts” count, compact classic `.workout-item` cards with 140px profile strip, badges, description, nowrap meta segments, Start/Edit/Delete and active state, 0.6rem gaps, and an empty panel with a clear search/filters button). Pure `workout-explorer.ts` (`createDefaultExplorerState`, `searchTokens`, `workoutMatchesSearch`, `selectWorkoutExplorer`) handles search over names/ids, descriptions, category/section labels, effective difficulty, preset/custom tag, clock and ERG/SIM/mixed mode words, sidebar counts from search + difficulty + time, difficulty-option counts from search + time (ignoring difficulty), and selection fallback (explicit selection kept while non-empty; then a matching sibling section in the same category; then the first matching category/section in catalog order; zero matches keeps the selection and shows the empty state). Default view is **Sweet Spot → Classic Blocks** (3 cards, 33 total). Typing keeps focus/caret (persistent Explorer frame; only sidebar/pane contents re-render); saving clears search/filters and selects the saved workout's category/section, cancelling Edit keeps state, deleting falls back gracefully; FTP changes re-rate cards/counts/options live; responsive below 840px stacks the sidebar with a two-column category grid and side-by-side filters, collapsing to one column below 440px. Removed obsolete chip/accordion helpers, CSS and redundant category bucket param; `workout-subcategories.ts`, creator, protocol/backend and wire layout unchanged | Implemented (`screens/workouts.ts`, `screens/workouts/workout-explorer.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-explorer.test.ts`, `tests/app/workout-filters.test.ts`, `tests/app/workout-subcategories.test.ts`, docs, README) |
 | 2026-12-26 | **Roomier, wider No-nonsense cockpit with bigger targets**: the classic workout screen widens to `min(74rem, calc(100vw - 3rem))` (class `workout-standard-mode`, top bar aligned; Free Ride/game mode/Home/Workouts/Settings keep their widths); the hero strip grows to ~125px on desktop with taller centered stat cells, larger guidance targets (target line 0.66→0.72rem, value 0.98→1.2rem at weight 900, unit 0.74→0.86rem, ramp end 0.82→0.96rem; 1.14rem on ≤720px-tall windows), wider/taller map and graph canvases, and height tiers (≤790px, ≤720px, ≤670px) so 1280×768 (panel 1184×~629px ending ~715px, hero 124.8px), 1280×700, 1280×650 and 1000×768/700 fit with no scroll; the countdown row no longer wraps so pausing keeps the hero height stable, and the ≤800px wrapped layout is compacted to fit 760×768 without overflow | Implemented (`screens/ride.ts`, `styles/workout-ride.css`, `tests/app/workout-cockpit-layout.test.ts`, docs, README) |
 | 2026-12-26 | **Gradient climb catalog + seed v4 migration**: seeded catalog grows 33 → 38 presets with five new Climb / Gradient sessions (SIM Twin Peaks, Tempo Climbs 3x6, Rolling Descents and Staircase Summit plus mixed ERG+SIM Power Climbs), mapped into the existing Hills & Repeats (4) and Summit & Mixed (6) sections so the library keeps 15 sections; store header is `V|4` with per-preset `introduced_version` 4 so v1/v2 files gain newer presets, v3 files gain only the five new gradient presets, v4 files never re-seed, and deletions/edits/custom workouts are preserved | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, `packages/core/src/workout-subcategories.ts`, renderer tests, docs/README) |
+| 2026-12-26 | **Local ride summary capture + End & Save leave guard (Step 1)**: pure `RideSummaryAccumulator`/`RideCaptureController` save one UUID-keyed activity per ride session through `window.caferide.activities` to an Electron-main SQLite store (`node:sqlite`, WAL, schema v1); workouts auto-save once on FINISHED, End & Save stores unfinished workouts (`completed: false`), Exit without saving/Stop discard and late runner frames are suppressed; Free Ride natural finish auto-saves, Home mid-ride prompts Cancel / Exit without saving / End & Save, Loop forever resumes and extends the same activity id, and Trails mid-ride still discards; no History UI, cloud/auth or raw streams yet | Implemented (`clients/desktop/electron/{activity-contract,local-store,activity-service,main,preload,hud-contract}.ts`, `clients/renderer/src/app/{ride-summary,ride-capture}.ts`, `screens/ride.ts`, `screens/ride/free-ride-flow.ts`, `game/pixel-trail/pixel-trail.ts`, `main.ts`, tests, docs) |
+| 2026-12-26 | **Bike Locker shell + local History / Progress + Rider (Step 3)**: Home's third card opens `#screen-bike-locker` with registry-driven **History** (default) and **Rider** tabs only (no dead Gear/Appearance/Account placeholders); History pages `activities.list` (200/page, max 1,000) with optional `stats()`, uses local calendar-day 7-day / 30-day windows (default All time) shared by the five summary tiles and a dependency-free SVG distance chart (7/30 daily bars, All time 12 seven-day bars ending today), lists rides newest first 50 at a time with expandable complete stats + provenance and `—` for missing metrics, and refreshes on entry, manual Refresh and throttled window focus; Rider saves a validated draft (name, units, weight, FTP) through the existing preferences store; Home remains a 3-column grid with Free Ride / Workouts / Bike Locker in row 1 and Settings in row 2 column 1, ready for a fifth Friends card | Implemented (`screens/bike-locker*`, `styles/bike-locker.css`, `screens/home.ts`, `styles/home.css`, `app/router.ts`, `main.ts`, tests, docs/README) |

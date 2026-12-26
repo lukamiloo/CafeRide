@@ -18,7 +18,19 @@
 #   BACKEND_ARGS="--mock" ./scripts/dev.sh    # demo data (no trainer needed)
 #   SMOKE=0 ./scripts/dev.sh                  # skip the smoke test
 #   DESKTOP=0 ./scripts/dev.sh                # server + renderer dev only
+#   WITH_SUPABASE=1 ./scripts/dev.sh          # also enable local Supabase accounts
 #   BACKEND_PORT=9002 FRONTEND_PORT=5173 ./scripts/dev.sh
+#
+# Cloud accounts (optional):
+#   WITH_SUPABASE=1 reads API_URL + ANON_KEY from `npx supabase@latest status`
+#   and exports CAFERIDE_SUPABASE_URL / CAFERIDE_SUPABASE_ANON_KEY for the
+#   desktop app. The local stack must already be running (`npx supabase@latest
+#   start`); this script never starts or modifies it. Without the flag the app
+#   runs local-only (Account tab shows "not configured"). To point at another
+#   server instead, export manually before launching:
+#     CAFERIDE_SUPABASE_URL=https://api.example.com \
+#     CAFERIDE_SUPABASE_ANON_KEY=<publishable/anon key> ./scripts/dev.sh
+#   Optional: CAFERIDE_SUPABASE_GOOGLE_ENABLED=1, CAFERIDE_SUPABASE_REDIRECT_URL.
 #
 # Ctrl+C, or closing the desktop app's main window, stops everything.
 #
@@ -90,6 +102,29 @@ fi
 if [[ ! -d "$ROOT/node_modules" ]]; then
     echo "==> Installing JS dependencies"
     (cd "$ROOT" && npm install --no-audit --no-fund)
+fi
+
+# ---- 0b. Local Supabase auth (optional) -----------------------------------
+
+if [[ -n "${WITH_SUPABASE:-}" && "${WITH_SUPABASE}" != "0" ]]; then
+    if [[ "${WITH_SUPABASE}" != "1" ]]; then
+        echo "error: WITH_SUPABASE only accepts 1 (got '$WITH_SUPABASE')." >&2
+        echo "       Use WITH_SUPABASE=1 ./scripts/dev.sh with the local Supabase stack already running." >&2
+        exit 1
+    fi
+    echo "==> Configuring local Supabase accounts"
+    if ! SUPABASE_ENV_OUTPUT="$(node "$ROOT/scripts/supabase-local-env.mjs")"; then
+        echo "error: could not configure local Supabase accounts (see message above)." >&2
+        echo "       Start the stack first: npx supabase@latest start" >&2
+        echo "       then rerun: WITH_SUPABASE=1 ./scripts/dev.sh" >&2
+        exit 1
+    fi
+    # shellcheck disable=SC2086
+    eval "$SUPABASE_ENV_OUTPUT"
+    echo "    Auth server: $CAFERIDE_SUPABASE_URL (local CLI stack)"
+    if [[ "${CAFERIDE_SUPABASE_GOOGLE_ENABLED:-}" == "1" ]]; then
+        echo "    Google sign-in: enabled via CAFERIDE_SUPABASE_GOOGLE_ENABLED=1"
+    fi
 fi
 
 # npm 11 blocks postinstall scripts, so the Electron binary may be missing.

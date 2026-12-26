@@ -1,0 +1,16 @@
+-- ============================================================================
+-- CafeRide local seed (intentionally empty)
+--
+-- `npx supabase db reset` runs this file after supabase/migrations/. There is
+-- nothing to seed: rider profiles are created by the auth.users trigger
+-- (public.handle_new_user) when a user signs up through GoTrue, and hand-made
+-- auth.users rows do not have usable credentials.
+--
+-- To exercise the schema locally:
+--   * sign up through the Auth API (confirmation e-mails land at
+--     http://127.0.0.1:54324) and use the generated session, or
+--   * run the RLS regression suite, which fabricates auth users inside a
+--     rolled-back transaction:
+--       psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+--            -X -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
+-- ============================================================================

@@ -1,0 +1,1062 @@
+# User Accounts, Progress & Bike Locker — Architecture Plan
+
+> **Status:** Phase 1 Steps 1–5 implemented and verified — local SQLite ride-history store + typed IPC bridge (Step 1), self-hosted Supabase schema/RLS scaffold (Step 2), local Bike Locker shell with History / Progress and Rider views (Step 3), the main-process Supabase auth foundation with the encrypted session store and Bike Locker Account tab (Step 4), and cloud ride sync: main-process upload with retry queue, paginated download/merge, account-scoped History and sync status/controls in History and Account (Step 5). **Emergency checkpoint (2026-12-26):** current `home+user` build is green (847 tests, builds pass); the partially-implemented Step 6 Gear/cloud-sync WIP is parked on branch `wip/step6-gear` (`4288e43`) after an emergency revert (`33dfca3`). Profile/rider sync, gear/appearance/friends/leaderboards and Strava remain pending; see §17 emergency checkpoint notes.
+> **Updated:** 2026-12-26  
+> **Scope:** Account system, saved ride stats/history, Bike Locker (rider/gear/customization), friends & leaderboards, Strava upload, and the architectural hooks for later sync/realtime features.
+
+---
+
+## 1. Summary
+
+CafeRide stays **desktop-first and local-first during rides**, while a small **self-hosted Supabase** stack on a North American VPS provides accounts, cloud backup/sync of ride summaries, the Bike Locker, and social features.
+
+Core decisions:
+
+| Area | Decision |
+|---|---|
+| Cloud platform | **Self-hosted Supabase** (Postgres + Auth + PostgREST + Storage) on a single NA VPS, deployed with Docker Compose |
+| Primary DB | **PostgreSQL** (no NoSQL store) |
+| Platforms | Desktop only now; mobile/web later |
+| Rider model | Single rider per device |
+| Offline | Online required for account/cloud sync; local history/cache remains usable and uploads retry |
+| Auth | Email/password, magic link, Google OAuth at launch; **Apple Sign In later** |
+| Guest mode | Optional/nice-to-have; local recording works without an account |
+| Privacy default | **Friends only** for profile and new activities; per-activity override; **leaderboards have an opt-out** |
+| Ride data | **Summaries only initially**; second-by-second streams explicitly deferred |
+| Old rides | Keep all ride summaries from launch forever; local history supports old-ride stats |
+| Bike Locker | Rider details, gear/maintenance, color-code customization; syncs across devices |
+| Strava | **Upload-only, user's own rides**; no import/GPX yet |
+| TrainingPeaks | Future scope; keep provider extension clean |
+| Friends | Phase 1 = friends + synchronized leaderboards; live co-op/ghost riding is future-friendly but not built now |
+| Region | North America |
+| Target scale | 1,000 users comfortably, with a clear upgrade path |
+| Managed-vs-self-hosted | Self-hosted now; migration path to managed Supabase preserved |
+
+---
+
+## 2. Goals & Non-Goals
+
+### Goals
+
+1. Create an account from the desktop app, sign in on multiple devices, and keep profile/rider settings in sync.
+2. Automatically save every completed ride's summary to the cloud and make lifetime/recent progress stats available, including old rides.
+3. Add a **Bike Locker** section for rider details, gear, and in-game appearance (starting with color codes).
+4. Support friends and privacy-aware leaderboards without needing a custom social backend.
+5. Upload rides to Strava on the rider's behalf.
+6. Be cheap (≈$10–20/month at launch), fast for NA users, and operationally simple for a solo maintainer.
+7. Preserve a low-friction path to managed Supabase and future real-time features.
+
+### Non-Goals (for this phase)
+
+- Offline-first cloud sync / CRDT conflict resolution (online is required for cloud writes; local retry queue is still used).
+- Importing rides from Strava, GPX files, or TrainingPeaks.
+- Saving raw 1 Hz telemetry streams (schema/design is prepared, upload is off initially).
+- Live synchronized rides / co-op riding (architecture boundaries are reserved, implementation is future work).
+- Complex customization store, entitlements, or cosmetic marketplace.
+- Web/mobile clients.
+- Apple Sign In at launch.
+
+---
+
+## 3. Target Architecture
+
+### 3.1 High-level
+
+```
+┌────────────────────────── Desktop app (Electron) ──────────────────────────┐
+│                                                                            │
+│  Renderer (UI)                                                             │
+│    ├─ Ride screen / metrics / HUD / Graphs                                 │
+│    ├─ Workouts, Home, Settings                                             │
+│    └─ Bike Locker + History + Friends + Leaderboards (new)                 │
+│              │ IPC (typed, narrow)                                         │
+│  Electron main process                                                     │
+│    ├─ Supabase client (Auth/PostgREST/Storage) — anon key + user JWT       │
+│    ├─ Local SQLite (WAL): profile cache, gear, activity history,          │
+│    │   sync_queue, settings snapshots                                     │
+│    ├─ OAuth helper (system browser + loopback/custom protocol)             │
+│    └─ OS keychain via safeStorage (refresh token only)                     │
+│  C++ backend                                                               │
+│    ├─ BLE devices, trainer control, ride session, workout runner          │
+│    └─ Emits completed ride summary + raw samples to Electron main          │
+│                                                                            │
+└──────────────────────────────────┬─────────────────────────────────────────┘
+                                   │ HTTPS (TLS)
+                                   ▼
+┌──────────────────────── Self-hosted Supabase (NA VPS) ─────────────────────┐
+│  Caddy / Kong (TLS + routing)                                              │
+│    ├─ GoTrue (Auth: email/password, magic link, Google, later Apple)      │
+│    ├─ PostgREST (auto REST API, RLS-enforced)                              │
+│    ├─ Storage API (avatars, future raw streams; local volume)             │
+│    ├─ Postgres 15+ (core data, RLS, SQL RPC/views, leaderboard queries)    │
+│    ├─ Optional: Deno Edge Functions (Strava upload worker/webhooks, jobs) │
+│    └─ Optional: Studio (admin only, IP-restricted)                         │
+│                                                                            │
+│  Off-box backups: nightly encrypted pg_dump + storage volume → R2/B2      │
+│  Transactional email: Resend/Postmark (magic links, verification, reset)   │
+└────────────────────────────────────────────────────────────────────────────┘
+                                   │
+                    Strava API (upload only, later)
+```
+
+### 3.2 Local-first responsibilities
+
+- **C++ backend** owns real-time ride state and BLE; it finishes a ride and emits a structured `CompletedRide` event.
+- **Electron main** owns local persistence (`SQLite`) and cloud sync:
+  - Writes the completed ride summary locally immediately.
+  - Computes or receives summary metrics (duration, distance, elevation, avg/max power, avg HR, avg cadence, calories, TSS/load, workout/route IDs, gear ID, started_at).
+  - Enqueues a cloud upload and optional Strava upload.
+  - Caches profile, gear, appearance, friends, and recent activities for instant UI.
+- **Renderer** never stores tokens and never talks to Postgres directly with elevated credentials; it calls IPC. (Supabase reads may move to main or remain renderer-side with the user JWT; tokens stay in main/keychain for security.)
+
+### 3.3 Write path (ride completion)
+
+1. Ride ends → C++ backend emits summary.
+2. Main writes `activities` row locally (UUID generated client-side) with `upload_state = 'pending'`.
+3. UI shows the ride in history/stats immediately from local SQLite.
+4. Sync worker uploads the summary to `activities` (idempotent upsert by UUID + user).
+5. On success mark `sync_state = 'synced'`; record server `updated_at`.
+6. If a Strava connection exists and the rider enabled auto-upload, enqueue an external upload job with idempotency key = activity UUID.
+
+### 3.4 Read path
+
+- History, progress charts, Bike Locker, and cached leaderboards read **local SQLite first**.
+- Background refresh pulls deltas/new rows and updates local cache.
+- Social screens use stale-while-revalidate; no blocking network call needed to open a screen.
+- Privacy filtering is always enforced **server-side** via RLS/views/RPCs; the client is not trusted.
+
+### 3.5 No-offline policy
+
+- Cloud account actions and writes require network; local recording/history remains available.
+- A small **retry queue** handles transient network loss (common after finishing a ride); this is not a full offline conflict-resolution system.
+
+---
+
+## 4. Hosting & Infrastructure
+
+### 4.1 Self-hosted Supabase stack (v1)
+
+**Single NA VPS (recommended baseline):**
+- 2–4 vCPU, 4 GB RAM, 40–80 GB SSD, Ubuntu LTS; providers: Hetzner (Ashburn/Hillsboro), DigitalOcean, or similar.
+- Estimated VPS cost: **$9–20/month** depending on provider/size.
+- Deploy with Docker Compose (official Supabase self-hosted compose) optionally managed by **Coolify**; reverse proxy **Caddy** (automatic TLS) or Kong.
+- Run:
+  - Postgres (volume, tuned for a few GB)
+  - GoTrue (Auth)
+  - PostgREST
+  - Storage API + object volume
+  - Kong/Caddy
+  - Studio (optional, not exposed publicly; IP allowlist/VPN)
+  - Edge Functions (optional; only if needed for Strava worker/webhooks; can start with a small always-on worker process)
+- Skip Realtime service initially unless/until needed.
+
+**Supporting services (not self-hosted by preference):**
+- Transactional email: **Resend** (free tier 3,000 emails/month) or Postmark — required for magic links, verification, password reset.
+- Off-box backup: **Cloudflare R2** or Backblaze B2 (encrypted backups only; pennies/month). Object storage stays optional for raw streams later.
+- DNS: Cloudflare (or registrar DNS). Custom domain e.g. `api.caferide.com`.
+- Monitoring: lightweight uptime check (Uptime Kuma on a separate free/cheap monitor, or Better Stack free tier) + alerts.
+
+### 4.2 Cost estimate (launch, 1,000-user ceiling)
+
+| Item | Monthly cost (approx.) |
+|---|---:|
+| NA VPS (4 GB) | $10–20 |
+| Domain (annualized) | $1–2 |
+| Backups storage (R2/B2) | < $2 |
+| Transactional email (free tier) | $0 |
+| Monitoring / TLS | $0 |
+| **Total** | **≈ $12–24 / month** |
+
+This is close to managed Supabase Pro ($25/mo) — self-hosting buys control, not huge cash savings. The decision is deliberate for this project.
+
+### 4.3 Backups & recovery
+
+- Nightly `pg_dump -Fc` of the database + copy of the Storage volume, encrypted, to R2/B2.
+- Retention: 14 daily + 8 weekly + 6 monthly minimum.
+- Optionally archive WAL for point-in-time recovery after v1 if data grows.
+- **Document and test a restore** at least once before launch; a backup that has never been restored is not a backup.
+- Deploy updates during a small maintenance window; pin image versions; subscribe to Supabase security advisories.
+
+### 4.4 Scaling to 1,000 users
+
+- 1,000 users is easily handled by one 4 GB instance if raw streams stay off DB and uploads are post-ride.
+- Add caching/denormalized leaderboard snapshots only if social queries become heavy.
+- Upgrade path without rewrite:
+  - vertical: 8 GB VPS
+  - split: managed/self-hosted Postgres off the app VPS or move object storage to R2
+  - managed: move to Supabase Cloud Pro using the migration plan below.
+
+### 4.5 Keeping the managed-Supabase door open
+
+- Keep all schema/RLS/RPCs in versioned SQL migrations in the repo.
+- Keep app code on plain Supabase client APIs + explicit SQL RPCs; no patching self-hosted internals.
+- Store **object keys**, not absolute Storage URLs, in DB rows.
+- Keep cloud endpoint/keys in one config/env layer.
+- Avoid self-hosted-only features (custom Docker plugins, modified auth schema, ad hoc DB edits).
+- Use standard extensions supported by managed Supabase (`pgcrypto`, `uuid-ossp`, etc.).
+
+---
+
+## 5. Identity & Authentication
+
+### 5.1 Supported methods
+
+- Launch: **email/password**, **magic link**, **Google OAuth**.
+- Later: **Apple Sign In** (requires Apple Developer Program, Services ID, key, verified domain, and redirect URI updates).
+- Optional later: guest mode that later creates an account and claims local data.
+
+### 5.2 Desktop auth flow
+
+1. User clicks **Sign in / Create account** in Bike Locker → Account.
+2. App opens system browser (`shell.openExternal`) to Supabase Auth (PKCE) or provider OAuth URL using loopback (`http://127.0.0.1:<port>/callback`) or custom protocol (`caferide://auth/callback`).
+3. Browser returns authorization code; main process exchanges it for a session.
+4. **Refresh token** stored in OS keychain via Electron `safeStorage`; access token kept in memory only; renderer never sees refresh tokens.
+5. Session auto-refreshes in main; sign-out clears keychain + local cached private data.
+6. On desktop, after login the app restores profile/gear/history from local SQLite and queues any unsynced local rides.
+
+### 5.3 Account lifecycle
+
+- Profile created automatically in `profiles` on first sign-in (trigger from `auth.users`).
+- Email verification handled by Supabase Auth; magic link is single-use.
+- Sign-out: keep local ride history (offline) but hide cloud-only data; require sign-in to re-enable sync.
+- Account deletion: delete cloud rows/storage via an Edge Function/RPC (service role) and purge local account-specific cache; export user data as JSON/CSV before deletion (future setting).
+- Guest → account upgrade later: local rides get associated with the new user and queued for upload (optional feature).
+
+### 5.4 Authorization
+
+- All DB access uses the authenticated role with **Row-Level Security** enabled on every user table.
+- Service-role key is **never** shipped in the desktop app; only Edge Functions/worker use it.
+- Secrets (JWT secret, service role key, external provider client secrets, token encryption key) remain in server env/Coolify secrets.
+
+---
+
+## 6. Data Model (Postgres)
+
+General conventions:
+- `uuid` primary keys (client-generated for activities/gear; server-generated acceptable elsewhere).
+- `timestamptz` timestamps, `created_at`, `updated_at`.
+- Soft deletes only where sync/undo needs them (`deleted_at`).
+- Owner columns indexed; composite indexes for history/feed queries.
+- RLS enabled by default; explicit policies below.
+- Internal `auth.users` is managed by GoTrue; app data lives in `public` schema.
+
+### 6.1 `profiles`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | references `auth.users(id)` on delete cascade |
+| `handle` | citext unique | chosen username/handle |
+| `display_name` | text | |
+| `avatar_key` | text null | storage object key, not full URL |
+| `weight_kg` | numeric null | rider detail |
+| `ftp_w` | integer null | default from existing FTP preference |
+| `units` | text | `metric` / `imperial` |
+| `region` | text null | optional |
+| `visibility` | text | `friends` (default) / `private` / `public` — profile/activity default |
+| `leaderboard_opt_out` | boolean default false | **opt-out toggle**; hides user from leaderboards |
+| `height_cm`, `birth_year`, `max_hr` | optional | later personalization |
+| `appearance` | jsonb default `{}` | rider/bike color codes etc.; schema versioned |
+| `created_at`, `updated_at` | timestamptz | |
+
+Notes:
+- Public/friend-readable projections should use a **view/RPC** (e.g., `friend_profiles`) that excludes sensitive fields (weight by default, email/private metadata) rather than exposing table columns.
+- RLS: users can select/update only their own `profiles` row directly; friend-visible profile fields come from a `security definer` function or view that checks accepted friendship + visibility.
+
+### 6.2 `gear` and components
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `user_id` | uuid FK → profiles | owner |
+| `name` | text | e.g., "Gravel Bike", "TT Rig" |
+| `kind` | text | `bike` / `shoes` / `trainer` / other |
+| `brand`, `model` | text null | |
+| `color` | text null | display accent/color code |
+| `is_default` | boolean | one default bike per user |
+| `retired_at` | timestamptz null | retired gear excluded from picker |
+| `mileage_m` | numeric default 0 | denormalized total; updated from rides |
+| `appearance` | jsonb default `{}` | bike color codes/skins used in-game |
+| `created_at`, `updated_at` | timestamptz | |
+
+Component/maintenance tracking (phase 2 of Bike Locker, schema prepared):
+- `gear_components(id, gear_id, kind, name, installed_at, retired_at, mileage_m, service_interval_m, notes)`
+- Ride linkage: `activities.gear_id`; total mileage can be recomputed or incremented on activity insert. Components optional in first Bike Locker cut.
+
+RLS: owner-only CRUD; friends never read raw gear rows directly; ride cards may expose a gear name only if the activity owner chooses to show gear.
+
+### 6.3 `activities` (ride summaries)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | generated client-side; idempotent uploads |
+| `user_id` | uuid FK → profiles | owner |
+| `started_at` | timestamptz | ride start |
+| `ended_at` | timestamptz | |
+| `duration_s` | integer | moving/elapsed as defined |
+| `distance_m` | numeric | |
+| `elevation_gain_m` | numeric | |
+| `avg_power_w`, `max_power_w` | numeric null | |
+| `normalized_power_w` | numeric null | if computed |
+| `avg_hr_bpm`, `max_hr_bpm` | integer null | |
+| `avg_cadence_rpm`, `max_cadence_rpm` | integer null | |
+| `calories` | numeric null | |
+| `tss_load` | numeric null | load metric |
+| `workout_id`, `workout_name` | text null | optional snapshot |
+| `route_id`, `route_name` | text null | virtual route/world |
+| `gear_id` | uuid FK → gear null | bike used |
+| `visibility` | text null | overrides profile default: `friends` / `private` / `public` |
+| `source` | text | `caferide` initially (`strava` future) |
+| `is_historic` | boolean default false | imported/legacy flag |
+| `summary_json` | jsonb default `{}` | extensible metrics (zones, intervals, etc.) |
+| `created_at`, `updated_at` | timestamptz | |
+
+Indexes:
+- `(user_id, started_at desc)` — history and progress charts.
+- `(started_at)` for admin/leaderboard jobs.
+- partial indexes where useful.
+
+RLS:
+- Owner: select/insert/update/delete own rows.
+- Friends: select where `visibility != 'private'` and accepted friendship exists and profile visibility allows it.
+- Public: select where `visibility = 'public'`.
+- Add a `security definer` function for friend feed/leaderboards to avoid risky recursive RLS subqueries; test thoroughly.
+
+### 6.4 `activity_streams` (future — no rows initially)
+
+Prepared schema only; no uploads in phase 1:
+
+| Column | Type | Notes |
+|---|---|---|
+| `activity_id` | uuid PK/FK → activities | 1:1 |
+| `storage_key` | text | R2/local storage key |
+| `format` | text | e.g., `gzip-json-v1`, later FIT |
+| `sample_rate_hz` | numeric | likely 1 Hz |
+| `sample_count` | integer | |
+| `size_bytes` | integer | |
+| `checksum` | text | sha256 |
+| `created_at` | timestamptz | |
+
+### 6.5 Friendships & blocks
+
+- `friendships(id, requester_id, addressee_id, status, created_at, responded_at)` where status ∈ `pending | accepted | declined`.
+- Prevent self-friendship and duplicate pairs; enforce canonical pair uniqueness via unique index on `(least(a,b), greatest(a,b))` or check in RPC.
+- Accepted friendship is symmetric for visibility; pending is visible only to the two parties.
+- `blocks(blocker_id, blocked_id, created_at)` — either side can block; blocks remove friendship and prevent requests/visibility.
+- RPCs: `send_friend_request(handle)`, `respond_friend_request(id, accept)`, `remove_friend(id)`, `block_user(id)`, `list_friends()`, `list_friend_requests()`.
+- RLS: users can see/manage friendship rows where they are requester or addressee; writes through validated RPCs to prevent spoofing states.
+
+### 6.6 Leaderboards & challenges
+
+Phase 1 = synchronized leaderboards (weekly/monthly/all-time totals) among friends, with opt-out.
+
+Approach:
+- Start with SQL RPC `friend_leaderboard(metric, period)` that aggregates accepted friends' `activities` (respecting activity visibility, profile visibility, and `leaderboard_opt_out = false`). Friend lists are small, so on-demand SQL is fine at 1,000 users.
+- If global/period leaderboards or large friend lists arrive, add scheduled `leaderboard_snapshots`:
+  - `leaderboard_snapshots(period_start, period_kind, metric, user_id, value, rank, computed_at, scope)`.
+  - Computed by cron/worker from activities; cache for fast reads.
+- Metrics initially: distance, time, TSS/load, rides count, elevation. Add climbing/avg power later if desired.
+- **Opt-out:** `profiles.leaderboard_opt_out` (default false) excludes the user from all leaderboard outputs; UI toggle in Bike Locker → Account/Privacy.
+- Public/global leaderboards later require explicit public-profile opt-in; friends-only is the default scope.
+
+### 6.7 External connections (Strava, TrainingPeaks future)
+
+- `external_connections(id, user_id, provider, provider_user_id, access_token_encrypted, refresh_token_encrypted, expires_at, scopes, status, last_sync_at, created_at, updated_at)` — tokens encrypted at rest with app-level key; RLS: owner may see non-secret metadata only; secrets accessed only by service role/Edge Function.
+- `external_activity_links(activity_id, provider, external_activity_id, uploaded_at, status)` — unique `(provider, external_activity_id)` + unique `(activity_id, provider)` for idempotency.
+- `strava_upload_queue` or generic `external_sync_jobs` — queue with retry/backoff, last error, attempts.
+- No OAuth tokens ever returned to renderer.
+
+### 6.8 Privacy / sharing model
+
+Defaults:
+- New profile: `visibility = friends`.
+- New activity: inherits profile default (`friends`); user can change per activity to `private` or `public`.
+- Personal stats/history always visible to the owner regardless of visibility.
+- Friends can see only what activity/profile visibility allows. Leaderboards respect both.
+
+Suggested user controls in Bike Locker → Account & Privacy:
+- Default activity visibility (Friends / Private / Public).
+- Per-activity visibility override in History.
+- **Leaderboard participation** toggle (opt out) — default visible among friends, one click to hide from all leaderboards.
+- Optional: share gear used, hide weight/HR, etc. (future; keep model simple first).
+- Block / remove friend.
+
+---
+
+## 7. Sync & Cloud API
+
+### 7.1 Local SQLite (desktop main)
+
+Tables mirror the cloud for offline/cache needs:
+- `local_profile`, `local_gear`, `local_activities`, `local_appearance`, `friends_cache`, `leaderboard_cache`, `sync_queue`, `settings`/meta.
+- `sync_queue(id, entity_type, entity_id, operation, payload, attempts, next_attempt_at, last_error)`.
+- SQLite WAL mode; access only from Electron main (or C++ backend, but not both).
+- On sign-in: upload pending local activities (idempotent UUIDs), then pull remote history/gear/friends into local cache.
+- On sign-out: clear tokens; keep local ride history optionally, hide cloud social data.
+
+### 7.2 Supabase interaction
+
+- Desktop uses `@supabase/supabase-js` in main (or a thin API wrapper) with anon key + user JWT.
+- Reads/writes use RLS-protected tables + explicit RPCs for social logic.
+- Uploads:
+  - Summary insert/upsert: `upsert activities` with `Prefer: resolution=merge-duplicates` on UUID.
+  - History fetch: paginated `select ... order by started_at desc`.
+  - Progress aggregates: RPCs or indexed queries by date ranges.
+- Server-side validation: duration/distance/power non-negative, sensible upper bounds; reject malformed payloads. Basic plausibility checks enough at launch (game data is client-produced; full anti-cheat is a future concern).
+- Versioning: keep public RPC signatures backward-compatible; add columns with defaults; avoid breaking desktop updates.
+
+### 7.3 Failure handling
+
+- On network failure, keep `sync_queue` entry and retry with exponential backoff; UI shows sync state ("Synced", "Pending upload").
+- Do not block ride completion on upload.
+- Never double-insert: client UUID primary keys + idempotent upsert.
+
+---
+
+## 8. Bike Locker
+
+New top-level app section with account/customization subsections (History / Progress, Rider, Account; Gear and Appearance later). Step 3 shipped the shell with **History** (default) and **Rider**; Step 4 adds **Account** as a registry entry (`LOCKER_SECTIONS`) plus its view — no dead tabs are rendered (Gear and Appearance still wait for their own views).
+
+### 8.1 Rider (profile)
+- Display name, handle, avatar (Storage key; optional; initials fallback).
+- FTP, weight, units (shared with existing preferences; sync into profile when signed in; editing updates both local prefs and cloud).
+- Default privacy & leaderboard opt-out.
+- Sign in/out/account state; sync status indicator.
+- Existing settings remain reachable; avoid duplicating unit conversion logic—use existing preference helpers.
+
+### 8.2 Gear
+- List bikes/gear with default, retired state, mileage totals.
+- Add/edit/retire gear; choose default bike.
+- Ride completion associates the default/selected bike (`gear_id`), increments mileage; history can be filtered by gear later.
+- Components/maintenance tracking later (schema-ready).
+
+### 8.3 Appearance / customization (colours first)
+- Versioned appearance JSON document per rider/profile and per gear:
+  ```json
+  {
+    "version": 1,
+    "rider": { "jersey": "#f6c85f", "helmet": "#4fd1c5", "shorts": "#1f2937" },
+    "bike": { "frame": "#60a5fa", "accent": "#fb7185", "wheels": "#e5e7eb" }
+  }
+  ```
+- Validate against allowlisted hex/palette values; unknown keys ignored (forward-compatible).
+- Sync across devices; last-write-wins with `updated_at` and client-side conflict notice optional.
+- Game renderer reads local appearance immediately; changes apply live on next scene update.
+- Avoid building an inventory/entitlement system until cosmetics beyond colours are planned.
+
+### 8.4 Account & Connections
+- **Implemented in Step 4:** Account tab with email/password sign-in + create account, magic-link email sign-in and Google (when the server + `CAFERIDE_SUPABASE_GOOGLE_ENABLED=1` enable it); signed-in profile summary (initials, display name, `@handle`, email, cloud profile status) and Sign out; header pill `Local · signed out` / `Signed in · <name>`; unavailable panel when accounts aren't configured. See §17 Step 4 for architecture, IPC and security details.
+- **Implemented in Step 5:** cloud ride sync — automatic upload of local completed rides while signed in (with retry/backoff queue), download/merge of cloud ride summaries into local SQLite for cross-device history, and a **Ride sync** row + **Sync now** action in the signed-in Account panel (plus a sync strip in History). Rider/profile values, gear, appearance and privacy toggles still stay local. See §17 Step 5.
+- **Later:** linked-provider management/password reset, profile/rider + gear/appearance sync, Strava connect/disconnect + auto-upload toggle, sync history/activity log, delete/export account, leaderboard opt-out and privacy toggles.
+- Friends list/requests live in a **Friends** section (could be a Bike Locker sub-tab or its own nav item; recommend its own nav heading "Friends" or within "Rider" hub—decide during UI design).
+
+---
+
+## 9. Strava Upload-Only Integration
+
+- Strava API app configured with `activity:write` (and minimal needed scope; avoid reading others' data). OAuth via system browser → Supabase Edge Function stores tokens encrypted.
+- On completed ride with auto-upload enabled: queue job with idempotency key = activity UUID; Edge Function/worker refreshes token, builds upload payload (title, sport type, start time, elapsed time, distance, elevation, description with CafeRide metadata, optionally `.tcx`/`.gpx` if structured workout data is valuable), uploads to Strava, stores `external_activity_links`.
+- Retry with exponential backoff; handle 401 (refresh), 429 (rate limit backoff), 4xx (mark error, surface in Account & Connections).
+- Deauthorization webhook/event removes tokens; disconnect button deletes encrypted tokens.
+- Privacy: only the connected rider's own activities are uploaded; never upload others' data. Map activity privacy to Strava visibility explicitly (default maybe followers/private configurable).
+- TrainingPeaks later: add provider mapper + token storage; do not overfit schema to Strava.
+
+---
+
+## 10. Future: Raw Ride Streams
+
+Deferred, but schema/architecture ready:
+- On finish (if enabled later): main process builds compact stream (timestamp offsets + power/HR/cadence/speed/grade at 1 Hz), gzips, uploads via signed URL (direct to R2 or self-hosted Storage), inserts one `activity_streams` row with checksum/size.
+- Keep summaries in Postgres always; streams never stored in Postgres rows.
+- Retention configurability; raw streams remain optional per user (default off until storage/feature needs justify it).
+- Fit/TCX export/import later can be generated from summaries/streams.
+
+---
+
+## 11. Future: Friends & Live Co-op / Ghost Riding
+
+Phase 1:
+- Friend graph + requests + privacy + **friends leaderboards** (weekly/monthly/all-time). Async only.
+
+Phase 2+ (reserved design space, not built now):
+- Live synchronized riding would use an ephemeral realtime layer (WebSocket relay / Durable Objects / WebRTC) separate from Postgres; send compact position/progress snapshots (~1–2 Hz), not raw BLE streams.
+- Stable identifiers already in place: `activity_id`, `user_id`, `route_id`; add `session_id` concept later.
+- Leaderboards/snapshots precomputed so social read load does not grow with live traffic.
+
+---
+
+## 12. Migration: Self-Hosted → Managed Supabase
+
+Feasible with limited effort (roughly hours to a day for a small instance), because the API surface is the same.
+
+Steps:
+1. Create managed Supabase project; replay migrations (schema, RLS, RPCs, triggers).
+2. Dump self-hosted Postgres (`auth`, `public`, `storage` schemas as appropriate) and restore into managed; verify row counts and auth users.
+3. Sync Storage bucket objects (rclone/Supabase CLI) and verify checksums/metadata.
+4. Deploy Edge Functions/worker; update secrets.
+5. Small write freeze/maintenance window → final dump/restore → switch app config to managed URL/keys (or DNS if custom domain) → smoke test login, history, leaderboard, Strava upload.
+6. Keep self-hosted backup for rollback for 2–4 weeks.
+
+Watch-outs:
+- Update OAuth redirect URLs (Google/Apple/Strava).
+- JWT keys change → sessions may require one re-login (acceptable).
+- Postgres extension compatibility; dump/restore with matching major version where possible.
+- Storage rows stored as object keys, not absolute URLs.
+
+---
+
+## 13. Security, Privacy & Operations Checklist
+
+- [ ] RLS on every table; default deny; test with two accounts + anon key in CI/local scripts.
+- [ ] Service-role key only in server/Edge Functions; never bundled in Electron.
+- [ ] Tokens in OS keychain (`safeStorage`), refresh tokens never exposed to renderer; HTTPS only.
+- [ ] Rate limiting at reverse proxy/PostgREST for auth endpoints; strong password policy via GoTrue config.
+- [ ] Backup job nightly + restore drill before launch; encrypted offsite copies.
+- [ ] Uptime/health check and log rotation on VPS; alert on disk/DB down.
+- [ ] Privacy defaults friends-only; leaderboard opt-out enforced server-side; block works both ways.
+- [ ] Data deletion/export path documented; no analytics/trackers by default.
+- [ ] Pin Docker image versions; plan monthly maintenance window for security updates.
+- [ ] Strava/TrainingPeaks tokens encrypted at rest with app-level key; disconnect clears tokens.
+- [ ] Validate all client inputs (activities, gear mileage, appearance hex values).
+
+---
+
+## 14. Phased Delivery Plan
+
+**Phase 0 — Foundations (infra)**
+- Provision NA VPS, domain, TLS, self-hosted Supabase Compose, SMTP (Resend), backups, monitoring.
+- Write schema migrations, RLS policies, baseline RPCs, local SQLite schema and IPC boundaries.
+- Acceptance: fresh deploy, backup/restore succeeds, test account signs in on desktop with magic link + Google + password.
+
+**Phase 1 — Accounts + History + Progress**
+- Auth UI + secure token storage; profile creation/onboarding; privacy defaults.
+- Ride summary persistence locally + upload queue + cloud sync; History screen with old rides; progress stats (weekly/monthly/lifetime distance/time/rides/TSS/elevation).
+- Acceptance: finish a ride → appears immediately local, syncs, visible after reinstall/sign-in; old rides remain queryable; offline finish queues and retries.
+
+**Phase 2 — Bike Locker**
+- Rider details sync (FTP/weight/units/name), gear CRUD/default, gear linkage to rides/mileage, rider/bike colour customization synced and applied in-game.
+- Acceptance: change colour on device A, appears on device B; gear default updates next ride; mileage increments correctly.
+
+**Phase 3 — Friends + Leaderboards**
+- Friend requests/accept/remove/block; friend activity visibility; leaderboard RPC + opt-out toggle; friends UI.
+- Acceptance: two accounts see each other only when friends and not private; leaderboard excludes opted-out users; RLS tests cover third-party access attempts.
+
+**Phase 4 — Strava upload**
+- OAuth connect, encrypted token storage, auto/manual upload queue, status UI, disconnect.
+- Acceptance: completed ride uploads once (idempotent), retry/error handling works, disconnect stops uploads.
+
+**Phase 5 — Later**
+- Raw streams optional upload; Apple Sign In; guest-to-account claim; TrainingPeaks; GPX import; global/public leaderboards (opt-in); live co-op research.
+
+---
+
+## 15. Open Questions (later)
+
+1. Where should Friends/Leaderboards live in navigation: a Bike Locker tab or its own main section? (Looks likely "Bike Locker" hub for profile/gear/customization/connections, with Friends as its own top-level nav item once built.)
+2. Strava upload payload: summary-only vs include structured workout/file (TCX/GPX) — start summary + basic stream export later.
+3. Should activity deletion be hard delete or soft delete? (Soft delete locally; cloud delete with confirmation.)
+4. Leaderboard metrics and period cadence (weekly resets Monday? timezone handling: store UTC, display local).
+5. How much of existing workout history/rides does the app currently keep? (No ride-history store exists yet — this plan introduces it; no legacy ride data migration needed.)
+6. Exact VPS provider and backup bucket choice (Hetzner vs DigitalOcean vs other; R2 vs B2).
+7. Should the History **ride list** also narrow with the 7-day / 30-day period filter (it currently stays a complete log while the filter scopes Progress tiles + chart), or gain a separate search/filter row once accounts and older rides arrive?
+8. Should the All-time progress chart stay a fixed **last 12 weeks**, or gain a week-count / date-range control once longer local histories exist?
+9. How should edit / delete / visibility controls on a ride card work with the local-only store first and the sync outbox later (soft delete vs hard delete, re-queue on edit)?
+
+---
+
+## 16. Decision Log
+
+| Date | Decision | Notes |
+|---|---|---|
+| 2026-12-26 | Self-hosted Supabase on NA VPS chosen over managed Supabase for v1 | Preserve managed migration path via plain SQL, standard APIs, object keys; backups off-box |
+| 2026-12-26 | Online required for cloud account/sync; no full offline mode | Local ride recording/history still works; small upload retry queue retained |
+| 2026-12-26 | Auth: email/password + magic link + Google at launch; Apple Sign In later | Apple requires paid developer program; add later |
+| 2026-12-26 | Privacy default friends-only; leaderboards opt-out | Per-activity override; RLS enforced server-side |
+| 2026-12-26 | Summaries only at launch; raw streams deferred | `activity_streams` schema reserved; probably R2/Storage objects later |
+| 2026-12-26 | Strava upload-only for own rides; import/GPX/TrainingPeaks deferred | OAuth tokens encrypted server-side; idempotent upload queue |
+| 2026-12-26 | Bike Locker: rider profile, gear, appearance (colour codes) synced across devices | Appearance JSON versioned; gear linked to activities; entitlements later |
+| 2026-12-26 | 1,000-user NA target on a single 4 GB VPS | VPS + backups ≈ $12–24/month; vertical/scaling path defined |
+| 2026-12-26 | **Step 1 local SQLite uses built-in `node:sqlite`, not a native module** | Electron 45 bundles Node 24.23 / SQLite 3.54.1; system Node 22.23 (SQLite 3.53.4) runs the same store in unit tests. No `better-sqlite3` rebuild/packaging. Main-process only, opened lazily; DB at `~/.caferide/caferide.db`, override `CAFERIDE_DB_FILE`; WAL + foreign keys + 5 s busy timeout |
+| 2026-12-26 | **Step 1 `recordActivity` is an idempotent upsert by client UUID; default `upload_state = 'pending'`** | First write inserts (`created: true`); same id updates the row in place, preserves `id`/`created_at`/`user_id`, resets `upload_state` and keeps one `sync_queue` row per `(entity_type, entity_id, operation)`. Pending rides enqueue an activity upsert atomically; `local` is reserved for deliberately unqueued rows |
+| 2026-12-26 | **Step 1 capture policy: natural completions auto-save once; unfinished rides need End & Save** | Workout FINISHED → saved once automatically; active workout End & Save → `completed: false`; Exit without saving / Stop / idle → no write. Free Ride natural finish → saved once; Home mid-ride → Cancel / Exit without saving / End & Save; Loop forever resumes the same activity id so the row is extended, not duplicated; choosing Trails mid-ride still discards (existing picker behavior) |
+| 2026-12-26 | **Step 3 Bike Locker shell ships only History (default) + Rider; sections are registry-driven** | `LOCKER_SECTIONS` feeds the tablist/panels so Gear, Appearance and Account slot in later without dead tabs; selection is kept in memory across leaving/returning (default History on first open); tabs support click + Arrow/Home/End and follow the Settings sidebar pattern (horizontal at ≤820px). No cloud client or auth UI added |
+| 2026-12-26 | **Step 3 Home grid is a 3-column menu ready for five cards** | Row 1: Free Ride, Workouts, Bike Locker; row 2 starts with Settings in column 1 at the same card size (blue tint), leaving column 2 for a future Friends card; no spanning/stretching and no placeholder card. At ≤760px all cards stack as single-column rows. Bike Locker card tint is rose (`--danger`); card copy: "Rider, gear & ride history" |
+| 2026-12-26 | **Step 3 periods are calendar-day-anchored windows (not rolling 24-hour windows)** | 7 days = today + previous 6 local calendar days; 30 days = today + previous 29 local calendar days; All time = every ride on this device (default period). Windows are `[local midnight of first day, next local midnight)`; future-dated rides stay out of 7/30-day views. Summary tiles and chart buckets share the same window so their totals agree. The ride list is not filtered by period and stays a complete newest-first log. All time prefers the DB-wide `activities.stats()` aggregate; short periods compute duration-weighted average power/HR from loaded rides, and `—` appears only when no ride in the period recorded that metric |
+| 2026-12-26 | **Step 3 progress chart is dependency-free SVG sized to its slot** | 7 days = 7 daily bars, 30 days = 30 daily bars, All time = 12 seven-day bars ending today (newest bar = today + previous 6 days; a 7-day bar always equals the 7-day window). Distance is unit-aware; zero buckets draw a 2px stub; positive values have a 4px minimum bar; axis tops use 1/1.5/2/2.5/3/4/5/6/8/10×10ⁿ and compact tick labels; the most recent tied peak is highlighted amber; the viewBox width tracks the measured slot width with a synchronous ResizeObserver re-render (no rAF dependency). Empty periods show a labelled empty chart; every chart carries `role="img"`, `aria-label` totals/peak and per-bar `<title>` tooltips; reduced motion disables bar/transition animation |
+| 2026-12-26 | **Step 3 History data path: paginate `activities.list` (200/page) up to 1,000 rides; `stats()` is optional** | Newest-first pages fill Progress/All-time and the list renders 50 rides at a time with "Show N more rides". `stats()` is fetched alongside the list; a stats-only failure falls back to list-computed totals. List failure → full error state with Try again; failed refresh with loaded rides → keep rides and show a banner; no bridge (plain browser dev) → "Local ride history is available in the desktop app" state. Refresh runs on screen entry, on manual Refresh, and on window focus (throttled to 3 s); in-flight/stale responses are ignored. Ride names are written with `textContent` only; expanded details have a marked home for future edit/delete/visibility actions |
+| 2026-12-26 | **Step 3 Rider edits are a validated draft saved through the existing preferences store** | `bike-locker/rider-model.ts` buffers rider name (32 chars, newlines → spaces), units, weight and FTP; Save calls `updatePreferences(patch)` once (firing `onPreferencesChange` for Settings, Home, HUD and History), Discard restores the saved baseline, and external changes sync in when no draft edits are pending. Validation bounds match the Settings clamps: FTP 50–600 W (rounded integer); weight 30–250 kg or its exact one-decimal display equivalent 66.1–551.2 lb; inline `role="alert"` errors + `aria-invalid`, first invalid field focused on Save, `aria-live` "Unsaved changes" / "Saved to this device" status. Switching units converts only the draft weight (same as Settings) and History re-renders live on unit change without refetching |
+| 2026-12-26 | **Step 4 auth lives in Electron main only; the renderer gets a projected state via typed IPC** | `auth-service.ts` (Electron-free, unit-testable) owns the Supabase client (`@supabase/supabase-js` in `caferide-desktop`, `flowType: "pkce"`, `autoRefreshToken`, `persistSession`, `detectSessionInUrl: false`), session restore/validation and all flows; `auth-runtime.ts` injects `safeStorage`, `shell.openExternal` and IPC handlers. Preload exposes `window.caferide.auth.{getState,onChange,signUp,signInWithPassword,signInWithMagicLink,signInWithGoogle,signOut,cancelPending}` (literal channels `auth:get-state`, `auth:sign-up`, `auth:sign-in-password`, `auth:sign-in-magic-link`, `auth:sign-in-google`, `auth:sign-out`, `auth:cancel-pending`; main→renderer `auth:state-changed`). `AuthState = { status: unavailable\|signed_out\|signed_in, configured, providers {password, magicLink, google}, user {id,email,displayName,handle,avatarKey}, profile {id,handle,displayName,avatarKey,units,visibility}, profileError, pending, flowError }`; actions return `{ ok: true, state, message?, pendingConfirmation? }` or `{ ok: false, error: { code, message } }`. Tokens, keys, raw Supabase errors and PII logs never cross IPC; `caferide-renderer` does not depend on `@supabase/supabase-js`. |
+| 2026-12-26 | **Step 4 config is env-driven; missing or invalid config degrades to local-only `unavailable`** | `CAFERIDE_SUPABASE_URL` (https origin or loopback http only), `CAFERIDE_SUPABASE_ANON_KEY` (only `sb_publishable_…` or an anon-role JWT; `service_role` JWTs and `sb_secret_…` are rejected so a service key cannot ship), optional `CAFERIDE_SUPABASE_GOOGLE_ENABLED=1` and loopback-only `CAFERIDE_SUPABASE_REDIRECT_URL`. `WITH_SUPABASE=1 ./scripts/dev.sh` runs `scripts/supabase-local-env.mjs`, which reads `API_URL` + `ANON_KEY` (or `PUBLISHABLE_KEY`) from `npx supabase@latest status -o json` with a Docker Desktop PATH fallback, evaluates exports without echoing the key, and exits with instructions if the stack is down or `WITH_SUPABASE` isn't `1`; it never starts or changes Supabase. Startup logs a generic reason only. Without config the app stays local-only (Account tab shows "Cloud accounts aren't configured in this build"). Manual env export is documented in `docs/SUPABASE_SELF_HOSTING.md` §4.1. |
+| 2026-12-26 | **Step 4 sessions use `safeStorage`-encrypted app storage with 0600 permissions; never plaintext** | Default `~/.caferide/auth-session.enc` (override `CAFERIDE_AUTH_SESSION_FILE`), 0700 directory, atomic rename, file deleted on sign-out/empty storage. The whole Supabase storage map (session JSON incl. refresh token, PKCE verifier, flow slots) is encrypted; if OS encryption is unavailable the session is memory-only for that run (no disk fallback). Corrupt/foreign ciphertext is discarded → signed out. Startup validates via `getSession()` + `getUser()`: revoked/expired → cleared; transient network failure → cached rider stays signed in with a non-fatal note. Sign-out revokes the server session best-effort (6 s cap), then clears local storage and returns to signed-out even offline. |
+| 2026-12-26 | **Step 4 auth methods all return through one loopback PKCE callback** | Main binds `http://127.0.0.1:<ephemeral>/callback` (or the pinned override) before sending anything. Magic link → `signInWithOtp({ email, options: { emailRedirectTo, shouldCreateUser: true } })` with a 15-minute listener timeout; Google → `signInWithOAuth({ provider: "google", options: { redirectTo, skipBrowserRedirect: true } })` → same-origin URL check → `shell.openExternal` with a 5-minute timeout, gated by `CAFERIDE_SUPABASE_GOOGLE_ENABLED` (disabled button + visible hint otherwise). Callback `code` → `exchangeCodeForSession` → own `profiles` row via RLS select-own (`maybeSingle`) merged with auth metadata/email fallbacks; missing/unavailable profile is a non-fatal note. Callback responses are static escaped HTML with CSP/Referrer-Policy headers and never echo query params. Cancel/timeout close the listener; a second flow replaces the first. Local stack auto-confirms password sign-ups (`enable_confirmations = false`) and returns a session; confirmations-enabled servers return "Check your email to confirm your account, then sign in." without a pending listener. |
+| 2026-12-26 | **Step 4 Bike Locker adds a registry-driven Account tab and auth-aware header/Rider copy** | `LOCKER_SECTIONS` = History / Rider / Account. `AccountView` renders loading, unavailable (no preload bridge or `status: unavailable`), signed-out (Sign in / Create account modes, email+password with inline validation mirroring the server policy, optional display name on create, "Email me a magic link", "Continue with Google" enabled only when flagged, waiting panel with Cancel) and signed-in (initials avatar, display name, `@handle`, email, "Signed in" chip, cloud profile status/non-fatal note, Sign out with feedback). Busy/pending disables all controls; typed passwords are cleared after success; errors are `role="alert"` and statuses `role="status" aria-live="polite"`. Header pill switches `Local · signed out` ↔ `Signed in · <name>` (teal accent); the Rider footer notes cloud profile sync comes in a later step. Local rides and rider details stay on this device; no upload/sync, gear, appearance, friends or Strava work was added. |
+| 2026-12-26 | **Step 5 sync lives in Electron main as an Electron-free service borrowing the auth client; renderer sees only projected status** | `sync-service.ts` (`SyncService`) takes injectable `LocalActivityStore`, `getClient`, clock, timers and tuning; `sync-client.ts` adapts the authenticated `@supabase/supabase-js` client from `AuthService.getCloudClient()` (main-only; null when signed out/unavailable; renderer never sees tokens). `sync-runtime.ts` wires `sync:get-status`, `sync:sync-now`, `sync:status-changed` + viewer scope into `main.ts`. `SyncStatus = { configured, signedIn, state: idle\|syncing\|synced\|offline\|error, pendingCount, failedCount, lastSyncedAt, lastRunAt, lastError }`; `lastError` is a fixed generic sentence. Triggers: auth restore/sign-in, after `activities:record` succeeds while signed in, manual Sync now, window focus (30 s throttle), 5-min poll, and a retry timer for the earliest due queue row (min 2 s delay; no busy polling). One pass at a time per session; a session generation guard stops stale in-flight work after sign-out/switch from writing local state. |
+| 2026-12-26 | **Step 5 owner/claim policy: unclaimed guest rides belong to the next account that signs in; accounts never claim or upload each other's rides** | Rides recorded while signed in get `user_id` immediately (main injects the owner; renderer payloads cannot set it). Guest rides (`user_id NULL`) stay visible while signed out and are claimed on the next `signed_in` (`user_id`, `claimed_at`, pending rows get one queue row; `local` rows are claimed but never queued or uploaded). Already-owned rows, cloud cache copies and another account's rides are never touched. Signed-in History/stats/get are scoped to `user_id = me`; signed-out reads show only `origin = 'local'` rows recorded on this device and hide `origin = 'cloud'` cache copies. On sign-out sync timers stop, local recordings stay visible, and cloud cache stays hidden; a later different account gets its own scope and cloud history. |
+| 2026-12-26 | **Step 5 upload mapping uses snake_case cloud columns, clamps to cloud bounds, omits unsynced gear links and retries via `sync_queue`** | Cloud upsert is `activities.upsert([row], { onConflict: "id" }).select("id, updated_at")` with `user_id` = current auth user and the client UUID preserved; metric nulls stay null. Values tighter in Postgres are rounded/clamped/truncated (power 5000 W, HR 300, cadence 300, calories 50 000, TSS 5000, names 160/ids 128). `gear_id` and `visibility` are omitted (cloud gear is a later step and its trigger rejects unknown gear ids); `avg_speed_mps`/`max_speed_mps` have no cloud columns and travel in `summary_json` as `avgSpeedMps`/`maxSpeedMps`, lifted back on download. Transient failures (network/timeout/429/5xx/401/PG transient codes) back off 15 s → 30 s → 1 m → 2 m (5 attempts max) then `failed`; permanent rejections fail immediately. Queue stores only a short tag (`network`, `forbidden`, `rejected`, …) in `last_error`. Manual Sync now revives `failed` rides and clears backoff. Completion is guarded by the expected local `updated_at` so a ride re-recorded mid-upload stays pending and re-uploads; stale results from a previous account generation are discarded. |
+| 2026-12-26 | **Step 5 download/merge is paginated by `started_at`/`id` and never clobbers dirty local rides** | Own rows are fetched with `.eq("user_id", me).order("started_at", desc).order("id", desc).range(...)`, 200 per page up to 5 000 rows per pass. Cloud-only rides insert with `origin='cloud'`, `upload_state='synced'`, `synced_at`, `cloud_updated_at` and a UUID PK and never create queue rows. Existing rows: local soft-deleted tombstone wins (skip), other owner/unowned skip, `upload_state='local'` skip, `pending`/`failed` skip (local work wins), `synced` updates only when the cloud `updated_at` is newer or the local cloud revision is unknown/equal-unknown; same/older is a no-op. Cloud rows are summaries only; there are no cloud tombstones yet, so local soft-deletes are not propagated and cloud deletes are not observed. Gear links are kept only if the cloud gear id exists locally. |
+| 2026-12-26 | **Step 5 local SQLite migration v2 is additive: `origin`, `cloud_updated_at`, `synced_at`, `claimed_at`** | New columns default `origin='local'` and NULL timestamps plus two partial/simple indexes; v1 databases upgrade in place without losing rides or queue rows (fixture-tested). `ActivityService.setViewer` scopes `list/get/count/stats`; `LocalActivity` gains the four provenance fields; History provenance labels cloud copies "Synced from cloud" and synced local rides "On this device · synced to cloud". |
+| 2026-12-26 | **Step 5 UI adds a subtle History sync strip + Sync now and an Account Ride sync row without fake states** | Signed out / no bridge: History strip reads "Saved on this device" with no action; signed in shows "Synced · just now", "Syncing…", "N rides waiting to upload", "Offline · N rides waiting to upload" or "N rides couldn't upload" with Sync now / Retry sync disabled while syncing. A sync that goes syncing → non-syncing, or an account change, reloads History without restart; empty state clears stale ride DOM. Account shows a "Ride sync" detail row, last-synced/pending detail, Sync now/Retry sync and a manual-failure alert; without a sync bridge it says "Unavailable in this build" and hides the action. Copy updated to reflect ride sync (rider details/gear still local). |
+| 2026-12-26 | **Emergency checkpoint: Step 6 gear WIP parked, green build restored on `home+user`** | The interrupted Step 6 gear/cloud-sync WIP was committed as-is (`4288e43`) and then reverted in a new commit (`33dfca3`, `Revert "Start Bike Locker gear management and cloud sync (WIP)"`) because the checkpoint failed typecheck (`tests/app/gear-view.test.ts` errors) and 10 tests; the original work is preserved on branch `wip/step6-gear` at `4288e43` for continuation. Current `home+user` HEAD builds cleanly: renderer `tsc --noEmit`, 66 test files / 847 tests, renderer build, desktop build, `npm run protocol:check`. Gear remains unimplemented on the working branch; resume Step 6 from `wip/step6-gear` or redo with tests/E2E/docs. |
+| 2026-12-26 | **Local build environment note: stale `build/CMakeCache.txt` after repo relocation** | The repository folder was moved (iCloud Documents sync) to a path containing spaces and a typographic apostrophe, so the existing `build/CMakeCache.txt` pointed at the old source directory and `./scripts/dev.sh` aborted during CMake configure before npm/Electron steps. Deleting `build/` fixed it; `BACKEND_ARGS="--mock" ./scripts/dev.sh` then built backend/renderer/desktop and launched the app successfully; renderer/decktop npm tests/builds also run cleanly from the new path. If moving the repo again, remove `build/` once (or keep the repo in a simple path without spaces). No source/config changes were needed. |
+
+---
+
+## 17. Implementation Progress
+
+### Step 1 — Local data foundation + ride summary capture (implemented 2026-12-26)
+
+Scope delivered: durable local ride summaries for finished workouts / Free Rides, a
+versioned SQLite store owned by Electron main, and a typed IPC bridge ready for the
+upcoming History/Progress UI and cloud sync. No cloud calls, auth, or new nav/History
+screen yet.
+
+**Storage choice.** The desktop main process uses Node's built-in `node:sqlite`
+(`DatabaseSync`) loaded lazily through `process.getBuiltinModule("node:sqlite")`.
+Electron 45.7 bundles Node 24.23 / SQLite 3.54.1, and the repo's test runtime (Node
+22.23 / SQLite 3.53.4) exposes the same API, so there is no native addon to rebuild or
+package. The DB lives at `~/.caferide/caferide.db` by default and is overridable with
+`CAFERIDE_DB_FILE` (tests and smoke runs always point at a temp path; `~/.caferide` is
+never touched by tests). Every open configures `journal_mode = WAL`,
+`foreign_keys = ON`, `busy_timeout = 5000` and `synchronous = NORMAL`.
+
+**Schema v1** (`schema_migrations` + `PRAGMA user_version`, applied transactionally once):
+
+| Table | Columns / indexes |
+|---|---|
+| `activities` | `id` UUID PK; `user_id` nullable (guest/local until auth); `started_at`, `ended_at`; `duration_s`; `distance_m`; `elevation_gain_m`; nullable `avg_power_w`, `max_power_w`, `avg_hr_bpm`, `max_hr_bpm`, `avg_cadence_rpm`, `max_cadence_rpm`, `avg_speed_mps`, `max_speed_mps`, `calories`, `tss_load`, `workout_id`, `workout_name`, `route_id`, `route_name`, `gear_id` (FK → `gear.id` ON DELETE SET NULL); `source` (`caferide`); `is_historic`; `summary_json`; `upload_state` (`local`/`pending`/`synced`/`failed`, default `pending`); `created_at`, `updated_at`, `deleted_at`. Partial indexes on `(started_at DESC, created_at DESC, id DESC) WHERE deleted_at IS NULL`, `(user_id, started_at DESC)` and `upload_state`. |
+| `gear` | `id` UUID PK; `name`; `kind` (`bike`/`shoes`/`trainer`/`other`); `is_default` (partial unique index allows at most one default); `appearance_json`; `mileage_m`; `retired_at`; `created_at`, `updated_at`. Minimal `upsertGear` / `listGear` repository only; no UI. |
+| `sync_queue` | `id` autoincrement; `entity_type`; `entity_id`; `operation` (`upsert`/`delete`); `payload_json`; `attempts`; `next_attempt_at`; `last_error`; `created_at`; unique `(entity_type, entity_id, operation)`; index on `(next_attempt_at, id)`. Skeleton outbox only — no worker yet. |
+
+**Repository behavior.**
+
+- `recordActivity(summary)` validates/sanitizes at the boundary, then upserts by UUID.
+  The first write returns `created: true`; recording the same id again updates metrics
+  in place (`created: false`), preserves `id`/`created_at`/`user_id`, resets
+  `upload_state` to the supplied state (main always uses `pending`) and never creates a
+  duplicate row. Pending records enqueue one `('activity', id, 'upsert')` outbox row in
+  the same transaction; re-recording the same id keeps the single queue row.
+- `listActivities({ limit, offset })` is newest first (`started_at DESC, created_at
+  DESC, id DESC`), defaults 50 / max 200, excludes soft-deleted rows; `getActivity(id)`;
+  `countActivities()`; `activityStats()` returns ride count, total duration/distance/
+  elevation, duration-weighted average power and HR (null when no ride has that
+  metric), max power, total calories/TSS.
+- Missing sensor metrics stay SQL `NULL` all the way through the renderer summary; they
+  are never coerced to `0`. Distance and elevation are `NOT NULL DEFAULT 0` per §6.3,
+  and `summary_json` records provenance (`distanceSource`: `route`/`samples`/`none`,
+  `elevationSource`: `route`/`none`) so the UI can distinguish measured-from-route from
+  unavailable later.
+- Every direct repository call throws `LocalStoreValidationError` for bad input; the
+  IPC-facing `ActivityService` catches everything and returns typed `{ ok: false, error:
+  { code: 'invalid_input' | 'unavailable' | 'storage_error', message } }` results, so a
+  missing/corrupt DB or malformed payload never throws into ride recording.
+
+**Ride capture.**
+
+- Pure `clients/renderer/src/app/ride-summary.ts` (`RideSummaryAccumulator`,
+  `generateActivityId`, `routeElevationGainM`) creates a fresh UUID per session,
+  averages/maxes valid sensor samples (ignores non-finite/negative readings, HR `0`/out
+  of range, keeps true zero power/cadence/speed), integrates route elevation gain from
+  the trail profile (full loops + partial lap), uses route distance/elevation when
+  available, falls back to cumulative backend `METRIC_DISTANCE` deltas (reset-tolerant)
+  for classic workouts, and takes duration from the runner's active elapsed time
+  (pauses excluded) or the route session clock. `finish()` returns `null` if called
+  again; `resume()` reopens a naturally finished session for "Loop forever";
+  `discard()` drops it. Each summary's `summary_json` includes `{ kind: 'workout' |
+  'free-ride', completed, distanceSource, elevationSource }`.
+- Pure `clients/renderer/src/app/ride-capture.ts` (`RideCaptureController`) owns the
+  lifecycle policies and is unit-tested; `RideScreen` feeds it store/sample/Free Ride
+  signals:
+  - **Workout natural finish** (`WORKOUT_STATUS_FINISHED`) → saved once automatically
+    (`completed: true`), distance/elevation from the game-mode map when active or
+    telemetry distance samples for classic workouts. Extra FINISHED frames do nothing.
+  - **End & Save** in the leave modal for an active/paused workout → saved once with
+    `completed: false` and the runner's current active elapsed time; late RUNNING/
+    FINISHED frames for the stopping session are suppressed and can never double-save.
+  - **Exit without saving / Cancel / Stop / idle** → Cancel keeps riding; Exit without
+    saving and Stop discard the capture with no DB write. Completed workouts are
+    already saved when they finish, so the leave modal for a finished workout only
+    offers Cancel / Leave (no misleading discard/re-save option).
+  - **Free Ride natural finish** → saved once automatically with trail id/name, total
+    distance across loops, ride time and actual route ascent. "Ride again" starts a new
+    activity id; "Loop forever" resumes the same session id so a later End & Save
+    extends that row instead of duplicating it.
+  - **Free Ride Home while riding** (partial or looping ride) → Cancel / Exit without
+    saving / End & Save. Exit without saving discards. Choosing Trails from the
+    in-game menubar mid-ride still opens the picker and discards the in-progress ride
+    (existing behavior); app close mid-ride is not recoverable yet.
+  - **Plain browser dev** (`window.caferide` absent) → capture runs normally but the
+    save call is a silent no-op. IPC/DB failures are logged and never interrupt the
+    ride UI.
+
+**IPC bridge.**
+
+- `window.caferide.activities`: `record(summary)`, `list(query?)`, `get(id)`,
+  `stats()`; channels `activities:record`, `activities:list`, `activities:get`,
+  `activities:stats` (`ipcRenderer.invoke` / `ipcMain.handle`). Preload channel names
+  stay literal and the sandbox-safe preload only imports types; shared types/guards
+  live in `clients/desktop/electron/activity-contract.ts` (validators enforce UUIDs,
+  ISO timestamps with `endedAt >= startedAt`, non-negative metrics and generous
+  plausibility bounds, trimmed names, JSON-object summaries ≤ 16 KB, allowlisted gear
+  kinds and sync operations; server-managed fields from the renderer are ignored).
+- `clients/desktop/electron/local-store.ts` is the driver/migrations/repository,
+  `activity-service.ts` the validated lazy service, and `main.ts` registers the four
+  handlers and closes the store on `before-quit`.
+
+**Verification (2026-12-26).** Renderer `npx tsc --noEmit`, full `npm test` (50 files /
+585 tests including 48 new tests: `local-store`, `activity-service` + contract
+normalization, `ride-summary`, `ride-capture`) and `npm run build`; desktop
+`npm run build`; root `npm run protocol:check`. Electron smoke on isolated temp
+`HOME`/`CAFERIDE_WORKOUTS_FILE`/`CAFERIDE_DB_FILE` + mock backend + Vite + CDP:
+recorded/updated/list/stats over IPC; started Brew Bay in the real Free Ride UI,
+captured ~3 s of mock telemetry, verified Cancel kept riding, End & Save wrote one
+`summary_json` provenance row, and Exit without saving added none; confirmed the DB file
+was created with WAL, `user_version = 1`, one migration row, and matching outbox rows.
+
+**Known limitations / deferred.** No History/Progress UI or cloud sync worker yet;
+`gear` has repository/tests but no UI or automatic mileage increment; calories, TSS and
+normalized power remain `null` (not estimated yet); app quit/crash mid-ride loses the
+in-progress session (no draft/recovery row yet); the Free Ride Trails-button abandon
+has no save prompt; SQLite `node:sqlite` emits an experimental warning on Node 22 tests
+(Electron 45's Node 24 is quiet); real BLE hardware was not tested for this feature.
+
+**Open product questions from Step 1.**
+
+1. Should clicking **Trails** mid-ride also present Cancel / Exit without saving / End
+   & Save (consistent with Home), or keep silently abandoning the current ride?
+2. Should **Exit without saving** on an already-completed (auto-saved) ride offer a
+   true delete/soft-delete, or is the current saved-on-completion behavior right?
+3. Should a recovering **crash/quit mid-ride** use the `active` ride-session draft
+   described in `docs/WORKOUT_EXPERIENCE.md` §3.5, and should that draft write to a
+   separate draft table (not `activities`) until finalized?
+4. Default **leaderboard/privacy** fields in the local schema can wait for auth; should
+   `activities` gain a `visibility` column now or with the first sync/cloud migration?
+
+### Step 3 — Bike Locker shell, History / Progress and Rider (implemented 2026-12-26)
+
+Scope delivered: a new Home entry and top-level **Bike Locker** section (`#screen-bike-locker`)
+with a local-only **History** view (default) and **Rider** view. No cloud calls,
+Supabase client, auth UI, gear or appearance work was added.
+
+**Navigation & shell.**
+
+- Home now uses the existing 3-column card grid with four normal-sized cards: row 1 is
+  **Free Ride**, **Workouts**, **Bike Locker** ("Rider, gear & ride history", rose tint);
+  row 2 starts with **Settings** in column 1 (blue tint). Nothing spans or stretches, and
+  no placeholder card is rendered, so the eventual fifth **Friends** card lands naturally
+  in row 2 column 2. Below 760px the cards stack in the same order.
+- `screens/bike-locker.ts` renders the shared top bar (`‹ Home` + "Bike Locker"), a
+  header with the pixel locker icon, title, local-only subtitle and "Local · signed out"
+  pill, then a Settings-style sidebar (`LOCKER_SECTIONS` in `bike-locker/sections.ts`)
+  with vertical tabs → horizontal tabs at ≤820px. Tabs are clickable and support
+  Arrow/Home/End roving focus; panels are `role="tabpanel"` linked by `aria-controls`.
+  The active section is kept in memory across leaving/returning; first open lands on
+  History. `Gear`, `Appearance` and `Account` are not rendered yet — adding them means a
+  registry entry plus a view/panel. Escape keeps the existing app-wide behavior (exit
+  fullscreen unless a modal consumes it); the back button returns Home like Settings.
+- `router.ts` adds the `"bike-locker"` screen name and lets any `[data-screen]` control
+  opt into the Free Ride flow with `data-free-ride="true"` (used by the empty-state
+  **Free Ride** button so it opens the trail picker exactly like the Home card).
+
+**History / Progress (local only).**
+
+- Pure model in `screens/bike-locker/history-model.ts` + chart geometry in
+  `history-chart.ts` + IPC loader in `history-data.ts`; DOM in `history-view.ts`.
+- **Period filter** — segmented `7 days` / `30 days` / `All time`, default **All time**.
+  Windows are calendar-day-anchored in local time: 7 days = today + previous 6 days,
+  30 days = today + previous 29 days, All time = every ride. A ride counts when its
+  `startedAt` falls in `[local midnight of first day, local midnight after today)`, so
+  future-dated rows stay out of short windows. Summary tiles and chart buckets use the
+  same window. The filter applies to **Progress** only; the **Ride history** list stays a
+  complete newest-first log.
+- **Progress summary** — five tiles: Rides, Distance, Time, Elevation, Avg power. Values
+  use the existing preference conversion helpers (`displayedDistance`,
+  `distanceUnitLabel`, `formatElevationValue`, `elevationUnitLabel`, `formatSpeedValue`)
+  and group thousands; time uses compact `2h 05m` / `45m` / `30s`; avg power is the
+  duration-weighted mean of rides that recorded power and duration > 0 (`—` when none;
+  a real 0 W average is shown as `0 W`). All time reads the database-wide
+  `activities.stats()` result when available (so it stays exact if the list hits its
+  cap); 7/30-day tiles are computed from the loaded rides. Changing period or units
+  updates tiles, caption, `aria-live` sentence (`"Last 7 days: 3 rides, 49.4 km, …"`),
+  chart and the existing ride list without refetching or rebuilding the whole screen.
+- **Progress chart** — dependency-free SVG bar chart. Buckets: 7 days → 7 daily bars;
+  30 days → 30 daily bars; All time → 12 seven-day bars ending today (newest bar covers
+  today + previous 6 days and matches the 7-day tile total; the All-time tiles still
+  cover all rides). Bars are unit-aware distance bars; zero buckets draw a 2px stub,
+  positive values get a ≥4px bar, axis top snaps to a nice 1/1.5/2/2.5/3/4/5/6/8/10
+  step, tick labels compact (`50`, `1.2k`), ties highlight the most recent peak in
+  amber. The SVG `viewBox`/attributes match the measured slot width and re-render
+  synchronously from a `ResizeObserver` (plus window resize fallback), so bars and 10px
+  labels stay crisp instead of scaling. Empty periods show a labelled empty chart
+  ("No rides in this period yet — try All time or finish a ride." / "No rides in the
+  last 12 weeks yet…"). Chart has `role="img"`, an `aria-label` with window, total,
+  ride count and peak, plus `<title>` tooltips per bar; a visible "Peak · 22.4 km ·
+  Today" caption sits below. Reduced motion disables bar transitions.
+- **Ride history list** — newest first (`startedAt DESC, createdAt DESC, id DESC` binary
+  fallback); renders 50 cards at a time and appends the next 50 via "Show N more rides".
+  Each card: Workout / Free Ride / Ride badge (kind from `summary.kind`, inferred from
+  preset fields if missing), title (`workoutName` → fallback "Workout"; `routeName` →
+  fallback "Free Ride"), local date ("Today · 08:15", "Yesterday · 17:40", "Dec 22 ·
+  06:55", older years get the year) and seven metric cells: Time, Distance, Elevation,
+  Avg power, Avg HR, Avg cadence, Avg speed. Missing sensor averages show `—` in muted
+  ink; `summary_json.distanceSource/elevationSource === "none"` also shows `—` rather
+  than a fake `0` (rows without provenance keep their stored numeric value). Values
+  respect metric/imperial.
+- **Expanded detail** (click header button, click the metrics row, or Enter/Space on the
+  header button; `aria-expanded` + `aria-controls`) shows complete stats (avg/max
+  power, HR, cadence, speed, calories, training load — `—` when missing) and provenance
+  (Started, Finished, Completion `"Completed"` / `"Ended early · saved"`, Source,
+  Distance/Elevation provenance, Saved "On this device", monospace Activity ID). The
+  expanded panel is the marked home for future edit/delete/visibility actions. Expanded
+  ids survive period/unit changes and refreshes while the ride still exists; they are
+  pruned when it disappears.
+- **Loading, states, refresh** — loading card on first read; empty state "No rides yet"
+  with "Finish a workout or a Free Ride and it will show up here." and actions **Start a
+  workout** (`#screen-workouts`) and **Free Ride** (`data-free-ride="true"`); plain
+  browser dev without `window.caferide` shows a dashed "Ride history lives in the
+  desktop app" card with "Local ride history is available in the desktop app." (no
+  throw) while the Rider tab keeps working; initial `{ok:false}`/thrown failures show
+  "Couldn't load your ride history" + message + **Try again**. `list()` is paged 200 at
+  a time (max 1,000 rides, newest first); `stats()` is requested in parallel and a
+  stats-only failure falls back to list-computed totals. Refresh runs on every Bike
+  Locker entry, on the Refresh button, and on window focus when visible (skipped while
+  a load is running or within 3 s of the last success); stale/in-flight responses are
+  ignored by sequence number. A failed refresh with rides already loaded keeps the
+  list/summary and shows a banner. "Updated HH:MM" is announced via `role="status"`.
+
+**Rider (local).**
+
+- Form fields reuse the existing `caferide.preferences.v1` store: Rider name (32 chars,
+  newline → space), Units segmented control (Metric / Imperial), Weight in kg or lb,
+  FTP in W. Values load from `loadPreferences()`; edits are a buffered draft with
+  Save/Discard. **Save** writes once through `updatePreferences(patch)` (so
+  `onPreferencesChange` updates Settings, Home greeting, HUD bridge and History);
+  **Discard** restores the saved baseline; external preference changes (e.g. Settings
+  edited from another visit) sync into the form whenever there are no pending edits,
+  and are never overwritten while a draft is dirty.
+- Validation mirrors the Settings bounds: weight 30–250 kg (imperial bounds are the
+  exact rounded display equivalents 66.1–551.2 lb, so a saved limit weight never reads
+  as invalid after switching units), converted with `weightToKg`/`weightFromKg` and
+  saved as kg rounded to 0.1; FTP 50–600 W rounded to a whole watt. Invalid/empty
+  fields show inline `role="alert"` messages, muted red input border and `aria-invalid`
+  after blur or Save; Save focuses the first invalid field and never persists. Unit
+  toggle converts only the draft weight (same behavior as Settings). `aria-live` status
+  shows "Unsaved changes" while dirty and "Saved to this device" after a save.
+- Footer note: "Signed out · saved on this device. Account sync comes later." No
+  account/sign-in controls are rendered.
+
+**Tests & static contracts (89 new tests in 4 files).**
+
+- `tests/app/bike-locker-model.test.ts` — period windows/boundaries (including local
+  year rollover and DST-week ranges), totals and duration-weighted averages with
+  missing metrics/zero duration/real 0 W, stats override + fallback, metric/imperial
+  formatting, date/duration formatting, newest-first sort tie-breakers, chart buckets
+  for all periods (labels, peaks/ties, empty, zero-distance rides, cross-check against
+  period totals), chart geometry (nice axes, compact ticks, width clamps, unit
+  scaling, tiny/huge values, zero stubs, labels, no out-of-bounds bars), ride view
+  models (kind/title fallbacks, provenance, em-dash rules, detail rows).
+- `tests/app/bike-locker-rider.test.ts` — draft mapping, weight/FTP validation, unit
+  conversion, boundary round-trips and dirty tracking.
+- `tests/app/bike-locker-data.test.ts` — loader pagination, ride cap/truncation,
+  custom page/cap, first/later-page errors, thrown bridge errors, stats failure/throw
+  tolerance, missing totals and empty trailing pages.
+- `tests/app/bike-locker-screen.test.ts` — source/CSS contracts for the section
+  registry (no dead tabs), shell tabs/keyboard/preservation/refresh hooks, Home card
+  order + 3-column five-card grid, router/main wiring, History bridge/unavailable/
+  empty/error/period/unit/expand/detail/chart contracts, Rider preference/validation/
+  local-note contracts, responsive + focus-visible + reduced-motion CSS.
+
+**Verification (2026-12-26).** Renderer `npx tsc --noEmit`, full `npm test` (54 files /
+674 tests, 89 new), `npm run build`; desktop `npm run build` (IPC untouched);
+root `npm run protocol:check`. Electron E2E/visual check against the mock backend
+with isolated temp `HOME`, `CAFERIDE_WORKOUTS_FILE`, `CAFERIDE_DB_FILE` and
+`--user-data-dir` (mock backend :9002, Vite :5179, CDP :9345 plus a second
+preload-less Electron window on :9346 for plain-browser-like checks; real
+`~/.caferide` untouched): Home → Bike Locker empty state; keyboard tab navigation;
+seeded 7 rides via `ActivityService` into the temp DB and confirmed Refresh picked
+them up without restart (default All time: 7 rides / 283.0 km / 10h 25m / 2,432 m /
+166 W; 7-day: 3 / 49.4 km / 1h 40m / 92 m / 185 W; 30-day: 5 / 123.0 km / 4h 25m /
+1,242 m / 194 W); chart buckets, labels, peak and empty/missing-metric cases;
+expansion by click/metrics/Enter and provenance; Rider validation, save, discard,
+Settings + Home greeting sync, metric/imperial live updates on History/Rider/chart;
+entering Bike Locker, window-focus (throttled) and manual Refresh picking up rides
+recorded externally mid-session; unavailable state with no bridge; error → retry →
+60-ride "Show more" → refresh-failure banner → stats-fallback recovery using an
+injected fake bridge in the plain window; responsive widths 1100→360px with no
+horizontal overflow, SVG sized 1:1 to its slot and both mobile tabs visible; reduced
+motion disabling animations/transitions; console clean throughout. All temporary
+processes, logs, DBs and screenshots were removed afterwards.
+
+**Known limitations / deferred.** No cloud/account/sync/gear/appearance UI, no
+edit/delete/visibility controls yet (only the marked detail slot), no ride search or
+list filtering, chart shows distance only (no duration toggle) and All time is fixed
+to the last 12 weeks; the 7/30-day windows use the machine's local timezone with no
+per-user timezone preference; up to 1,000 rides are loaded for progress (list header
+reports the cap when total is higher); very large histories only render 50 cards per
+"Show more" step; real BLE hardware is not involved in this feature and was not
+tested.
+
+### Step 4 — Auth foundation + Bike Locker Account tab (implemented 2026-12-26)
+
+Scope delivered: the desktop app can now create an account and sign in against the configured Supabase Auth server, keep the session encrypted on-device, restore it on launch, show the rider's own cloud profile in Bike Locker → Account, and sign out cleanly. Rides/rider details still stay local and **no ride upload/sync, gear, appearance, friends or Strava work** was added. The app without account env vars keeps working exactly as before (Account explains local mode).
+
+**Architecture (Electron main only).**
+
+- `@supabase/supabase-js` (2.121.x) is a dependency of `caferide-desktop` only; the renderer workspace does not depend on it. `clients/desktop/electron/auth-service.ts` is Electron-free (fake client/cipher injected in tests) and owns the client (`flowType: "pkce"`, `persistSession: true`, `autoRefreshToken: true`, `detectSessionInUrl: false`, `storageKey: "caferide-auth"`, custom storage adapter), session restore/validation, profile projection, pending flows and state broadcasts. `auth-runtime.ts` injects Electron `safeStorage` + `shell.openExternal` and registers the IPC handlers; `main.ts` restores the session in the background on `whenReady`, broadcasts state to all windows and disposes the runtime on `before-quit`.
+- `auth-contract.ts` (pure, zero runtime imports) defines channels, `AuthState`/`AuthActionResult`/`AuthError` types, input normalizers (email trim/lowercase + shape, raw passwords 1–200, sign-up policy ≥8 chars with lower + upper + digit, optional display name ≤60 sanitized) and the `CaferideAuthBridge` surface. `auth-config.ts` validates env (`https` or loopback `http` URL only; anon/publishable keys only, service-role/secret rejected; Google flag; loopback redirect override). `auth-errors.ts` maps Supabase/GoTrue/network errors to 17 generic codes/messages (invalid credentials, email not confirmed, email in use, weak password, rate limited, network, server error, provider disabled, sign-up disabled, callback/OAuth failures, etc.) and distinguishes dead sessions from transient failures.
+- **Session storage** (`auth-session-store.ts`): whole storage map → JSON → `safeStorage` ciphertext → `{ version: 1, data: <base64> }` written atomically to `~/.caferide/auth-session.enc` (0600 file, 0700 dir; override `CAFERIDE_AUTH_SESSION_FILE`). Encryption unavailable → memory-only session (never plaintext on disk); corrupt/foreign ciphertext → discarded + signed out; write failures keep the in-memory session and stop disk writes. Sign-out clears all keys and deletes the file. Log lines only contain generic codes/warnings (never tokens, emails, keys or raw errors).
+- **Flows** (`auth-redirect.ts` loopback listener + service): magic link and Google both bind `http://127.0.0.1:<ephemeral>/callback` (unless `CAFERIDE_SUPABASE_REDIRECT_URL` pins one) before contacting Auth, and share the same callback → `exchangeCodeForSession` → profile fetch path. Magic link waits up to 15 minutes, Google 5 minutes; Cancel/timeout/close destroys the listener; listener binds fail cleanly ("Couldn't start the local sign-in listener"). Callback pages are static escaped HTML with no external resources, CSP `default-src 'none'; style-src 'unsafe-inline'`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`; query params are never echoed. Google's authorize URL must be same-origin as the configured Supabase URL; `access_denied` → "Sign-in was cancelled."; exchange failures → generic OAuth failure (network/rate-limit/server codes preserved).
+- **Startup restore:** `getSession()` (refreshes expired access tokens) + `getUser()`; invalid/revoked session (401/403, `session_not_found`, `refresh_token_not_found`, invalid refresh token) → local session cleared → signed out; transient network/5xx/timeout → cached rider stays signed in with the note "Couldn't refresh account details right now. You're still signed in." Profile read is an own-row RLS `profiles` select (`id, handle, display_name, avatar_key, units, visibility`); missing row/error/timeout → `profile: null` + non-fatal `profileError`, and the UI falls back to auth metadata → email local part → "Rider".
+- **Email/password behaviour:** local stack has `enable_confirmations = false` so sign-up returns a session immediately ("Account created. You're signed in."). Existing accounts return GoTrue `user_already_exists` (or an obfuscated user with no identities) → "An account with this email already exists. Try signing in instead." Confirmations-enabled servers → `ok: true, pendingConfirmation: true` with "Check your email to confirm your account, then sign in." (documented; not exercised against real SMTP). Exactly one pending flow can exist; starting another cancels the previous listener.
+
+**IPC / preload.**
+
+- `window.caferide.auth`: `getState()`, `onChange(cb) → unsubscribe` (preload ignores malformed payloads and removes exactly its own `ipcRenderer` listener), `signUp({ email, password, displayName? })`, `signInWithPassword({ email, password })`, `signInWithMagicLink({ email })`, `signInWithGoogle()`, `signOut()`, `cancelPending()`. Channels stay literal in the sandbox-safe preload; every main handler returns a typed result/state and never rejects. Inputs are re-validated in main (renderer cannot bypass policy). The renderer never receives access/refresh tokens, the anon key or raw server error text.
+
+**Bike Locker UI.**
+
+- `LOCKER_SECTIONS` now History / Rider / Account ("Sign in & cloud profile"); tabs/panels still come from the registry with roving focus/arrow-key navigation (now three tabs) and selection preserved across visits. Header pill: `Local · signed out` (amber) vs `Signed in · <display name | handle | email local part>` (teal `.is-signed-in`, truncated to 28 chars, tooltip "Signed in as …"). Rider footer note: "Signed out · saved on this device. Rider profile sync comes in a later step." / "Signed in · rider details saved on this device. Profile sync comes in a later step."
+- `account-model.ts` (pure): validation matching the server policy, magic-link email check, initials (first+last word or first two letters of a single word), display name/handle/email fallbacks and pill label. `account-view.ts`: four persistent panels (loading, unavailable, signed_out, signed_in) so typing is never interrupted by re-renders.
+  - **Unavailable:** "Cloud accounts aren't configured in this build" with copy for a build without an account server, a plain-browser/no-bridge preview, or an unreachable bridge; no sign-in form is shown.
+  - **Signed out:** Sign in / Create account segmented mode switch; email, optional display name (create only), password with policy hint (create only); inline `role="alert"` field errors + `aria-invalid`, focus moves to the first invalid field (client-side and after server field errors), error banner for general errors/flow errors, info banner for success/confirmation messages; "Email me a magic link"; "Continue with Google" disabled with tooltip + visible hint "Google sign-in isn't configured on this server." when not flagged; pending panel (magic link / Google) with Cancel. Busy/pending states disable inputs/mode switch/actions and set `aria-busy`; typed passwords are cleared after every successful auth call (and on signed-in broadcast).
+  - **Signed in:** "Signed in" chip, initials avatar, display name, optional `@handle`, Email + Rider profile rows ("Loaded from the cloud" or "Unavailable right now — you're still signed in" plus the non-fatal note), scope note "Cloud ride sync arrives in the next step — rides and rider details stay on this device for now.", Sign out button with "Signing out…" busy state and a post-sign-out info message ("Signed out. Your rides and rider details are still saved on this device."). No fake upload/progress UI.
+  - **Styling:** centred 35rem arcade card consistent with Rider/Settings; banner/chip/pending/avatar/detail styles in `styles/bike-locker.css`; ≤680px stacks fields/rows, full-width submit/alt/sign-out buttons and full-width mode switch; ≤420px tighter padding; reduced motion covers spinners/buttons/tabs; labels, `autocomplete`, `aria-describedby`, live regions and focus-visible outlines included.
+
+**Tests & static contracts (93 new auth tests + expanded Bike Locker screen/CSS contracts; 61 files / 771 tests total).**
+
+- `tests/app/auth-config.test.ts` (14): env config validation (URL/key/provider/redirect), key classification incl. service-role rejection, contract normalizers/limits, unavailable state, error/session/callback mapping.
+- `tests/app/auth-session-store.test.ts` (6): encrypted round trip across instances, 0600/0700 permissions, no plaintext markers on disk, memory-only when encryption unavailable, corrupt/foreign/wrong-version discard, write-failure hardening, path override.
+- `tests/app/auth-redirect.test.ts` (12): loopback bind/parse/one-shot close, CSP/static HTML/no query echo, error/missing-code/throwing-handler pages, 404/405 noise requests, cancel/timeout, pinned port in use/override.
+- `tests/app/auth-service.test.ts` (26): unavailable actions, sign-up/sign-in/errors, confirmation-required + duplicate handling, sign-out (incl. offline), profile missing/error tolerance, no token/email/key leakage in state/logs, encrypted restore + revoked/refresh-revoked/transient/corrupt/memory-only cases, magic-link loopback exchange/cancel/timeout/failed exchange/rate limit, Google gating/cancel/exchange/URL-origin/browser-failure/cancel.
+- `tests/app/account-model.test.ts` (8) and `tests/app/account-view.test.ts` (22, jsdom with mocked bridge — adds `jsdom` devDependency to the renderer workspace): all Account states, mode switch, validation, busy locks, server error routing/focus, magic link + pending + broadcast completion + cancel, flow errors, Google enabled/disabled/error/cancel, signed-in profile/missing profile/handle-only, sign-out success/failure, dispose/refresh.
+- `tests/app/supabase-local-env.test.ts` (5): helper output/eval round trip, publishable fallback, secret-key/malformed/missing-field refusals, stack-down guidance, no hardcoded keys + `dev.sh` wiring + `bash -n`.
+- `tests/app/bike-locker-screen.test.ts` updated (26): registry now History/Rider/Account (Gear/Appearance still absent), Account tab/view/header-pill/Rider-note wiring, preload/main-only auth boundary, renderer package has no Supabase dependency, accessible Account controls and Account CSS/responsive/reduced-motion contracts.
+
+**Verification (2026-12-26).** Renderer `npx tsc --noEmit`, full `npm test` (61 files / 771 tests), `npm run build`; desktop `npm run build`; root `npm run protocol:check`; `bash -n scripts/dev.sh` and `WITH_SUPABASE=start` rejected with exit 1. Electron E2E against the running local Supabase CLI stack with isolated temp HOME/DB/session file/workouts/userData (temp HOME links only the macOS Keychains dir so `safeStorage` works; mock backend :9002, Vite :5181, CDP :9347; real `~/.caferide` untouched) — **81 checks passed**: unconfigured Account unavailable panel + working History/Rider; configured signed-out form with Google disabled/hint; empty-submit inline validation + focus; wrong password error; create account "E2E Rider" → signed-in name/handle/email/initials/"Loaded from the cloud"/chip/header pill; profile row verified via Postgres; session file 0600 versioned ciphertext without email/name/JWT/token strings; renderer reload kept state; full Electron restart restored + validated the encrypted session; sign-out deleted the file, revoked the DB session and showed feedback; password sign-in restored profile; magic link → Mailpit → GoTrue verify → loopback callback success page → app signed in with auto-created cloud profile; magic-link pending lock + Cancel; 390px layout no overflow/all tabs visible; reduced motion disables transitions; renderer console clean across both phases. Temp Electron/Vite/backend processes stopped, test users and Mailpit messages deleted, Supabase stack left running as found.
+
+**Known limitations / deferred.** No ride upload/sync yet (local rides/rider details stay on-device; `sync_queue` untouched). Google sign-in is unit-tested with a fake client + real loopback listener and runtime-verified only for the disabled gate — real Google credentials/local GoTrue Google config were not available and the stack was not restarted with Google enabled. Confirmations-enabled sign-up + real SMTP were not exercised (local stack auto-confirms). Magic link requires the app to stay open while the link is opened (15-minute window; no deep-link handler for cold starts). `caferide://auth/callback` is allow-listed but not handled; loopback PKCE is the only callback transport. Password reset, change email/password, account deletion/export, privacy/leaderboard toggles and linked-provider management are not built. Electron 45 deprecates the synchronous `safeStorage` methods used by the storage adapter (functional; emits warnings; async migration later). On macOS, OS Keychain is required for persistent sessions; without it sessions are memory-only (by design, no plaintext fallback). Real BLE hardware is not involved in this feature and was not tested.
+
+**Open questions from Step 4.**
+
+1. Should production keep loopback PKCE only, or also register a `caferide://` custom-protocol handler (`app.setAsDefaultProtocolClient` + single-instance lock) so magic links survive app restarts and cold starts?
+2. For production confirmations, should sign-up wait on the same loopback listener (exchange the confirmation code automatically) or keep the current "confirm, then sign in" flow? The latter needs `SITE_URL` set to an allow-listed URL the desktop can tolerate.
+3. Should the Account tab eventually support editing display name/handle and rider-profile sync, or keep identity edits in a separate profile settings panel?
+4. Do we want an explicit "forget me offline" that signs out locally even when the server is unreachable (already implemented) shown as a separate action, or is the single Sign out button enough?
+
+### Step 5 — Cloud ride sync: upload, retry queue, download/merge and Bike Locker sync UI (implemented 2026-12-26)
+
+Scope delivered: while signed in, completed local rides upload automatically to the self-hosted Supabase `activities` table (RLS owner-only, user JWT, upsert by client UUID), failed uploads retry through `sync_queue` with exponential backoff, and the rider's cloud ride summaries download and merge into local SQLite so a second device with an empty database sees their history. Bike Locker History gained a subtle sync strip + **Sync now** and refreshes automatically when a pass finishes; Account gained a **Ride sync** row + **Sync now**. Guests/local-only mode keep working unchanged — no account is required. No profile/rider, gear, appearance, friends, leaderboard, Strava or privacy/visibility sync was added.
+
+**Architecture (Electron main only).**
+
+- `clients/desktop/electron/sync-service.ts` — `SyncService`, Electron-free. Options inject `LocalActivityStore`, `getClient: () => SyncCloudClient | null`, `now`, `log`, `onStatusChange`, and tuning (`pageSize`, `maxCloudActivities`, `maxUploadsPerRun`, `maxAttempts`, `backoffBaseMs/maxMs`, `pollIntervalMs`, `focusThrottleMs`, `minRetryDelayMs`). Unit tests use a fake cloud client + temp SQLite + injected clock; the real app uses the default tuning (200/page, 5 000 cloud rows/pass, 100 uploads/pass loop, 5 attempts, 15 s base, 30 min cap, 5 min poll, 30 s focus throttle, 2 s min retry delay).
+- `clients/desktop/electron/sync-client.ts` — `createSupabaseSyncClient(client)` adapts the authenticated `@supabase/supabase-js` client: `from("activities").upsert(rows, { onConflict: "id" }).select("id, updated_at")` and `from("activities").select("*").eq("user_id", userId).order("started_at", { ascending: false }).order("id", { ascending: false }).range(from, to)`. The explicit `user_id` filter is required because the `activities` SELECT RLS policy also exposes friends'/public rides; sync only ever reads the signed-in rider's own rows.
+- `clients/desktop/electron/auth-service.ts` — added main-only `getCloudClient(): AuthServiceClient | null` (returns null while unconfigured, disposed or signed out). Tokens and keys never reach sync IPC, preload or renderer.
+- `clients/desktop/electron/sync-mapping.ts` — pure upload/download mapping, merge decisions, backoff and error classification (no Electron/SQLite/Supabase imports).
+- `clients/desktop/electron/sync-contract.ts` — shared `SYNC_CHANNELS` (`sync:get-status`, `sync:sync-now`, `sync:status-changed`), `SyncStatus`, `SyncState` and `CaferideSyncBridge`.
+- `clients/desktop/electron/sync-runtime.ts` — opens the local store (if it cannot open, sync degrades to a no-op status and History keeps explaining local storage is unavailable), registers IPC, forwards status changes and viewer scope, and calls `service.applyAuthState()` from main's auth state callback before broadcasting AuthState. `main.ts` creates it with `activityService.setViewer(userId)`, calls `notifyActivityRecorded()` after a successful `activities:record`, `notifyWindowFocus()` on `browser-window-focus`, and disposes it on `before-quit`.
+- **Triggers:** restored/new signed-in session on startup or sign-in; after a ride is recorded while signed in; manual **Sync now**; window focus (30 s throttle); 5-min poll while signed in; retry timer at the earliest due `next_attempt_at` (minimum 2 s; no polling when nothing is pending). Signing out stops timers and network work; nothing uploads while signed out/unconfigured. Only one pass runs per session; a session-generation token prevents an in-flight pass from the previous account from writing local state after sign-out or an account switch.
+
+**Owner / claim / privacy policy (single rider per device).**
+
+- Rides recorded while signed in are stored with `user_id` = that rider immediately (`ActivityService` passes main's viewer id; renderer payloads cannot set `user_id`) and enqueue one `sync_queue` row.
+- Guest rides (`user_id NULL`) are claimed by the **next account that signs in**: `claimGuestActivitiesForUser` sets `user_id` + `claimed_at`, adds a queue row for `pending` rides and claims `local` (deliberately unqueued) rides without enqueueing them. Already-owned rides, cloud cache copies and another account's rows are never claimed.
+- Signed-in History/`list`/`get`/`count`/`stats` are scoped to `user_id = signed-in account`. Signed-out reads show only `origin = 'local'` rows recorded on this device (all owners + unclaimed guests) and hide account cloud cache (`origin = 'cloud'`), so signing out keeps local history (as Step 4 promised) without exposing downloaded cloud-only rides. A different account signing in sees only its own rides + its own cloud history; the previous account's rows stay local (hidden), are never uploaded, and their cloud cache stays hidden.
+- A signed-out device user can see previously recorded local rides from any account (they are local device data), but never account cloud cache or another account's cloud-only rides. Unclaimed guest rides become the next signed-in account's rides.
+- Signing out stops sync timers/network; `lastSyncedAt` is per-account (`MAX(synced_at)` for that owner) and the status shows the guest pending count while signed out.
+
+**Upload mapping & retry.**
+
+- Snake_case cloud columns from `0001_init.sql`, UUID preserved, `user_id` always current auth user, nullable metrics sent as null, booleans/ISO timestamps normalized. Values are rounded/clamped/truncated to the stricter cloud constraints (duration ≤ 172 800, distance ≤ 10 000 000, elevation ≤ 100 000, power ≤ 5000, HR ≤ 300, cadence ≤ 300, calories ≤ 50 000, TSS ≤ 5000, workout/route id ≤ 128, names ≤ 160). `gear_id` and `visibility` are omitted (cloud gear sync is a later step and the cloud trigger rejects unknown gear ids; visibility null inherits profile default). `created_at`/`updated_at` are server-managed.
+- `public.activities` has no speed columns: non-null `avg_speed_mps`/`max_speed_mps` are folded into `summary_json` as `avgSpeedMps`/`maxSpeedMps` (without overwriting an existing key) and lifted back into the local columns (and removed from `summary`) on download.
+- Success marks `upload_state='synced'`, writes `synced_at` + `cloud_updated_at` from the server's returned `updated_at`, and deletes the ride's queue row. Completion compares the expected local `updated_at`; if the ride was re-recorded during the upload the result is superseded, the queue row is reset, and another pass uploads the newer version. Missing/deleted/synced/local rows get their stale queue rows cleaned up.
+- Transient failures (`TypeError`/fetch/network, timeout/408/`57014`, 429, 5xx, 401, transient PG/PostgREST codes) increment `attempts`, store `next_attempt_at = now + min(30 min, 15 s × 2^(attempts−1))` and keep `upload_state='pending'`; after 5 attempts the ride becomes `failed`. Permanent failures (RLS `42501`/403, constraint `22xxx`/`23xxx`, 409, other 4xx) fail immediately (`failed`, `next_attempt_at` null). `sync_queue.last_error` and logs only hold short tags (`network`, `timeout`, `rate_limited`, `server_error`, `unauthorized`, `forbidden`, `conflict`, `rejected`, `unknown`), never raw server text, tokens or PII.
+- Manual **Sync now** turns `failed` rides back into `pending`, clears attempts/backoff/last_error for the owner's pending rides, and runs a pass immediately. Automatic passes never retry `failed` rides.
+
+**Download & merge rules (deterministic, tested).**
+
+| Local row for same UUID | Cloud row result |
+|---|---|
+| none | Insert as `origin='cloud'`, `upload_state='synced'`, `user_id=me`, `synced_at=now`, `cloud_updated_at=cloud.updated_at`, preserving cloud `created_at`/fields; no queue row |
+| soft-deleted (`deleted_at` set) | Skip — local tombstone wins (cloud has no tombstones yet) |
+| owned by another rider / unowned | Skip — never steal or leak |
+| `upload_state='local'` | Skip — deliberately local-only |
+| `upload_state='pending'` or `'failed'` | Skip — never clobber dirty local work; local pending will upload and win |
+| `upload_state='synced'` | Update fields + `cloud_updated_at`/`synced_at` only when cloud `updated_at` is newer than local `cloud_updated_at` (or local cloud revision unknown/invalid); same or older is a no-op. `origin`, `created_at`, `updated_at`, `claimed_at` are preserved; `gear_id` only applied if that gear exists locally, otherwise existing local link preserved. |
+
+- Cloud rows are filtered to `user_id = expected` defensively; malformed/wrong-owner rows are skipped without failing the pass. Missing sensor metrics stay null. Summary objects are cloned; missing summary becomes `{}`.
+- Pagination is `started_at DESC, id DESC`, 200/page, up to 5 000 rows per pass (older rows beyond the cap need a later pass or future date-ranged incremental fetch).
+- Cloud uploads run before downloads in each pass, so a ride uploaded on this device merges back as the same version (no-op). If the download fails transiently after uploads succeeded, the rides stay synced and status reports `offline`; a permanent download failure reports `error`; pages already merged stay merged and the next pass is idempotent.
+
+**Status model & IPC.**
+
+- `SyncState`: `idle` (signed out/unconfigured, or signed in waiting), `syncing`, `synced`, `offline` (transient failure/pending backoff; auto-retry), `error` (failed ride or permanent pass failure). Derived by pure `deriveSyncState`/`deriveSyncError`; `lastError` is only one of: "Some rides couldn't be uploaded.", "Couldn't sync with the cloud.", "Can't reach the cloud right now. We'll retry automatically." (or null).
+- `window.caferide.sync`: `getStatus(): Promise<SyncStatus>`, `syncNow(): Promise<SyncStatus>` (coalesces with an in-flight pass; never rejects), `onChange(cb) => unsubscribe` (preload ignores malformed payloads and removes exactly its listener). Preload channels stay literal; `CaferideBridge` gains `sync: CaferideSyncBridge`.
+
+**Local SQLite migration v2 (additive).**
+
+- `activities` adds `origin` (`local`/`cloud`, default `local`), `cloud_updated_at`, `synced_at`, `claimed_at`; index `(user_id, upload_state) WHERE deleted_at IS NULL` + index on `origin`. v1 databases upgrade in place and keep rides/queue rows (tested with a populated v1 fixture). `LocalActivity` gains `origin`, `cloudUpdatedAt`, `syncedAt`, `claimedAt`.
+
+**Bike Locker UI.**
+
+- **History:** new subtle strip inside the content area with a status dot, live text (`role="status" aria-live="polite"`) and a **Sync now** button. Signed out/unconfigured: "Saved on this device" with the button hidden. Signed in: "Synced · just now" / "Synced · N min ago", "Syncing…", "N rides waiting to upload", "Offline · N rides waiting to upload", "N rides couldn't upload"; button labels "Sync now" / "Syncing…" / "Retry sync", disabled + `aria-busy` while syncing. Clicking Sync now runs a pass, then reloads; a background pass that goes syncing → non-syncing also reloads (`refresh()`), and an auth account change reloads to apply the new scope. Empty history clears stale ride/chart DOM so scopes never leave old rides hidden in the page. Without a sync bridge (plain browser or older preload) the strip is hidden and History keeps its local/unavailable states. Expanded ride provenance now labels cloud copies "Synced from cloud" and locally-synced rides "On this device · synced to cloud" (local pending/failed/local-only stay "On this device"). The manual Sync or Refresh failure banner is unchanged; a failing manual sync shows "Couldn't sync right now. Try again." with Retry sync.
+- **Account:** signed-in panel adds a "Ride sync" detail row (primary status), a detail line (e.g. "Last synced just now" / "Not synced yet · 2 rides failed" / pending counts + offline/error note), **Sync now**/**Retry sync** button (disabled while syncing; failure shown in a `role="alert"` banner) and refreshes `getStatus()` when the tab is shown. Without a sync bridge the row reads "Unavailable in this build" and the action row is hidden. Signed-out/unavailable panels are unchanged except copy now explains ride backup: "Sign in to back up your rides to your account. Without an account, rides and rider details stay on this device and CafeRide keeps working offline." Signed-in footnote: "Ride history syncs to your account while you're signed in. Rider details and gear stay on this device for now." Account tab hint is now "Sign in & cloud sync".
+- `sync-model.ts` holds the pure copy/relative-time/status view-model helpers shared by History and Account.
+
+**Tests (76 new tests; 66 files / 847 total).**
+
+- `tests/app/sync-mapping.test.ts` (16): upload mapping (snake_case, UUID, owner, null metrics, clamps/truncation, speed summary fold, omitted gear/visibility, invalid input), download mapping (speed lifting, numeric strings, missing metrics/null, wrong user, bad ids/timestamps/updated_at, defensive clamps), merge decisions (all rows of the table), backoff, transient/permanent error classification + tag-only output.
+- `tests/app/sync-service.test.ts` (18): upload success/idempotent repeat/queue clear; no-op signed out/unconfigured/missing client; guest claim + local-only + other-account exclusion; exponential backoff + recovery + no due retry; exhausted/permanent failures + manual revive; duplicate UUID owned by another rider fails without overwriting/retrying; timer-driven automatic retry; sign-out stops timers/network; paginated download + second-device empty DB; merge integration (cloud-only, missing metrics, pending not clobbered, synced newer update, local-only, tombstone, unknown speed) + offline recovery; unreadable/foreign rows skipped; transient/permanent download errors; partial pages recover; account switch privacy; in-flight stale-account result discarded; overlapping trigger coalescing + mid-upload re-record re-upload; focus throttle + dispose; `deriveSyncState`/`deriveSyncError`.
+- `tests/app/sync-client.test.ts` (3): exact PostgREST upsert/select/order/range adapter calls, error passthrough, odd payload/limit handling.
+- `tests/app/sync-model.test.ts` (7): labels/pluralization, relative times, every headline/strip/account model branch.
+- `tests/app/sync-ui.test.ts` (13, jsdom with mocked bridges): History signed-out/ready/syncing/pending/offline/error copy + disabled/busy Sync now, manual sync reload, background sync auto-refresh, manual failure + retry, account switch/sign-out scope reload, no sync bridge, subscription disposal; Account signed-in row/detail/action busy state, live broadcasts, manual failure alert + recovery, signed-out isolation, onShow status refresh, no-sync-bridge fallback.
+- Updated: `local-store.test.ts` (v1→v2 fixture upgrade, viewer scoping, claim, due/backoff/failure/supersede/reset/cleanup, all merge rules, gear link preservation), `activity-service.test.ts` (viewer scope + owner on record), `auth-service.test.ts` (`getCloudClient` only when signed in), `bike-locker-model.test.ts` (saved provenance labels), `bike-locker-screen.test.ts` (sync contract, preload channels, main/runtime wiring, History/Account sync UI, CSS), `account-view.test.ts` (new copy + no-sync-bridge row), fixtures.
+
+**Verification (2026-12-26).** Renderer `npx tsc --noEmit`, full `npm test` (**66 files / 847 tests, 76 new**), `npm run build`; desktop `npm run build`; root `npm run protocol:check`. Runtime Electron E2E against the running local Supabase CLI stack (isolated temp HOME/DB/session/workouts/userData per device, mock backend :9002, Vite :5190, CDP :9351–9353; real `~/.caferide` untouched) — **73 checks passed**:
+- **Device A:** signed-out History strip "Saved on this device" + no Sync now; guest ride saved pending with one queue row; UI sign-up → guest ride claimed (`user_id`, `claimed_at`) + uploaded to cloud with mapped columns/speeds-in-summary, local `upload_state='synced'`, queue cleared; Account row "Synced · …" + last-synced detail + Sync now action; ride recorded while signed in on the History tab auto-uploaded and appeared in History without manual refresh; Account Sync now completed; sign-out kept local recordings visible and hid Sync now; sign-in again kept cloud ownership unchanged; console clean.
+- **Device B (empty DB, same account):** sign-in downloaded + merged A's rides as `origin='cloud'`, `upload_state='synced'`, no queue rows, stats count 2; a SQL-seeded cloud ride ("Server Seeded Ride") stayed hidden until History **Sync now**, then downloaded/merged and shown without restart; A sign-out hid all cloud cache from History (empty state) while rows stayed in SQLite (3); user B created via Auth REST, signed in → B saw none of A's rides via UI/list/stats/get; B ride recorded/uploaded under B; A's cloud rows unchanged; switching back to A hid B's ride; console clean.
+- **Device C (through a stoppable loopback TCP proxy):** signed in + downloaded A's history through proxy; ride uploaded while proxy up; proxy stopped → recorded ride saved pending immediately, sync went `offline` with generic retry message + `pendingCount 1`, `sync_queue` attempts 1 / `last_error='network'` / `next_attempt_at` set, cloud row absent, History strip "Offline · 1 ride waiting to upload" with Sync now enabled; proxy restarted and **without clicking Sync now** the automatic retry timer (~15 s backoff) uploaded the ride, marked it synced, cleared `sync_queue`, returned the History strip to "Synced · …" and showed the ride; console clean. Temp Electron/Vite/mock-backend/proxy processes and files removed; test users/activities deleted from local Postgres (auth.users left 0, orphan activities 0); Supabase stack left running with all 8 containers.
+
+**Known limitations / deferred.**
+
+- Summaries only (no streams); cloud has no delete/tombstone column, so local soft-deletes are not propagated and cloud deletes are not observed (local tombstone wins during merge). No edit/conflict UI — rides are treated as immutable snapshots; a newer cloud revision only updates already-synced rows.
+- No visibility/privacy UI yet: uploads omit `visibility` (inherits profile default), so per-activity/per-profile sharing controls are future work; sync only reads own rows.
+- Gear links are not synced: `gear_id` is omitted on upload because cloud gear is a later step and its ownership trigger rejects unknown gear ids; downloaded cloud gear ids are kept only if that gear exists locally. `avg_speed_mps`/`max_speed_mps` travel in `summary_json` because the cloud table has no speed columns.
+- Up to 5 000 cloud summaries per pass (200/page) and 100 uploads per pass loop; larger histories need more passes. Automatic retry uses at most 5 attempts (15 s → 30 s → 1 m → 2 m) and then requires manual **Sync now**; first retry timer has a 2 s floor. Sync runs only while the desktop app is signed in and running (no background service); other devices' new rides appear on focus (30 s throttle), the 5-minute poll, or Sync now (no realtime push).
+- Signed-out History still shows local recordings from all accounts on that device (by design; cloud cache is hidden). Unclaimed guest rides are claimed by whoever signs in next. There is no per-device "forget local rides of previous account" action yet.
+- Manual Sync now resets the retry budget for all pending rides of the current account (by design so offline rides retry immediately).
+- `source` is stored/downloaded as `caferide` (no Strava-imported rows yet). Real BLE hardware is not involved in this feature and was not tested.
+
+**Open questions from Step 5.**
+
+1. Should cloud deletes/tombstones be added (e.g. `deleted_at` column + sync of soft deletes), and what should win when both sides change a ride?
+2. After a second account signs in on a shared device, should signing out hide the first account's *local* recordings too (or offer "remove this account's local rides"), or keep them as device-local history?
+3. Should gear links upload now as `gear_id: null` (current) or wait until gear sync and then backfill cloud gear references? Same question for per-activity visibility.
+4. Do we want speed columns added to cloud `activities` instead of the `summary_json` extension, and should cloud history download be incremental (`updated_at > last`) rather than re-paging up to 5 000 rows?
+5. Should exhausted/permanently failed rides auto-retry on app restart/focus with a reset budget, or always wait for manual Sync now? Should there be a status/activity log in Account instead of only counts?
+
+---
+
+## 18. Emergency Checkpoint — Green Build Restored & Step 6 WIP Parked (2026-12-26)
+
+**Current branch state (`home+user`, not pushed):**
+
+- `33dfca3` — `Revert "Start Bike Locker gear management and cloud sync (WIP)"` (current green HEAD)
+- `4288e43` — `Start Bike Locker gear management and cloud sync (WIP)` (parked WIP; preserved on branch `wip/step6-gear`)
+- Prior verified commits: `232d1b1` cloud ride sync, `b12b08e` auth/Account tab, `ab33db2` Bike Locker History/Rider, `0fd9fc4` Supabase CLI ignore, `cf50aa4` Supabase schema/RLS/Oracle scaffold, `adf644f` CafeRide naming, `953c4f7` local ride history, `d4d7317` architecture plan.
+
+**Why the revert:** after committing the interrupted Step 6 WIP as-is, the checkpoint did not build cleanly — `tests/app/gear-view.test.ts` had 2 TypeScript errors and 10 failing tests (stale expectations/missing UI controls relative to the WIP `gear-view.ts`). To provide a checkpoint where the app builds/runs reliably, the WIP was reverted on `home+user`; the full WIP remains available on `wip/step6-gear` (`4288e43`) to finish later.
+
+**Verified green build at `33dfca3`:**
+
+- Renderer `npx tsc --noEmit` — passed
+- Renderer `npm test` — **66 test files / 847 tests passed**
+- Renderer `npm run build` — passed
+- Desktop `npm run build` — passed
+- Root `npm run protocol:check` — passed
+- Runtime launch: `BACKEND_ARGS="--mock" ./scripts/dev.sh` — backend :9002, Vite :5173 and Electron started and connected (after clearing stale `build/` CMake cache; see below)
+
+**Build-environment note:** the repo folder was relocated (iCloud Documents sync) to a path containing spaces and a typographic apostrophe (`Documents/Documents - Luka’s MacBook Pro/dev/C++/CafeRide`). The previous `build/CMakeCache.txt` still referenced `/Users/lukamilosevic/Documents/dev/C++/CafeRide`, so `dev.sh` failed at `cmake -S ... -B ...` with "CMakeCache.txt directory ... is different". Removing `build/` let CMake reconfigure; no source changes were needed. Recommendation: keep the repo in a simple path without spaces/apostrophes and remove `build/` after any move.
+
+**What is parked on `wip/step6-gear` (`4288e43`):** local `gear-contract.ts` / `gear-service.ts` / `gear-runtime.ts` and `gear-bridge.ts`; Gear tab `gear-model.ts` / `gear-view.ts` + CSS additions; gear rows/user scoping/migration work in local-store; sync-service/client/mapping extensions for gear upload/download ordering and activity gear links; gear unit/view/sync tests. Still needed to finish Step 6: fix stale `gear-view.test.ts` expectations and complete missing controls/behaviors (`#locker-gear-default`, retire/reactivate toggle, delete confirm action, sync strip wiring), run full renderer/desktop tests/builds, Electron E2E against local Supabase (guest/local gear, claim/upload, device 2 download, default gear on rides, account isolation), and docs updates. Alternative: redo Step 6 fresh from `33dfca3` using the WIP branch as reference.
+
+**Resume order:** Step 6 Gear (local + cloud, hydration on rides, mileage) → Step 7 rider profile cloud sync + Appearance colour customization (in-game) → Step 8 Friends + leaderboards/privacy opt-out UI → Step 9 Strava upload-only → later Apple Sign In, raw streams, GPX import/TrainingPeaks.
+
