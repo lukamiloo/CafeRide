@@ -128,7 +128,7 @@ See [`LICENSE`](LICENSE) for license details.
   **difficulty** (Easy to Extreme, computed from your FTP) or **time** (from quick
   10-minute spins to a 2-hour long ride), and see category, difficulty and duration
   badges plus a short focus note on each card — tag your own workouts with category
-  and focus so they slot right into the library.
+  and focus so they slot right into the library under **Custom**.
 - **Universal workout creator** — build sessions in a **Data entry** table or a
   **Drag & drop map** with interval templates, reorderable blocks and a live workout
   profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,

@@ -73,7 +73,7 @@ export interface WorkoutCategoryInfo {
   blurb: string;
 }
 
-// Filter/catalog order: training-focused categories first, General last.
+// Filter/catalog order: training-focused categories first, Custom last.
 export const WORKOUT_CATEGORIES: readonly WorkoutCategoryInfo[] = [
   {
     id: WORKOUT_CATEGORY_BASE,
@@ -138,8 +138,8 @@ export const WORKOUT_CATEGORIES: readonly WorkoutCategoryInfo[] = [
   {
     id: WORKOUT_CATEGORY_GENERAL,
     key: "general",
-    label: "General",
-    blurb: "Custom workouts without a specific focus",
+    label: "Custom",
+    blurb: "Your own workouts and anything without a focused category",
   },
 ];
 

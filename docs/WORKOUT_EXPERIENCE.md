@@ -55,7 +55,7 @@ Use explicit labels while this is still being designed:
 - **Workouts library** — seeded sample catalog of **33 presets** covering all ten
   training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
   VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
-  General for custom workouts, spanning Easy → Extreme and 5–120 minutes. Presets are
+  Custom for rider-made workouts, spanning Easy → Extreme and 5–120 minutes. Presets are
   fixed-watt ERG sessions (with ramps), SIM-gradient climbs/hills, or mixed ERG+SIM
   (`Mixed Race Sim`, `Low-Cadence Grind`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
   **Difficulty labels are FTP-aware and stricter:** every card computes an effective
@@ -66,16 +66,16 @@ Use explicit labels while this is still being designed:
   names/ids, focus descriptions, category and section labels, effective difficulty
   label, preset/custom tag, duration clock and ERG/SIM mode words), the **Categories**
   tree and stacked **Difficulty** / **Time** selects. Every category is always listed
-  with a live count pill (zero-match rows dim and disable, and General stays visible at
+  with a live count pill (zero-match rows dim and disable, and Custom stays visible at
   0) and the active category is teal-highlighted. Sweet Spot, Threshold, VO2 Max and
   Climb / Gradient expand into nested section buttons — **Sweet Spot / Threshold:**
   Classic Blocks (incl. 2×15, 2×20, FTP Builder, Staircase and Ramps) and Over-Under;
   **VO2 Max:** Classic Intervals and Micro-intervals; **Climb / Gradient:** Hills &
   Repeats (rolling hills + hill repeats) and Summit & Mixed (summit climbs/descents +
   mixed ERG + SIM grind). Single-section categories (Base / Endurance, Recovery,
-  Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, General) skip the
+  Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, Custom) skip the
   redundant nested button and show their cards directly. The taxonomy has 15 sections
-  across the ten categories and General (at most two per category), derived in the pure
+  across the ten categories and Custom (at most two per category), derived in the pure
   `workout-subcategories.ts` helper keyed by stable preset ids with structural fallbacks
   for custom and legacy workouts. The main pane shows the selected category name and
   blurb with a right-aligned “Showing X of Y workouts” count and that section's classic
@@ -106,7 +106,7 @@ Use explicit labels while this is still being designed:
   insertable templates — Warm-up, Endurance, Tempo, Recovery, Sprint, Grade Climb,
   Grade Descent — with accessible button fallbacks). A live preview renders ERG power
   bars and SIM grade ramps as separate lanes; Save/Cancel unchanged. The creator also
-  carries workout **classification metadata** — **Category** (General default for new
+  carries workout **classification metadata** — **Category** (Custom default for new
   custom workouts), an auto-derived **Difficulty** readout (live effective tier + %FTP /
   IF / peak preview computed from the draft steps and rider FTP; the free-form selector
   is gone so labels cannot be misassigned) and an optional **Focus / description**
@@ -220,7 +220,7 @@ Home → Workouts → New workout (or Edit on an existing workout)
 | Grade | `i16` centi-percent (`start`/`end`; flat when equal; ±2000 = ±20.00%) |
 | Cadence target | `u8` rpm (`0` = no cue) |
 | Name / label | length-prefixed UTF-8 strings |
-| Category | `u8` (`workoutCategories`); `0` General default (legacy/uncategorized), `1`–`10` training categories |
+| Category | `u8` (`workoutCategories`); `0` Custom default (legacy/uncategorized, id/key still `general`), `1`–`10` training categories |
 | Difficulty | `u8` (`workoutDifficulties`); `0` Easy, `1` Moderate (default), `2` Hard, `3` Extreme — stored intent/fallback; the **displayed** label is the FTP-aware effective difficulty |
 | Description / focus | optional UTF-8 string; max 160 bytes, no `|` or newlines |
 
@@ -228,7 +228,7 @@ Classification rules:
 
 - Every workout — preset or custom — carries normalized `category`, `difficulty` and
   `description` metadata. Missing/unknown values on older stored files or old wire
-  payloads load as `General` / `Moderate` / empty description; presets are read-only and
+  payloads load as `Custom` / `Moderate` / empty description; presets are read-only and
   carry accurate metadata.
 - **Effective difficulty (FTP-aware, stricter):** the library cards, sidebar counts /
   difficulty options and creator preview show a difficulty tier computed from the workout's timed steps
@@ -402,7 +402,7 @@ protocol tail fields, server validation/store, library UI and creator).
 
 | Field | Values | Default when absent/unknown | Where set |
 |---|---|---|---|
-| `category` | General, Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold, VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener | General (`0`) | Seeded presets; creator **Category** select; wire `SAVE_WORKOUT` trailing byte |
+| `category` | Custom, Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold, VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener | Custom (`0`, internal id `general`) | Seeded presets; creator **Category** select; wire `SAVE_WORKOUT` trailing byte |
 | `difficulty` | Easy, Moderate, Hard, Extreme (ranks 1–4) | Moderate (`1`) | Seeded presets (matched to the 200 W reference label); stored intent/fallback on custom workouts; derived from steps + FTP on Save via `withDerivedDifficulty`; wire trailing byte |
 | `description` | Short focus/outcome text, max 160 UTF-8 bytes, no `|`/newlines | empty string | Seeded presets; creator **Focus / description** input |
 
@@ -1809,6 +1809,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Pop-out HUD lifecycle: **WORKOUT COMPLETE** / **TRAIL COMPLETE** states; auto-closes on workout stop / leaving Ride / returning to trail picker; route state + incline cached/cleared over IPC (`hud:ride-state`, `hud:incline`) | Implemented (`screens/ride.ts`, `screens/hud.ts`, `app/hud-state.ts`, Electron IPC) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |
 | 2026-12-24 | Physical trainer grade resistance via FTMS `0x11` simulation mode: locked `wind 0` / `Crr 0.005 (50)` / `Cw 0.21 (21)` constants, live trail grade only clamped ±20 %, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM` + trailing sim grade, ERG/workout priority, renderer `TrainerClient` eligibility/0.1 % + 500 ms throttle/≤1 Hz retry/release on picker/Home/finish, ERG pod `SIM · +x.x%` status | Implemented (`protocol/spec.json`, core protocol/client, `server/src/*`, `trainer-client.ts`, `pixel-trail.ts`, `free-ride-flow.ts`, `ride.ts`, `erg-pod-view.ts`); see `docs/plans/TRAINER_GRADE_RESISTANCE.md`; real-trainer feature bit 13 / weight validation remains |
+| 2026-12-25 | **General category relabelled Custom**: the uncategorized/custom-rider category (wire value `0`, internal key `general`, preset/legacy fallback) now displays as **Custom** with the blurb "Your own workouts and anything without a focused category" across the library sidebar, category badges/headers, creator Category select and search labels; the General section inside it remains `Custom`, and wire/store formats and the `WORKOUT_CATEGORY_GENERAL` constant are unchanged | Implemented (`packages/core/src/workout.ts`, tests, docs) |
 | 2026-12-25 | **Game mode equal-size workout cards**: the Game mode top HUD now places the current interval card and the Workout map card in two equal-width, stretched-height columns (`repeat(2, minmax(0, 1fr))`, `align-items: stretch`) instead of uneven 1.08fr/0.92fr columns, so their edges and heights align; the interval card centers its countdown/target block and the map keeps its per-set profile canvas with Next set pinned to the bottom edge. Responsive collapse below 880px is unchanged | Implemented (`styles/workout-game.css`, `tests/app/workout-game-layout.test.ts`, docs, README) |
 | 2026-12-25 | **Workout library section buttons + classic full list (simplified taxonomy)**: pruned the 25 subcategories to 15 sections (at most two per category) — single-section categories (Base / Endurance, Recovery, Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, General) render the category heading itself as one toggle button, while Sweet Spot and Threshold split into Classic Blocks (staircase/ramps folded in) + Over-Under, VO2 Max into Classic Intervals + Micro-intervals, and Climb / Gradient into Hills & Repeats (rolling hills + hill repeats) + Summit & Mixed (summits/descents + mixed ERG + SIM); all 33 presets still map via stable ids with category-guarded structural fallbacks for custom/legacy/edited workouts in pure `workout-subcategories.ts`. The earlier compact quick-start rows and per-section List mode wording are removed: sections start collapsed as accessible buttons (label, blurb, count, chevron, `aria-expanded`/`aria-controls`) and opening a button renders that section's workouts with the classic full `.workout-item` cards (profile, badges, description, meta, Start/Edit/Delete); one section opens at a time (accordion), the open section survives re-renders and live FTP re-rating while visible, closes when filtered away, and saving a workout opens its section. Category/difficulty/time filters, live counts, creator, active badge and wire/store layouts are unchanged | Superseded 2026-12-25 by the split-pane Explorer; originally implemented (`packages/core/src/workout-subcategories.ts`, `screens/workouts.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-subcategories.test.ts`, docs, README) |
 | 2026-12-25 | **No-nonsense workout cockpit + live Power × Heart Rate graph**: classic mode is reorganized into one compact panel (hero interval + power/cadence guidance, workout map + next, metrics dock, bottom graph) that fits ~1280×768 without scrolling; the metrics dock adds a live **Gradient** tile only for SIM steps (interpolated grade, ramp arrow/end, mini gauge, SIM badge) and hides it on ERG steps; a full-width canvas at the bottom overlays **Power and Heart Rate as filled volumes** colored per effort zone (power zones from stored FTP preference; HR bpm zones) over a rolling 3:00 window with sparse axes, current-value legend and zone chips, resetting per workout, freezing while paused, handling missing HR/stale samples, updating live (no rAF loop; skips hidden/paused redraws) and honoring reduced motion. Pure logic lives in `workout-live-chart.ts` / `workout-zones.ts` / `workout-gradient.ts` with unit tests; no "live" label, no protocol/store changes | Implemented (`screens/ride/workout-ride-view.ts`, `screens/ride.ts`, `components/{metric-card,workout-live-graph}.ts`, `app/{workout-live-chart,workout-zones,workout-gradient}.ts`, `styles/workout-ride.css`, tests, docs, README) |

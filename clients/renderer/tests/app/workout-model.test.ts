@@ -142,8 +142,8 @@ describe("workout classification metadata", () => {
     expect(workoutCategoryInfo(WORKOUT_CATEGORY_CLIMB).label).toBe("Climb / Gradient");
     expect(workoutCategoryInfo(WORKOUT_CATEGORY_MIXED).label).toBe("Mixed / Race");
     expect(workoutCategoryInfo(WORKOUT_CATEGORY_WARMUP).label).toBe("Warm-up / Opener");
-    expect(workoutCategoryInfo(WORKOUT_CATEGORY_GENERAL).label).toBe("General");
-    // Unknown ids fall back to General.
+    expect(workoutCategoryInfo(WORKOUT_CATEGORY_GENERAL).label).toBe("Custom");
+    // Unknown ids fall back to Custom.
     expect(workoutCategoryInfo(999).id).toBe(WORKOUT_CATEGORY_GENERAL);
     expect(workoutCategoryInfo(undefined).id).toBe(WORKOUT_CATEGORY_GENERAL);
   });

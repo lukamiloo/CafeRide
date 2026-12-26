@@ -588,7 +588,7 @@ describe("Explorer selection resolution", () => {
     expect(mixed.shown).toBe(4);
   });
 
-  it("shows General / Custom workouts when General is selected", () => {
+  it("shows Custom workouts when the Custom category is selected", () => {
     const general = selectWorkoutExplorer(LIBRARY, state({ sectionId: "general-custom" }));
     expect(general.category.category.key).toBe("general");
     expect(general.section.subcategory.label).toBe("Custom");
@@ -603,7 +603,7 @@ describe("Explorer selection resolution", () => {
     expect(custom.category.category.key).toBe("general");
     expect(custom.section.subcategory.id).toBe("general-custom");
     expect(ids(custom.workouts)).toEqual(["w1", "w2", "w3"]);
-    // w2's description is empty, but its custom tag + General / Custom labels match.
+    // w2's description is empty, but its custom tag + Custom category/section labels match.
     expect(custom.shown).toBe(3);
   });
 });
