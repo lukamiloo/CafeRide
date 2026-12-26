@@ -133,5 +133,7 @@ See [`LICENSE`](LICENSE) for license details.
   keep rolling lap after lap with cumulative rewards.
 - **Coffee-bean XP** — brown roasted-bean pickups (+25 XP) are rare on flats and
   descents and dense on steep climbs.
-- **A smoother, richer world** — continuous sloped terrain, grounded props, calmer
-  scrolling and more scenery variety in every biome.
+- **A smoother, richer world** — hills and inclines now slide into view along the
+  route's real elevation profile while Cade leans to the road beneath him, static
+  props and sign art stay locked to the terrain and their lettering, and scrolling
+  stays calm across every biome.

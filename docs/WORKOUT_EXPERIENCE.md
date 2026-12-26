@@ -437,18 +437,26 @@ stable internal biome id `city`.
   neutral, section ticks, start/finish posts), current `CLIMB / DESCENT / FLAT` grade,
   and `NEXT: <section> IN <distance>` (or final-stretch countdown). Updates at HUD cadence
   (~12 Hz) and respects metric/imperial units.
-- **Landscape follows the grade [implemented]:** the world itself now shows climbs and
-  descents. Side-view terrain tilts with `gradePctAt` around Cade's wheel contact
-  (`SLOPE_PER_PCT = 0.024`, clamped ±0.18 so steep 7.5%+ mountain grades stay visibly
-  pitched, with a 4% grade ~5.5°): the road surface is a
-  smooth sloped terrain line (continuous canvas paths instead of stair-stepped
-  columns), smooth slope-following lane dashes plus verge tufts, coffee beans and the
-  landmark sign are all pinned to `terrainY(x)` while staying upright; wide props are
-  embedded by half-footprint × |slope| so their downhill edges never float. Cade rotates with
-  the slope around the tire contact; the far backdrop pitches slightly down on climbs
-  (more open sky) and lifts on descents (skyline rises as the road drops away), with a
-  distant-ground fill behind the slope so dips reveal land, not sky. Trail-picker
-  thumbnails use the same renderer, so previews inherit the slope too.
+- **World-anchored terrain that slides with the ride [implemented]:** the visible ground
+  is derived from the route's elevation profile sampled across the viewport (every
+  2 px, cached per trail, route ends extended linearly for finite routes/lap resets)
+  and anchored to Cade at `ROAD_Y`; local visual slope still uses
+  `terrainSlope(gradePct)` (`SLOPE_PER_PCT = 0.024`, clamped ±0.18 so steep 7.5%+
+  mountain grades stay visibly pitched). Upcoming inclines and declines therefore
+  **slide into view with the scrolling world** instead of the whole scene snapping to
+  the rider's instantaneous grade — a real hill profile scrolls past under the bike.
+  Cade leans to the local tangent of the visible terrain curve under the wheel; the
+  far backdrop pitch follows the visible terrain's average slope with a distant-ground
+  fill behind the curve. Ground strips, lane dashes, verges, coffee beans, props,
+  landmark/zone/street signs and gates are all anchored to the terrain curve under
+  their own x (wide props use the lowest point of their footprint so downhill edges
+  never float), so static scenery stays grounded and no longer bobs with live grade
+  changes while intentionally animated biome elements still animate. Zone-sign posts,
+  board, warning glyphs and both text lines (as well as landmark/street signs) are
+  drawn inside one fractional anchor frame, so sign art and lettering are rigidly
+  locked and slide together at subpixel speed with no sign-vs-writing bounce on
+  inclines or declines. Trail-picker thumbnails use the same renderer, so previews
+  inherit the terrain shape too.
 - **Zone naming & climb signs [implemented]:** every trail's sections are named zones
   fitted to its biome (e.g., London `Thames Quayside` / `Westminster` / `Buckingham
   Finish`; Brew `Saltwind Bluff` / `Ember Beach`; Pinewood `Lizard Hill` / `Treacherous
@@ -1042,9 +1050,10 @@ unchanged.
 - **Trail Pass** — infinite cosmetic level track: `XP = 0.1 × meters + 25 × beans`;
   level size 250 XP. Rewards: mint helmet, pixel bell, sunset jersey, golden tires, trail
   flag, city lights. Cosmetic only; no performance advantage.
-- **Elevation feel:** the chosen trail's grade drives the sloped in-game terrain,
-  Cade's lean and far-backdrop pitch, the elevation panel altitude/marker/grade/
-  next-section readout, and the pop-out HUD Incline tile + Cade tilt.
+- **Elevation feel:** the chosen trail's elevation profile drives the world-anchored
+  terrain curve sliding through the game, Cade's lean to the local road tangent and
+  far-backdrop pitch, the elevation panel altitude/marker/grade/next-section readout,
+  and the pop-out HUD Incline tile + Cade tilt.
 - **Ride lengths:** ~15 min (Brew Bay) to ~250 min (Lake Ontario Century and
   The Flatlands of Bore, both 100 km); riders wanting longer sessions can pick the
   40/60/100 km maps or loop any map endlessly. The Flatlands of Bore is the pure
@@ -1415,11 +1424,13 @@ sync_state (entity, last_pulled_at / cursor)
       get a `Route theme` picker (or auto-assign biome), and how should rest/recovery
       steps look (café stops, descents, cooldown valleys)?
 - [x] **Incline rules (resolved for Free Ride):** incline comes from the chosen trail's
-      elevation profile in `trails.json` (`gradePctAt`), shown in the in-game elevation
-      panel/top terrain slope and pushed to the pop-out HUD (tile + Cade tilt), **and it
-      now affects ride physics**: gravity resistance changes speed and progress for the
-      rider's watts/weight via `advanceRideSpeed`. How the sandbox trail builder authors
-      elevation profiles stays part of the trail-builder item below.
+      elevation profile in `trails.json` (`gradePctAt`), shown as a world-anchored
+      terrain curve that slides into view with the scroll (Cade leaning to the local
+      tangent), in the in-game elevation panel/top terrain slope, and pushed to the
+      pop-out HUD (tile + Cade tilt); **and it now affects ride physics**: gravity
+      resistance changes speed and progress for the rider's watts/weight via
+      `advanceRideSpeed`. How the sandbox trail builder authors elevation profiles stays
+      part of the trail-builder item below.
 - [ ] **Sandbox trail builder:** build an editor around `trails.json` (preview current
       renderer, drag elevation/waves, sections, distance, difficulty, biome theme pick)
       and decide where edited trails are stored (local library JSON, backend, import/
@@ -1498,6 +1509,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **Game-mode workouts**: Start now asks No-nonsense mode (classic panel) vs Game mode on a map of your choosing (all 17 routes with live previews, remembered choice); full-frame in-world workout view (`workout-game-view.ts`) overlays workout name/step/countdown, ERG/SIM target+ramp guidance, mixed profile/progress, next interval, Pause/Stop and live metrics while the map loops and the backend runner owns trainer targets | Implemented (`app/workout-launch.ts`, `screens/ride/workout-launch-dialog.ts`, `screens/ride/workout-game-view.ts`, `styles/workout-game.css`, `screens/ride.ts`, `screens/ride/hud-launcher.ts`, `main.ts`, tests) |
 | 2026-12-25 | **Pop-out HUD pause, target/next prominence, customization**: pause/resume button in the HUD drives `setWorkoutPaused` (live state, offline/pending disabled, trainer auto-pause waits); current Target upgraded to a hero card (ERG/SIM badge, large value, ramp range, guidance/delta/cadence) and Next Set to a distinct larger card; Settings → Ride adds HUD size (Compact/Standard/Large) plus Cade cam / Next set / Live metrics toggles persisted in preferences and live-synced via `hud:preferences` with root size/visibility classes and wider Electron height clamps | Implemented (`app/hud-controls.ts`, `app/preferences.ts`, `screens/hud.ts`, `hud-main.ts`, `styles/hud.css`, `screens/settings.ts`, `styles/settings.css`, `hud-window.ts`, tests, docs, README) |
 | 2026-12-25 | **Pop-out HUD gradient map + biome-matched Cade cam**: HUD gains a **Gradient map** panel (active workout: mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker; Free Ride: trail elevation profile with live rider marker driven by HUD-cadence `hud:ride-state` updates; hidden when idle/finished/unavailable) and the `hudGradientMap` preference toggle (default on, `hide-gradient-map` + height reflow) in Settings → Ride; Cade live cam gains distinct 192×88 pixel backdrops for all biomes (Brew headland/lighthouse/sea, London Eye/Big Ben/Tower Bridge skyline, pine ridges, aurora curtains + snow peaks, Toronto CN Tower/Rogers Centre lakefront, Vancouver sails/Lions Gate, Mount Royal cross/Oratory/rowhouses, redwood forest, alpine snow peaks, flatlands silos/turbines, parked neon), time-frozen under reduced motion. Biome context wiring: game-mode workouts push chosen map + live grade via `setHudIncline` (cleared on hide), standard workouts use last chosen workout map or deterministic non-Brew trail (`app/hud-biome.ts`), Free Ride unchanged; `drawElevationProfile` gained logical-size options, `drawPowerProfile` gained compact label-free/observe-resize options | Implemented (`app/hud-gradient.ts`, `app/hud-biome.ts`, `screens/hud.ts`, `game/pixel-trail/hud-scene.ts`, `game/pixel-trail/trail-profile.ts`, `components/power-profile.ts`, `styles/hud.css`, `screens/settings.ts`, `screens/ride.ts`, `screens/ride/workout-game-view.ts`, `game/pixel-trail/pixel-trail.ts`, `app/preferences.ts`, tests, docs, README) |
+| 2026-12-25 | **World-anchored sliding terrain + locked signs**: replaced the live-pivot straight road line with a cached elevation-profile terrain curve sampled across the viewport, so hills/inclines slide through the world with scroll instead of the whole scene tilting/snapping to current grade; Cade leans to the local visible road tangent; props/beans/road marks/verges/landmarks/zone boards/street signs/gates are anchored to the terrain curve under their own x (lowest-footprint grounding for wide props; static scenery no longer bobs while intentional biome animations keep running); zone-sign board/posts/glyph + text lines share one fractional `translate(sign.x, sign.baseY)` anchor frame so sign art and writing are locked on inclines/descents (landmark/street signs audited/covered by tests) | Implemented (`scene-planner.ts`, `renderer.ts`, `renderer.test.ts`, planner/dynamic tests; docs/README updated) |
 | 2026-12-25 | **HUD stops Free Ride when the ride ends/closes**: `app/hud-activity.ts` resolves workout/Free Ride activity phase, Cade pedalling (only online + running workout or riding Free Ride; paused/finished/closed/offline hold him still with frozen crank/wheels/scroll/time and no dust/wind streaks) and the progress line (Free Ride elapsed from `elapsedS`, idle `0:00 ready` instead of backend uptime/`free ride`); `HudScreen` clears route incline/trail/scene on `setHudRideState(null)` unless a workout owns the HUD, `PixelTrail.setActive(false)` stops/resets the session/loop and late-frame guard, new rides reset cached incline/trail id, and `HudLauncher` hides + clears ride/incline/snapshot state unconditionally on close/leave/dispose while `Loop forever`/`Ride again` re-push riding state | Implemented (`app/hud-activity.ts`, `screens/hud.ts`, `screens/ride/hud-launcher.ts`, `screens/ride.ts`, `game/pixel-trail/pixel-trail.ts`, tests, docs, README) |
 | 2026-12-24 | Side-view camera pulled back (`VIEW_SCALE = 0.8`) so Cade is smaller and more world is visible; roadside props scaled at 0.76 (beans 0.85) to stay proportional to the rider; spacing, scroll speed, dashes, verge, landmark and pickups all follow the zoomed-out camera while the backdrop keeps its size | Implemented (`renderer.ts`) |
 | 2026-12-24 | Map-journey scenery overhaul: Cade smaller (`RIDER_SCALE = 0.64`), road raised (`ROAD_Y = 188`) for more foreground/less sky, roadside props larger per biome (`1.35–1.65`) with size variation; jittered slots + gaps break the metronome; section-themed district prop mixes + new props (benches, bridge rails, rowboats, fences, stumps, cairns); bunting start/district arches, checkered finish gantry + strip, section-entry toasts; anchor gate for map progress | Implemented (`renderer.ts`, `biomes/*/`, `pixel-trail.ts`) |
