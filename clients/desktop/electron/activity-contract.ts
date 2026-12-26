@@ -17,11 +17,11 @@ export type ActivityChannel = (typeof ACTIVITY_CHANNELS)[keyof typeof ACTIVITY_C
 
 export type ActivityUploadState = "local" | "pending" | "synced" | "failed";
 export type RideKind = "workout" | "free-ride";
-export type ActivitySource = "caderide";
+export type ActivitySource = "caferide";
 export type GearKind = "bike" | "shoes" | "trainer" | "other";
 export type SyncOperation = "upsert" | "delete";
 
-export const ACTIVITY_SOURCE: ActivitySource = "caderide";
+export const ACTIVITY_SOURCE: ActivitySource = "caferide";
 export const DEFAULT_UPLOAD_STATE: ActivityUploadState = "pending";
 export const GEAR_KINDS: readonly GearKind[] = ["bike", "shoes", "trainer", "other"];
 export const ACTIVITY_LIST_DEFAULT_LIMIT = 50;

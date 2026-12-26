@@ -186,7 +186,7 @@ describe("local store activities", () => {
       maxSpeedMps: null,
       calories: null,
       tssLoad: null,
-      source: "caderide",
+      source: "caferide",
       isHistoric: false,
       uploadState: "pending",
       deletedAt: null,

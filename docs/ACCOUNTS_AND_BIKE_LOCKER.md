@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-CadeRide stays **desktop-first and local-first during rides**, while a small **self-hosted Supabase** stack on a North American VPS provides accounts, cloud backup/sync of ride summaries, the Bike Locker, and social features.
+CafeRide stays **desktop-first and local-first during rides**, while a small **self-hosted Supabase** stack on a North American VPS provides accounts, cloud backup/sync of ride summaries, the Bike Locker, and social features.
 
 Core decisions:
 
@@ -153,7 +153,7 @@ Core decisions:
 **Supporting services (not self-hosted by preference):**
 - Transactional email: **Resend** (free tier 3,000 emails/month) or Postmark — required for magic links, verification, password reset.
 - Off-box backup: **Cloudflare R2** or Backblaze B2 (encrypted backups only; pennies/month). Object storage stays optional for raw streams later.
-- DNS: Cloudflare (or registrar DNS). Custom domain e.g. `api.caderide.com`.
+- DNS: Cloudflare (or registrar DNS). Custom domain e.g. `api.caferide.com`.
 - Monitoring: lightweight uptime check (Uptime Kuma on a separate free/cheap monitor, or Better Stack free tier) + alerts.
 
 ### 4.2 Cost estimate (launch, 1,000-user ceiling)
@@ -208,7 +208,7 @@ This is close to managed Supabase Pro ($25/mo) — self-hosting buys control, no
 ### 5.2 Desktop auth flow
 
 1. User clicks **Sign in / Create account** in Bike Locker → Account.
-2. App opens system browser (`shell.openExternal`) to Supabase Auth (PKCE) or provider OAuth URL using loopback (`http://127.0.0.1:<port>/callback`) or custom protocol (`caderide://auth/callback`).
+2. App opens system browser (`shell.openExternal`) to Supabase Auth (PKCE) or provider OAuth URL using loopback (`http://127.0.0.1:<port>/callback`) or custom protocol (`caferide://auth/callback`).
 3. Browser returns authorization code; main process exchanges it for a session.
 4. **Refresh token** stored in OS keychain via Electron `safeStorage`; access token kept in memory only; renderer never sees refresh tokens.
 5. Session auto-refreshes in main; sign-out clears keychain + local cached private data.
@@ -305,7 +305,7 @@ RLS: owner-only CRUD; friends never read raw gear rows directly; ride cards may 
 | `route_id`, `route_name` | text null | virtual route/world |
 | `gear_id` | uuid FK → gear null | bike used |
 | `visibility` | text null | overrides profile default: `friends` / `private` / `public` |
-| `source` | text | `caderide` initially (`strava` future) |
+| `source` | text | `caferide` initially (`strava` future) |
 | `is_historic` | boolean default false | imported/legacy flag |
 | `summary_json` | jsonb default `{}` | extensible metrics (zones, intervals, etc.) |
 | `created_at`, `updated_at` | timestamptz | |
@@ -455,7 +455,7 @@ New top-level app section with four tabs/subsections:
 ## 9. Strava Upload-Only Integration
 
 - Strava API app configured with `activity:write` (and minimal needed scope; avoid reading others' data). OAuth via system browser → Supabase Edge Function stores tokens encrypted.
-- On completed ride with auto-upload enabled: queue job with idempotency key = activity UUID; Edge Function/worker refreshes token, builds upload payload (title, sport type, start time, elapsed time, distance, elevation, description with CadeRide metadata, optionally `.tcx`/`.gpx` if structured workout data is valuable), uploads to Strava, stores `external_activity_links`.
+- On completed ride with auto-upload enabled: queue job with idempotency key = activity UUID; Edge Function/worker refreshes token, builds upload payload (title, sport type, start time, elapsed time, distance, elevation, description with CafeRide metadata, optionally `.tcx`/`.gpx` if structured workout data is valuable), uploads to Strava, stores `external_activity_links`.
 - Retry with exponential backoff; handle 401 (refresh), 429 (rate limit backoff), 4xx (mark error, surface in Account & Connections).
 - Deauthorization webhook/event removes tokens; disconnect button deletes encrypted tokens.
 - Privacy: only the connected rider's own activities are uploaded; never upload others' data. Map activity privacy to Strava visibility explicitly (default maybe followers/private configurable).
@@ -601,7 +601,7 @@ never touched by tests). Every open configures `journal_mode = WAL`,
 
 | Table | Columns / indexes |
 |---|---|
-| `activities` | `id` UUID PK; `user_id` nullable (guest/local until auth); `started_at`, `ended_at`; `duration_s`; `distance_m`; `elevation_gain_m`; nullable `avg_power_w`, `max_power_w`, `avg_hr_bpm`, `max_hr_bpm`, `avg_cadence_rpm`, `max_cadence_rpm`, `avg_speed_mps`, `max_speed_mps`, `calories`, `tss_load`, `workout_id`, `workout_name`, `route_id`, `route_name`, `gear_id` (FK → `gear.id` ON DELETE SET NULL); `source` (`caderide`); `is_historic`; `summary_json`; `upload_state` (`local`/`pending`/`synced`/`failed`, default `pending`); `created_at`, `updated_at`, `deleted_at`. Partial indexes on `(started_at DESC, created_at DESC, id DESC) WHERE deleted_at IS NULL`, `(user_id, started_at DESC)` and `upload_state`. |
+| `activities` | `id` UUID PK; `user_id` nullable (guest/local until auth); `started_at`, `ended_at`; `duration_s`; `distance_m`; `elevation_gain_m`; nullable `avg_power_w`, `max_power_w`, `avg_hr_bpm`, `max_hr_bpm`, `avg_cadence_rpm`, `max_cadence_rpm`, `avg_speed_mps`, `max_speed_mps`, `calories`, `tss_load`, `workout_id`, `workout_name`, `route_id`, `route_name`, `gear_id` (FK → `gear.id` ON DELETE SET NULL); `source` (`caferide`); `is_historic`; `summary_json`; `upload_state` (`local`/`pending`/`synced`/`failed`, default `pending`); `created_at`, `updated_at`, `deleted_at`. Partial indexes on `(started_at DESC, created_at DESC, id DESC) WHERE deleted_at IS NULL`, `(user_id, started_at DESC)` and `upload_state`. |
 | `gear` | `id` UUID PK; `name`; `kind` (`bike`/`shoes`/`trainer`/`other`); `is_default` (partial unique index allows at most one default); `appearance_json`; `mileage_m`; `retired_at`; `created_at`, `updated_at`. Minimal `upsertGear` / `listGear` repository only; no UI. |
 | `sync_queue` | `id` autoincrement; `entity_type`; `entity_id`; `operation` (`upsert`/`delete`); `payload_json`; `attempts`; `next_attempt_at`; `last_error`; `created_at`; unique `(entity_type, entity_id, operation)`; index on `(next_attempt_at, id)`. Skeleton outbox only — no worker yet. |
 

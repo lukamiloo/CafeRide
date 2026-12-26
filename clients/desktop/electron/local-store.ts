@@ -188,7 +188,7 @@ export const LOCAL_MIGRATIONS: readonly LocalMigration[] = [
         route_id TEXT NULL,
         route_name TEXT NULL,
         gear_id TEXT NULL REFERENCES gear (id) ON DELETE SET NULL,
-        source TEXT NOT NULL DEFAULT 'caderide',
+        source TEXT NOT NULL DEFAULT 'caferide',
         is_historic INTEGER NOT NULL DEFAULT 0 CHECK (is_historic IN (0, 1)),
         summary_json TEXT NOT NULL DEFAULT '{}',
         upload_state TEXT NOT NULL DEFAULT 'pending'
