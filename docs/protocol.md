@@ -1,9 +1,13 @@
 # CafeRide wire protocol (v2)
 
-> **v2 note:** workout steps now encode a target mode plus SIM grade fields
+> **v2 note:** workout steps encode a target mode plus SIM grade fields
 > (`SAVE_WORKOUT`, `WORKOUT_LIST`) and `WORKOUT_STATE` appends the active target
-> mode and grade. Both ends live in this repository and ship together; saved
-> workout files retain backward compatibility with v1 ERG-only rows.
+> mode and grade. Workouts also carry additive classification metadata
+> (`category`, `difficulty`, `description`) as trailing fields in `SAVE_WORKOUT`
+> and a trailing metadata block in `WORKOUT_LIST`; frames without them decode
+> with safe defaults (`General` / `Moderate` / empty description). Both ends live
+> in this repository and ship together; saved workout files retain backward
+> compatibility with v1 ERG-only rows and older `W|id|name` records.
 
 This is the canonical human-readable payload reference for the binary
 WebSocket protocol. Wire constants (message types, error codes, trainer modes
@@ -226,9 +230,21 @@ advisory cadence cue, and a target mode:
   simulation path as `SET_TRAINER_SIM` (0x11); ERG steps drive ERG target power
   (0x05). Interval transitions switch modes as needed.
 
+Each workout also carries classification metadata used by the library UI and
+persisted in `~/.caferide/workouts`:
+
+| Field | Wire type | Notes |
+|---|---|---|
+| `category` | `u8` (`workoutCategories`) | `0` General (default when absent), `1` Base / Endurance, `2` Recovery, `3` Tempo, `4` Sweet Spot, `5` Threshold, `6` VO2 Max, `7` Sprint / Anaerobic, `8` Climb / Gradient, `9` Mixed / Race, `10` Warm-up / Opener |
+| `difficulty` | `u8` (`workoutDifficulties`) | `0` Easy, `1` Moderate (default when absent), `2` Hard, `3` Extreme |
+| `description` | string | Optional short focus/outcome text; empty when none, max 160 UTF-8 bytes, no `|` or newlines |
+
 The workout library is owned by the server (`~/.caferide/workouts`, seeded once
 with starter presets) and broadcast to every client. Presets and legacy `S`
-rows load unchanged as pure ERG steps.
+rows load unchanged as pure ERG steps; legacy `W|id|name` records load as
+General / Moderate with no description. The seeded sample catalog covers all
+ten training categories plus General across 18 presets (ERG, SIM-gradient and
+mixed ERG+SIM).
 
 Step encoding (used by `SAVE_WORKOUT` and `WORKOUT_LIST`, v2):
 
@@ -256,12 +272,25 @@ name_len  : u8
 name      : bytes
 step_count: u8
 steps     : step_count × step encoding
+[optional trailing classification block:]
+category       : u8
+difficulty     : u8
+description_len: u8
+description    : bytes (UTF-8)
 ```
 
+The trailing classification block is omitted when all three values are
+defaults (`General`, `Moderate`, empty description), so legacy-shape payloads
+stay byte-identical; older servers ignore trailing bytes. When present it must
+contain at least `category` + `difficulty` (a truncated block → `ERROR` code 6),
+and an absent description string reads as empty.
+
 Invalid definitions → `ERROR` code 6; unknown id → code 7. Validation rejects
-unknown modes, ERG power outside 0–2000 W, SIM grade outside −20.00 %..+20.00 %
-(±2000 centi-percent) and the existing duration/cadence/label bounds. On
-success the server persists and broadcasts `WORKOUT_LIST`.
+unknown payload categories/difficulties, descriptions longer than 160 bytes or
+containing `|`/newlines, unknown modes, ERG power outside 0–2000 W, SIM grade
+outside −20.00 %..+20.00 % (±2000 centi-percent) and the existing
+duration/cadence/label bounds. On success the server persists and broadcasts
+`WORKOUT_LIST`.
 
 ### `DELETE_WORKOUT` payload (client → server)
 
@@ -314,9 +343,20 @@ repeat count times:
   name       : bytes
   step_count : u8
   steps      : step_count × step encoding
+[trailing classification block (additive):]
+meta_count  : u8
+repeat meta_count times (same order as the workouts above):
+  category       : u8
+  difficulty     : u8
+  description_len: u8
+  description    : bytes (UTF-8)
 ```
 
-Sent on connect and after any save/delete.
+Sent on connect and after any save/delete. The trailing metadata block is
+additive: older decoders stop after the step records and ignore it, and newer
+decoders treat frames without it as `General` / `Moderate` / empty description.
+Out-of-range category or difficulty values on the wire normalize to those safe
+defaults; the server also sanitizes metadata it emits.
 
 ### `WORKOUT_STATE` payload (server → client)
 

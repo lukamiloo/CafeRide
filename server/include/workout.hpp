@@ -24,8 +24,31 @@ enum class WorkoutStepMode : uint8_t {
     Sim = WORKOUT_STEP_MODE_SIM,
 };
 
+// Structured workout classification (persisted + carried on the wire).
+enum class WorkoutCategory : uint8_t {
+    General = WORKOUT_CATEGORY_GENERAL,
+    Base = WORKOUT_CATEGORY_BASE,
+    Recovery = WORKOUT_CATEGORY_RECOVERY,
+    Tempo = WORKOUT_CATEGORY_TEMPO,
+    SweetSpot = WORKOUT_CATEGORY_SWEET_SPOT,
+    Threshold = WORKOUT_CATEGORY_THRESHOLD,
+    Vo2Max = WORKOUT_CATEGORY_VO2_MAX,
+    Sprint = WORKOUT_CATEGORY_SPRINT,
+    Climb = WORKOUT_CATEGORY_CLIMB,
+    Mixed = WORKOUT_CATEGORY_MIXED,
+    Warmup = WORKOUT_CATEGORY_WARMUP,
+};
+
+enum class WorkoutDifficulty : uint8_t {
+    Easy = WORKOUT_DIFFICULTY_EASY,
+    Moderate = WORKOUT_DIFFICULTY_MODERATE,
+    Hard = WORKOUT_DIFFICULTY_HARD,
+    Extreme = WORKOUT_DIFFICULTY_EXTREME,
+};
+
 constexpr int kMinSimGradeCentiPct = -2000; // -20.00 %
 constexpr int kMaxSimGradeCentiPct = 2000;  // +20.00 %
+constexpr size_t kMaxWorkoutDescriptionLen = 160;
 
 struct WorkoutStep {
     std::string label;
@@ -43,6 +66,11 @@ struct Workout {
     std::string id;
     std::string name;
     std::vector<WorkoutStep> steps;
+    // Trailing classification fields default safely so existing aggregate
+    // initializers and legacy stored workouts stay General / Moderate.
+    WorkoutCategory category = WorkoutCategory::General;
+    WorkoutDifficulty difficulty = WorkoutDifficulty::Moderate;
+    std::string description;
 };
 
 enum class WorkoutStatus : uint8_t {
@@ -78,6 +106,9 @@ struct WorkoutSnapshot {
     uint32_t total_elapsed_s = 0;
     uint32_t workout_remaining_s = 0;
 };
+
+bool is_valid_workout_category(int value);
+bool is_valid_workout_difficulty(int value);
 
 // Validate a workout definition; on failure returns false and sets error_out.
 bool validate_workout(const Workout& workout, std::string& error_out);

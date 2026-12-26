@@ -38,9 +38,11 @@ handcrafted routes.
 - **Trainer-true physics** — speed and progress are modelled from your power against
   rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
   route grade, while ERG workout targets keep priority.
-- **Workouts your way** — build intervals in a precise **Data entry** table or a
-  **Drag & drop map** with ready-made blocks, mixing ERG watt targets with SIM gradient
-  ramps in the same workout.
+- **Workouts your way** — pick from 18 ready-to-ride sessions spanning recovery, base,
+  tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days, filter them
+  by category, difficulty or time, or build your own intervals in a precise **Data
+  entry** table or a **Drag & drop map** with ready-made blocks, mixing ERG watt targets
+  with SIM gradient ramps in the same workout.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
   classic workout display or **Game mode** to ride the workout inside any map you choose,
   with targets, timers, workout map and controls overlaid on the world.
@@ -85,6 +87,13 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-25
 
+- **A full workout library, ready to ride** — 18 built-in sessions cover every training
+  goal: active recovery and base-building rides, tempo, sweet spot, threshold, VO2 max,
+  sprint and anaerobic intervals, SIM-gradient climbs, and a mixed ERG + SIM race
+  simulation. Filter by **category**, **difficulty** (Easy to Extreme) or **time**
+  (from quick 20-minute spins to a 90-minute long ride), browse grouped cards with
+  category, difficulty and duration badges plus a short focus note, and tag your own
+  workouts with category, difficulty and focus so they slot right into the library.
 - **Universal workout creator** — build sessions in a **Data entry** table or a
   **Drag & drop map** with interval templates, reorderable blocks and a live workout
   profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,

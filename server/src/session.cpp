@@ -232,16 +232,35 @@ void Session::on_save_workout(ByteReader& in) {
     candidate.id = id;
     candidate.name = name;
     candidate.steps = steps;
+    // Optional trailing classification block (category, difficulty, description).
+    // Legacy clients omit it entirely and the workout keeps General / Moderate.
+    if (in.remaining() > 0) {
+        uint8_t category = 0;
+        uint8_t difficulty = 0;
+        if (!in.read_u8(category) || !in.read_u8(difficulty)) {
+            broadcast_error(ERR_WORKOUT_INVALID, "malformed workout metadata");
+            return;
+        }
+        candidate.category = static_cast<WorkoutCategory>(category);
+        candidate.difficulty = static_cast<WorkoutDifficulty>(difficulty);
+        if (in.remaining() > 0 && !in.read_str8(candidate.description)) {
+            broadcast_error(ERR_WORKOUT_INVALID, "malformed workout description");
+            return;
+        }
+    }
     std::string err;
     if (!validate_workout(candidate, err)) {
         broadcast_error(ERR_WORKOUT_INVALID, err);
         return;
     }
     if (id.empty()) {
-        auto created = workouts_.create(name, steps);
+        auto created = workouts_.create(name, steps, candidate.category,
+                                        candidate.difficulty,
+                                        candidate.description);
         std::printf("[caferide] workout created: %s (%s)\n", created.id.c_str(),
                     name.c_str());
-    } else if (!workouts_.update(id, name, steps)) {
+    } else if (!workouts_.update(id, name, steps, candidate.category,
+                                 candidate.difficulty, candidate.description)) {
         broadcast_error(ERR_WORKOUT_NOT_FOUND, "workout not found");
         return;
     }

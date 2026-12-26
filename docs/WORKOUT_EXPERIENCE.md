@@ -1,6 +1,6 @@
 # CafeRide — User Workout Experience
 
-> **Status:** Living design document · **Updated:** 2026-12-21  
+> **Status:** Living design document · **Updated:** 2026-12-25  
 > Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`protocol.md`](protocol.md)
 
 This document tracks the design of the rider's workout journey: creating workouts,
@@ -52,9 +52,21 @@ Use explicit labels while this is still being designed:
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
-- **Workouts library** — preset and custom workouts with metadata, colored mixed
-  ERG/SIM profile strips, summary badges (e.g. `ERG + SIM`, ramp ranges), Start / Edit /
-  Delete.
+- **Workouts library** — seeded sample catalog of **18 presets** covering all ten
+  training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
+  VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
+  General for custom workouts, spanning Easy → Extreme and 5–90 minutes. Presets are
+  fixed-watt ERG sessions (with ramps), SIM-gradient climbs/hills, or mixed ERG+SIM
+  (`Mixed Race Sim`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
+  Cards show the colored mixed ERG/SIM profile strip, **category / difficulty / time
+  badges**, a short focus description, mode and range meta (steps, mode label, SIM grade
+  range), Start / Edit / Delete, and an `active` badge while riding. Above the groups,
+  keyboard-friendly filter chips filter by **Category**, **Difficulty** (All / Easy /
+  Moderate / Hard / Extreme) and **Time** (Any length / ≤ 20 min / 20–40 min / 40–60 min /
+  60+ min). Matching workouts are grouped under category headings with a count and
+  blurb; a live “Showing X of Y” count, a clear-filters action and a dedicated
+  empty-filter state keep the library browsable. Filters reset to All after a successful
+  save so the new or updated workout is visible.
 - **Universal workout creator [implemented]** — `New workout` / `Edit` opens a full-width
   creator with two synced authoring tabs over the same draft: **Data entry** (editable
   table of intervals: label, `mm:ss` duration, ERG power / SIM grade mode, start→end
@@ -63,7 +75,11 @@ Use explicit labels while this is still being designed:
   badges, drag-to-reorder blocks with gap drop targets, and a palette of draggable /
   insertable templates — Warm-up, Endurance, Tempo, Recovery, Sprint, Grade Climb,
   Grade Descent — with accessible button fallbacks). A live preview renders ERG power
-  bars and SIM grade ramps as separate lanes; Save/Cancel unchanged.
+  bars and SIM grade ramps as separate lanes; Save/Cancel unchanged. The creator also
+  carries workout **classification metadata** — **Category** (General default for new
+  custom workouts), **Difficulty** (Moderate default) and an optional **Focus /
+  description** (max 160 characters) — with inline validation and safe defaults when
+  editing legacy workouts; presets stay read-only.
 - **Ride screen** — Free Ride starts with a full-viewport **trail picker** ("Choose a
   trail") showing a pixel-art preview, difficulty/time, distance/climb/max grade and the
   full elevation profile for each finite route. After choosing, the **full-frame 16:9
@@ -115,7 +131,7 @@ Use explicit labels while this is still being designed:
 - Re-entering the Ride screen mid-workout restarts the game-mode map scenery from the
   start (backend workout progress is unaffected); map elevation is cosmetic in game
   mode while the workout runner owns the ERG/SIM targets.
-- Storage is JSON files (`~/.caferide/workouts`, prefs) with no accounts/sync.
+- Storage is local line-based files (`~/.caferide/workouts`, prefs) with no accounts/sync.
 
 ---
 
@@ -151,6 +167,20 @@ Home → Workouts → New workout (or Edit on an existing workout)
 | Grade | `i16` centi-percent (`start`/`end`; flat when equal; ±2000 = ±20.00%) |
 | Cadence target | `u8` rpm (`0` = no cue) |
 | Name / label | length-prefixed UTF-8 strings |
+| Category | `u8` (`workoutCategories`); `0` General default (legacy/uncategorized), `1`–`10` training categories |
+| Difficulty | `u8` (`workoutDifficulties`); `0` Easy, `1` Moderate (default), `2` Hard, `3` Extreme |
+| Description / focus | optional UTF-8 string; max 160 bytes, no `|` or newlines |
+
+Classification rules:
+
+- Every workout — preset or custom — carries normalized `category`, `difficulty` and
+  `description` metadata. Missing/unknown values on older stored files or old wire
+  payloads load as `General` / `Moderate` / empty description; presets are read-only and
+  carry accurate metadata.
+- The editor sets category, difficulty and description on the shared draft, so they
+  survive switching between Data entry and Drag & drop map and round-trip through Save.
+- Backend validation stays authoritative: invalid category/difficulty ids, descriptions
+  over 160 UTF-8 bytes or containing `|`/newlines are rejected with `ERR_WORKOUT_INVALID`.
 
 ### 3.2 Start & ride
 
@@ -213,8 +243,11 @@ overwrite an unfinished session.
 **universal workout creator** (`workouts.ts` + `workouts/workout-draft.ts`): a synced
 **Data entry** table and **Drag & drop map** (blocks, gap drops, template palette),
 mixed **ERG power / SIM gradient** interval targets with ramps, a live dual-lane
-profile preview, validation, Save/Cancel, and backend persistence. Edge-drag duration
-resize, undo/redo, repeat groups and generators remain proposed below.
+profile preview, validation, Save/Cancel, and backend persistence. Workouts also carry
+persisted classification metadata (category, difficulty, description) editable in the
+creator — see 4.6 — and the seeded library now ships a researched 18-preset catalog.
+Edge-drag duration resize, undo/redo, repeat groups and generators remain proposed
+below.
 
 ### 4.1 Goals
 
@@ -295,6 +328,74 @@ Library ──► New / Duplicate / Edit
 2. **Phase 2 — Direct manipulation:** draggable blocks/handles, zoom, undo/redo, snaps.
 3. **Phase 3 — Authoring depth:** templates/duplicate presets, groups/repeats, generators,
    richer targets (requires protocol + backend runner changes).
+
+### 4.6 Classification metadata & seeded preset catalog [Implemented]
+
+**Status (2026-12-25):** workout classification is persisted end-to-end (core types +
+protocol tail fields, server validation/store, library UI and creator).
+
+**Metadata fields**
+
+| Field | Values | Default when absent/unknown | Where set |
+|---|---|---|---|
+| `category` | General, Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold, VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener | General (`0`) | Seeded presets; creator **Category** select; wire `SAVE_WORKOUT` trailing byte |
+| `difficulty` | Easy, Moderate, Hard, Extreme (ranks 1–4) | Moderate (`1`) | Seeded presets; creator **Difficulty** select; wire trailing byte |
+| `description` | Short focus/outcome text, max 160 UTF-8 bytes, no `|`/newlines | empty string | Seeded presets; creator **Focus / description** input |
+
+- **Persistence:** `~/.caferide/workouts` writes `W|<id>|<name>|<category>|<difficulty>|<description>`;
+  older `W|<id>|<name>` files and legacy `S` step rows load with safe defaults; old
+  readers ignore the extra `W` fields.
+- **Wire:** `SAVE_WORKOUT` appends `category:u8, difficulty:u8, description_str` only
+  when non-default (legacy frames stay byte-identical); `WORKOUT_LIST` appends an
+  additive `meta_count:u8` + per-workout metadata block after the step records so older
+  decoders ignore it and newer decoders default legacy frames. See `docs/protocol.md`.
+- **Library filtering/grouping:** pure helpers in
+  `screens/workouts/workout-filters.ts` (`workoutDurationS`, `durationBucketFor`,
+  `workoutMatchesFilters`, `filterWorkouts`, `groupWorkouts`, `selectWorkoutLibrary`,
+  `activeFilterCount`, `clearWorkoutFilters`) drive the screen and unit tests. Time
+  buckets: ≤ 20 min (≤ 1200 s), 20–40 min (> 1200–2400 s), 40–60 min (> 2400–3600 s),
+  60+ min (> 3600 s). Grouping follows the category catalog order with General last;
+  empty groups are omitted.
+- **Creator UX:** a metadata row under the name/summary holds the Category select,
+  Difficulty select and Focus / description input. Changes update the shared draft
+  immediately (so both authoring tabs and Save see them); description issues highlight
+  inline with `aria-invalid` and appear in the editor error line after Save validation.
+  Category/difficulty/description are validated deterministically in
+  `workout-draft.ts` and again in the backend.
+
+**Seeded sample catalog (default 200 W FTP, fixed watts, `preset-*` ids)**
+
+Researched against standard cycling workout structures: sweet-spot blocks (2–3 × 8–20
+min just below FTP), classic threshold intervals (2–3 × 8–12 min at FTP), over-unders
+(above/below FTP alternations), VO2 max sets (30/15 short-short and 4–5 min efforts),
+neuromuscular sprints (15 s with full recovery), anaerobic repeats (1 min hard with long
+recovery), plus endurance/tempo/base progressions and SIM-gradient climbing sessions.
+
+| Preset ID | Name | Category | Difficulty | Duration | Steps | Target type & structure |
+|---|---|---|---|---|---:|---|
+| `preset-warmup` | Warm Up | Warm-up / Opener | Easy | 5:00 | 2 | ERG · 75 W easy spin → 75–150 W build |
+| `preset-opener` | Race Day Opener | Warm-up / Opener | Moderate | 18:30 | 7 | ERG · warm-up, 2 min @ 175 W, 2 min @ 200 W, 30 s surge @ 260 W |
+| `preset-recovery` | Active Recovery Spin | Recovery | Easy | 20:00 | 3 | ERG · 80–110 W easy spin ramps |
+| `preset-endurance` | Zone 2 Endurance | Base / Endurance | Moderate | 64:00 | 5 | ERG · 140–145 W endurance with a 10 min cadence lift |
+| `preset-long-ride` | Long Ride 90 | Base / Endurance | Moderate | 90:00 | 6 | ERG · 145 W endurance, 10 min @ 165 W tempo, 150–160 W build |
+| `preset-tempo` | Tempo Cruise | Tempo | Moderate | 46:00 | 7 | ERG · 3 × 10 min @ 170 W |
+| `preset-sweetspot` | Sweet Spot | Sweet Spot | Moderate | 42:00 | 8 | ERG · 3 × 8 min @ 175 W |
+| `preset-threshold` | 2x10 Threshold | Threshold | Hard | 32:00 | 5 | ERG · 2 × 10 min @ 200 W |
+| `preset-overunders` | Over-Under Threshold | Threshold | Hard | 52:00 | 28 | ERG · 3 × 4 × (1 min @ 215 W / 2 min @ 185 W) |
+| `preset-ftp-builder` | FTP Builder 3x12 | Threshold | Hard | 56:00 | 7 | ERG · 3 × 12 min @ 205 W |
+| `preset-vo2-short` | VO2 Max 30/15s | VO2 Max | Hard | 33:00 | 45 | ERG · 2 × 10 × (30 s @ 260 W / 15 s @ 120 W) |
+| `preset-vo2-long` | VO2 Max 5x4 | VO2 Max | Hard | 47:00 | 12 | ERG · 5 × 4 min @ 250 W |
+| `preset-sprint` | Sprint Starts 6x15s | Sprint / Anaerobic | Hard | 29:00 | 14 | ERG · 6 × 15 s @ 480 W with 2:45 recovery |
+| `preset-anaerobic` | Anaerobic Power 8x1 | Sprint / Anaerobic | Extreme | 40:00 | 18 | ERG · 8 × 1 min @ 350 W with 2:30 recovery |
+| `preset-rolling-hills` | Rolling Hills | Climb / Gradient | Moderate | 34:00 | 17 | SIM · 5 rolling ramps 0.5% ↔ 4.5% (peaks +4.50%) |
+| `preset-alpine-climb` | Alpine Climb | Climb / Gradient | Hard | 56:00 | 7 | SIM · 0% → +10.00% climb then descent to −4.00% |
+| `preset-hill-repeats` | Hill Repeats | Climb / Gradient | Moderate | 18:30 | 8 | SIM · 3 × 90 s @ +5.00% → +8.00% with valley spins |
+| `preset-mixed-race` | Mixed Race Sim | Mixed / Race | Hard | 37:30 | 9 | Mixed · ERG warm-up/surges/sprint finish + SIM rolling road, climb and descent |
+
+All 18 presets pass `validate_workout()` (≤ 100 steps, 1–3600 s steps, ≤ 48-byte names,
+≤ 32-byte labels, 0–2000 W, cadence blank or 30–200 rpm, grades within ±20.00%),
+keep the existing `preset-warmup`, `preset-threshold` and `preset-sweetspot` ids, and
+cover 14 ERG-only, 3 SIM-only and 1 mixed ERG+SIM session.
 
 ---
 
@@ -1520,3 +1621,4 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Pop-out HUD lifecycle: **WORKOUT COMPLETE** / **TRAIL COMPLETE** states; auto-closes on workout stop / leaving Ride / returning to trail picker; route state + incline cached/cleared over IPC (`hud:ride-state`, `hud:incline`) | Implemented (`screens/ride.ts`, `screens/hud.ts`, `app/hud-state.ts`, Electron IPC) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |
 | 2026-12-24 | Physical trainer grade resistance via FTMS `0x11` simulation mode: locked `wind 0` / `Crr 0.005 (50)` / `Cw 0.21 (21)` constants, live trail grade only clamped ±20 %, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM` + trailing sim grade, ERG/workout priority, renderer `TrainerClient` eligibility/0.1 % + 500 ms throttle/≤1 Hz retry/release on picker/Home/finish, ERG pod `SIM · +x.x%` status | Implemented (`protocol/spec.json`, core protocol/client, `server/src/*`, `trainer-client.ts`, `pixel-trail.ts`, `free-ride-flow.ts`, `ride.ts`, `erg-pod-view.ts`); see `docs/plans/TRAINER_GRADE_RESISTANCE.md`; real-trainer feature bit 13 / weight validation remains |
+| 2026-12-25 | **Workout classification & library filtering + 18-preset sample catalog**: persisted `category` (10 training categories + General), `difficulty` (Easy/Moderate/Hard/Extreme) and optional `description` for every workout (wire tail fields in `SAVE_WORKOUT`/`WORKOUT_LIST`, extended `W` store lines, legacy defaults General/Moderate/empty), creator metadata row (category/difficulty/focus) with validation, and keyboard-accessible library filter chips by category/difficulty/time (≤20 / 20–40 / 40–60 / 60+ min) grouping cards by category with badges, descriptions, live counts, clear-filters and empty-filter states. Seeded catalog grows from 3 to 18 presets (14 ERG with ramps, 3 SIM-gradient climbs/hills, 1 mixed ERG+SIM race simulation) keeping `preset-warmup`, `preset-threshold` and `preset-sweetspot` intact and covering every category, difficulty and duration bucket | Implemented (`packages/core/src/{workout,protocol}.ts`, `protocol/spec.json`, generated protocol, `server/include/{workout,workout_store,protocol}.hpp`, `server/src/{workout,workout_store,session}.cpp`, `screens/workouts.ts`, `screens/workouts/{workout-draft,workout-filters}.ts`, `styles/workouts.css`, `scripts/protocol_smoke.mjs`, tests, `docs/protocol.md`, `docs/WORKOUT_EXPERIENCE.md`, `README.md`) |

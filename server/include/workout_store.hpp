@@ -1,12 +1,15 @@
 // Persisted workout library (~/.caferide/workouts).
 //
 // Simple line-based text format (no JSON dependency):
-//   W|<id>|<name>
+//   W|<id>|<name>|<category>|<difficulty>|<description>
 //   S|<duration_s>|<start_w>|<end_w>|<cadence>|<label>          (legacy, ERG)
 //   S2|<duration_s>|<start_w>|<end_w>|<cadence>|<mode>|<start_grade>|<end_grade>|<label>
 // S2 stores the target mode (0 = ERG, 1 = SIM) and SIM grade ramp in 0.01 %
 // units. Legacy S records load unchanged as ERG steps with grade 0.
-// On first run (no file yet) the library is seeded with a few starter presets.
+// W classification fields are optional on load: old W|id|name lines load as
+// General / Moderate / no description; old readers ignore the extra fields.
+// On first run (no file yet) the library is seeded with starter presets covering
+// every training category.
 #pragma once
 
 #include "workout.hpp"
@@ -29,10 +32,17 @@ public:
     const std::vector<Workout>& all() const { return workouts_; }
     std::optional<Workout> find(const std::string& id) const;
 
-    // Create assigns a fresh id. Caller validates before calling.
-    Workout create(const std::string& name, const std::vector<WorkoutStep>& steps);
+    // Create assigns a fresh id. Caller validates before calling. Metadata
+    // defaults keep older two/three-argument callers valid.
+    Workout create(const std::string& name, const std::vector<WorkoutStep>& steps,
+                   WorkoutCategory category = WorkoutCategory::General,
+                   WorkoutDifficulty difficulty = WorkoutDifficulty::Moderate,
+                   const std::string& description = "");
     bool update(const std::string& id, const std::string& name,
-                const std::vector<WorkoutStep>& steps);
+                const std::vector<WorkoutStep>& steps,
+                WorkoutCategory category = WorkoutCategory::General,
+                WorkoutDifficulty difficulty = WorkoutDifficulty::Moderate,
+                const std::string& description = "");
     bool remove(const std::string& id);
 
     void save() const;

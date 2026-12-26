@@ -66,7 +66,7 @@
       "value": 10,
       "name": "SAVE_WORKOUT",
       "direction": "client->server",
-      "description": "Create (empty id) or update a workout (id string, name string, step_count:u8, steps with duration, ERG power or SIM grade targets, cadence, label)."
+      "description": "Create (empty id) or update a workout (id string, name string, step_count:u8, steps with duration, ERG power or SIM grade targets, cadence, label, then optional trailing category:u8, difficulty:u8, description string)."
     },
     "MSG_DELETE_WORKOUT": {
       "value": 11,
@@ -96,7 +96,7 @@
       "value": 15,
       "name": "WORKOUT_LIST",
       "direction": "server->client",
-      "description": "Full workout library snapshot (count:u8, repeated id/name/step records with mode and ERG power / SIM grade targets)."
+      "description": "Full workout library snapshot (count:u8, repeated id/name/step records with mode and ERG power / SIM grade targets, then optional trailing classification metadata for each workout)."
     },
     "MSG_WORKOUT_STATE": {
       "value": 16,
@@ -272,6 +272,70 @@
       "WORKOUT_STEP_MODE_SIM": {
         "value": 1,
         "description": "Interval targets SIM gradient in 0.01 % units (start_grade_centi_pct to end_grade_centi_pct, -2000..+2000)."
+      }
+    },
+    "workoutCategories": {
+      "WORKOUT_CATEGORY_GENERAL": {
+        "value": 0,
+        "description": "General / uncategorized (default when metadata is absent)."
+      },
+      "WORKOUT_CATEGORY_BASE": {
+        "value": 1,
+        "description": "Base / endurance aerobic work."
+      },
+      "WORKOUT_CATEGORY_RECOVERY": {
+        "value": 2,
+        "description": "Active recovery and easy spinning."
+      },
+      "WORKOUT_CATEGORY_TEMPO": {
+        "value": 3,
+        "description": "Tempo (steady aerobic power)."
+      },
+      "WORKOUT_CATEGORY_SWEET_SPOT": {
+        "value": 4,
+        "description": "Sweet spot (just below threshold)."
+      },
+      "WORKOUT_CATEGORY_THRESHOLD": {
+        "value": 5,
+        "description": "Threshold / FTP work."
+      },
+      "WORKOUT_CATEGORY_VO2_MAX": {
+        "value": 6,
+        "description": "VO2 max intervals."
+      },
+      "WORKOUT_CATEGORY_SPRINT": {
+        "value": 7,
+        "description": "Sprint / anaerobic power."
+      },
+      "WORKOUT_CATEGORY_CLIMB": {
+        "value": 8,
+        "description": "Climbing and gradient (SIM) sessions."
+      },
+      "WORKOUT_CATEGORY_MIXED": {
+        "value": 9,
+        "description": "Mixed / race simulation."
+      },
+      "WORKOUT_CATEGORY_WARMUP": {
+        "value": 10,
+        "description": "Warm-up / opener."
+      }
+    },
+    "workoutDifficulties": {
+      "WORKOUT_DIFFICULTY_EASY": {
+        "value": 0,
+        "description": "Easy — conversational effort, recovery or gentle introduction."
+      },
+      "WORKOUT_DIFFICULTY_MODERATE": {
+        "value": 1,
+        "description": "Moderate — steady work, default when metadata is absent."
+      },
+      "WORKOUT_DIFFICULTY_HARD": {
+        "value": 2,
+        "description": "Hard — demanding intervals or a long session."
+      },
+      "WORKOUT_DIFFICULTY_EXTREME": {
+        "value": 3,
+        "description": "Extreme — very demanding, for experienced riders."
       }
     }
   }

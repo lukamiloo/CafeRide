@@ -337,6 +337,25 @@ void test_generated_protocol() {
     CHECK_EQ(caferide::WORKOUT_STATUS_FINISHED, 3);
     CHECK_EQ(caferide::WORKOUT_PAUSE_NONE, 0);
     CHECK_EQ(caferide::WORKOUT_PAUSE_TRAINER, 2);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_GENERAL, 0);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_BASE, 1);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_RECOVERY, 2);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_TEMPO, 3);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_SWEET_SPOT, 4);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_THRESHOLD, 5);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_VO2_MAX, 6);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_SPRINT, 7);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_CLIMB, 8);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_MIXED, 9);
+    CHECK_EQ(caferide::WORKOUT_CATEGORY_WARMUP, 10);
+    CHECK_EQ(caferide::WORKOUT_DIFFICULTY_EASY, 0);
+    CHECK_EQ(caferide::WORKOUT_DIFFICULTY_MODERATE, 1);
+    CHECK_EQ(caferide::WORKOUT_DIFFICULTY_HARD, 2);
+    CHECK_EQ(caferide::WORKOUT_DIFFICULTY_EXTREME, 3);
+    static_assert(static_cast<uint8_t>(caferide::WorkoutCategory::Mixed) ==
+                  caferide::WORKOUT_CATEGORY_MIXED);
+    static_assert(static_cast<uint8_t>(caferide::WorkoutDifficulty::Extreme) ==
+                  caferide::WORKOUT_DIFFICULTY_EXTREME);
 }
 
 void test_parsers() {
@@ -1033,6 +1052,34 @@ void test_workout_runner() {
     bad = good;
     bad.steps[0].target_cadence_rpm = 5;
     CHECK(!caferide::validate_workout(bad, err));
+
+    // Classification metadata validation (category, difficulty, description).
+    caferide::Workout meta_good = good;
+    meta_good.category = caferide::WorkoutCategory::Threshold;
+    meta_good.difficulty = caferide::WorkoutDifficulty::Hard;
+    meta_good.description = "Two hard ten-minute efforts.";
+    CHECK(caferide::validate_workout(meta_good, err));
+    bad = good;
+    bad.category = static_cast<caferide::WorkoutCategory>(11);
+    CHECK(!caferide::validate_workout(bad, err));
+    CHECK(err.find("category") != std::string::npos);
+    bad = good;
+    bad.difficulty = static_cast<caferide::WorkoutDifficulty>(4);
+    CHECK(!caferide::validate_workout(bad, err));
+    CHECK(err.find("difficulty") != std::string::npos);
+    bad = good;
+    bad.description = std::string(161, 'x');
+    CHECK(!caferide::validate_workout(bad, err));
+    CHECK(err.find("description") != std::string::npos);
+    bad = good;
+    bad.description = "too|many";
+    CHECK(!caferide::validate_workout(bad, err));
+    bad = good;
+    bad.description = "line\nbreak";
+    CHECK(!caferide::validate_workout(bad, err));
+    bad = good;
+    bad.description = std::string(160, 'x');
+    CHECK(caferide::validate_workout(bad, err));
 }
 
 void test_workout_mixed() {
@@ -1239,7 +1286,42 @@ void test_workout_protocol() {
     off += 1;
     CHECK(std::string(list.begin() + off, list.begin() + off + 3) == "Sim");
     off += 3;
+
+    // Trailing classification block: meta_count, category, difficulty, desc.
+    CHECK_EQ(list[off++], 1); // metadata count matches workout count
+    CHECK_EQ(list[off++], caferide::WORKOUT_CATEGORY_GENERAL);
+    CHECK_EQ(list[off++], caferide::WORKOUT_DIFFICULTY_MODERATE);
+    CHECK_EQ(list[off++], 0); // empty description
     CHECK_EQ(off, list.size());
+
+    // Classification metadata is carried for each workout, and invalid values
+    // fall back to safe defaults on the wire.
+    caferide::Workout tagged = w;
+    tagged.category = caferide::WorkoutCategory::Mixed;
+    tagged.difficulty = caferide::WorkoutDifficulty::Extreme;
+    tagged.description = "Race day";
+    auto tagged_list = caferide::build_workout_list({tagged});
+    CHECK_EQ(tagged_list[0], caferide::MSG_WORKOUT_LIST);
+    CHECK_EQ(tagged_list[1] | (tagged_list[2] << 8), tagged_list.size() - 3);
+    const size_t tail = 1 + 1 + 1 + 1 + 8; // meta_count + cat + diff + len + text
+    CHECK(tagged_list.size() > tail);
+    const size_t t = tagged_list.size() - tail;
+    CHECK_EQ(tagged_list[t], 1);
+    CHECK_EQ(tagged_list[t + 1], caferide::WORKOUT_CATEGORY_MIXED);
+    CHECK_EQ(tagged_list[t + 2], caferide::WORKOUT_DIFFICULTY_EXTREME);
+    CHECK_EQ(tagged_list[t + 3], 8);
+    CHECK(std::string(tagged_list.begin() + t + 4, tagged_list.end()) == "Race day");
+
+    caferide::Workout invalid_meta = w;
+    invalid_meta.category = static_cast<caferide::WorkoutCategory>(200);
+    invalid_meta.difficulty = static_cast<caferide::WorkoutDifficulty>(200);
+    auto sanitized = caferide::build_workout_list({invalid_meta});
+    CHECK_EQ(sanitized[sanitized.size() - 4], 1); // meta_count
+    CHECK_EQ(sanitized[sanitized.size() - 3],
+             caferide::WORKOUT_CATEGORY_GENERAL);
+    CHECK_EQ(sanitized[sanitized.size() - 2],
+             caferide::WORKOUT_DIFFICULTY_MODERATE);
+    CHECK_EQ(sanitized[sanitized.size() - 1], 0); // empty description
 
     // WORKOUT_STATE appends target_mode + target_grade_centi_pct.
     caferide::WorkoutSnapshot snap;
@@ -1320,16 +1402,90 @@ void test_workout_store() {
     // First load with no file seeds the starter presets.
     caferide::WorkoutStore store(path.string());
     store.load();
-    CHECK(store.all().size() >= 3);
+    CHECK_EQ(store.all().size(), 18);
     CHECK(store.find("preset-warmup").has_value());
+    CHECK(store.find("preset-threshold").has_value());
+    CHECK(store.find("preset-sweetspot").has_value());
     CHECK(fs::exists(path));
 
-    // Create assigns an id and persists.
+    // Every seeded preset is valid, stable-id, described and classified with
+    // at least one ERG-only, one SIM-only and one mixed ERG+SIM workout.
+    {
+        int erg_only = 0, sim_only = 0, mixed = 0;
+        bool seen_category[11] = {};
+        bool seen_difficulty[4] = {};
+        int shortest_s = 1 << 30;
+        int longest_s = 0;
+        std::string verr;
+        for (const auto& w : store.all()) {
+            CHECK(w.id.rfind("preset-", 0) == 0);
+            CHECK(!w.description.empty());
+            CHECK(caferide::validate_workout(w, verr));
+            const int cat = static_cast<int>(w.category);
+            const int diff = static_cast<int>(w.difficulty);
+            if (cat >= 0 && cat <= 10) seen_category[cat] = true;
+            if (diff >= 0 && diff <= 3) seen_difficulty[diff] = true;
+            int total_s = 0;
+            bool has_erg = false, has_sim = false;
+            for (const auto& st : w.steps) {
+                total_s += st.duration_s;
+                if (st.mode == caferide::WorkoutStepMode::Sim) {
+                    has_sim = true;
+                } else {
+                    has_erg = true;
+                }
+            }
+            if (total_s < shortest_s) shortest_s = total_s;
+            if (total_s > longest_s) longest_s = total_s;
+            if (has_erg && has_sim) ++mixed;
+            else if (has_sim) ++sim_only;
+            else ++erg_only;
+        }
+        CHECK_EQ(erg_only, 14);
+        CHECK_EQ(sim_only, 3);
+        CHECK_EQ(mixed, 1);
+        // All 10 training categories (General is the custom fallback) and all
+        // four difficulties are represented; session lengths span 5–90 min.
+        for (int i = 1; i <= 10; ++i) CHECK(seen_category[i]);
+        CHECK(!seen_category[caferide::WORKOUT_CATEGORY_GENERAL]);
+        for (int i = 0; i <= 3; ++i) CHECK(seen_difficulty[i]);
+        CHECK(shortest_s >= 300);
+        CHECK(longest_s <= 5400);
+    }
+    auto warm_preset = store.find("preset-warmup");
+    CHECK(warm_preset.has_value());
+    if (warm_preset) {
+        CHECK(warm_preset->category == caferide::WorkoutCategory::Warmup);
+        CHECK(warm_preset->difficulty == caferide::WorkoutDifficulty::Easy);
+    }
+    auto threshold_preset = store.find("preset-threshold");
+    CHECK(threshold_preset.has_value());
+    if (threshold_preset) {
+        CHECK(threshold_preset->category == caferide::WorkoutCategory::Threshold);
+        CHECK(threshold_preset->difficulty == caferide::WorkoutDifficulty::Hard);
+    }
+    auto sweet_preset = store.find("preset-sweetspot");
+    CHECK(sweet_preset.has_value());
+    if (sweet_preset) {
+        CHECK(sweet_preset->category == caferide::WorkoutCategory::SweetSpot);
+        CHECK(sweet_preset->difficulty == caferide::WorkoutDifficulty::Moderate);
+    }
+    auto mixed_preset = store.find("preset-mixed-race");
+    CHECK(mixed_preset.has_value());
+    if (mixed_preset) {
+        CHECK(mixed_preset->category == caferide::WorkoutCategory::Mixed);
+        CHECK(mixed_preset->difficulty == caferide::WorkoutDifficulty::Hard);
+    }
+
+    // Create assigns an id and persists (default metadata when omitted).
     std::vector<caferide::WorkoutStep> steps = {{"Warm", 60, 100, 150, 90}};
     auto created = store.create("My Test", steps);
     CHECK(!created.id.empty());
+    CHECK(created.category == caferide::WorkoutCategory::General);
+    CHECK(created.difficulty == caferide::WorkoutDifficulty::Moderate);
+    CHECK(created.description.empty());
     CHECK(store.find(created.id).has_value());
-    CHECK_EQ(store.all().size(), 4);
+    CHECK_EQ(store.all().size(), 19);
 
     // Reload from disk: created workout and presets are there.
     caferide::WorkoutStore store2(path.string());
@@ -1342,11 +1498,23 @@ void test_workout_store() {
         CHECK_EQ(found->steps[0].start_power_w, 100);
         CHECK_EQ(found->steps[0].end_power_w, 150);
         CHECK_EQ(found->steps[0].target_cadence_rpm, 90);
+        CHECK(found->category == caferide::WorkoutCategory::General);
+        CHECK(found->difficulty == caferide::WorkoutDifficulty::Moderate);
     }
     CHECK(store2.find("preset-threshold").has_value());
+    auto reloaded_sweet = store2.find("preset-sweetspot");
+    CHECK(reloaded_sweet.has_value());
+    if (reloaded_sweet) {
+        CHECK(reloaded_sweet->category == caferide::WorkoutCategory::SweetSpot);
+        CHECK(reloaded_sweet->difficulty == caferide::WorkoutDifficulty::Moderate);
+        CHECK(!reloaded_sweet->description.empty());
+    }
 
-    // Update.
-    CHECK(store2.update(created.id, "Renamed", {{"Only", 30, 50, 50, 0}}));
+    // Update persists metadata (category, difficulty, description).
+    CHECK(store2.update(created.id, "Renamed", {{"Only", 30, 50, 50, 0}},
+                        caferide::WorkoutCategory::Tempo,
+                        caferide::WorkoutDifficulty::Easy,
+                        "Easy tempo spin"));
     caferide::WorkoutStore store3(path.string());
     store3.load();
     auto renamed = store3.find(created.id);
@@ -1355,6 +1523,9 @@ void test_workout_store() {
         CHECK(renamed->name == "Renamed");
         CHECK_EQ(renamed->steps.size(), 1);
         CHECK_EQ(renamed->steps[0].duration_s, 30);
+        CHECK(renamed->category == caferide::WorkoutCategory::Tempo);
+        CHECK(renamed->difficulty == caferide::WorkoutDifficulty::Easy);
+        CHECK(renamed->description == "Easy tempo spin");
     }
 
     // Delete persists; deleting a preset doesn't re-seed it on reload.
@@ -1391,7 +1562,8 @@ void test_workout_store() {
         }
     }
 
-    // Legacy ERG-only files (S lines without mode/grade fields) load as ERG.
+    // Legacy ERG-only files (S lines without mode/grade fields, W lines without
+    // classification fields) load as ERG with safe General / Moderate defaults.
     {
         const fs::path legacy_path = dir / "legacy";
         {
@@ -1399,6 +1571,8 @@ void test_workout_store() {
             out << "W|w1|Legacy\n";
             out << "S|60|100|150|90|Warm\n";
             out << "S|30|150|150|0|Easy\n";
+            out << "W|w2|Odd Metadata|99|99|Still here\n";
+            out << "S|30|100|100|0|Spin\n";
         }
         caferide::WorkoutStore ls(legacy_path.string());
         ls.load();
@@ -1406,6 +1580,9 @@ void test_workout_store() {
         CHECK(lw.has_value());
         if (lw) {
             CHECK(lw->name == "Legacy");
+            CHECK(lw->category == caferide::WorkoutCategory::General);
+            CHECK(lw->difficulty == caferide::WorkoutDifficulty::Moderate);
+            CHECK(lw->description.empty());
             CHECK_EQ(lw->steps.size(), 2);
             if (lw->steps.size() == 2) {
                 CHECK(lw->steps[0].mode == caferide::WorkoutStepMode::Erg);
@@ -1420,6 +1597,14 @@ void test_workout_store() {
                 CHECK_EQ(lw->steps[1].start_power_w, 150);
                 CHECK(lw->steps[1].label == "Easy");
             }
+        }
+        // Out-of-range category/difficulty fall back to defaults; description kept.
+        auto odd = ls.find("w2");
+        CHECK(odd.has_value());
+        if (odd) {
+            CHECK(odd->category == caferide::WorkoutCategory::General);
+            CHECK(odd->difficulty == caferide::WorkoutDifficulty::Moderate);
+            CHECK(odd->description == "Still here");
         }
     }
 

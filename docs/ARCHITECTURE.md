@@ -467,6 +467,17 @@ These caused the classic "client connects, then everything freezes" symptom:
   power-profile strips and inline editor; Ride screen workout panel (countdown, targets,
   live cadence comparison, pause/stop, complete card with Repeat / Back to Home); HUD
   workout line.
+
+  **Workout classification & sample library ✅ (2026-12-25):** every workout persists
+  `category`, `difficulty` and an optional `description` alongside its steps
+  (`W|id|name|category|difficulty|description` store lines; legacy `W|id|name` rows and
+  old wire payloads load as General / Moderate / empty description). `SAVE_WORKOUT`
+  carries an optional trailing classification block and `WORKOUT_LIST` an additive
+  trailing metadata block so older frames stay readable. The seeded library holds 18
+  presets (14 ERG, 3 SIM-gradient, 1 mixed ERG+SIM) across all training categories, and
+  the Workouts screen groups/filters them by category, difficulty and duration through
+  pure `screens/workouts/workout-filters.ts` helpers; the creator edits the metadata on
+  the shared draft.
 - **Phase 3 — Cross-platform hardening:** use the same SimpleBLE source on Linux/Windows,
   verify BlueZ/WinRT behaviour, package binaries. (No separate transport code needed.)
 - **Phase 4 — Product features:** ride recording, multiple trainers, calibration,

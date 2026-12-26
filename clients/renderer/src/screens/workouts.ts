@@ -3,10 +3,16 @@
 // persistence/validation authority stays in the backend. The creator supports
 // both data-entry and drag & drop map modes over the exact same draft.
 import {
+  MAX_WORKOUT_DESCRIPTION_LEN,
+  WORKOUT_CATEGORIES,
+  WORKOUT_DIFFICULTIES,
   WORKOUT_STATUS_PAUSED,
   WORKOUT_STATUS_RUNNING,
   WORKOUT_STEP_MODE_ERG,
   WORKOUT_STEP_MODE_SIM,
+  workoutCategoryInfo,
+  workoutClassification,
+  workoutDifficultyInfo,
   type Workout,
 } from "@caferide/core";
 import {
@@ -28,6 +34,9 @@ import {
   moveStep,
   removeStep,
   reorderStepToGap,
+  setDraftCategory,
+  setDraftDescription,
+  setDraftDifficulty,
   setDraftName,
   setStepMode,
   summarizeDraft,
@@ -41,6 +50,15 @@ import {
   type StepTemplate,
   type WorkoutDraft,
 } from "./workouts/workout-draft";
+import {
+  DURATION_BUCKETS,
+  clearWorkoutFilters,
+  selectWorkoutLibrary,
+  workoutDurationS,
+  type DurationBucketId,
+  type WorkoutFilters,
+  type WorkoutGroup,
+} from "./workouts/workout-filters";
 
 export interface WorkoutCallbacks {
   onSave(workout: Workout): void;
@@ -57,6 +75,8 @@ type DragState =
 interface EditorEls {
   nameField: HTMLElement;
   nameInput: HTMLInputElement;
+  descriptionField: HTMLElement;
+  descriptionInput: HTMLInputElement;
   summaryEl: HTMLElement;
   chartCanvas: HTMLCanvasElement;
   viewEl: HTMLElement;
@@ -91,12 +111,6 @@ function makeButton(
   return btn;
 }
 
-function totalDuration(steps: { durationS: number }[]): number {
-  let total = 0;
-  for (const s of steps) total += Math.max(0, s.durationS);
-  return total;
-}
-
 function centiToGradeInput(centiPct: number): string {
   return String(Math.round(centiPct) / 100);
 }
@@ -121,6 +135,8 @@ export class WorkoutsScreen {
   private connected = false;
   private draft: WorkoutDraft | null = null;
   private saving = false;
+  private filters: WorkoutFilters = clearWorkoutFilters();
+  private pendingFilterFocus: string | null = null;
 
   private editor: EditorEls | null = null;
   private editorMode: EditorMode = "data";
@@ -193,7 +209,11 @@ export class WorkoutsScreen {
     const libraryChanged = state.workoutLibrary !== prev?.workoutLibrary;
     if (libraryChanged) {
       this.workouts = state.workoutLibrary;
-      if (this.saving) this.closeEditor();
+      if (this.saving) {
+        // Show the newly saved/updated workout by returning to the full library.
+        this.filters = clearWorkoutFilters();
+        this.closeEditor();
+      }
       this.clearBanner();
     }
 
@@ -237,15 +257,193 @@ export class WorkoutsScreen {
     this.newBtn.disabled = !this.connected;
     this.listEl.innerHTML = "";
     this.emptyEl.hidden = this.workouts.length > 0;
+    if (this.workouts.length === 0) return;
 
-    for (const w of this.workouts) {
-      this.listEl.appendChild(this.buildItem(w));
+    const result = selectWorkoutLibrary(this.workouts, this.filters);
+    const controls = this.buildLibraryControls(result.total, result.shown, result.activeFilters);
+    this.listEl.append(controls);
+    this.restoreFilterFocus(controls);
+
+    if (result.shown === 0) {
+      this.listEl.append(this.buildFilteredEmpty(result.total));
+      return;
     }
+    for (const group of result.groups) {
+      this.listEl.append(this.buildGroup(group));
+    }
+  }
+
+  private restoreFilterFocus(controls: HTMLElement): void {
+    const filterKey = this.pendingFilterFocus;
+    this.pendingFilterFocus = null;
+    if (!filterKey) return;
+    controls
+      .querySelector<HTMLButtonElement>(`[data-filter-key="${filterKey}"]`)
+      ?.focus();
+  }
+
+  private buildLibraryControls(
+    total: number,
+    shown: number,
+    activeFilters: number,
+  ): HTMLElement {
+    const controls = div("library-controls");
+    controls.setAttribute("role", "region");
+    controls.setAttribute("aria-label", "Workout library filters");
+
+    const makeRow = (
+      label: string,
+      id: string,
+      keyPrefix: string,
+      options: ReadonlyArray<{ value: string; label: string }>,
+      selected: string,
+      onSelect: (value: string) => void,
+    ): HTMLElement => {
+      const row = div("filter-row");
+      const labelEl = span("filter-label", label);
+      labelEl.id = id;
+      const chips = div("filter-chips");
+      chips.setAttribute("role", "group");
+      chips.setAttribute("aria-labelledby", id);
+      for (const option of options) {
+        const chip = makeButton(option.label, { className: "filter-chip" });
+        const active = option.value === selected;
+        chip.classList.toggle("active", active);
+        chip.setAttribute("aria-pressed", String(active));
+        chip.dataset.filterKey = `${keyPrefix}:${option.value}`;
+        chip.addEventListener("click", () => {
+          this.pendingFilterFocus = `${keyPrefix}:${option.value}`;
+          onSelect(option.value);
+          this.renderLibrary();
+        });
+        chips.append(chip);
+      }
+      row.append(labelEl, chips);
+      return row;
+    };
+
+    const categoryRow = makeRow(
+      "Category",
+      "wk-filter-category",
+      "category",
+      [
+        { value: "all", label: "All" },
+        ...WORKOUT_CATEGORIES.map((c) => ({ value: String(c.id), label: c.label })),
+      ],
+      String(this.filters.category),
+      (value) => {
+        this.filters = {
+          ...this.filters,
+          category: value === "all" ? "all" : Number(value),
+        };
+      },
+    );
+
+    const difficultyRow = makeRow(
+      "Difficulty",
+      "wk-filter-difficulty",
+      "difficulty",
+      [
+        { value: "all", label: "All" },
+        ...WORKOUT_DIFFICULTIES.map((d) => ({ value: String(d.id), label: d.label })),
+      ],
+      String(this.filters.difficulty),
+      (value) => {
+        this.filters = {
+          ...this.filters,
+          difficulty: value === "all" ? "all" : Number(value),
+        };
+      },
+    );
+
+    const durationRow = makeRow(
+      "Time",
+      "wk-filter-duration",
+      "duration",
+      [
+        { value: "all", label: "Any length" },
+        ...DURATION_BUCKETS.map((b) => ({ value: b.id, label: b.label })),
+      ],
+      this.filters.duration,
+      (value) => {
+        this.filters = {
+          ...this.filters,
+          duration: value === "all" ? "all" : (value as DurationBucketId),
+        };
+      },
+    );
+
+    const status = div("filter-status");
+    const countEl = span(
+      "filter-count",
+      `Showing ${shown} of ${total} workout${total === 1 ? "" : "s"}`,
+    );
+    countEl.setAttribute("aria-live", "polite");
+    status.append(countEl);
+    if (activeFilters > 0) {
+      const clearBtn = makeButton(
+        activeFilters === 1 ? "Clear filter" : `Clear ${activeFilters} filters`,
+        { className: "clear-filters" },
+      );
+      clearBtn.dataset.filterKey = "clear";
+      clearBtn.addEventListener("click", () => {
+        this.pendingFilterFocus = "category:all";
+        this.filters = clearWorkoutFilters();
+        this.renderLibrary();
+      });
+      status.append(clearBtn);
+    }
+
+    controls.append(categoryRow, difficultyRow, durationRow, status);
+    return controls;
+  }
+
+  private buildFilteredEmpty(total: number): HTMLElement {
+    const box = div("library-empty");
+    box.setAttribute("role", "status");
+    const heading = document.createElement("h3");
+    heading.textContent = "No workouts match these filters";
+    const copy = document.createElement("p");
+    copy.textContent = `None of the ${total} saved workout${total === 1 ? "" : "s"} fit the selected category, difficulty and time. Try clearing a filter.`;
+    const clearBtn = makeButton("Clear filters", { className: "primary" });
+    clearBtn.addEventListener("click", () => {
+      this.pendingFilterFocus = "category:all";
+      this.filters = clearWorkoutFilters();
+      this.renderLibrary();
+    });
+    box.append(heading, copy, clearBtn);
+    return box;
+  }
+
+  private buildGroup(group: WorkoutGroup): HTMLElement {
+    const section = document.createElement("section");
+    section.className = "workout-group";
+    section.setAttribute("aria-label", `${group.category.label} workouts`);
+
+    const head = div("workout-group-head");
+    const title = document.createElement("h3");
+    title.className = "workout-group-title";
+    title.textContent = group.category.label;
+    const count = span("workout-group-count", String(group.workouts.length));
+    count.setAttribute("aria-label", `${group.workouts.length} workout${group.workouts.length === 1 ? "" : "s"}`);
+    const blurb = span("workout-group-blurb", group.category.blurb);
+    head.append(title, count, blurb);
+
+    const list = div("workout-group-list");
+    for (const w of group.workouts) list.append(this.buildItem(w));
+    section.append(head, list);
+    return section;
   }
 
   private buildItem(w: Workout): HTMLElement {
     const item = div("workout-item");
     const summary = summarizeSteps(w.steps);
+    const meta = workoutClassification(w);
+    const category = workoutCategoryInfo(meta.category);
+    const difficulty = workoutDifficultyInfo(meta.difficulty);
+    const isActive = w.id === this.activeId;
+    item.classList.toggle("active", isActive);
+    if (isActive) item.dataset.active = "true";
 
     const info = div("workout-info");
     const nameRow = div("workout-name");
@@ -256,14 +454,39 @@ export class WorkoutsScreen {
       badge.textContent = "preset";
       nameRow.append(badge);
     }
+    if (isActive) {
+      nameRow.append(span("badge active-badge", "active"));
+    }
     if (summary.simCount > 0) {
       nameRow.append(
         modeBadge(WORKOUT_STEP_MODE_SIM, summary.ergCount > 0 ? "ERG + SIM" : "SIM"),
       );
     }
-    const meta = div("workout-meta");
+
+    const categoryBadge = span(`badge category-badge cat-${category.key}`, category.label);
+    categoryBadge.title = category.blurb;
+    const difficultyBadge = span(
+      `badge difficulty-badge diff-${difficulty.key}`,
+      difficulty.label,
+    );
+    difficultyBadge.title = `Difficulty: ${difficulty.label}`;
+    const badges = div("workout-badges");
+    badges.append(
+      categoryBadge,
+      difficultyBadge,
+      span("badge time-badge", formatClock(workoutDurationS(w))),
+    );
+
+    info.append(nameRow, badges);
+    if (meta.description) {
+      const description = document.createElement("p");
+      description.className = "workout-description";
+      description.textContent = meta.description;
+      info.append(description);
+    }
+
+    const metaLine = div("workout-meta");
     const metaParts = [
-      formatClock(totalDuration(w.steps)),
       `${w.steps.length} step${w.steps.length === 1 ? "" : "s"}`,
       summary.modeLabel,
     ];
@@ -272,8 +495,8 @@ export class WorkoutsScreen {
         `${formatGradePct(summary.gradeMinCentiPct)} → ${formatGradePct(summary.gradeMaxCentiPct)}`,
       );
     }
-    meta.textContent = metaParts.join(" · ");
-    info.append(nameRow, meta);
+    metaLine.textContent = metaParts.join(" · ");
+    info.append(metaLine);
 
     const canvas = document.createElement("canvas");
     canvas.className = "workout-profile";
@@ -435,6 +658,69 @@ export class WorkoutsScreen {
     summaryEl.setAttribute("aria-live", "polite");
     top.append(nameField, summaryEl);
 
+    // Classification metadata: category, difficulty and a short focus note.
+    const metaRow = div("editor-meta");
+
+    const categoryField = document.createElement("label");
+    categoryField.className = "field meta-field";
+    categoryField.htmlFor = "wk-category";
+    const categoryLabel = span("field-label", "Category");
+    const categorySelect = document.createElement("select");
+    categorySelect.id = "wk-category";
+    for (const category of WORKOUT_CATEGORIES) {
+      const opt = document.createElement("option");
+      opt.value = String(category.id);
+      opt.textContent = category.label;
+      categorySelect.append(opt);
+    }
+    categorySelect.value = String(draft.category);
+    categorySelect.addEventListener("change", () => {
+      if (!this.draft) return;
+      this.draft = setDraftCategory(this.draft, Number(categorySelect.value));
+      this.onDraftEdited();
+    });
+    categoryField.append(categoryLabel, categorySelect);
+
+    const difficultyField = document.createElement("label");
+    difficultyField.className = "field meta-field";
+    difficultyField.htmlFor = "wk-difficulty";
+    const difficultyLabel = span("field-label", "Difficulty");
+    const difficultySelect = document.createElement("select");
+    difficultySelect.id = "wk-difficulty";
+    for (const difficulty of WORKOUT_DIFFICULTIES) {
+      const opt = document.createElement("option");
+      opt.value = String(difficulty.id);
+      opt.textContent = difficulty.label;
+      difficultySelect.append(opt);
+    }
+    difficultySelect.value = String(draft.difficulty);
+    difficultySelect.addEventListener("change", () => {
+      if (!this.draft) return;
+      this.draft = setDraftDifficulty(this.draft, Number(difficultySelect.value));
+      this.onDraftEdited();
+    });
+    difficultyField.append(difficultyLabel, difficultySelect);
+
+    const descriptionField = document.createElement("label");
+    descriptionField.className = "field meta-field description-field";
+    descriptionField.htmlFor = "wk-description";
+    const descriptionLabel = span("field-label", "Focus / description");
+    const descriptionInput = document.createElement("input");
+    descriptionInput.type = "text";
+    descriptionInput.id = "wk-description";
+    descriptionInput.placeholder = "What is this workout for? (optional)";
+    descriptionInput.maxLength = MAX_WORKOUT_DESCRIPTION_LEN;
+    descriptionInput.autocomplete = "off";
+    descriptionInput.value = draft.description;
+    descriptionInput.addEventListener("input", () => {
+      if (!this.draft) return;
+      this.draft = setDraftDescription(this.draft, descriptionInput.value);
+      this.onDraftEdited();
+    });
+    descriptionField.append(descriptionLabel, descriptionInput);
+
+    metaRow.append(categoryField, difficultyField, descriptionField);
+
     // Live mixed-mode profile preview.
     const chartWrap = div("editor-profile-wrap");
     const chartCanvas = document.createElement("canvas");
@@ -465,12 +751,14 @@ export class WorkoutsScreen {
     const errEl = div("editor-error");
     errEl.setAttribute("role", "alert");
 
-    card.append(head, top, chartWrap, viewEl, actions, errEl);
+    card.append(head, top, metaRow, chartWrap, viewEl, actions, errEl);
     this.editorEl.append(card);
 
     this.editor = {
       nameField,
       nameInput,
+      descriptionField,
+      descriptionInput,
       summaryEl,
       chartCanvas,
       viewEl,
@@ -525,6 +813,13 @@ export class WorkoutsScreen {
       "invalid",
       showIssues && issues.some((i) => i.path === "name"),
     );
+    const descriptionInvalid =
+      showIssues && issues.some((i) => i.path === "description");
+    ed.descriptionInput.setAttribute(
+      "aria-invalid",
+      descriptionInvalid ? "true" : "false",
+    );
+    ed.descriptionField.classList.toggle("invalid", descriptionInvalid);
     ed.viewEl.querySelectorAll<HTMLElement>("tr.step-row").forEach((row) => {
       row.classList.toggle("invalid", invalidStep(Number(row.dataset.stepIndex)));
     });
