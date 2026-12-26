@@ -5,6 +5,11 @@
 // main.ts/router stays constructor(store, client, callbacks), el, onShow,
 // onHide, setError and clearError.
 import {
+  METRIC_CADENCE,
+  METRIC_DISTANCE,
+  METRIC_HEART_RATE,
+  METRIC_POWER,
+  METRIC_SPEED,
   TRAINER_CONTROL_UNAVAILABLE,
   TRAINER_MODE_ERG,
   TRAINER_MODE_SIM,
@@ -40,12 +45,23 @@ export interface RideCallbacks {
   onHome(): void;
 }
 
+// Fixed order for the classic-workout cockpit metrics dock: the five sensor
+// cards are created up front so tiles never shuffle as samples arrive; the
+// Gradient tile is owned by WorkoutRideView as the final tile.
+const COCKPIT_METRICS = [
+  METRIC_POWER,
+  METRIC_HEART_RATE,
+  METRIC_CADENCE,
+  METRIC_SPEED,
+  METRIC_DISTANCE,
+] as const;
+
 export class RideScreen {
   readonly el: HTMLElement;
 
   private readonly statusEl: HTMLElement;
   private readonly rideErrorEl: HTMLElement;
-  private readonly metricsGridEl: HTMLElement;
+  private readonly flowAnchorEl: HTMLElement;
 
   private readonly trainerClient: TrainerClient;
   private readonly ergPod: ErgPodView;
@@ -88,12 +104,15 @@ export class RideScreen {
         <span id="status">disconnected</span>
       </div>
       <div id="ride-error" class="error-banner" hidden></div>
-      <main class="grid" id="metrics"></main>
+      <div id="ride-flow-anchor" hidden></div>
     `;
 
     this.statusEl = this.el.querySelector("#status") as HTMLElement;
     this.rideErrorEl = this.el.querySelector("#ride-error") as HTMLElement;
-    this.metricsGridEl = this.el.querySelector("#metrics") as HTMLElement;
+    // Anchor after the workout/game views: Free Ride inserts the trail picker
+    // and game stage before it (classic metric tiles now live inside the
+    // workout cockpit itself).
+    this.flowAnchorEl = this.el.querySelector("#ride-flow-anchor") as HTMLElement;
     const barEl = this.el.querySelector(".bar") as HTMLElement;
 
     this.trainerClient = new TrainerClient(client);
@@ -106,7 +125,7 @@ export class RideScreen {
       },
       this.telemetry,
     );
-    this.el.insertBefore(this.workoutView.el, this.metricsGridEl);
+    this.el.insertBefore(this.workoutView.el, this.flowAnchorEl);
     this.gameView = new WorkoutGameView(
       store,
       client,
@@ -115,7 +134,11 @@ export class RideScreen {
       },
       this.telemetry,
     );
-    this.el.insertBefore(this.gameView.el, this.metricsGridEl);
+    this.el.insertBefore(this.gameView.el, this.flowAnchorEl);
+
+    // Create the known metric tiles up front, in a stable order, inside the
+    // workout cockpit's metrics dock.
+    for (const metric of COCKPIT_METRICS) this.ensureCard(metric);
 
     this.freeRide = new FreeRideFlow(
       this.el,
@@ -127,7 +150,7 @@ export class RideScreen {
       },
       this.telemetry,
     );
-    this.freeRide.mount(this.metricsGridEl);
+    this.freeRide.mount(this.flowAnchorEl);
     // ERG controls live inside the game frame in Free Ride (and the slot can
     // later host workout controls when workouts are rendered in-game).
     this.ergPod.mount(this.freeRide.ergSlot);
@@ -379,7 +402,6 @@ export class RideScreen {
     this.workoutView.setVisible(activeWorkout && !gameMode);
     this.gameView.setVisible(this.screenVisible && gameMode);
     this.ergPod.setVisible(!activeWorkout);
-    this.metricsGridEl.hidden = !activeWorkout || gameMode;
     this.freeRide.syncTrailVisibility(activeWorkout);
 
     // The pop-out HUD button lives in the visible frame's menu bar: the
@@ -405,7 +427,7 @@ export class RideScreen {
       this.ensureCard(s.metric).ingest(s);
     }
     for (const card of this.cards.values()) card.render();
-    this.workoutView.updateLive();
+    this.workoutView.updateLive(samples);
     this.gameView.updateLive();
   }
 
@@ -414,7 +436,7 @@ export class RideScreen {
     if (!card) {
       card = new MetricCard(metric, this.prefs.units);
       this.cards.set(metric, card);
-      this.metricsGridEl.appendChild(card.el);
+      this.workoutView.addMetricTile(card.el);
     }
     return card;
   }

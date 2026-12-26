@@ -1,9 +1,12 @@
-// Active workout panel view for the Ride screen: owns the external workout
-// panel DOM, its controls, progress/profile/next-step rendering and live
-// power/cadence guidance. Global layout visibility (panel hidden in Free Ride,
-// metric cards, ERG slot) is driven by the RideScreen orchestrator.
+// Active workout panel view for the No-nonsense (classic) Ride experience:
+// owns the workout cockpit DOM — interval hero, live power/cadence guidance,
+// gradient metric tile, metrics dock (external MetricCards mount into it),
+// whole-workout profile, next-up card, live Power × Heart Rate graph and the
+// completion state. Global layout visibility (panel hidden in Free Ride /
+// game mode) is driven by the RideScreen orchestrator.
 import {
   WORKOUT_STATUS_IDLE,
+  WORKOUT_STATUS_RUNNING,
   WORKOUT_STATUS_PAUSED,
   WORKOUT_STATUS_FINISHED,
   WORKOUT_PAUSE_USER,
@@ -15,17 +18,28 @@ import {
   stepIsRamp,
   workoutPeakPower,
   powerRatio,
+  type SensorSample,
   type TelemetryClient,
+  type WorkoutState,
 } from "@caferide/core";
 import {
   formatClock,
   formatGradePct,
   formatStepTargetWithMode,
 } from "../../app/format";
+import {
+  loadPreferences,
+  onPreferencesChange,
+  type UserPreferences,
+} from "../../app/preferences";
 import type { AppStore } from "../../app/store";
 import { cadenceGuidance, powerGuidance } from "../../app/targets";
+import { gradientMetric } from "../../app/workout-gradient";
+import { LiveChartHistory } from "../../app/workout-live-chart";
 import { drawPowerProfile } from "../../components/power-profile";
+import { WorkoutLiveGraph } from "../../components/workout-live-graph";
 import type { RiderTelemetry } from "../../game/pixel-trail/rider-telemetry";
+import "../../styles/workout-ride.css";
 
 export interface WorkoutRideCallbacks {
   onHome(): void;
@@ -33,13 +47,19 @@ export interface WorkoutRideCallbacks {
 
 export class WorkoutRideView {
   readonly el: HTMLElement;
+  /** Dock where the RideScreen mounts live MetricCards (before Gradient). */
+  readonly metricsDockEl: HTMLElement;
 
   private readonly nameEl: HTMLElement;
   private readonly runningEl: HTMLElement;
   private readonly completeEl: HTMLElement;
+  private readonly completeNameEl: HTMLElement;
+  private readonly completeTimeEl: HTMLElement;
+  private readonly completeStepsEl: HTMLElement;
   private readonly stepEl: HTMLElement;
   private readonly stepLabelEl: HTMLElement;
   private readonly profileEl: HTMLCanvasElement;
+  private readonly profileMetaEl: HTMLElement;
   private readonly nextEl: HTMLElement;
   private readonly barFillEl: HTMLElement;
   private readonly remainingEl: HTMLElement;
@@ -57,11 +77,30 @@ export class WorkoutRideView {
   private readonly liveCadenceEl: HTMLElement;
   private readonly powerGuideEl: HTMLElement;
   private readonly cadenceGuideEl: HTMLElement;
+  private readonly gradientCardEl: HTMLElement;
+  private readonly gradientBadgeEl: HTMLElement;
+  private readonly gradientValueEl: HTMLElement;
+  private readonly gradientUnitEl: HTMLElement;
+  private readonly gradientDetailEl: HTMLElement;
+  private readonly gradientNeedleEl: HTMLElement;
   private readonly pauseBtnEl: HTMLButtonElement;
   private readonly stopBtnEl: HTMLButtonElement;
   private readonly pauseReasonEl: HTMLElement;
   private readonly repeatBtnEl: HTMLButtonElement;
   private readonly homeBtnEl: HTMLButtonElement;
+
+  private readonly history = new LiveChartHistory();
+  private readonly graph: WorkoutLiveGraph;
+  private prefs: UserPreferences = loadPreferences();
+  private readonly prefsUnsub: () => void;
+
+  // Session bookkeeping for the live graph: reset on a fresh workout/repeat,
+  // freeze while paused and shift history forward on resume.
+  private lastStatus: number = WORKOUT_STATUS_IDLE;
+  private lastWorkoutId: string | null = null;
+  private lastElapsedS = 0;
+  private lastStepIndex = 0;
+  private pausedAtMs: number | null = null;
 
   private readonly onPauseClick = (): void => {
     const st = this.store.state.workoutState;
@@ -90,58 +129,101 @@ export class WorkoutRideView {
   ) {
     this.el = document.createElement("section");
     this.el.id = "workout-panel";
-    this.el.className = "workout-panel";
+    this.el.className = "workout-panel wp-cockpit";
     this.el.hidden = true;
     this.el.innerHTML = `
       <div class="wp-head">
         <div class="wp-title">
-          <span class="wp-eyebrow">Workout</span>
+          <span class="wp-eyebrow">No-nonsense workout</span>
           <span id="wp-name"></span>
         </div>
-        <div class="wp-controls">
-          <button id="wp-pause" type="button">Pause</button>
+        <div class="wp-controls" role="group" aria-label="Workout controls">
+          <button id="wp-pause" type="button" aria-pressed="false">Pause</button>
           <button id="wp-stop" type="button">Stop</button>
         </div>
       </div>
       <div id="wp-running">
         <div class="wp-hero">
-          <div class="wp-step-block">
+          <section class="wp-step-block" aria-label="Current interval">
             <div class="wp-step-line">
               <span id="wp-step" class="wp-chip"></span>
               <span id="wp-mode" class="wp-mode-badge" hidden></span>
               <span id="wp-step-label"></span>
             </div>
-            <div class="wp-countdown" id="wp-remaining">0:00</div>
-            <div class="wp-totals">
-              <span>Total <b id="wp-elapsed">0:00</b> / <b id="wp-total-remaining">0:00</b></span>
-              <span id="wp-pause-reason"></span>
+            <div class="wp-countdown-row">
+              <div class="wp-countdown" id="wp-remaining">0:00</div>
+              <div class="wp-countdown-side">
+                <span class="wp-countdown-caption">remaining in interval</span>
+                <div class="wp-totals">
+                  <span>Total <b id="wp-elapsed">0:00</b> / <b id="wp-total-remaining">0:00</b></span>
+                  <span id="wp-pause-reason"></span>
+                </div>
+              </div>
             </div>
             <div class="wp-bar"><div id="wp-bar-fill"></div></div>
-          </div>
-          <div class="wp-live" id="wp-power-card">
-            <div class="wp-live-label">Power</div>
-            <div class="wp-live-value"><span id="wp-live-power">--</span><span class="wp-live-unit">W</span></div>
-            <div class="wp-live-target" id="wp-target-line">
-              <span id="wp-target-prefix">Target</span>
-              <b id="wp-target">0</b><span id="wp-target-unit"> W</span><span id="wp-target-end"></span>
+          </section>
+          <div class="wp-live-pair">
+            <div class="wp-live" id="wp-power-card">
+              <div class="wp-live-label">Power</div>
+              <div class="wp-live-value"><span id="wp-live-power">--</span><span class="wp-live-unit">W</span></div>
+              <div class="wp-live-target" id="wp-target-line">
+                <span id="wp-target-prefix">Target</span>
+                <b id="wp-target">0</b><span id="wp-target-unit"> W</span><span id="wp-target-end"></span>
+              </div>
+              <div class="wp-live-guide" id="wp-power-guide" aria-live="off"></div>
             </div>
-            <div class="wp-live-guide" id="wp-power-guide"></div>
-          </div>
-          <div class="wp-live" id="wp-cadence-card">
-            <div class="wp-live-label">Cadence</div>
-            <div class="wp-live-value"><span id="wp-live-cadence">--</span><span class="wp-live-unit">rpm</span></div>
-            <div class="wp-live-target">Target <b id="wp-cadence">—</b> rpm</div>
-            <div class="wp-live-guide" id="wp-cadence-guide"></div>
+            <div class="wp-live" id="wp-cadence-card">
+              <div class="wp-live-label">Cadence</div>
+              <div class="wp-live-value"><span id="wp-live-cadence">--</span><span class="wp-live-unit">rpm</span></div>
+              <div class="wp-live-target">Target <b id="wp-cadence">—</b> rpm</div>
+              <div class="wp-live-guide" id="wp-cadence-guide" aria-live="off"></div>
+            </div>
           </div>
         </div>
-        <canvas id="wp-profile" class="wp-profile" width="960" height="108"></canvas>
-        <div id="wp-next" class="wp-next"></div>
+        <div class="wp-main">
+          <section class="wp-profile-card" id="wp-profile-card" aria-label="Workout profile">
+            <div class="wp-card-head">
+              <span class="wp-eyebrow">Workout map</span>
+              <span class="wp-card-meta" id="wp-profile-meta"></span>
+            </div>
+            <canvas id="wp-profile" class="wp-profile" width="960" height="108" role="img"
+              aria-label="Whole-workout effort profile"></canvas>
+            <div id="wp-next" class="wp-next"></div>
+          </section>
+        </div>
+        <div class="wp-metrics-wrap">
+          <div class="wp-section-head">
+            <span class="wp-eyebrow">Metrics</span>
+            <span class="wp-section-hint">From your sensors</span>
+          </div>
+          <div id="wp-metrics" class="wp-metrics" role="group" aria-label="Ride metrics">
+            <div class="card wp-grad-card erg" id="card-gradient" data-metric="grade" data-state="erg"
+              role="group" aria-label="Gradient" hidden>
+              <div class="label wp-grad-label-row"><span>Gradient</span><span class="wp-grad-badge" id="wp-gradient-badge">ERG</span></div>
+              <div class="wp-grad-read"><span class="value" id="wp-gradient-value">—</span><span class="unit" id="wp-gradient-unit"></span></div>
+              <div class="wp-grad-detail" id="wp-gradient-detail">ERG · power drives trainer</div>
+              <div class="wp-gradient-gauge" aria-hidden="true">
+                <span class="wp-gradient-zero"></span>
+                <span class="wp-gradient-needle" id="wp-gradient-needle" hidden></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="wp-graph-slot" id="wp-graph-slot"></div>
       </div>
       <div id="wp-complete" hidden>
-        <div class="wp-complete-title">Workout complete</div>
-        <div class="wp-controls">
-          <button id="wp-repeat" class="primary" type="button">Repeat</button>
-          <button id="wp-home" type="button">Back to Home</button>
+        <div class="wp-complete-card">
+          <span class="wp-eyebrow">Session summary</span>
+          <div class="wp-complete-title" id="wp-complete-title">Workout complete</div>
+          <div class="wp-complete-name" id="wp-complete-name"></div>
+          <div class="wp-complete-stats">
+            <div><span>Total time</span><b id="wp-complete-time">0:00</b></div>
+            <div><span>Steps</span><b id="wp-complete-steps">0 / 0</b></div>
+          </div>
+          <div class="wp-controls" role="group" aria-label="Workout complete actions">
+            <button id="wp-repeat" class="primary" type="button">Repeat</button>
+            <button id="wp-home" type="button">Back to Home</button>
+          </div>
         </div>
       </div>
     `;
@@ -151,9 +233,13 @@ export class WorkoutRideView {
     this.nameEl = q("#wp-name");
     this.runningEl = q("#wp-running");
     this.completeEl = q("#wp-complete");
+    this.completeNameEl = q("#wp-complete-name");
+    this.completeTimeEl = q("#wp-complete-time");
+    this.completeStepsEl = q("#wp-complete-steps");
     this.stepEl = q("#wp-step");
     this.stepLabelEl = q("#wp-step-label");
     this.profileEl = q<HTMLCanvasElement>("#wp-profile");
+    this.profileMetaEl = q("#wp-profile-meta");
     this.nextEl = q("#wp-next");
     this.barFillEl = q("#wp-bar-fill");
     this.remainingEl = q("#wp-remaining");
@@ -176,6 +262,25 @@ export class WorkoutRideView {
     this.pauseReasonEl = q("#wp-pause-reason");
     this.repeatBtnEl = q<HTMLButtonElement>("#wp-repeat");
     this.homeBtnEl = q<HTMLButtonElement>("#wp-home");
+    this.gradientCardEl = q("#card-gradient");
+    this.gradientBadgeEl = q("#wp-gradient-badge");
+    this.gradientValueEl = q("#wp-gradient-value");
+    this.gradientUnitEl = q("#wp-gradient-unit");
+    this.gradientDetailEl = q("#wp-gradient-detail");
+    this.gradientNeedleEl = q("#wp-gradient-needle");
+    this.metricsDockEl = q("#wp-metrics");
+
+    // Live Power × Heart Rate graph is the bottom section of the cockpit.
+    this.graph = new WorkoutLiveGraph(this.history, this.prefs.ftpW);
+    q("#wp-graph-slot").appendChild(this.graph.el);
+
+    // Power volumes are zoned around the rider's FTP preference; re-render when
+    // Settings changes it while a workout is on screen.
+    this.prefsUnsub = onPreferencesChange((prefs) => {
+      this.prefs = prefs;
+      this.graph.setFtpW(prefs.ftpW);
+      this.graph.render(performance.now());
+    });
 
     this.pauseBtnEl.addEventListener("click", this.onPauseClick);
     this.stopBtnEl.addEventListener("click", this.onStopClick);
@@ -183,8 +288,14 @@ export class WorkoutRideView {
     this.homeBtnEl.addEventListener("click", this.onHomeClick);
   }
 
+  /** Mount an external MetricCard tile before the Gradient tile. */
+  addMetricTile(tile: HTMLElement): void {
+    this.metricsDockEl.insertBefore(tile, this.gradientCardEl);
+  }
+
   setVisible(visible: boolean): void {
     this.el.hidden = !visible;
+    this.graph.setVisible(visible);
   }
 
   // Re-render the workout panel for store changes (latest telemetry is read
@@ -193,30 +304,81 @@ export class WorkoutRideView {
     this.renderPanel();
   }
 
-  // Update only the live power/cadence readouts + guidance (sample stream).
-  updateLive(): void {
-    this.renderLive();
+  // Update live readouts/guidance, ingest the sample batch into the live graph
+  // history (while running) and redraw the graph.
+  updateLive(samples?: readonly SensorSample[], nowMs: number = performance.now()): void {
+    this.renderLive(samples, nowMs, true);
+  }
+
+  // Track workout session transitions so the graph history resets for a new
+  // workout/repeat, freezes on pause and shifts on resume.
+  private syncSession(st: WorkoutState | null, nowMs: number): void {
+    const status = st?.status ?? WORKOUT_STATUS_IDLE;
+    const prev = this.lastStatus;
+    const freshStart =
+      status === WORKOUT_STATUS_RUNNING &&
+      st !== null &&
+      (prev === WORKOUT_STATUS_IDLE ||
+        prev === WORKOUT_STATUS_FINISHED ||
+        this.lastWorkoutId !== st.workoutId ||
+        st.totalElapsedS + 1 < this.lastElapsedS ||
+        st.stepIndex < this.lastStepIndex);
+
+    if (freshStart) {
+      this.history.reset();
+      this.pausedAtMs = null;
+    } else if (status === WORKOUT_STATUS_RUNNING && prev === WORKOUT_STATUS_PAUSED) {
+      // Resume: close the gap left by the pause so the frozen window continues
+      // from the right edge instead of jumping past the pre-pause history.
+      if (this.pausedAtMs !== null) {
+        const pausedFor = Math.max(0, nowMs - this.pausedAtMs);
+        if (pausedFor > 0) this.history.shift(pausedFor);
+      }
+      this.pausedAtMs = null;
+    } else if (status === WORKOUT_STATUS_PAUSED && prev !== WORKOUT_STATUS_PAUSED) {
+      this.pausedAtMs = nowMs;
+    }
+    if (status === WORKOUT_STATUS_IDLE) {
+      if (prev !== WORKOUT_STATUS_IDLE) this.history.reset();
+      this.pausedAtMs = null;
+    }
+    this.lastStatus = status;
+    this.lastWorkoutId = st?.workoutId ?? null;
+    this.lastElapsedS = st?.totalElapsedS ?? 0;
+    this.lastStepIndex = st?.stepIndex ?? 0;
   }
 
   private renderPanel(): void {
+    const nowMs = performance.now();
     const { workoutState: st, workoutLibrary } = this.store.state;
+    this.syncSession(st, nowMs);
     if (!st || st.status === WORKOUT_STATUS_IDLE) {
       this.el.classList.remove("paused", "complete");
+      this.graph.setPaused(false);
       return;
     }
 
-    this.nameEl.textContent = st.workoutName;
+    const libraryWorkout = workoutLibrary.find((w) => w.id === st.workoutId);
+    const workoutName = st.workoutName || libraryWorkout?.name || "Workout";
+    this.nameEl.textContent = workoutName;
 
     if (st.status === WORKOUT_STATUS_FINISHED) {
       this.el.classList.add("complete");
       this.el.classList.remove("paused");
       this.runningEl.hidden = true;
       this.completeEl.hidden = false;
+      this.completeNameEl.textContent = workoutName;
+      this.completeTimeEl.textContent = formatClock(st.totalElapsedS);
+      this.completeStepsEl.textContent = `${st.stepCount} / ${st.stepCount}`;
+      this.pauseBtnEl.textContent = "Pause";
+      this.pauseBtnEl.setAttribute("aria-pressed", "false");
+      this.graph.setPaused(false);
       return;
     }
     this.el.classList.remove("complete");
     const paused = st.status === WORKOUT_STATUS_PAUSED;
     this.el.classList.toggle("paused", paused);
+    this.graph.setPaused(paused);
     this.runningEl.hidden = false;
     this.completeEl.hidden = true;
 
@@ -238,7 +400,7 @@ export class WorkoutRideView {
     this.modeBadgeEl.textContent = sim ? "SIM" : "ERG";
     this.modeBadgeEl.classList.toggle("sim", sim);
     this.modeBadgeEl.classList.toggle("erg", !sim);
-    const steps = workoutLibrary.find((w) => w.id === st.workoutId)?.steps ?? [];
+    const steps = libraryWorkout?.steps ?? [];
     const curStep = steps[st.stepIndex];
     if (sim) {
       this.targetPrefixEl.textContent = "SIM grade";
@@ -268,7 +430,15 @@ export class WorkoutRideView {
 
     // Whole-workout relative power profile with the live position, plus a
     // next-up card so upcoming blocks are obvious.
+    const totalS = st.totalElapsedS + st.workoutRemainingS;
+    const pct = totalS > 0 ? Math.round((st.totalElapsedS / totalS) * 100) : 0;
     if (steps.length > 0) {
+      const totalDurationS = steps.reduce((sum, s) => sum + Math.max(0, s.durationS), 0);
+      this.profileMetaEl.textContent = `${formatClock(totalDurationS)} total · ${pct}% done`;
+      this.profileEl.setAttribute(
+        "aria-label",
+        `Whole-workout effort profile: step ${st.stepIndex + 1} of ${st.stepCount}, ${pct} percent complete`,
+      );
       drawPowerProfile(this.profileEl, steps, {
         stepIndex: Math.min(st.stepIndex, steps.length - 1),
         progress: frac,
@@ -320,6 +490,8 @@ export class WorkoutRideView {
         this.nextEl.append(finalEl);
       }
     } else {
+      this.profileMetaEl.textContent = pct > 0 ? `${pct}% done` : "";
+      this.profileEl.setAttribute("aria-label", "Whole-workout effort profile");
       this.profileEl
         .getContext("2d")
         ?.clearRect(0, 0, this.profileEl.width, this.profileEl.height);
@@ -328,6 +500,7 @@ export class WorkoutRideView {
     }
 
     this.pauseBtnEl.textContent = paused ? "Resume" : "Pause";
+    this.pauseBtnEl.setAttribute("aria-pressed", String(paused));
     if (paused) {
       this.pauseReasonEl.textContent =
         st.pauseReason === WORKOUT_PAUSE_USER
@@ -338,10 +511,16 @@ export class WorkoutRideView {
     } else {
       this.pauseReasonEl.textContent = "";
     }
-    this.renderLive();
+    // Store/state driven render: refresh text + redraw the graph for the new
+    // status without ingesting anything (samples only arrive via updateLive).
+    this.renderLive(undefined, nowMs, false);
   }
 
-  private renderLive(): void {
+  private renderLive(
+    samples: readonly SensorSample[] | undefined,
+    nowMs: number,
+    allowIngest: boolean,
+  ): void {
     const st = this.store.state.workoutState;
     if (!st || st.status === WORKOUT_STATUS_IDLE || st.status === WORKOUT_STATUS_FINISHED) return;
 
@@ -376,6 +555,67 @@ export class WorkoutRideView {
     this.cadenceGuideEl.textContent = cadence.guide;
     this.cadenceGuideEl.classList.toggle("off", cadence.off);
     this.cadenceGuideEl.classList.toggle("on", cadence.active && !cadence.off);
+
+    this.renderGradient();
+
+    if (allowIngest && st.status === WORKOUT_STATUS_RUNNING) {
+      if (samples) {
+        this.history.ingestSamples(nowMs, samples);
+      } else {
+        // Fallback when called without the raw batch (e.g. a test hook):
+        // sample the shared smoothed telemetry channel instead.
+        const powerW = this.telemetry.powerWOrNull;
+        const heartRateBpm = this.telemetry.heartRateBpm;
+        if (powerW !== null || heartRateBpm !== null) {
+          this.history.ingest(nowMs, { powerW, heartRateBpm });
+        }
+      }
+    }
+
+    // Running: redraw at sample cadence. Paused/finished: only redraw when a
+    // store render asked for it (frozen history, no per-sample churn).
+    if (st.status === WORKOUT_STATUS_RUNNING || !allowIngest) {
+      this.graph.render(nowMs);
+    }
+  }
+
+  // Gradient metric tile: live SIM grade (with ramp direction) or a neutral
+  // ERG state that makes clear gradient isn't driving the trainer.
+  private renderGradient(): void {
+    const { workoutState: st, workoutLibrary, trainerState } = this.store.state;
+    if (!st) return;
+    const steps = workoutLibrary.find((w) => w.id === st.workoutId)?.steps ?? [];
+    const step = steps[st.stepIndex] ?? null;
+    const model = gradientMetric({
+      targetMode: st.targetMode,
+      targetGradeCentiPct: st.targetGradeCentiPct,
+      stepDurationS: st.stepDurationS,
+      stepRemainingS: st.stepRemainingS,
+      step,
+      trainerMode: trainerState?.mode ?? null,
+      trainerSimGradeCentiPct: trainerState?.simGradeCentiPct ?? null,
+    });
+    // Gradient metric only exists while gradient/SIM mode is active; on ERG
+    // steps the tile is hidden entirely and the metrics dock reflows to five
+    // columns.
+    this.gradientCardEl.hidden = !model.visible;
+    this.metricsDockEl.classList.toggle("has-gradient", model.visible);
+    this.gradientCardEl.classList.toggle("sim", model.visible);
+    this.gradientCardEl.classList.toggle("erg", !model.visible);
+    this.gradientCardEl.dataset.state = model.state;
+    this.gradientCardEl.dataset.direction = model.direction;
+    this.gradientBadgeEl.textContent = model.badge;
+    this.gradientValueEl.textContent = model.text;
+    this.gradientUnitEl.textContent = model.unit;
+    this.gradientDetailEl.textContent = model.detail;
+    this.gradientCardEl.setAttribute("aria-label", `Gradient: ${model.ariaLabel}`);
+    this.gradientCardEl.title = model.title;
+    if (model.needle !== null) {
+      this.gradientNeedleEl.style.left = `${(model.needle * 100).toFixed(1)}%`;
+      this.gradientNeedleEl.hidden = false;
+    } else {
+      this.gradientNeedleEl.hidden = true;
+    }
   }
 
   dispose(): void {
@@ -383,5 +623,7 @@ export class WorkoutRideView {
     this.stopBtnEl.removeEventListener("click", this.onStopClick);
     this.repeatBtnEl.removeEventListener("click", this.onRepeatClick);
     this.homeBtnEl.removeEventListener("click", this.onHomeClick);
+    this.prefsUnsub();
+    this.graph.dispose();
   }
 }

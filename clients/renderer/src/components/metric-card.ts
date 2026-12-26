@@ -1,8 +1,11 @@
 import {
-  METRIC_NAMES,
-  METRIC_UNITS,
-  METRIC_SPEED,
+  METRIC_CADENCE,
   METRIC_DISTANCE,
+  METRIC_HEART_RATE,
+  METRIC_NAMES,
+  METRIC_POWER,
+  METRIC_SPEED,
+  METRIC_UNITS,
   type SensorSample,
 } from "@caferide/core";
 import {
@@ -15,6 +18,23 @@ import {
 
 const HISTORY_LEN = 120; // ~12s at 10 Hz
 
+// Per-metric sparkline accents (kept in sync with workout-ride.css tiles).
+const SPARK_COLORS: Record<number, string> = {
+  [METRIC_POWER]: "#f6c85f",
+  [METRIC_HEART_RATE]: "#ff8fab",
+  [METRIC_CADENCE]: "#4fd1c5",
+  [METRIC_SPEED]: "#60a5fa",
+  [METRIC_DISTANCE]: "#a78bfa",
+};
+
+const METRIC_DECIMALS: Record<number, number> = {
+  [METRIC_POWER]: 0,
+  [METRIC_HEART_RATE]: 0,
+  [METRIC_CADENCE]: 0,
+  [METRIC_SPEED]: 1,
+  [METRIC_DISTANCE]: 2,
+};
+
 // Wire values are SI; convert to the display units advertised in METRIC_UNITS.
 function displayValue(metric: number, value: number, units: Units): number {
   switch (metric) {
@@ -25,6 +45,15 @@ function displayValue(metric: number, value: number, units: Units): number {
     default:
       return value;
   }
+}
+
+// Readout text for one metric: whole watts/rpm/bpm, one decimal for speed and
+// two for distance; "--" for non-finite readings.
+export function formatMetricReadout(metric: number, value: number, units: Units): string {
+  const display = displayValue(metric, value, units);
+  if (!Number.isFinite(display)) return "--";
+  const digits = METRIC_DECIMALS[metric] ?? 1;
+  return Math.max(0, display).toFixed(digits);
 }
 
 // One live metric card: value readout + fixed-size sparkline ring buffer.
@@ -44,12 +73,13 @@ export class MetricCard {
     this.metric = metric;
     this.units = units;
     this.el = document.createElement("div");
-    this.el.className = "card";
+    this.el.className = "card metric-card";
     this.el.id = `card-${metric}`;
+    this.el.dataset.metric = String(metric);
     this.el.innerHTML = `
       <div class="label">${METRIC_NAMES[metric] ?? `metric ${metric}`}</div>
-      <div><span class="value" data-role="value">--</span> <span class="unit" data-role="unit"></span></div>
-      <canvas data-role="spark" width="200" height="48"></canvas>
+      <div class="metric-read"><span class="value" data-role="value">--</span> <span class="unit" data-role="unit"></span></div>
+      <canvas data-role="spark" width="200" height="48" aria-hidden="true"></canvas>
     `;
     this.valueEl = this.el.querySelector('[data-role="value"]') as HTMLElement;
     this.unitEl = this.el.querySelector('[data-role="unit"]') as HTMLElement;
@@ -81,7 +111,7 @@ export class MetricCard {
 
   render(): void {
     if (this.latest !== null) {
-      this.valueEl.textContent = displayValue(this.metric, this.latest, this.units).toFixed(1);
+      this.valueEl.textContent = formatMetricReadout(this.metric, this.latest, this.units);
     }
     this.drawSparkline();
   }
@@ -89,6 +119,14 @@ export class MetricCard {
   private drawSparkline(): void {
     const ctx = this.spark.getContext("2d");
     if (!ctx) return;
+    // Match the bitmap to the laid-out CSS box at device resolution so the
+    // sparkline stays crisp in the fluidly scaled cockpit tiles.
+    const rect = this.spark.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = rect.width >= 2 ? Math.round(rect.width * dpr) : this.spark.width;
+    const targetH = rect.height >= 2 ? Math.round(rect.height * dpr) : this.spark.height;
+    if (this.spark.width !== targetW) this.spark.width = targetW;
+    if (this.spark.height !== targetH) this.spark.height = targetH;
     const w = this.spark.width;
     const h = this.spark.height;
     ctx.clearRect(0, 0, w, h);
@@ -109,17 +147,38 @@ export class MetricCard {
       max += 0.5;
     }
 
-    ctx.beginPath();
+    const pad = 2 * dpr;
     const step = w / (HISTORY_LEN - 1);
+    const color = SPARK_COLORS[this.metric] ?? "#4fd1c5";
+    const points: Array<[number, number]> = [];
     for (let i = 0; i < this.count; ++i) {
       const v = at(i);
       const x = i * step;
-      const y = h - ((v - min) / (max - min)) * (h - 4) - 2;
+      const y = h - ((v - min) / (max - min)) * (h - pad * 2) - pad;
+      points.push([x, y]);
+    }
+
+    // Soft area fill under the line, then the line itself.
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], h);
+    for (const [x, y] of points) ctx.lineTo(x, y);
+    ctx.lineTo(points[points.length - 1][0], h);
+    ctx.closePath();
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath();
+    for (let i = 0; i < points.length; ++i) {
+      const [x, y] = points[i];
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
-    ctx.strokeStyle = "#4fd1c5";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.stroke();
   }
 }
