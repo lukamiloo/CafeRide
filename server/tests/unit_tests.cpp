@@ -1400,10 +1400,10 @@ void test_workout_store() {
         fs::temp_directory_path() / ("caferide-workouts-test-" + std::to_string(stamp));
     const fs::path path = dir / "workouts";
 
-    // First load with no file seeds the starter presets.
+    // First load with no file seeds the full sample catalog.
     caferide::WorkoutStore store(path.string());
     store.load();
-    CHECK_EQ(store.all().size(), 33);
+    CHECK_EQ(store.all().size(), 38);
     CHECK(store.find("preset-warmup").has_value());
     CHECK(store.find("preset-threshold").has_value());
     CHECK(store.find("preset-sweetspot").has_value());
@@ -1443,8 +1443,8 @@ void test_workout_store() {
             else ++erg_only;
         }
         CHECK_EQ(erg_only, 27);
-        CHECK_EQ(sim_only, 4);
-        CHECK_EQ(mixed, 2);
+        CHECK_EQ(sim_only, 8);
+        CHECK_EQ(mixed, 3);
         // All 10 training categories (General is the custom fallback) and all
         // four difficulties are represented; session lengths span 5–120 min.
         for (int i = 1; i <= 10; ++i) CHECK(seen_category[i]);
@@ -1453,7 +1453,7 @@ void test_workout_store() {
         CHECK(shortest_s >= 300);
         CHECK_EQ(longest_s, 7200);
     }
-    // Every preset id is unique and the seed-v3 variety presets are present.
+    // Every preset id is unique and the seed-v3/v4 climb presets are present.
     {
         std::set<std::string> seen_ids;
         for (const auto& w : store.all()) {
@@ -1469,6 +1469,26 @@ void test_workout_store() {
             "preset-mountain-updown", "preset-low-cadence-grind",
         };
         for (const char* id : v3_ids) CHECK(store.find(id).has_value());
+        const char* v4_ids[] = {
+            "preset-twin-peaks", "preset-tempo-climbs-3x6",
+            "preset-rolling-descents", "preset-staircase-summit",
+            "preset-power-climbs",
+        };
+        for (const char* id : v4_ids) {
+            auto w = store.find(id);
+            CHECK(w.has_value());
+            if (!w) continue;
+            CHECK(w->category == caferide::WorkoutCategory::Climb);
+            CHECK(!w->description.empty());
+            bool has_erg = false, has_sim = false;
+            for (const auto& st : w->steps) {
+                if (st.mode == caferide::WorkoutStepMode::Sim) has_sim = true;
+                else has_erg = true;
+            }
+            // Only Power Climbs mixes ERG and SIM; the other four are SIM-only.
+            CHECK(has_sim);
+            CHECK_EQ(has_erg, w->id == "preset-power-climbs");
+        }
     }
     auto warm_preset = store.find("preset-warmup");
     CHECK(warm_preset.has_value());
@@ -1511,6 +1531,23 @@ void test_workout_store() {
     if (end_preset) {
         CHECK(end_preset->difficulty == caferide::WorkoutDifficulty::Hard);
     }
+    // Stored v4 climb difficulties match the effective tier at the 200 W reference.
+    struct V4Expectation {
+        const char* id;
+        caferide::WorkoutDifficulty difficulty;
+    };
+    const V4Expectation v4_expectations[] = {
+        {"preset-twin-peaks", caferide::WorkoutDifficulty::Hard},
+        {"preset-tempo-climbs-3x6", caferide::WorkoutDifficulty::Moderate},
+        {"preset-rolling-descents", caferide::WorkoutDifficulty::Moderate},
+        {"preset-staircase-summit", caferide::WorkoutDifficulty::Hard},
+        {"preset-power-climbs", caferide::WorkoutDifficulty::Hard},
+    };
+    for (const auto& expected : v4_expectations) {
+        auto w = store.find(expected.id);
+        CHECK(w.has_value());
+        if (w) CHECK(w->difficulty == expected.difficulty);
+    }
 
     // Create assigns an id and persists (default metadata when omitted).
     std::vector<caferide::WorkoutStep> steps = {{"Warm", 60, 100, 150, 90}};
@@ -1520,7 +1557,7 @@ void test_workout_store() {
     CHECK(created.difficulty == caferide::WorkoutDifficulty::Moderate);
     CHECK(created.description.empty());
     CHECK(store.find(created.id).has_value());
-    CHECK_EQ(store.all().size(), 34);
+    CHECK_EQ(store.all().size(), 39);
 
     // Reload from disk: created workout and presets are there.
     caferide::WorkoutStore store2(path.string());
@@ -1662,8 +1699,8 @@ void test_workout_store() {
         }
         caferide::WorkoutStore v1(old_path.string());
         v1.load();
-        // 2 surviving legacy presets + 15 v2 presets + 15 v3 presets + 1 custom.
-        CHECK_EQ(v1.all().size(), 33);
+        // 2 surviving legacy presets + 15 v2 + 15 v3 + 5 v4 + 1 custom.
+        CHECK_EQ(v1.all().size(), 38);
         CHECK(!v1.find("preset-threshold").has_value());
         CHECK(v1.find("Warm Up") == std::nullopt);
         auto warm = v1.find("preset-warmup");
@@ -1681,28 +1718,31 @@ void test_workout_store() {
             CHECK(sweet->difficulty == caferide::WorkoutDifficulty::Hard);
             CHECK(!sweet->description.empty());
         }
-        // Presets from both newer seed versions were added.
+        // Presets from all newer seed versions were added.
         CHECK(v1.find("preset-sprint").has_value());
         CHECK(v1.find("preset-alpine-climb").has_value());
         CHECK(v1.find("preset-progressive-long-ride").has_value());
         CHECK(v1.find("preset-low-cadence-grind").has_value());
+        CHECK(v1.find("preset-twin-peaks").has_value());
+        CHECK(v1.find("preset-power-climbs").has_value());
         auto custom = v1.find("w7");
         CHECK(custom.has_value());
         if (custom) CHECK(custom->name == "My Custom");
-        // A one-time V|3 marker was written.
+        // A one-time V|4 marker was written.
         {
             std::ifstream check_in(old_path);
             std::string first;
             std::getline(check_in, first);
-            CHECK(first == "V|3");
+            CHECK(first == "V|4");
         }
         // Deleting a newly migrated preset persists on reload (no re-seed).
         CHECK(v1.remove("preset-sprint"));
         caferide::WorkoutStore v1b(old_path.string());
         v1b.load();
-        CHECK_EQ(v1b.all().size(), 32);
+        CHECK_EQ(v1b.all().size(), 37);
         CHECK(!v1b.find("preset-sprint").has_value());
         CHECK(v1b.find("preset-threshold").has_value() == false);
+        CHECK(v1b.find("preset-twin-peaks").has_value());
         // Creating a custom workout after migration still gets a unique wN id.
         auto fresh = v1b.create("After Migration", {{"Spin", 60, 90, 90, 85}});
         CHECK(fresh.id != "w7");
@@ -1710,8 +1750,9 @@ void test_workout_store() {
     }
 
     // Already-migrated v2 libraries (18-preset catalog, V|2 header) gain ONLY
-    // the seed-v3 presets: deleted v2 presets stay deleted, custom workouts and
-    // edited preset metadata/steps are preserved, and V|3 is written.
+    // the seed-v3 and seed-v4 presets: deleted v2 presets stay deleted, custom
+    // workouts and edited preset metadata/steps are preserved, and V|4 is
+    // written.
     {
         const fs::path v2_path = dir / "v2";
         {
@@ -1731,8 +1772,9 @@ void test_workout_store() {
         }
         caferide::WorkoutStore v2(v2_path.string());
         v2.load();
-        // 3 existing entries + 15 new v3 presets; deleted v2 presets stay gone.
-        CHECK_EQ(v2.all().size(), 18);
+        // 3 existing entries + 15 new v3 presets + 5 new v4 presets; deleted
+        // v2 presets stay gone.
+        CHECK_EQ(v2.all().size(), 23);
         CHECK(!v2.find("preset-sprint").has_value());
         CHECK(!v2.find("preset-alpine-climb").has_value());
         CHECK(!v2.find("preset-threshold").has_value());
@@ -1770,6 +1812,12 @@ void test_workout_store() {
         CHECK(v2.find("preset-microbursts").has_value());
         CHECK(v2.find("preset-mountain-updown").has_value());
         CHECK(v2.find("preset-low-cadence-grind").has_value());
+        // All 5 v4 presets arrive too.
+        CHECK(v2.find("preset-twin-peaks").has_value());
+        CHECK(v2.find("preset-tempo-climbs-3x6").has_value());
+        CHECK(v2.find("preset-rolling-descents").has_value());
+        CHECK(v2.find("preset-staircase-summit").has_value());
+        CHECK(v2.find("preset-power-climbs").has_value());
         auto custom = v2.find("w5");
         CHECK(custom.has_value());
         if (custom) CHECK(custom->name == "Custom v2 Ride");
@@ -1777,27 +1825,153 @@ void test_workout_store() {
             std::ifstream check_in(v2_path);
             std::string first;
             std::getline(check_in, first);
-            CHECK(first == "V|3");
+            CHECK(first == "V|4");
         }
         // Deleting a migrated v3 preset persists on reload; deleted v2 presets
         // stay deleted and are never re-seeded.
         CHECK(v2.remove("preset-vo2-4x4"));
         caferide::WorkoutStore v3(v2_path.string());
         v3.load();
-        CHECK_EQ(v3.all().size(), 17);
+        CHECK_EQ(v3.all().size(), 22);
         CHECK(!v3.find("preset-vo2-4x4").has_value());
         CHECK(!v3.find("preset-sprint").has_value());
         CHECK(!v3.find("preset-alpine-climb").has_value());
         CHECK(v3.find("preset-threshold-2x20").has_value());
-        // Current v3 files never re-seed deleted presets on later loads.
+        CHECK(v3.find("preset-twin-peaks").has_value());
+        // Current V|4 files never re-seed deleted presets on later loads.
         CHECK(v3.remove("preset-recovery-spin-10"));
         caferide::WorkoutStore v3b(v2_path.string());
         v3b.load();
-        CHECK_EQ(v3b.all().size(), 16);
+        CHECK_EQ(v3b.all().size(), 21);
         CHECK(!v3b.find("preset-recovery-spin-10").has_value());
         CHECK(!v3b.find("preset-vo2-4x4").has_value());
         CHECK(!v3b.find("preset-sprint").has_value());
         CHECK(v3b.find("preset-opener").has_value());
+        CHECK(v3b.find("preset-staircase-summit").has_value());
+    }
+
+    // Already-migrated v3 libraries (33-preset catalog, V|3 header) gain ONLY
+    // the five seed-v4 gradient presets: deleted v2/v3 presets stay deleted,
+    // edits and custom workouts are preserved, and V|4 is written.
+    {
+        const fs::path v3_path = dir / "v3";
+        {
+            std::ofstream out(v3_path);
+            out << "V|3\n";
+            // Rider-edited v3 summit preset (name, difficulty, description, steps).
+            out << "W|preset-mountain-updown|My Mountain|8|3|Rider edited mountain\n";
+            out << "S2|300|120|150|85|0|0|0|Rider warm up\n";
+            out << "S2|600|0|0|75|1|400|900|Rider summit\n";
+            // Untouched v3 mixed preset stays exactly as saved.
+            out << "W|preset-low-cadence-grind|Low-Cadence Grind|8|2|Three mixed ERG and SIM big-gear blocks: low-cadence ERG grinds into steep SIM pitches with easy spins.\n";
+            out << "S2|360|175|175|55|0|0|0|Big-gear grind\n";
+            // preset-sprint (v2), preset-rolling-hills (v2) and preset-vo2-4x4
+            // (v3) were deleted by the rider: all must stay deleted.
+            out << "W|w9|Custom v3 Ride|0|1|\n";
+            out << "S2|600|150|150|85|0|0|0|Steady\n";
+        }
+        caferide::WorkoutStore v3(v3_path.string());
+        v3.load();
+        // 3 existing entries + 5 new v4 presets; deleted v2/v3 presets stay gone.
+        CHECK_EQ(v3.all().size(), 8);
+        CHECK(!v3.find("preset-sprint").has_value());
+        CHECK(!v3.find("preset-rolling-hills").has_value());
+        CHECK(!v3.find("preset-vo2-4x4").has_value());
+        auto mountain = v3.find("preset-mountain-updown");
+        CHECK(mountain.has_value());
+        if (mountain) {
+            CHECK(mountain->name == "My Mountain");
+            CHECK(mountain->category == caferide::WorkoutCategory::Climb);
+            CHECK(mountain->difficulty == caferide::WorkoutDifficulty::Extreme);
+            CHECK(mountain->description == "Rider edited mountain");
+            CHECK_EQ(mountain->steps.size(), 2);
+            if (mountain->steps.size() == 2) {
+                CHECK(mountain->steps[0].label == "Rider warm up");
+                CHECK_EQ(mountain->steps[0].start_power_w, 120);
+                CHECK(mountain->steps[1].mode == caferide::WorkoutStepMode::Sim);
+                CHECK_EQ(mountain->steps[1].start_grade_centi_pct, 400);
+                CHECK_EQ(mountain->steps[1].end_grade_centi_pct, 900);
+            }
+        }
+        auto grind = v3.find("preset-low-cadence-grind");
+        CHECK(grind.has_value());
+        if (grind) {
+            CHECK(grind->name == "Low-Cadence Grind");
+            CHECK(grind->category == caferide::WorkoutCategory::Climb);
+            CHECK(grind->difficulty == caferide::WorkoutDifficulty::Hard);
+            CHECK_EQ(grind->steps.size(), 1);
+            if (grind->steps.size() == 1) CHECK_EQ(grind->steps[0].target_cadence_rpm, 55);
+        }
+        auto custom = v3.find("w9");
+        CHECK(custom.has_value());
+        if (custom) CHECK(custom->name == "Custom v3 Ride");
+        // All 5 v4 presets arrive.
+        CHECK(v3.find("preset-twin-peaks").has_value());
+        CHECK(v3.find("preset-tempo-climbs-3x6").has_value());
+        CHECK(v3.find("preset-rolling-descents").has_value());
+        CHECK(v3.find("preset-staircase-summit").has_value());
+        CHECK(v3.find("preset-power-climbs").has_value());
+        {
+            std::ifstream check_in(v3_path);
+            std::string first;
+            std::getline(check_in, first);
+            CHECK(first == "V|4");
+        }
+        // Deleting a newly migrated v4 preset persists on reload, while the
+        // deleted v2/v3 presets stay deleted and edits/custom rows survive.
+        CHECK(v3.remove("preset-twin-peaks"));
+        caferide::WorkoutStore v3b(v3_path.string());
+        v3b.load();
+        CHECK_EQ(v3b.all().size(), 7);
+        CHECK(!v3b.find("preset-twin-peaks").has_value());
+        CHECK(v3b.find("preset-tempo-climbs-3x6").has_value());
+        CHECK(v3b.find("preset-power-climbs").has_value());
+        CHECK(!v3b.find("preset-sprint").has_value());
+        CHECK(!v3b.find("preset-rolling-hills").has_value());
+        CHECK(!v3b.find("preset-vo2-4x4").has_value());
+        auto mountain_after = v3b.find("preset-mountain-updown");
+        CHECK(mountain_after.has_value());
+        if (mountain_after) CHECK(mountain_after->name == "My Mountain");
+        // Removing a v3 preset after migration also sticks on later loads.
+        CHECK(v3b.remove("preset-mountain-updown"));
+        caferide::WorkoutStore v3c(v3_path.string());
+        v3c.load();
+        CHECK_EQ(v3c.all().size(), 6);
+        CHECK(!v3c.find("preset-mountain-updown").has_value());
+        CHECK(!v3c.find("preset-twin-peaks").has_value());
+        CHECK(v3c.find("preset-power-climbs").has_value());
+    }
+
+    // Current v4 files are never re-seeded: deleted or edited v4 presets and
+    // custom rows survive untouched and the V|4 header is kept.
+    {
+        const fs::path v4_path = dir / "v4";
+        {
+            std::ofstream out(v4_path);
+            out << "V|4\n";
+            out << "W|w11|My v4 Ride|0|1|\n";
+            out << "S2|300|100|100|85|0|0|0|Spin\n";
+            out << "W|preset-power-climbs|Power Climbs|8|2|Rider kept power climbs\n";
+            out << "S2|180|0|0|78|1|300|600|Gradient pitch\n";
+        }
+        caferide::WorkoutStore v4(v4_path.string());
+        v4.load();
+        CHECK_EQ(v4.all().size(), 2);
+        CHECK(v4.find("w11").has_value());
+        CHECK(!v4.find("preset-warmup").has_value());
+        CHECK(!v4.find("preset-twin-peaks").has_value());
+        auto kept = v4.find("preset-power-climbs");
+        CHECK(kept.has_value());
+        if (kept) {
+            CHECK(kept->description == "Rider kept power climbs");
+            CHECK_EQ(kept->steps.size(), 1);
+        }
+        {
+            std::ifstream check_in(v4_path);
+            std::string first;
+            std::getline(check_in, first);
+            CHECK(first == "V|4");
+        }
     }
 
     std::error_code ec;

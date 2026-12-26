@@ -57,7 +57,7 @@ function simStep(durationS: number): WorkoutStep {
   };
 }
 
-// ---- 33-preset catalog mirror (names, order, section per preset) ------------
+// ---- 38-preset catalog mirror (names, order, section per preset) ------------
 // Mirrors the seeded catalog in server/src/workout_store.cpp and the empty
 // step placeholders are fine here: selection/search use names, labels and
 // taxonomy, while difficulty/FTP behavior is covered by the synthetic library.
@@ -113,6 +113,11 @@ const PRESET_ROWS: readonly PresetRow[] = [
     WORKOUT_CATEGORY_CLIMB,
     "climb-summit",
   ],
+  ["preset-twin-peaks", "Twin Peaks", WORKOUT_CATEGORY_CLIMB, "climb-summit"],
+  ["preset-tempo-climbs-3x6", "Tempo Climbs 3x6", WORKOUT_CATEGORY_CLIMB, "climb-hills"],
+  ["preset-rolling-descents", "Rolling Descents", WORKOUT_CATEGORY_CLIMB, "climb-hills"],
+  ["preset-staircase-summit", "Staircase Summit", WORKOUT_CATEGORY_CLIMB, "climb-summit"],
+  ["preset-power-climbs", "Power Climbs", WORKOUT_CATEGORY_CLIMB, "climb-summit"],
 ];
 
 const PRESET_LIBRARY: Workout[] = PRESET_ROWS.map(([id, name, category]) => ({
@@ -244,7 +249,7 @@ function sectionCounts(
 }
 
 describe("Explorer default view and sidebar overview", () => {
-  it("defaults to Sweet Spot / Classic Blocks with the 33-preset sidebar counts (mockup parity)", () => {
+  it("defaults to Sweet Spot / Classic Blocks with the 38-preset sidebar counts (mockup parity)", () => {
     const view = selectWorkoutExplorer(PRESET_LIBRARY, createDefaultExplorerState());
     expect(DEFAULT_EXPLORER_SECTION_ID).toBe("sweet-spot-classic");
     expect(view.state).toEqual({
@@ -261,8 +266,8 @@ describe("Explorer default view and sidebar overview", () => {
       "Sweet Spot Staircase",
     ]);
     expect(view.section.count).toBe(3);
-    expect(view.total).toBe(33);
-    expect(view.shown).toBe(33);
+    expect(view.total).toBe(38);
+    expect(view.shown).toBe(38);
     expect(view.activeFilters).toBe(0);
     expect(view.hasQuery).toBe(false);
     expect(view.ftpW).toBe(200);
@@ -276,7 +281,7 @@ describe("Explorer default view and sidebar overview", () => {
       ["threshold", 5],
       ["vo2-max", 4],
       ["sprint", 4],
-      ["climb", 5],
+      ["climb", 10],
       ["mixed", 1],
       ["warmup", 2],
       ["general", 0],
@@ -287,7 +292,7 @@ describe("Explorer default view and sidebar overview", () => {
     // All 15 taxonomy sections stay visible (empty ones included) and sum up.
     const allSections = view.categories.flatMap((entry) => entry.sections);
     expect(allSections).toHaveLength(WORKOUT_SUBCATEGORIES.length);
-    expect(allSections.reduce((sum, section) => sum + section.count, 0)).toBe(33);
+    expect(allSections.reduce((sum, section) => sum + section.count, 0)).toBe(38);
 
     expect(sectionCounts(view, "sweet-spot")).toEqual([
       ["sweet-spot-classic", 3],
@@ -302,8 +307,8 @@ describe("Explorer default view and sidebar overview", () => {
       ["vo2-micro", 2],
     ]);
     expect(sectionCounts(view, "climb")).toEqual([
-      ["climb-hills", 2],
-      ["climb-summit", 3],
+      ["climb-hills", 4],
+      ["climb-summit", 6],
     ]);
     expect(sectionCounts(view, "general")).toEqual([["general-custom", 0]]);
     // Classic Blocks excludes the Over-Under preset.
@@ -315,9 +320,9 @@ describe("Explorer default view and sidebar overview", () => {
 
   it("difficulty option counts default to All / Easy / Moderate / Hard / Extreme at the rider FTP", () => {
     const view = selectWorkoutExplorer(PRESET_LIBRARY, createDefaultExplorerState());
-    expect(view.difficultyAllCount).toBe(33);
+    expect(view.difficultyAllCount).toBe(38);
     const total = Object.values(view.difficultyCounts).reduce((sum, count) => sum + count, 0);
-    expect(total).toBe(33);
+    expect(total).toBe(38);
     expect(Object.keys(view.difficultyCounts).map(Number)).toEqual([
       WORKOUT_DIFFICULTY_EASY,
       WORKOUT_DIFFICULTY_MODERATE,
@@ -427,7 +432,7 @@ describe("Explorer search", () => {
     ]);
     expect(threshold.section.count).toBe(4);
     expect(threshold.shown).toBe(5);
-    expect(threshold.total).toBe(33);
+    expect(threshold.total).toBe(38);
     expect(threshold.hasQuery).toBe(true);
     expect(threshold.state.sectionId).toBe("threshold-classic");
     expect(categoryCounts(threshold)).toEqual([
@@ -471,7 +476,12 @@ describe("Explorer search", () => {
     );
     expect(explicit.category.category.key).toBe("climb");
     expect(explicit.section.subcategory.id).toBe("climb-hills");
-    expect(explicit.workouts.map((w) => w.name)).toEqual(["Rolling Hills", "Hill Repeats"]);
+    expect(explicit.workouts.map((w) => w.name)).toEqual([
+      "Rolling Hills",
+      "Hill Repeats",
+      "Tempo Climbs 3x6",
+      "Rolling Descents",
+    ]);
 
     // Searching "vo2" jumps to the first section of VO2 Max (Classic Intervals).
     const vo2 = selectWorkoutExplorer(PRESET_LIBRARY, state({ query: "VO2" }));
@@ -521,7 +531,7 @@ describe("Explorer search", () => {
       state({ query: "  --- ", sectionId: "mixed-race" }),
     );
     expect(view.hasQuery).toBe(false);
-    expect(view.shown).toBe(33);
+    expect(view.shown).toBe(38);
     expect(view.section.subcategory.id).toBe("mixed-race");
     expect(view.workouts.map((w) => w.name)).toEqual(["Mixed Race Sim"]);
   });
@@ -585,7 +595,7 @@ describe("Explorer selection resolution", () => {
     const mixed = selectWorkoutExplorer(PRESET_LIBRARY, state({ query: "mixed" }));
     expect(mixed.category.category.key).toBe("climb");
     expect(mixed.section.subcategory.id).toBe("climb-summit");
-    expect(mixed.shown).toBe(4);
+    expect(mixed.shown).toBe(7);
   });
 
   it("shows Custom workouts when the Custom category is selected", () => {

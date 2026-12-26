@@ -1,7 +1,7 @@
 // Persisted workout library (~/.caferide/workouts).
 //
 // Simple line-based text format (no JSON dependency):
-//   V|<seed-version>                                          (3 = variety catalog)
+//   V|<seed-version>                                          (4 = gradient climb catalog)
 //   W|<id>|<name>|<category>|<difficulty>|<description>
 //   S|<duration_s>|<start_w>|<end_w>|<cadence>|<label>          (legacy, ERG)
 //   S2|<duration_s>|<start_w>|<end_w>|<cadence>|<mode>|<start_grade>|<end_grade>|<label>
@@ -11,10 +11,11 @@
 // General / Moderate / no description; old readers ignore the extra fields.
 // On first run (no file yet) the library is seeded with the full preset catalog
 // covering every training category. Migration on load is version-aware: v1
-// files (3 starter presets, no V line) gain v2 + v3 presets (deleted starter
-// presets stay deleted), v2 files (18 presets) gain only v3 presets (deleted
-// v2 presets stay deleted), and v3 files are left untouched. Custom workouts,
-// edits and deletions are always preserved.
+// files (3 starter presets, no V line) gain v2 + v3 + v4 presets (deleted
+// starter presets stay deleted), v2 files (18 presets) gain v3 + v4 presets
+// (deleted v2 presets stay deleted), v3 files (33 presets) gain only the five
+// v4 gradient presets (deleted v2/v3 presets stay deleted), and v4 files are
+// left untouched. Custom workouts, edits and deletions are always preserved.
 #pragma once
 
 #include "workout.hpp"

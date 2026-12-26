@@ -79,16 +79,19 @@ Workout preset(const char* id, const char* name, WorkoutCategory category,
 // original implicit library (the three starter presets: Warm Up, 2x10
 // Threshold, Sweet Spot) written before the broader sample catalog existed.
 // Version 2 added the first expanded classified sample catalog (18 presets).
-// Version 3 adds the variety catalog (longer ramps, micro-intervals, more SIM
-// and mixed sessions). Each catalog entry records the seed version that
-// introduced it, so migration is version-aware and only appends presets newer
-// than the file's seed version:
-//   v1 file -> gains v2 + v3 presets; untouched legacy v1 rows get missing
+// Version 3 added the variety catalog (longer ramps, micro-intervals, more SIM
+// and mixed sessions). Version 4 adds five more SIM-gradient climb sessions
+// (four SIM-only and one mixed ERG+SIM), bringing the catalog to 38 presets.
+// Each catalog entry records the seed version that introduced it, so migration
+// is version-aware and only appends presets newer than the file's seed version:
+//   v1 file -> gains v2 + v3 + v4 presets; untouched legacy v1 rows get missing
 //              classification metadata, deleted legacy presets stay deleted
-//   v2 file -> gains only v3 presets; deleted v2 presets stay deleted and
+//   v2 file -> gains v3 + v4 presets; deleted v2 presets stay deleted and
 //              existing names/steps/metadata are preserved
-//   v3 file -> no migration; deleted presets are never re-seeded
-constexpr int kWorkoutSeedVersion = 3;
+//   v3 file -> gains only v4 gradient presets; deleted v2/v3 presets stay
+//              deleted and edits/custom workouts are preserved
+//   v4 file -> no migration; deleted presets are never re-seeded
+constexpr int kWorkoutSeedVersion = 4;
 
 struct CatalogPreset {
     Workout workout;
@@ -614,6 +617,99 @@ std::vector<CatalogPreset> catalog() {
             std::move(steps)), 3);
     }
 
+    // =====================================================================
+    // Seed version 4 additions: more SIM-gradient climbs and mixed climbing.
+    // =====================================================================
+
+    // ---- Climb / gradient sessions (SIM-only and mixed ERG+SIM) ----
+    {
+        // Two sustained SIM climbs separated by a valley descent and easy spin.
+        std::vector<WorkoutStep> steps = {
+            S("Valley warm-up", 300, 0, 200, 85),
+            S("First peak", 660, 200, 900, 72),
+            S("Peak one crest", 180, 900, 300, 72),
+            S("Descent one", 360, 300, -450, 0),
+            S("Valley road", 300, -450, 100, 85),
+            S("Second peak", 720, 100, 1000, 70),
+            S("Summit crest", 240, 1000, 200, 70),
+            S("Descent two", 360, 200, -400, 0),
+            S("Valley run-in", 300, -400, 0, 85),
+        };
+        add(preset(
+            "preset-twin-peaks", "Twin Peaks", C::Climb, D::Hard,
+            "Two sustained SIM climbs peaking at 9-10% with a valley descent and spin between them - a long day with two summits.",
+            std::move(steps)), 4);
+    }
+
+    {
+        // 3 x 6 min moderate SIM tempo climbs with easy valley spins.
+        std::vector<WorkoutStep> steps = {S("Warm up road", 300, 0, 150, 85)};
+        const std::vector<WorkoutStep> climb_block = {
+            S("Tempo climb", 360, 350, 500, 82),
+            S("Valley spin", 180, 50, 50, 88),
+        };
+        append_repeated(steps, climb_block, 3);
+        steps.push_back(S("Cool down", 180, 0, 0, 85));
+        add(preset(
+            "preset-tempo-climbs-3x6", "Tempo Climbs 3x6", C::Climb, D::Moderate,
+            "Three six-minute SIM tempo climbs at 3.5-5% with easy valley spins - a steady climbing workout at a controlled effort.",
+            std::move(steps)), 4);
+    }
+
+    {
+        // 3 laps of a short kicker, crest, long negative descent and valley return.
+        std::vector<WorkoutStep> steps = {S("Warm up", 240, 0, 100, 85)};
+        const std::vector<WorkoutStep> lap_block = {
+            S("Kicker", 120, 200, 500, 80),
+            S("Crest", 60, 500, 0, 80),
+            S("Descent", 180, 0, -500, 0),
+            S("Valley return", 120, -500, 0, 88),
+        };
+        append_repeated(steps, lap_block, 3);
+        steps.push_back(S("Flat finish", 180, 0, 0, 85));
+        add(preset(
+            "preset-rolling-descents", "Rolling Descents", C::Climb, D::Moderate,
+            "Rolling SIM terrain with three short 2-5% kickers and long -5% descents - climb hard, then spin fast downhill.",
+            std::move(steps)), 4);
+    }
+
+    add(preset(
+        "preset-staircase-summit", "Staircase Summit", C::Climb, D::Hard,
+        "A stepped SIM summit: five five-minute steps climb from 2% to 10% with short valley recoveries, then a long descent.",
+        {
+            S("Warm up road", 300, 0, 200, 85),
+            S("Step 2%", 300, 200, 200, 82),
+            S("Recovery", 60, 50, 50, 88),
+            S("Step 4%", 300, 400, 400, 78),
+            S("Recovery", 60, 100, 100, 88),
+            S("Step 6%", 300, 600, 600, 74),
+            S("Recovery", 60, 150, 150, 88),
+            S("Step 8%", 300, 800, 800, 70),
+            S("Recovery", 60, 200, 200, 88),
+            S("Summit step", 300, 1000, 1000, 66),
+            S("Summit crest", 180, 1000, 300, 70),
+            S("Descent", 360, 300, -400, 0),
+            S("Valley road", 240, -400, 0, 85),
+        }), 4);
+
+    {
+        // 3 mixed blocks: SIM gradient pitch -> ERG torque -> steeper SIM pitch
+        // -> ERG tempo push -> easy spin.
+        std::vector<WorkoutStep> steps = {E("Warm up", 300, 100, 150, 85)};
+        for (int set = 0; set < 3; ++set) {
+            steps.push_back(S("Gradient pitch", 180, 300, 600, 78));
+            steps.push_back(E("Torque climb", 180, 180, 180, 60));
+            steps.push_back(S("Steep pitch", 150, 500, 800, 70));
+            steps.push_back(E("Tempo push", 180, 170, 170, 88));
+            steps.push_back(E("Easy spin", 120, 115, 115, 85));
+        }
+        steps.push_back(E("Cool down", 300, 115, 80, 80));
+        add(preset(
+            "preset-power-climbs", "Power Climbs", C::Climb, D::Hard,
+            "Three mixed ERG and SIM blocks pairing gradient pitches with torque and tempo pushes - a strength-focused climb.",
+            std::move(steps)), 4);
+    }
+
     return out;
 }
 
@@ -749,7 +845,7 @@ void WorkoutStore::load() {
             }
             if (!present) workouts_.push_back(builtin);
         }
-        save(); // persists the current V|3 marker so migration runs only once
+        save(); // persists the current V|4 marker so migration runs only once
     }
 
     // Avoid colliding with an existing "wN" id on the next create().

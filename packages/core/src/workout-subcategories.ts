@@ -117,7 +117,7 @@ export const WORKOUT_SUBCATEGORIES: readonly WorkoutSubcategoryInfo[] = [
     id: "climb-hills",
     category: WORKOUT_CATEGORY_CLIMB,
     label: "Hills & Repeats",
-    blurb: "Rolling SIM hills and short steep hill repeats",
+    blurb: "Rolling SIM hills, tempo climbs and short steep hill repeats",
   },
   {
     id: "climb-summit",
@@ -164,7 +164,7 @@ export function subcategoriesForCategory(categoryId: number): WorkoutSubcategory
 }
 
 // Stable preset id -> section id. Mirrors the seeds in
-// server/src/workout_store.cpp (seed version 3, 33 presets); tests assert every
+// server/src/workout_store.cpp (seed version 4, 38 presets); tests assert every
 // preset maps explicitly. The mapped section is only used when it still
 // belongs to the workout's current category, so re-categorising an edited
 // preset falls through to the structural rules instead of leaking into the
@@ -204,9 +204,14 @@ export const PRESET_SUBCATEGORY_IDS: Readonly<Record<string, string>> = {
 
   "preset-rolling-hills": "climb-hills",
   "preset-hill-repeats": "climb-hills",
+  "preset-tempo-climbs-3x6": "climb-hills",
+  "preset-rolling-descents": "climb-hills",
   "preset-alpine-climb": "climb-summit",
   "preset-mountain-updown": "climb-summit",
   "preset-low-cadence-grind": "climb-summit",
+  "preset-twin-peaks": "climb-summit",
+  "preset-staircase-summit": "climb-summit",
+  "preset-power-climbs": "climb-summit",
 
   "preset-mixed-race": "mixed-race",
   "preset-warmup": "warmup-all",

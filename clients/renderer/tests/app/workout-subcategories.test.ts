@@ -80,7 +80,7 @@ interface PresetFixture {
   subcategory: string;
 }
 
-// Mirrors the 33 built-in presets in server/src/workout_store.cpp (seed v3).
+// Mirrors the 38 built-in presets in server/src/workout_store.cpp (seed v4).
 const PRESET_FIXTURES: readonly PresetFixture[] = [
   { id: "preset-warmup", category: WORKOUT_CATEGORY_WARMUP, subcategory: "warmup-all" },
   { id: "preset-opener", category: WORKOUT_CATEGORY_WARMUP, subcategory: "warmup-all" },
@@ -186,6 +186,23 @@ const PRESET_FIXTURES: readonly PresetFixture[] = [
     category: WORKOUT_CATEGORY_CLIMB,
     subcategory: "climb-summit",
   },
+  { id: "preset-twin-peaks", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-summit" },
+  {
+    id: "preset-tempo-climbs-3x6",
+    category: WORKOUT_CATEGORY_CLIMB,
+    subcategory: "climb-hills",
+  },
+  {
+    id: "preset-rolling-descents",
+    category: WORKOUT_CATEGORY_CLIMB,
+    subcategory: "climb-hills",
+  },
+  {
+    id: "preset-staircase-summit",
+    category: WORKOUT_CATEGORY_CLIMB,
+    subcategory: "climb-summit",
+  },
+  { id: "preset-power-climbs", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-summit" },
 
   { id: "preset-mixed-race", category: WORKOUT_CATEGORY_MIXED, subcategory: "mixed-race" },
 ];
@@ -283,10 +300,10 @@ describe("pruned workout section catalog", () => {
     ]);
   });
 
-  it("maps all 33 built-in presets explicitly to the pruned sections", () => {
-    expect(PRESET_FIXTURES).toHaveLength(33);
-    expect(Object.keys(PRESET_SUBCATEGORY_IDS)).toHaveLength(33);
-    expect(new Set(PRESET_FIXTURES.map((f) => f.id)).size).toBe(33);
+  it("maps all 38 built-in presets explicitly to the pruned sections", () => {
+    expect(PRESET_FIXTURES).toHaveLength(38);
+    expect(Object.keys(PRESET_SUBCATEGORY_IDS)).toHaveLength(38);
+    expect(new Set(PRESET_FIXTURES.map((f) => f.id)).size).toBe(38);
     for (const fixture of PRESET_FIXTURES) {
       const workout = presetWorkout(fixture);
       const sub = workoutSubcategory(workout);
@@ -295,14 +312,14 @@ describe("pruned workout section catalog", () => {
       expect(sub.label.length, fixture.id).toBeGreaterThan(0);
       expect(PRESET_SUBCATEGORY_IDS[fixture.id], fixture.id).toBe(fixture.subcategory);
     }
-    // The id map has no stale entries beyond the 33 catalog presets.
+    // The id map has no stale entries beyond the 38 catalog presets.
     const knownIds = new Set(PRESET_FIXTURES.map((f) => f.id));
     for (const mappedId of Object.keys(PRESET_SUBCATEGORY_IDS)) {
       expect(knownIds.has(mappedId)).toBe(true);
     }
   });
 
-  it("groups the 33 presets into 15 ordered sections across the ten categories", () => {
+  it("groups the 38 presets into 15 ordered sections across the ten categories", () => {
     const groups = groupWorkouts(PRESET_LIBRARY);
     expect(subgroupSummary(groups)).toEqual([
       {
@@ -345,8 +362,8 @@ describe("pruned workout section catalog", () => {
       {
         category: "climb",
         subgroups: [
-          ["climb-hills", "Hills & Repeats", 2],
-          ["climb-summit", "Summit & Mixed", 3],
+          ["climb-hills", "Hills & Repeats", 4],
+          ["climb-summit", "Summit & Mixed", 6],
         ],
       },
       {
@@ -395,11 +412,16 @@ describe("pruned workout section catalog", () => {
     expect(idsFor("climb", "climb-hills")).toEqual([
       "preset-rolling-hills",
       "preset-hill-repeats",
+      "preset-tempo-climbs-3x6",
+      "preset-rolling-descents",
     ]);
     expect(idsFor("climb", "climb-summit")).toEqual([
       "preset-alpine-climb",
       "preset-mountain-updown",
       "preset-low-cadence-grind",
+      "preset-twin-peaks",
+      "preset-staircase-summit",
+      "preset-power-climbs",
     ]);
 
     // Subgroup contents preserve library order and add up to the flat group.
