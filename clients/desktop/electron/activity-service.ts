@@ -15,6 +15,7 @@ import {
   isLocalStoreValidationError,
   openLocalActivityStore,
   resolveLocalDbPath,
+  type ActivityViewer,
   type LocalActivityStore,
 } from "./local-store";
 
@@ -23,14 +24,26 @@ const UNAVAILABLE_MESSAGE = "Ride history storage is unavailable.";
 export class ActivityService {
   private store: LocalActivityStore | null = null;
   private openFailureLogged = false;
+  // Main-process account scope: null = signed out (local recordings only),
+  // uuid = signed in as that account. Updated synchronously from auth changes
+  // so History/stats never show another account's rides or cloud cache.
+  private viewerUserId: string | null = null;
 
   constructor(private readonly dbPath: string = resolveLocalDbPath()) {}
+
+  setViewer(userId: string | null): void {
+    this.viewerUserId = typeof userId === "string" && userId.length > 0 ? userId : null;
+  }
+
+  getViewer(): ActivityViewer {
+    return { userId: this.viewerUserId };
+  }
 
   record(payload: unknown): ActivityRecordResult {
     const store = this.ensureStore();
     if (!store) return this.unavailable();
     try {
-      const result = store.recordActivity(payload);
+      const result = store.recordActivity(payload, { userId: this.viewerUserId });
       return { ok: true, activity: result.activity, created: result.created };
     } catch (error) {
       return this.storageFailure(error);
@@ -43,8 +56,9 @@ export class ActivityService {
     try {
       const normalized = normalizeActivityListQuery(query);
       if (!normalized.ok) return this.invalid(normalized.error);
-      const activities = store.listActivities(normalized.value);
-      return { ok: true, activities, total: store.countActivities() };
+      const viewer = this.getViewer();
+      const activities = store.listActivities(normalized.value, viewer);
+      return { ok: true, activities, total: store.countActivities(viewer) };
     } catch (error) {
       return this.storageFailure(error);
     }
@@ -57,7 +71,7 @@ export class ActivityService {
     const store = this.ensureStore();
     if (!store) return this.unavailable();
     try {
-      return { ok: true, activity: store.getActivity(id) };
+      return { ok: true, activity: store.getActivity(id, this.getViewer()) };
     } catch (error) {
       return this.storageFailure(error);
     }
@@ -67,7 +81,7 @@ export class ActivityService {
     const store = this.ensureStore();
     if (!store) return this.unavailable();
     try {
-      return { ok: true, stats: store.activityStats() };
+      return { ok: true, stats: store.activityStats(this.getViewer()) };
     } catch (error) {
       return this.storageFailure(error);
     }

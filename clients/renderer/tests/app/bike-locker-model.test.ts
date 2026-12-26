@@ -901,3 +901,30 @@ describe("ride list view models", () => {
     );
   });
 });
+
+describe("ride provenance for synced / cloud-downloaded copies", () => {
+  it("labels cloud cache copies and locally-synced rides without changing local-only rows", () => {
+    const saved = (activity: ReturnType<typeof makeFreeRide>): string | undefined =>
+      rideDetail(activity, "metric").provenance.find((p) => p.label === "Saved")?.value;
+
+    expect(saved(makeFreeRide("Brew Bay", localMs(2026, 12, 20, 9, 0)))).toBe("On this device");
+    expect(
+      saved(makeFreeRide("Brew Bay", localMs(2026, 12, 20, 9, 0), { uploadState: "synced" })),
+    ).toBe("On this device · synced to cloud");
+    expect(
+      saved(
+        makeFreeRide("Brew Bay", localMs(2026, 12, 20, 9, 0), {
+          uploadState: "synced",
+          origin: "cloud",
+          userId: "11111111-1111-4111-8111-111111111111",
+        }),
+      ),
+    ).toBe("Synced from cloud");
+    // Local pending/failed/local-only rows stay plain "On this device".
+    for (const state of ["pending", "failed", "local"] as const) {
+      expect(
+        saved(makeFreeRide("Brew Bay", localMs(2026, 12, 20, 9, 0), { uploadState: state })),
+      ).toBe("On this device");
+    }
+  });
+});

@@ -23,6 +23,7 @@ import {
   type SyncOperation,
   type SyncQueueEntry,
 } from "./activity-contract";
+import { decideActivityMerge, type MappedCloudActivity } from "./sync-mapping";
 
 type SqliteValue = string | number | bigint | null | Uint8Array;
 
@@ -222,6 +223,22 @@ export const LOCAL_MIGRATIONS: readonly LocalMigration[] = [
       CREATE INDEX idx_sync_queue_due ON sync_queue (next_attempt_at, id);
     `,
   },
+  {
+    version: 2,
+    name: "sync_metadata",
+    sql: `
+      ALTER TABLE activities ADD COLUMN origin TEXT NOT NULL DEFAULT 'local'
+        CHECK (origin IN ('local', 'cloud'));
+      ALTER TABLE activities ADD COLUMN cloud_updated_at TEXT NULL;
+      ALTER TABLE activities ADD COLUMN synced_at TEXT NULL;
+      ALTER TABLE activities ADD COLUMN claimed_at TEXT NULL;
+
+      CREATE INDEX idx_activities_user_upload
+        ON activities (user_id, upload_state)
+        WHERE deleted_at IS NULL;
+      CREATE INDEX idx_activities_origin ON activities (origin);
+    `,
+  },
 ];
 
 export const LATEST_LOCAL_SCHEMA_VERSION =
@@ -302,11 +319,46 @@ const ACTIVITY_COLUMNS = `id, user_id, started_at, ended_at, duration_s, distanc
   elevation_gain_m, avg_power_w, max_power_w, avg_hr_bpm, max_hr_bpm,
   avg_cadence_rpm, max_cadence_rpm, avg_speed_mps, max_speed_mps, calories,
   tss_load, workout_id, workout_name, route_id, route_name, gear_id, source,
-  is_historic, summary_json, upload_state, created_at, updated_at, deleted_at`;
+  is_historic, summary_json, upload_state, created_at, updated_at, deleted_at,
+  origin, cloud_updated_at, synced_at, claimed_at`;
+
+const ACTIVITY_COLUMN_LIST = ACTIVITY_COLUMNS.split(",").map((column) => column.trim());
+const INSERT_PLACEHOLDERS = ACTIVITY_COLUMN_LIST.map(() => "?").join(", ");
 
 const INSERT_ACTIVITY_SQL = `
   INSERT INTO activities (${ACTIVITY_COLUMNS})
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  VALUES (${INSERT_PLACEHOLDERS})
+`;
+
+// Merged cloud rows are written in full (cloud-only inserts / newer updates).
+const UPDATE_MERGED_ACTIVITY_SQL = `
+  UPDATE activities SET
+    started_at = ?,
+    ended_at = ?,
+    duration_s = ?,
+    distance_m = ?,
+    elevation_gain_m = ?,
+    avg_power_w = ?,
+    max_power_w = ?,
+    avg_hr_bpm = ?,
+    max_hr_bpm = ?,
+    avg_cadence_rpm = ?,
+    max_cadence_rpm = ?,
+    avg_speed_mps = ?,
+    max_speed_mps = ?,
+    calories = ?,
+    tss_load = ?,
+    workout_id = ?,
+    workout_name = ?,
+    route_id = ?,
+    route_name = ?,
+    gear_id = COALESCE(?, gear_id),
+    is_historic = ?,
+    summary_json = ?,
+    upload_state = 'synced',
+    cloud_updated_at = ?,
+    synced_at = ?
+  WHERE id = ? AND user_id = ? AND deleted_at IS NULL
 `;
 
 const UPDATE_ACTIVITY_SQL = `
@@ -389,6 +441,12 @@ function asUploadState(value: unknown): ActivityUploadState {
     : DEFAULT_UPLOAD_STATE;
 }
 
+function requireUuid(value: string, field: string): string {
+  const normalized = normalizeUuid(value);
+  if (!normalized) throw new LocalStoreValidationError(`${field} must be a UUID.`);
+  return normalized;
+}
+
 function mapActivityRow(row: Record<string, unknown>): LocalActivity {
   return {
     id: asString(row.id),
@@ -417,6 +475,10 @@ function mapActivityRow(row: Record<string, unknown>): LocalActivity {
     isHistoric: asNumber(row.is_historic) === 1,
     summary: parseJsonObject(row.summary_json),
     uploadState: asUploadState(row.upload_state),
+    origin: row.origin === "cloud" ? "cloud" : "local",
+    cloudUpdatedAt: asOptionalString(row.cloud_updated_at),
+    syncedAt: asOptionalString(row.synced_at),
+    claimedAt: asOptionalString(row.claimed_at),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
     deletedAt: asOptionalString(row.deleted_at),
@@ -456,9 +518,71 @@ function mapSyncQueueRow(row: Record<string, unknown>): SyncQueueEntry {
   };
 }
 
+interface ActivityScopeSql {
+  where: string;
+  params: SqliteValue[];
+}
+
+function activityScope(viewer: ActivityViewer | undefined): ActivityScopeSql {
+  if (!viewer) return { where: "deleted_at IS NULL", params: [] };
+  const owner = viewer.userId === null ? null : normalizeUuid(viewer.userId);
+  if (!owner) {
+    // Signed out (or a malformed viewer): only rides recorded on this device;
+    // cloud-downloaded cache copies belonging to accounts stay hidden.
+    return { where: "deleted_at IS NULL AND origin = 'local'", params: [] };
+  }
+  return { where: "deleted_at IS NULL AND user_id = ?", params: [owner] };
+}
+
 export interface RecordActivityOptions {
   // Main-process default is `pending` (queued for future cloud sync).
   uploadState?: ActivityUploadState;
+  // Signed-in owner injecting main-process scope; renderer payloads cannot set
+  // this. Omitted/null records a guest ride (claimed at the next sign-in).
+  userId?: string | null;
+}
+
+// Viewer scope for History/stats reads:
+//   undefined        — unscoped (sync worker / tests)
+//   { userId: null } — signed out: local recordings on this device only; cloud
+//                      cache copies belonging to accounts are hidden
+//   { userId: uuid } — signed in: only rows owned by that account
+export interface ActivityViewer {
+  userId: string | null;
+}
+
+export interface SyncCounts {
+  pending: number;
+  failed: number;
+}
+
+export interface DueUpload {
+  activity: LocalActivity;
+  attempts: number;
+}
+
+export interface NextPendingUpload {
+  pending: number;
+  immediate: boolean;
+  earliest: string | null;
+}
+
+export interface RecordUploadFailureInput {
+  userId: string;
+  activityId: string;
+  expectedUpdatedAt: string;
+  attempts: number;
+  nextAttemptAt: string | null;
+  lastError: string;
+  failed: boolean;
+  nowIso?: string;
+}
+
+export interface MergeCloudResult {
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
 }
 
 export interface RecordActivityResult {
@@ -511,6 +635,11 @@ export class LocalActivityStore {
     ) {
       throw new LocalStoreValidationError("uploadState is invalid.");
     }
+    let ownerId: string | null = null;
+    if (options.userId !== undefined && options.userId !== null) {
+      ownerId = normalizeUuid(options.userId);
+      if (!ownerId) throw new LocalStoreValidationError("userId must be a UUID or null.");
+    }
     const now = this.nowIso();
     const summaryJson = JSON.stringify(activity.summary ?? {});
 
@@ -525,7 +654,7 @@ export class LocalActivityStore {
           .prepare(INSERT_ACTIVITY_SQL)
           .run(
             activity.id,
-            null,
+            ownerId,
             activity.startedAt,
             activity.endedAt,
             activity.durationS,
@@ -552,6 +681,10 @@ export class LocalActivityStore {
             uploadState,
             now,
             now,
+            null,
+            "local",
+            null,
+            null,
             null,
           );
       } else {
@@ -613,43 +746,47 @@ export class LocalActivityStore {
     }
   }
 
-  listActivities(query: ActivityListQuery = {}): LocalActivity[] {
+  listActivities(query: ActivityListQuery = {}, viewer?: ActivityViewer): LocalActivity[] {
     const normalized = normalizeActivityListQuery(query);
     if (!normalized.ok) throw new LocalStoreValidationError(normalized.error);
     const { limit, offset } = normalized.value;
+    const scope = activityScope(viewer);
     const rows = this.db
       .prepare(
         `SELECT ${ACTIVITY_COLUMNS}
          FROM activities
-         WHERE deleted_at IS NULL
+         WHERE ${scope.where}
          ORDER BY started_at DESC, created_at DESC, id DESC
          LIMIT ? OFFSET ?`,
       )
-      .all(limit, offset);
+      .all(...scope.params, limit, offset);
     return rows.map(mapActivityRow);
   }
 
-  countActivities(): number {
+  countActivities(viewer?: ActivityViewer): number {
+    const scope = activityScope(viewer);
     const row = this.db
-      .prepare("SELECT COUNT(*) AS count FROM activities WHERE deleted_at IS NULL")
-      .get();
+      .prepare(`SELECT COUNT(*) AS count FROM activities WHERE ${scope.where}`)
+      .get(...scope.params);
     return row ? asNumber(row.count) : 0;
   }
 
-  getActivity(id: string): LocalActivity | null {
+  getActivity(id: string, viewer?: ActivityViewer): LocalActivity | null {
     const normalizedId = normalizeUuid(id);
     if (!normalizedId) return null;
+    const scope = activityScope(viewer);
     const row = this.db
       .prepare(
         `SELECT ${ACTIVITY_COLUMNS}
          FROM activities
-         WHERE id = ? AND deleted_at IS NULL`,
+         WHERE id = ? AND ${scope.where}`,
       )
-      .get(normalizedId);
+      .get(normalizedId, ...scope.params);
     return row ? mapActivityRow(row) : null;
   }
 
-  activityStats(): ActivityStats {
+  activityStats(viewer?: ActivityViewer): ActivityStats {
+    const scope = activityScope(viewer);
     const row = this.db
       .prepare(
         `SELECT
@@ -669,9 +806,9 @@ export class LocalActivityStore {
            SUM(calories) AS total_calories,
            SUM(tss_load) AS total_tss_load
          FROM activities
-         WHERE deleted_at IS NULL`,
+         WHERE ${scope.where}`,
       )
-      .get();
+      .get(...scope.params);
     if (!row) {
       return {
         activityCount: 0,
@@ -805,6 +942,483 @@ export class LocalActivityStore {
       )
       .all();
     return rows.map(mapSyncQueueRow);
+  }
+
+  // ---- Cloud sync support (Step 5) -----------------------------------------
+
+  // Claims every unowned guest ride (user_id NULL) for the signed-in account:
+  // pins user_id + claimed_at and makes sure pending rows have one upsert queue
+  // entry. Already-owned rows, cloud cache rows and other accounts' rides are
+  // never touched. Returns the claimed activity ids.
+  claimGuestActivitiesForUser(
+    userId: string,
+    claimedAt: string = this.nowIso(),
+  ): string[] {
+    const owner = requireUuid(userId, "userId");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const rows = this.db
+        .prepare(
+          "SELECT id FROM activities WHERE user_id IS NULL AND deleted_at IS NULL ORDER BY id ASC",
+        )
+        .all();
+      const ids = rows.map((row) => asString(row.id));
+      if (ids.length > 0) {
+        this.db
+          .prepare(
+            "UPDATE activities SET user_id = ?, claimed_at = ? WHERE user_id IS NULL AND deleted_at IS NULL",
+          )
+          .run(owner, claimedAt);
+        const ensureQueue = this.db.prepare(
+          `INSERT INTO sync_queue
+             (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
+           VALUES ('activity', ?, 'upsert', '{}', 0, NULL, NULL, ?)
+           ON CONFLICT(entity_type, entity_id, operation) DO NOTHING`,
+        );
+        for (const id of ids) {
+          const row = this.db
+            .prepare("SELECT upload_state FROM activities WHERE id = ?")
+            .get(id);
+          if (row && asString(row.upload_state) === "pending") {
+            ensureQueue.run(id, claimedAt);
+          }
+        }
+      }
+      this.db.exec("COMMIT");
+      return ids;
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  syncCountsForUser(userId: string): SyncCounts {
+    const owner = requireUuid(userId, "userId");
+    const row = this.db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN upload_state = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
+           COALESCE(SUM(CASE WHEN upload_state = 'failed' THEN 1 ELSE 0 END), 0) AS failed
+         FROM activities
+         WHERE user_id = ? AND deleted_at IS NULL`,
+      )
+      .get(owner);
+    return { pending: row ? asNumber(row.pending) : 0, failed: row ? asNumber(row.failed) : 0 };
+  }
+
+  // Guest rides that will be claimed + uploaded at the next sign-in.
+  syncCountsForGuest(): SyncCounts {
+    const row = this.db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN upload_state = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
+           COALESCE(SUM(CASE WHEN upload_state = 'failed' THEN 1 ELSE 0 END), 0) AS failed
+         FROM activities
+         WHERE user_id IS NULL AND deleted_at IS NULL AND origin = 'local'`,
+      )
+      .get();
+    return { pending: row ? asNumber(row.pending) : 0, failed: row ? asNumber(row.failed) : 0 };
+  }
+
+  latestSyncedAt(userId: string): string | null {
+    const owner = requireUuid(userId, "userId");
+    const row = this.db
+      .prepare(
+        `SELECT MAX(synced_at) AS at FROM activities
+         WHERE user_id = ? AND deleted_at IS NULL AND synced_at IS NOT NULL`,
+      )
+      .get(owner);
+    return row ? asOptionalString(row.at) : null;
+  }
+
+  // Queue rows due for upload for one owner: pending rides whose queue entry is
+  // missing, has no next_attempt_at, or whose backoff has elapsed. `local`,
+  // `synced`, `failed`, deleted and other accounts' rows are never returned.
+  listDueUploads(userId: string, nowIso: string, limit: number): DueUpload[] {
+    const owner = requireUuid(userId, "userId");
+    const nowMs = Date.parse(nowIso);
+    const now = Number.isFinite(nowMs) ? new Date(nowMs).toISOString() : nowIso;
+    const capped = Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 1));
+    const rows = this.db
+      .prepare(
+        `SELECT a.id AS id, COALESCE(q.attempts, 0) AS attempts
+         FROM activities a
+         LEFT JOIN sync_queue q
+           ON q.entity_type = 'activity' AND q.entity_id = a.id AND q.operation = 'upsert'
+         WHERE a.user_id = ? AND a.deleted_at IS NULL AND a.upload_state = 'pending'
+           AND (q.id IS NULL OR q.next_attempt_at IS NULL OR q.next_attempt_at <= ?)
+         ORDER BY a.started_at ASC, a.id ASC
+         LIMIT ?`,
+      )
+      .all(owner, now, capped);
+    const due: DueUpload[] = [];
+    for (const row of rows) {
+      const activity = this.getActivity(asString(row.id));
+      if (activity) due.push({ activity, attempts: asNumber(row.attempts) });
+    }
+    return due;
+  }
+
+  nextPendingUpload(userId: string): NextPendingUpload {
+    const owner = requireUuid(userId, "userId");
+    const row = this.db
+      .prepare(
+        `SELECT
+           COUNT(*) AS pending,
+           COALESCE(SUM(CASE WHEN q.id IS NULL OR q.next_attempt_at IS NULL THEN 1 ELSE 0 END), 0)
+             AS immediate_count,
+           MIN(CASE WHEN q.id IS NOT NULL AND q.next_attempt_at IS NOT NULL
+                    THEN q.next_attempt_at END) AS earliest
+         FROM activities a
+         LEFT JOIN sync_queue q
+           ON q.entity_type = 'activity' AND q.entity_id = a.id AND q.operation = 'upsert'
+         WHERE a.user_id = ? AND a.deleted_at IS NULL AND a.upload_state = 'pending'`,
+      )
+      .get(owner);
+    const pending = row ? asNumber(row.pending) : 0;
+    const immediate = row ? asNumber(row.immediate_count) > 0 : false;
+    return {
+      pending,
+      immediate,
+      earliest: row ? asOptionalString(row.earliest) : null,
+    };
+  }
+
+  // Marks a ride synced only while it is still the exact local version that
+  // was uploaded (guards against a re-record while the upload was in flight).
+  completeActivityUpload(
+    userId: string,
+    activityId: string,
+    expectedUpdatedAt: string,
+    syncedAt: string,
+    cloudUpdatedAt: string | null,
+  ): boolean {
+    const owner = requireUuid(userId, "userId");
+    const id = requireUuid(activityId, "activityId");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare("SELECT user_id, upload_state, updated_at, deleted_at FROM activities WHERE id = ?")
+        .get(id);
+      if (!row) {
+        this.deleteActivityQueueRow(id);
+        this.db.exec("COMMIT");
+        return false;
+      }
+      if (asOptionalString(row.user_id) !== owner) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      const state = asString(row.upload_state);
+      if (asOptionalString(row.deleted_at) !== null) {
+        this.deleteActivityQueueRow(id);
+        this.db.exec("COMMIT");
+        return false;
+      }
+      if (state === "pending" && asString(row.updated_at) === expectedUpdatedAt) {
+        this.db
+          .prepare(
+            `UPDATE activities SET
+               upload_state = 'synced',
+               synced_at = ?,
+               cloud_updated_at = COALESCE(?, cloud_updated_at)
+             WHERE id = ? AND user_id = ?`,
+          )
+          .run(syncedAt, cloudUpdatedAt, id, owner);
+        this.deleteActivityQueueRow(id);
+        this.db.exec("COMMIT");
+        return true;
+      }
+      if (state === "pending") {
+        // Re-recorded while uploading: keep pending, reset retry budget and let
+        // the caller run another pass with the newer local version.
+        this.resetActivityQueueRow(id);
+        this.db.exec("COMMIT");
+        return false;
+      }
+      if (state === "synced" || state === "local") this.deleteActivityQueueRow(id);
+      this.db.exec("COMMIT");
+      return false;
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  recordUploadFailure(input: RecordUploadFailureInput): "recorded" | "superseded" | "ignored" {
+    const owner = requireUuid(input.userId, "userId");
+    const id = requireUuid(input.activityId, "activityId");
+    const now = input.nowIso ?? this.nowIso();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare("SELECT user_id, upload_state, updated_at, deleted_at FROM activities WHERE id = ?")
+        .get(id);
+      if (!row) {
+        this.deleteActivityQueueRow(id);
+        this.db.exec("COMMIT");
+        return "ignored";
+      }
+      if (asOptionalString(row.user_id) !== owner) {
+        this.db.exec("COMMIT");
+        return "ignored";
+      }
+      const state = asString(row.upload_state);
+      if (asOptionalString(row.deleted_at) !== null) {
+        this.deleteActivityQueueRow(id);
+        this.db.exec("COMMIT");
+        return "ignored";
+      }
+      if (state === "pending" && asString(row.updated_at) === input.expectedUpdatedAt) {
+        this.db
+          .prepare(
+            `INSERT INTO sync_queue
+               (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
+             VALUES ('activity', ?, 'upsert', '{}', ?, ?, ?, ?)
+             ON CONFLICT(entity_type, entity_id, operation) DO UPDATE SET
+               attempts = excluded.attempts,
+               next_attempt_at = excluded.next_attempt_at,
+               last_error = excluded.last_error`,
+          )
+          .run(id, Math.max(0, Math.floor(input.attempts)), input.nextAttemptAt, input.lastError, now);
+        if (input.failed) {
+          this.db
+            .prepare(
+              "UPDATE activities SET upload_state = 'failed' WHERE id = ? AND user_id = ? AND upload_state = 'pending'",
+            )
+            .run(id, owner);
+        }
+        this.db.exec("COMMIT");
+        return "recorded";
+      }
+      if (state === "pending") {
+        this.resetActivityQueueRow(id);
+        this.db.exec("COMMIT");
+        return "superseded";
+      }
+      this.db.exec("COMMIT");
+      return "ignored";
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  // Manual "Sync now": turns failed rides back into pending and clears the
+  // retry budget/backoff for every pending ride of this owner so they upload
+  // immediately. Returns how many failed rides were revived.
+  resetFailedUploadsForUser(userId: string, nowIso: string = this.nowIso()): number {
+    const owner = requireUuid(userId, "userId");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const revived = this.db
+        .prepare(
+          "UPDATE activities SET upload_state = 'pending' WHERE user_id = ? AND upload_state = 'failed' AND deleted_at IS NULL",
+        )
+        .run(owner);
+      this.db
+        .prepare(
+          `INSERT INTO sync_queue
+             (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
+           SELECT 'activity', a.id, 'upsert', '{}', 0, NULL, NULL, ?
+           FROM activities a
+           WHERE a.user_id = ? AND a.upload_state = 'pending' AND a.deleted_at IS NULL
+           ON CONFLICT(entity_type, entity_id, operation) DO NOTHING`,
+        )
+        .run(nowIso, owner);
+      this.db
+        .prepare(
+          `UPDATE sync_queue SET attempts = 0, next_attempt_at = NULL, last_error = NULL
+           WHERE entity_type = 'activity' AND operation = 'upsert'
+             AND entity_id IN (
+               SELECT id FROM activities
+               WHERE user_id = ? AND upload_state = 'pending' AND deleted_at IS NULL
+             )`,
+        )
+        .run(owner);
+      this.db.exec("COMMIT");
+      return revived.changes;
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  // Removes activity outbox rows that no longer correspond to an uploadable
+  // local ride (missing, soft-deleted, synced or deliberately local).
+  cleanupSyncQueue(): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM sync_queue
+         WHERE entity_type = 'activity' AND operation = 'upsert'
+           AND NOT EXISTS (
+             SELECT 1 FROM activities a
+             WHERE a.id = sync_queue.entity_id
+               AND a.deleted_at IS NULL
+               AND a.upload_state IN ('pending', 'failed')
+           )`,
+      )
+      .run();
+    return result.changes;
+  }
+
+  hasGear(id: string): boolean {
+    const normalized = normalizeUuid(id);
+    if (!normalized) return false;
+    const row = this.db.prepare("SELECT 1 AS found FROM gear WHERE id = ?").get(normalized);
+    return row !== undefined;
+  }
+
+  // Idempotent cloud -> local merge by UUID. See decideActivityMerge() for the
+  // rules. Never enqueues uploads and never touches other accounts' rows.
+  mergeCloudActivities(
+    userId: string,
+    incoming: readonly MappedCloudActivity[],
+    syncedAt: string = this.nowIso(),
+  ): MergeCloudResult {
+    const owner = requireUuid(userId, "userId");
+    const result: MergeCloudResult = { inserted: 0, updated: 0, unchanged: 0, skipped: 0 };
+    if (incoming.length === 0) return result;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const activity of incoming) {
+        const id = normalizeUuid(activity.id);
+        if (!id) {
+          result.skipped += 1;
+          continue;
+        }
+        const existingRow = this.db
+          .prepare(`SELECT ${ACTIVITY_COLUMNS} FROM activities WHERE id = ?`)
+          .get(id);
+        const existing = existingRow ? mapActivityRow(existingRow) : null;
+        const decision = decideActivityMerge(
+          existing
+            ? {
+                userId: existing.userId,
+                uploadState: existing.uploadState,
+                deletedAt: existing.deletedAt,
+                cloudUpdatedAt: existing.cloudUpdatedAt,
+              }
+            : null,
+          { cloudUpdatedAt: activity.cloudUpdatedAt },
+          owner,
+        );
+        if (decision.action === "skip") {
+          result.skipped += 1;
+          continue;
+        }
+        if (decision.action === "noop") {
+          result.unchanged += 1;
+          continue;
+        }
+        const gearId =
+          activity.gearId !== null && this.hasGear(activity.gearId) ? activity.gearId : null;
+        const summaryJson = JSON.stringify(activity.summary ?? {});
+        if (decision.action === "insert") {
+          this.db
+            .prepare(INSERT_ACTIVITY_SQL)
+            .run(
+              id,
+              owner,
+              activity.startedAt,
+              activity.endedAt,
+              activity.durationS,
+              activity.distanceM,
+              activity.elevationGainM,
+              activity.avgPowerW,
+              activity.maxPowerW,
+              activity.avgHrBpm,
+              activity.maxHrBpm,
+              activity.avgCadenceRpm,
+              activity.maxCadenceRpm,
+              activity.avgSpeedMps,
+              activity.maxSpeedMps,
+              activity.calories,
+              activity.tssLoad,
+              activity.workoutId,
+              activity.workoutName,
+              activity.routeId,
+              activity.routeName,
+              gearId,
+              ACTIVITY_SOURCE,
+              activity.isHistoric ? 1 : 0,
+              summaryJson,
+              "synced",
+              activity.createdAt,
+              activity.cloudUpdatedAt,
+              null,
+              "cloud",
+              activity.cloudUpdatedAt,
+              syncedAt,
+              null,
+            );
+          this.deleteActivityQueueRow(id);
+          result.inserted += 1;
+        } else {
+          this.db
+            .prepare(UPDATE_MERGED_ACTIVITY_SQL)
+            .run(
+              activity.startedAt,
+              activity.endedAt,
+              activity.durationS,
+              activity.distanceM,
+              activity.elevationGainM,
+              activity.avgPowerW,
+              activity.maxPowerW,
+              activity.avgHrBpm,
+              activity.maxHrBpm,
+              activity.avgCadenceRpm,
+              activity.maxCadenceRpm,
+              activity.avgSpeedMps,
+              activity.maxSpeedMps,
+              activity.calories,
+              activity.tssLoad,
+              activity.workoutId,
+              activity.workoutName,
+              activity.routeId,
+              activity.routeName,
+              gearId,
+              activity.isHistoric ? 1 : 0,
+              summaryJson,
+              activity.cloudUpdatedAt,
+              syncedAt,
+              id,
+              owner,
+            );
+          result.updated += 1;
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+    return result;
+  }
+
+  private rollbackQuietly(): void {
+    try {
+      this.db.exec("ROLLBACK");
+    } catch {
+      // Ignore rollback failures; keep the original error.
+    }
+  }
+
+  private deleteActivityQueueRow(activityId: string): void {
+    this.db
+      .prepare(
+        "DELETE FROM sync_queue WHERE entity_type = 'activity' AND entity_id = ? AND operation = 'upsert'",
+      )
+      .run(activityId);
+  }
+
+  private resetActivityQueueRow(activityId: string): void {
+    this.db
+      .prepare(
+        `UPDATE sync_queue SET attempts = 0, next_attempt_at = NULL, last_error = NULL
+         WHERE entity_type = 'activity' AND entity_id = ? AND operation = 'upsert'`,
+      )
+      .run(activityId);
   }
 
   private insertSyncQueueRow(entry: NormalizedSyncQueueInput): EnqueueSyncResult {

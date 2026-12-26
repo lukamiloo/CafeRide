@@ -8,7 +8,13 @@ import type {
   AuthState,
   CaferideAuthBridge,
 } from "../../../../desktop/electron/auth-contract";
+import type {
+  CaferideSyncBridge,
+  SyncStatus,
+} from "../../../../desktop/electron/sync-contract";
 import { localAuthBridge } from "../../app/auth-bridge";
+import { localSyncBridge } from "../../app/sync-bridge";
+import { accountSyncModel } from "./sync-model";
 import {
   EMPTY_ACCOUNT_ERRORS,
   accountDisplayName,
@@ -50,6 +56,7 @@ export class AccountView {
   readonly el: HTMLElement;
 
   private readonly bridge: CaferideAuthBridge | null;
+  private readonly syncBridge: CaferideSyncBridge | null;
   private readonly panels: Record<AccountPanel, HTMLElement>;
   private readonly unavailableCopyEl: HTMLElement;
   private readonly form: HTMLFormElement;
@@ -82,7 +89,15 @@ export class AccountView {
   private readonly profileErrorEl: HTMLElement;
   private readonly signOutBtn: HTMLButtonElement;
   private readonly signOutErrorEl: HTMLElement;
+  private readonly syncStatusEl: HTMLElement;
+  private readonly syncRowEl: HTMLElement;
+  private readonly syncDetailEl: HTMLElement;
+  private readonly syncBtn: HTMLButtonElement;
+  private readonly syncErrorEl: HTMLElement;
 
+  private syncStatus: SyncStatus | null = null;
+  private syncBusy = false;
+  private syncError: string | null = null;
   private state: AuthState | null = null;
   private mode: AccountMode = "sign_in";
   private busy: BusyKind | null = null;
@@ -177,7 +192,7 @@ export class AccountView {
             <button class="locker-btn" type="button" data-account-action="cancel">Cancel</button>
           </div>
 
-          <p class="account-footnote">Local rides stay on this device while cloud sync arrives in a later step. An account is optional — CafeRide keeps working offline without one.</p>
+          <p class="account-footnote">Sign in to back up your rides to your account. Without an account, rides and rider details stay on this device and CafeRide keeps working offline.</p>
         </form>
       </div>
 
@@ -210,11 +225,21 @@ export class AccountView {
               <dt>Rider profile</dt>
               <dd data-account-profile-status></dd>
             </div>
+            <div class="account-detail-row">
+              <dt>Ride sync</dt>
+              <dd data-account-sync-status>—</dd>
+            </div>
           </dl>
 
           <p class="account-banner is-info" data-account-profile-error role="status" hidden></p>
 
-          <p class="account-footnote">Cloud ride sync arrives in the next step — rides and rider details stay on this device for now.</p>
+          <div class="account-sync" data-account-sync>
+            <p class="account-hint account-sync-detail" data-account-sync-detail></p>
+            <button class="locker-btn account-sync-btn" type="button" data-account-action="sync-now">Sync now</button>
+          </div>
+          <p class="account-banner is-error" data-account-sync-error role="alert" hidden></p>
+
+          <p class="account-footnote">Ride history syncs to your account while you're signed in. Rider details and gear stay on this device for now.</p>
 
           <div class="account-signout-row">
             <button class="locker-btn account-signout" type="button" data-account-action="sign-out">Sign out</button>
@@ -263,6 +288,11 @@ export class AccountView {
     this.profileErrorEl = q("[data-account-profile-error]");
     this.signOutBtn = q<HTMLButtonElement>('[data-account-action="sign-out"]');
     this.signOutErrorEl = q("[data-account-signout-error]");
+    this.syncStatusEl = q("[data-account-sync-status]");
+    this.syncRowEl = q("[data-account-sync]");
+    this.syncDetailEl = q("[data-account-sync-detail]");
+    this.syncBtn = q<HTMLButtonElement>('[data-account-action="sync-now"]');
+    this.syncErrorEl = q("[data-account-sync-error]");
 
     const onSubmit = (ev: SubmitEvent): void => {
       ev.preventDefault();
@@ -283,6 +313,9 @@ export class AccountView {
     const onSignOutClick = (): void => {
       void this.signOut();
     };
+    const onSyncNowClick = (): void => {
+      void this.runSyncNow();
+    };
     this.form.addEventListener("submit", onSubmit);
     this.emailInput.addEventListener("input", onEmailInput);
     this.passwordInput.addEventListener("input", onPasswordInput);
@@ -291,6 +324,7 @@ export class AccountView {
     this.googleBtn.addEventListener("click", onGoogleClick);
     this.cancelBtn.addEventListener("click", onCancelClick);
     this.signOutBtn.addEventListener("click", onSignOutClick);
+    this.syncBtn.addEventListener("click", onSyncNowClick);
     this.disposers.push(() => {
       this.form.removeEventListener("submit", onSubmit);
       this.emailInput.removeEventListener("input", onEmailInput);
@@ -300,6 +334,7 @@ export class AccountView {
       this.googleBtn.removeEventListener("click", onGoogleClick);
       this.cancelBtn.removeEventListener("click", onCancelClick);
       this.signOutBtn.removeEventListener("click", onSignOutClick);
+      this.syncBtn.removeEventListener("click", onSyncNowClick);
     });
 
     for (const btn of this.modeButtons) {
@@ -321,6 +356,16 @@ export class AccountView {
       }
       this.refreshState();
     }
+    this.syncBridge = localSyncBridge();
+    if (this.syncBridge) {
+      try {
+        const unsubscribe = this.syncBridge.onChange((status) => this.handleSyncStatus(status));
+        if (typeof unsubscribe === "function") this.disposers.push(unsubscribe);
+      } catch {
+        // A broken subscription leaves the one-shot getStatus refresh below.
+      }
+      this.refreshSyncStatus();
+    }
     this.render();
   }
 
@@ -336,6 +381,55 @@ export class AccountView {
   onShow(): void {
     if (this.disposed || this.busy !== null) return;
     if (this.bridge && this.state?.status !== "signed_in") this.refreshState();
+    if (this.syncBridge && this.state?.status === "signed_in") this.refreshSyncStatus();
+  }
+
+  // ---- Sync status -----------------------------------------------------------
+
+  private refreshSyncStatus(): void {
+    const bridge = this.syncBridge;
+    if (!bridge || this.disposed) return;
+    try {
+      void Promise.resolve(bridge.getStatus())
+        .then((status) => {
+          if (!this.disposed) this.handleSyncStatus(status);
+        })
+        .catch(() => {
+          // Sync status is non-fatal; keep whatever the last broadcast said.
+        });
+    } catch {
+      // Ignore a throwing bridge; the panel stays usable.
+    }
+  }
+
+  private handleSyncStatus(status: SyncStatus): void {
+    if (this.disposed || !status || typeof status !== "object") return;
+    this.syncStatus = status;
+    // Only the signed-in panel shows sync; avoid re-rendering the auth form
+    // unnecessarily while signed out/unavailable.
+    if (this.state?.status === "signed_in") this.render();
+  }
+
+  // Manual "Sync now" from the signed-in Account panel. Never throws.
+  private async runSyncNow(): Promise<void> {
+    const bridge = this.syncBridge;
+    if (!bridge || this.syncBusy || this.state?.status !== "signed_in") return;
+    this.syncBusy = true;
+    this.syncError = null;
+    this.render();
+    try {
+      const status = await Promise.resolve(bridge.syncNow());
+      if (this.disposed) return;
+      if (status && typeof status === "object") this.syncStatus = status;
+    } catch {
+      if (this.disposed) return;
+      this.syncError = "Couldn't sync right now. Try again.";
+    } finally {
+      if (!this.disposed) {
+        this.syncBusy = false;
+        this.render();
+      }
+    }
   }
 
   // ---- State -----------------------------------------------------------------
@@ -376,6 +470,10 @@ export class AccountView {
       this.busy = null;
     } else if (state.status === "signed_out" && previousStatus === "signed_in") {
       this.formError = null;
+    }
+    if (state.status !== "signed_in") {
+      this.syncError = null;
+      this.syncBusy = false;
     }
     this.render();
   }
@@ -517,6 +615,33 @@ export class AccountView {
     this.signOutBtn.textContent = this.busy === "sign_out" ? "Signing out…" : "Sign out";
     this.signOutErrorEl.hidden = this.formError === null;
     this.signOutErrorEl.textContent = this.formError ?? "";
+    this.renderSignedInSync();
+  }
+
+  private renderSignedInSync(): void {
+    if (!this.syncBridge) {
+      this.syncStatusEl.textContent = "Unavailable in this build";
+      this.syncRowEl.hidden = true;
+      this.syncErrorEl.hidden = true;
+      this.syncErrorEl.textContent = "";
+      return;
+    }
+    const model = accountSyncModel({
+      status: this.syncStatus,
+      requestBusy: this.syncBusy,
+      requestError: this.syncError,
+      nowMs: Date.now(),
+    });
+    this.syncStatusEl.textContent = model.headline;
+    this.syncRowEl.hidden = false;
+    this.syncDetailEl.hidden = model.detail.length === 0;
+    this.syncDetailEl.textContent = model.detail;
+    this.syncBtn.hidden = false;
+    this.syncBtn.disabled = model.actionDisabled || this.busy !== null;
+    this.syncBtn.textContent = model.actionLabel;
+    this.syncBtn.setAttribute("aria-busy", String(model.busy));
+    this.syncErrorEl.hidden = this.syncError === null;
+    this.syncErrorEl.textContent = this.syncError ?? "";
   }
 
   private applyFieldError(

@@ -712,6 +712,15 @@ export function sourceLabel(source: unknown): string {
   return text ?? EMPTY_VALUE;
 }
 
+// Provenance for where this copy of the ride lives: a ride recorded here and
+// uploaded reads as synced; a cloud-only cache copy downloaded on another
+// device is labelled as coming from the cloud.
+export function rideSavedLabel(activity: LocalActivity): string {
+  if (activity.origin === "cloud") return "Synced from cloud";
+  if (activity.uploadState === "synced") return "On this device · synced to cloud";
+  return "On this device";
+}
+
 // Expanded ride detail: complete stats (missing values as "—") plus provenance
 // so recorded / not-recorded / ended-early rides are self-explanatory.
 export function rideDetail(activity: LocalActivity, units: Units): RideDetail {
@@ -787,7 +796,7 @@ export function rideDetail(activity: LocalActivity, units: Units): RideDetail {
     { label: "Source", value: sourceLabel(activity.source) },
     { label: "Distance", value: provenanceLabel(rideDistanceSource(activity)) },
     { label: "Elevation", value: provenanceLabel(rideElevationSource(activity)) },
-    { label: "Saved", value: "On this device" },
+    { label: "Saved", value: rideSavedLabel(activity) },
     { label: "Activity ID", value: activity.id, mono: true },
   ];
 

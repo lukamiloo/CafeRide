@@ -5,6 +5,7 @@
 
 import type { CaferideActivitiesBridge } from "./activity-contract";
 import type { CaferideAuthBridge } from "./auth-contract";
+import type { CaferideSyncBridge } from "./sync-contract";
 
 export const HUD_CHANNELS = {
   show: "hud:show",
@@ -80,6 +81,8 @@ export interface CaferideBridge {
   activities: CaferideActivitiesBridge;
   // Cloud account operations (main keeps all tokens; renderer only sees state).
   auth: CaferideAuthBridge;
+  // Cloud ride-sync status/controls (status is counts + generic messages only).
+  sync: CaferideSyncBridge;
 }
 
 export interface CaferideHudBridge {

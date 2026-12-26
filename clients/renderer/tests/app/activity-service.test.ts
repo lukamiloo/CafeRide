@@ -9,6 +9,43 @@ import {
   type ActivitySummaryInput,
 } from "../../../desktop/electron/activity-contract";
 import { ActivityService } from "../../../desktop/electron/activity-service";
+import { openLocalActivityStore } from "../../../desktop/electron/local-store";
+import type { MappedCloudActivity } from "../../../desktop/electron/sync-mapping";
+
+const USER_A = "11111111-1111-4111-8111-111111111111";
+const USER_B = "22222222-2222-4222-8222-222222222222";
+
+function mappedCloud(overrides: Partial<MappedCloudActivity> = {}): MappedCloudActivity {
+  const startedAt = overrides.startedAt ?? "2026-12-05T09:00:00.000Z";
+  return {
+    id: overrides.id ?? randomUUID(),
+    startedAt,
+    endedAt: new Date(Date.parse(startedAt) + 1800 * 1000).toISOString(),
+    durationS: 1800,
+    distanceM: 4000,
+    elevationGainM: 50,
+    avgPowerW: 150,
+    maxPowerW: 300,
+    avgHrBpm: 130,
+    maxHrBpm: 160,
+    avgCadenceRpm: 82,
+    maxCadenceRpm: 100,
+    avgSpeedMps: null,
+    maxSpeedMps: null,
+    calories: null,
+    tssLoad: null,
+    workoutId: "cloud-workout",
+    workoutName: "Cloud Workout",
+    routeId: null,
+    routeName: null,
+    gearId: null,
+    isHistoric: false,
+    summary: { kind: "workout", completed: true },
+    createdAt: startedAt,
+    cloudUpdatedAt: "2026-12-05T09:40:00.000Z",
+    ...overrides,
+  };
+}
 
 const tempDirs: string[] = [];
 const services: ActivityService[] = [];
@@ -222,5 +259,97 @@ describe("ActivityService IPC result isolation", () => {
     expect(errorSpy).toHaveBeenCalledTimes(1);
     service.close();
     service.close();
+  });
+});
+
+describe("ActivityService account viewer scope", () => {
+  it("records for the signed-in owner and scopes list/get/stats per account and signed-out view", () => {
+    const dbPath = path.join(tempDir(), "viewer.db");
+    const service = makeService(dbPath);
+
+    // Signed out: a guest ride is recorded unowned and visible locally.
+    const guestId = randomUUID();
+    expect(service.record(input({ id: guestId, distanceM: 1000 }))).toMatchObject({
+      ok: true,
+      created: true,
+      activity: { userId: null, origin: "local", uploadState: "pending" },
+    });
+    expect(service.list()).toMatchObject({ ok: true, total: 1 });
+
+    // Signed in as A: guest ride is hidden until the sync claim attaches it;
+    // rides recorded now belong to A and get queued for upload.
+    service.setViewer(USER_A);
+    expect(service.list()).toMatchObject({ ok: true, activities: [], total: 0 });
+    expect(service.stats()).toMatchObject({ ok: true, stats: { activityCount: 0 } });
+    const a1 = randomUUID();
+    const a2 = randomUUID();
+    expect(service.record(input({ id: a1, distanceM: 2000 }))).toMatchObject({
+      ok: true,
+      activity: { userId: USER_A, origin: "local", uploadState: "pending" },
+    });
+    expect(service.record(input({ id: a2, distanceM: 3000 }))).toMatchObject({
+      ok: true,
+      activity: { userId: USER_A },
+    });
+    expect(service.list()).toMatchObject({
+      ok: true,
+      total: 2,
+      activities: [{ userId: USER_A }, { userId: USER_A }],
+    });
+    expect(service.stats()).toMatchObject({
+      ok: true,
+      stats: { activityCount: 2, totalDistanceM: 5000 },
+    });
+
+    // A cloud cache copy downloaded for A (origin cloud, synced, no queue).
+    const cloudId = randomUUID();
+    const store = openLocalActivityStore(dbPath);
+    try {
+      expect(store.mergeCloudActivities(USER_A, [mappedCloud({ id: cloudId })]).inserted).toBe(1);
+    } finally {
+      store.close();
+    }
+    expect(service.list()).toMatchObject({ ok: true, total: 3 });
+    expect(service.get(cloudId)).toMatchObject({
+      ok: true,
+      activity: { id: cloudId, userId: USER_A, origin: "cloud", uploadState: "synced" },
+    });
+    expect(service.stats()).toMatchObject({
+      ok: true,
+      stats: { activityCount: 3, totalDistanceM: 9000 },
+    });
+
+    // Signed in as B: none of A's local or cloud rides leak; B records its own.
+    service.setViewer(USER_B);
+    expect(service.list()).toMatchObject({ ok: true, activities: [], total: 0 });
+    expect(service.stats()).toMatchObject({ ok: true, stats: { activityCount: 0 } });
+    expect(service.get(a1)).toEqual({ ok: true, activity: null });
+    expect(service.get(cloudId)).toEqual({ ok: true, activity: null });
+    const b1 = randomUUID();
+    expect(service.record(input({ id: b1, distanceM: 500 }))).toMatchObject({
+      ok: true,
+      activity: { userId: USER_B },
+    });
+    expect(service.list()).toMatchObject({
+      ok: true,
+      total: 1,
+      activities: [{ id: b1, userId: USER_B }],
+    });
+
+    // Signed out again: local recordings on this device (all owners + guest)
+    // remain visible, while account cloud cache copies stay hidden.
+    service.setViewer(null);
+    const signedOut = service.list();
+    expect(signedOut.ok).toBe(true);
+    if (signedOut.ok) {
+      expect(signedOut.total).toBe(4);
+      expect(signedOut.activities.map((a) => a.id).sort()).toEqual([guestId, a1, a2, b1].sort());
+      expect(signedOut.activities.every((a) => a.origin === "local")).toBe(true);
+    }
+    expect(service.get(cloudId)).toEqual({ ok: true, activity: null });
+    expect(service.stats()).toMatchObject({
+      ok: true,
+      stats: { activityCount: 4, totalDistanceM: 6500 },
+    });
   });
 });

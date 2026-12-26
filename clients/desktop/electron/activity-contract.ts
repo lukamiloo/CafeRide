@@ -16,6 +16,7 @@ export const ACTIVITY_CHANNELS = {
 export type ActivityChannel = (typeof ACTIVITY_CHANNELS)[keyof typeof ACTIVITY_CHANNELS];
 
 export type ActivityUploadState = "local" | "pending" | "synced" | "failed";
+export type ActivityOrigin = "local" | "cloud";
 export type RideKind = "workout" | "free-ride";
 export type ActivitySource = "caferide";
 export type GearKind = "bike" | "shoes" | "trainer" | "other";
@@ -99,6 +100,14 @@ export interface LocalActivity {
   isHistoric: boolean;
   summary: Record<string, unknown>;
   uploadState: ActivityUploadState;
+  // `local` = recorded on this device; `cloud` = downloaded cache copy.
+  origin: ActivityOrigin;
+  // Server `updated_at` at the last successful upload/download (ISO) or null.
+  cloudUpdatedAt: string | null;
+  // Last local sync timestamp (ISO) or null.
+  syncedAt: string | null;
+  // When an unowned guest ride was claimed by an account (ISO) or null.
+  claimedAt: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

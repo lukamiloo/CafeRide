@@ -1,8 +1,14 @@
-// Bike Locker → History view: local-only ride history & progress. Loads rides
-// through the Step 1 activity IPC bridge and renders the period summary, SVG
-// progress chart, expandable ride cards and empty/unavailable/error states.
+// Bike Locker → History view: local-first ride history & progress with cloud
+// sync status. Loads rides through the Step 1 activity IPC bridge and renders
+// the period summary, SVG progress chart, expandable ride cards, empty/
+// unavailable/error states plus a subtle sync strip / Sync now action that
+// refreshes rides when a background or manual sync finishes.
 import { loadPreferences, onPreferencesChange, type Units } from "../../app/preferences";
+import { localAuthBridge } from "../../app/auth-bridge";
+import { localSyncBridge } from "../../app/sync-bridge";
 import type { ActivityStats, LocalActivity } from "../../../../desktop/electron/activity-contract";
+import type { AuthState, CaferideAuthBridge } from "../../../../desktop/electron/auth-contract";
+import type { CaferideSyncBridge, SyncStatus } from "../../../../desktop/electron/sync-contract";
 import {
   DEFAULT_HISTORY_PERIOD,
   EMPTY_VALUE,
@@ -29,6 +35,7 @@ import {
 } from "./history-model";
 import { renderHistoryChart } from "./history-chart";
 import { loadHistoryData, localHistoryBridge } from "./history-data";
+import { syncStripModel } from "./sync-model";
 
 const RIDES_PAGE_SIZE = 50;
 
@@ -100,6 +107,11 @@ export class HistoryView {
   private readonly refreshBtn: HTMLButtonElement;
   private readonly errorMessageEl: HTMLElement;
   private readonly refreshErrorEl: HTMLElement;
+  private readonly syncStripEl: HTMLElement;
+  private readonly syncTextEl: HTMLElement;
+  private readonly syncBtn: HTMLButtonElement;
+  private readonly syncBridge: CaferideSyncBridge | null;
+  private readonly authBridge: CaferideAuthBridge | null;
   private readonly emptyEl: HTMLElement;
   private readonly filledEl: HTMLElement;
   private readonly periodCaptionEl: HTMLElement;
@@ -133,6 +145,11 @@ export class HistoryView {
   private chartRenderedWidth = -1;
   private resizeObserver: ResizeObserver | null = null;
   private usingWindowResize = false;
+  private syncStatus: SyncStatus | null = null;
+  private authState: AuthState | null = null;
+  private authKnown = false;
+  private syncRequestBusy = false;
+  private syncRequestError: string | null = null;
   private readonly disposers: Array<() => void> = [];
   private disposed = false;
 
@@ -185,6 +202,11 @@ export class HistoryView {
       </div>
 
       <div class="history-content" data-history-view="content" hidden>
+        <div class="history-sync" data-history-sync data-sync-tone="local" hidden>
+          <span class="history-sync-dot" aria-hidden="true"></span>
+          <span class="history-sync-text" data-history-sync-text role="status" aria-live="polite">Saved on this device</span>
+          <button class="locker-btn history-sync-btn" type="button" data-history-action="sync" hidden>Sync now</button>
+        </div>
         <div class="error-banner history-refresh-error" data-history-refresh-error role="alert" hidden></div>
 
         <div class="locker-card history-empty" data-history-empty hidden>
@@ -247,6 +269,9 @@ export class HistoryView {
     this.refreshBtn = q<HTMLButtonElement>('[data-history-action="refresh"]');
     this.errorMessageEl = q("[data-history-error-message]");
     this.refreshErrorEl = q("[data-history-refresh-error]");
+    this.syncStripEl = q("[data-history-sync]");
+    this.syncTextEl = q("[data-history-sync-text]");
+    this.syncBtn = q<HTMLButtonElement>('[data-history-action="sync"]');
     this.emptyEl = q("[data-history-empty]");
     this.filledEl = q("[data-history-filled]");
     this.periodCaptionEl = q("[data-history-period-caption]");
@@ -287,13 +312,18 @@ export class HistoryView {
       this.visibleCount += RIDES_PAGE_SIZE;
       this.renderRides();
     };
+    const onSyncNow = (): void => {
+      void this.runSyncNow();
+    };
     this.refreshBtn.addEventListener("click", onRefresh);
     this.moreBtn.addEventListener("click", onMore);
+    this.syncBtn.addEventListener("click", onSyncNow);
     const retryBtn = q<HTMLButtonElement>('[data-history-action="retry"]');
     retryBtn.addEventListener("click", onRetry);
     this.disposers.push(() => {
       this.refreshBtn.removeEventListener("click", onRefresh);
       this.moreBtn.removeEventListener("click", onMore);
+      this.syncBtn.removeEventListener("click", onSyncNow);
       retryBtn.removeEventListener("click", onRetry);
     });
 
@@ -319,7 +349,136 @@ export class HistoryView {
       this.usingWindowResize = true;
     }
 
+    // Cloud sync status + auth scope feed the sync strip and trigger a refresh
+    // when a background or manual sync pass finishes (or the account changes).
+    this.syncBridge = localSyncBridge();
+    this.authBridge = localAuthBridge();
+    this.subscribeSync();
+    this.subscribeAuth();
+
     this.renderState();
+  }
+
+  private subscribeSync(): void {
+    const bridge = this.syncBridge;
+    if (!bridge) return;
+    try {
+      const unsubscribe = bridge.onChange((status) => this.handleSyncStatus(status));
+      if (typeof unsubscribe === "function") this.disposers.push(unsubscribe);
+    } catch {
+      // Fall back to the one-shot status read below.
+    }
+    try {
+      void Promise.resolve(bridge.getStatus())
+        .then((status) => {
+          if (!this.disposed) this.handleSyncStatus(status, true);
+        })
+        .catch(() => {
+          // Keep the local-only strip; sync status is non-fatal.
+        });
+    } catch {
+      // Keep the local-only strip.
+    }
+  }
+
+  private subscribeAuth(): void {
+    const bridge = this.authBridge;
+    if (!bridge) return;
+    try {
+      const unsubscribe = bridge.onChange((state) => this.handleAuthState(state));
+      if (typeof unsubscribe === "function") this.disposers.push(unsubscribe);
+    } catch {
+      // Fall back to the one-shot state read below.
+    }
+    try {
+      void Promise.resolve(bridge.getState())
+        .then((state) => {
+          if (!this.disposed) this.handleAuthState(state);
+        })
+        .catch(() => {
+          // Keep the last known scope; sync status still reports signedIn.
+        });
+    } catch {
+      // Keep the last known scope.
+    }
+  }
+
+  private handleSyncStatus(status: SyncStatus, initial = false): void {
+    if (this.disposed || !status || typeof status !== "object") return;
+    const previous = this.syncStatus;
+    this.syncStatus = status;
+    this.renderSyncStrip();
+    // A pass that was syncing just finished (background, retry or focus):
+    // reload local history so uploaded/downloaded rides appear without restart.
+    if (!initial && previous && previous.state === "syncing" && status.state !== "syncing") {
+      void this.refresh();
+    }
+  }
+
+  private handleAuthState(state: AuthState): void {
+    if (this.disposed || !state || typeof state !== "object") return;
+    const previous = this.authState;
+    this.authState = state;
+    const wasSignedIn = previous?.status === "signed_in";
+    const wasUserId = previous?.user?.id ?? null;
+    const signedIn = state.status === "signed_in";
+    const userId = state.user?.id ?? null;
+    this.renderSyncStrip();
+    if (this.authKnown && (wasSignedIn !== signedIn || wasUserId !== userId)) {
+      // Account switch / sign-out / sign-in changes the visible ride scope.
+      void this.refresh();
+    }
+    this.authKnown = true;
+  }
+
+  private isSignedIn(): boolean {
+    if (this.authState) return this.authState.status === "signed_in";
+    return this.syncStatus?.signedIn ?? false;
+  }
+
+  private renderSyncStrip(): void {
+    if (!this.syncBridge) {
+      this.syncStripEl.hidden = true;
+      return;
+    }
+    const signedIn = this.isSignedIn();
+    const model = syncStripModel({
+      status: this.syncStatus,
+      signedIn,
+      requestBusy: this.syncRequestBusy,
+      requestError: this.syncRequestError,
+      nowMs: Date.now(),
+    });
+    this.syncStripEl.hidden = false;
+    this.syncStripEl.dataset.syncTone = model.tone;
+    this.syncTextEl.textContent = model.text;
+    this.syncBtn.hidden = !model.showAction;
+    this.syncBtn.disabled = model.actionDisabled;
+    this.syncBtn.textContent = model.actionLabel;
+    this.syncBtn.setAttribute("aria-busy", String(model.busy));
+  }
+
+  // Manual "Sync now": run a pass through main, then reload rides so uploaded
+  // and newly downloaded cloud rides show immediately. Never throws.
+  private async runSyncNow(): Promise<void> {
+    const bridge = this.syncBridge;
+    if (!bridge || this.syncRequestBusy) return;
+    this.syncRequestBusy = true;
+    this.syncRequestError = null;
+    this.renderSyncStrip();
+    let failed = false;
+    try {
+      const status = await Promise.resolve(bridge.syncNow());
+      if (this.disposed) return;
+      if (status && typeof status === "object") this.syncStatus = status;
+    } catch {
+      failed = true;
+    }
+    if (this.disposed) return;
+    this.syncRequestBusy = false;
+    if (failed) this.syncRequestError = "Couldn't sync right now. Try again.";
+    this.renderSyncStrip();
+    if (!failed) await this.refresh();
   }
 
   dispose(): void {
@@ -384,6 +543,8 @@ export class HistoryView {
     }
     this.loaded = true;
     this.state = "ready";
+    // Refresh relative sync times on every successful reload.
+    this.renderSyncStrip();
     this.activities = result.activities;
     this.total = result.total;
     this.truncated = result.truncated;
@@ -444,6 +605,12 @@ export class HistoryView {
     this.filledEl.hidden = !hasRides;
     this.renderRefreshError();
     if (!hasRides) {
+      // Clear stale ride/chart DOM so switching accounts (or deleting rides)
+      // never leaves the previous scope's rides hidden inside the empty state.
+      this.expanded.clear();
+      this.rideListEl.replaceChildren();
+      this.moreBtn.hidden = true;
+      this.chartSlotEl.replaceChildren();
       this.series = null;
       this.chartRenderedWidth = -1;
       return;

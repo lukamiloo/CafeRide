@@ -22,6 +22,7 @@ const routerTs = src("app/router.ts");
 const mainTs = src("main.ts");
 const lockerTs = src("screens/bike-locker.ts");
 const historyViewTs = src("screens/bike-locker/history-view.ts");
+const historyModelTs = src("screens/bike-locker/history-model.ts");
 const riderViewTs = src("screens/bike-locker/rider-view.ts");
 const historyChartTs = src("screens/bike-locker/history-chart.ts");
 const lockerCss = src("styles/bike-locker.css");
@@ -55,7 +56,7 @@ describe("Bike Locker section registry", () => {
     expect(LOCKER_SECTIONS.map((section) => section.title)).toEqual(["History", "Rider", "Account"]);
     expect(LOCKER_SECTIONS[0]?.hint).toBe("Rides & progress");
     expect(LOCKER_SECTIONS[1]?.hint).toBe("Profile, FTP & units");
-    expect(LOCKER_SECTIONS[2]?.hint).toBe("Sign in & cloud profile");
+    expect(LOCKER_SECTIONS[2]?.hint).toBe("Sign in & cloud sync");
     expect(DEFAULT_LOCKER_SECTION).toBe("history");
     expect(isLockerSectionId("account")).toBe(true);
     expect(isLockerSectionId("gear")).toBe(false);
@@ -265,6 +266,36 @@ describe("History view contract", () => {
     expect(historyChartTs).toContain("document.createElementNS(SVG_NS");
     expect(historyChartTs).not.toMatch(/from ["'](d3|chart\.js|recharts|plotly)/i);
   });
+
+  it("surfaces cloud sync status and Sync now in History without breaking local-first states", () => {
+    const syncModelTs = src("screens/bike-locker/sync-model.ts");
+    const syncBridgeTs = src("app/sync-bridge.ts");
+    expect(historyViewTs).toContain("localSyncBridge()");
+    expect(historyViewTs).toContain("localAuthBridge()");
+    expect(historyViewTs).toContain("data-history-sync");
+    expect(historyViewTs).toContain("data-history-sync-text");
+    expect(historyViewTs).toContain('data-history-action="sync"');
+    expect(historyViewTs).toContain("syncStripModel({");
+    expect(historyViewTs).toContain("private async runSyncNow()");
+    expect(historyViewTs).toContain("private handleSyncStatus(");
+    expect(historyViewTs).toContain("private handleAuthState(");
+    // A finished background/manual pass reloads history without a restart.
+    expect(historyViewTs).toContain(
+      'previous.state === "syncing" && status.state !== "syncing"',
+    );
+    expect(historyViewTs).toContain("void this.refresh();");
+    expect(historyViewTs).toContain("this.renderSyncStrip()");
+    // No direct network/Supabase in the renderer; only the typed bridge.
+    expect(historyViewTs).not.toMatch(/@supabase|fetch\(|access_token|refresh_token/);
+    expect(syncBridgeTs).toContain("window.caferide?.sync ?? null");
+    expect(syncModelTs).toContain("Saved on this device");
+    expect(syncModelTs).toContain("Synced · ${when}");
+    expect(syncModelTs).toContain("pendingRidesLabel");
+    expect(syncModelTs).toContain("Retry sync");
+    expect(historyModelTs).toContain("rideSavedLabel");
+    expect(historyModelTs).toContain("Synced from cloud");
+    expect(historyModelTs).toContain("On this device · synced to cloud");
+  });
 });
 
 describe("Rider view contract", () => {
@@ -341,7 +372,7 @@ describe("Account tab + auth bridge contract", () => {
   });
 
   it("keeps the Supabase client, encrypted session and keychain usage in Electron main", () => {
-    expect(desktopMainTs).toContain("registerAuthIpc({ onStateChange: broadcastAuthState })");
+    expect(desktopMainTs).toContain("registerAuthIpc({");
     expect(desktopMainTs).toContain("void authRuntime.service.init()");
     expect(desktopMainTs).toContain("authRuntime.dispose()");
     expect(desktopMainTs).toContain("win.webContents.send(AUTH_CHANNELS.stateChanged, state)");
@@ -354,6 +385,51 @@ describe("Account tab + auth bridge contract", () => {
     expect(authServiceTs).toContain("autoRefreshToken: true");
     // Auth service stays Electron-free so it can be unit-tested in plain Node.
     expect(authServiceTs).not.toMatch(/from ["']electron["']/);
+  });
+
+  it("wires cloud ride sync in main with a projected preload sync bridge and no tokens", () => {
+    const syncRuntimeTs = repoFile("clients/desktop/electron/sync-runtime.ts");
+    const syncServiceTs = repoFile("clients/desktop/electron/sync-service.ts");
+    const syncClientTs = repoFile("clients/desktop/electron/sync-client.ts");
+    const syncContractTs = repoFile("clients/desktop/electron/sync-contract.ts");
+    const syncMappingTs = repoFile("clients/desktop/electron/sync-mapping.ts");
+    const activityServiceTs = repoFile("clients/desktop/electron/activity-service.ts");
+    // Preload exposes only the projected sync status surface over literal channels.
+    expect(preloadTs).toContain('"sync:get-status"');
+    expect(preloadTs).toContain('"sync:sync-now"');
+    expect(preloadTs).toContain('"sync:status-changed"');
+    expect(preloadTs).toContain("ipcRenderer.removeListener(CH_SYNC_STATUS_CHANGED, listener)");
+    expect(hudContractTs).toContain("sync: CaferideSyncBridge;");
+    expect(syncContractTs).toContain("pendingCount: number");
+    expect(syncContractTs).toContain("lastSyncedAt: string | null");
+    // Main wires auth changes -> sync (claim/viewer/scope) -> broadcasts.
+    expect(desktopMainTs).toContain("syncRuntime?.handleAuthState(state)");
+    expect(desktopMainTs).toContain("syncRuntime = registerSyncIpc({");
+    expect(desktopMainTs).toContain("authService: authRuntime.service");
+    expect(desktopMainTs).toContain("onViewerChange: (userId) => activityService.setViewer(userId)");
+    expect(desktopMainTs).toContain("win.webContents.send(SYNC_CHANNELS.statusChanged, status)");
+    expect(desktopMainTs).toContain("syncRuntime?.notifyActivityRecorded()");
+    expect(desktopMainTs).toContain("syncRuntime?.dispose()");
+    expect(syncRuntimeTs).toContain('ipcMain.handle(SYNC_CHANNELS.getStatus, onGetStatus)');
+    expect(syncRuntimeTs).toContain('ipcMain.handle(SYNC_CHANNELS.syncNow, onSyncNow)');
+    expect(syncRuntimeTs).toContain("options.authService.getCloudClient()");
+    // Sync logic stays Electron-free/testable; tokens only flow through auth's client.
+    expect(syncServiceTs).not.toMatch(/from ["']electron["']/);
+    expect(syncServiceTs).not.toMatch(/access_token|refresh_token|anonKey|anon_key/);
+    expect(syncClientTs).not.toMatch(/access_token|refresh_token|anonKey|anon_key/);
+    expect(syncServiceTs).toContain("if (this.runPromise)");
+    expect(syncServiceTs).toContain("sessionGeneration");
+    expect(syncServiceTs).toContain("claimGuestActivitiesForUser");
+    // Uploads upsert on the UUID primary key and always scope reads to user_id.
+    expect(syncClientTs).toContain('upsert(rows, { onConflict: "id" })');
+    expect(syncClientTs).toContain('.eq("user_id", userId)');
+    expect(syncClientTs).toContain('.range(safeOffset, safeOffset + safeLimit - 1)');
+    expect(syncMappingTs).not.toMatch(/from ["']electron["']/);
+    // Activity IPC records for the active viewer and History scopes reads.
+    expect(activityServiceTs).toContain("setViewer(userId: string | null)");
+    expect(activityServiceTs).toContain("store.recordActivity(payload, { userId: this.viewerUserId })");
+    expect(activityServiceTs).toContain("store.listActivities(normalized.value, viewer)");
+    expect(activityServiceTs).toContain("store.activityStats(this.getViewer())");
   });
 
   it("renders unavailable, signed-out and signed-in states with accessible controls", () => {
@@ -373,8 +449,15 @@ describe("Account tab + auth bridge contract", () => {
     expect(accountViewTs).toContain("Your account");
     expect(accountViewTs).toContain("Signed in");
     expect(accountViewTs).toContain("Sign out");
-    expect(accountViewTs).toContain("Cloud ride sync arrives in the next step");
-    expect(accountViewTs).toContain("Local rides stay on this device while cloud sync arrives in a later step");
+    expect(accountViewTs).toContain("Ride history syncs to your account while you're signed in.");
+    expect(accountViewTs).toContain("Sign in to back up your rides to your account.");
+    expect(accountViewTs).toContain('data-account-sync-status');
+    expect(accountViewTs).toContain('data-account-sync-detail');
+    expect(accountViewTs).toContain('data-account-action="sync-now"');
+    expect(accountViewTs).toContain("localSyncBridge()");
+    expect(accountViewTs).toContain("accountSyncModel(");
+    expect(accountViewTs).toContain("Unavailable in this build");
+    expect(accountViewTs).not.toMatch(/@supabase|auth\.getSession|refresh_token/);
     expect(accountViewTs).toContain('novalidate');
     expect(accountViewTs).toContain('role="alert"');
     expect(accountViewTs).toContain('role="status" aria-live="polite"');
@@ -390,7 +473,7 @@ describe("Account tab + auth bridge contract", () => {
     expect(accountViewTs).toContain('this.form.setAttribute("aria-busy", String(this.busy !== null))');
     expect(accountViewTs).toContain('this.passwordInput.value = ""');
     // Account tab is part of the registry-driven sections module.
-    expect(sectionsTs).toContain('{ id: "account", title: "Account", hint: "Sign in & cloud profile" }');
+    expect(sectionsTs).toContain('{ id: "account", title: "Account", hint: "Sign in & cloud sync" }');
   });
 });
 
@@ -446,9 +529,23 @@ describe("Bike Locker styles", () => {
     expect(mobile).toContain(".account-modes button { flex: 1; }");
     expect(mobile).toContain(".account-detail-row { flex-direction: column; gap: 0.12rem; }");
     expect(mobile).toContain(".account-signout { width: 100%; }");
+    expect(mobile).toContain(".account-sync-btn { width: 100%; }");
     const reduced = atRuleBody(lockerCss, "@media (prefers-reduced-motion: reduce)");
     expect(reduced).toContain(".locker-spinner");
     expect(reduced).toContain(".locker-btn");
     expect(reduced).toContain("transition: none;");
+  });
+
+  it("styles the History sync strip tones and Account sync row", () => {
+    expect(lockerCss).toContain(".history-sync {");
+    expect(lockerCss).toContain(".history-sync-dot {");
+    expect(lockerCss).toContain('.history-sync[data-sync-tone="ok"]');
+    expect(lockerCss).toContain('.history-sync[data-sync-tone="busy"]');
+    expect(lockerCss).toContain('.history-sync[data-sync-tone="warn"]');
+    expect(lockerCss).toContain('.history-sync[data-sync-tone="error"]');
+    expect(lockerCss).toContain(".history-sync-btn {");
+    expect(lockerCss).toContain(".account-sync {");
+    expect(lockerCss).toContain(".account-sync-detail {");
+    expect(lockerCss).toContain(".account-sync-btn {");
   });
 });

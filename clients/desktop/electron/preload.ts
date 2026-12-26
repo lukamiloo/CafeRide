@@ -18,6 +18,11 @@ import type {
   AuthState,
   CaferideAuthBridge,
 } from "./auth-contract";
+import type {
+  CaferideSyncBridge,
+  SyncChannel,
+  SyncStatus,
+} from "./sync-contract";
 
 // Sandboxed preloads cannot require local modules at runtime, so channel names
 // stay literal here; the type-only contract import keeps them checked.
@@ -40,6 +45,9 @@ const CH_AUTH_SIGN_IN_GOOGLE: AuthChannel = "auth:sign-in-google";
 const CH_AUTH_SIGN_OUT: AuthChannel = "auth:sign-out";
 const CH_AUTH_CANCEL_PENDING: AuthChannel = "auth:cancel-pending";
 const CH_AUTH_STATE_CHANGED: AuthChannel = "auth:state-changed";
+const CH_SYNC_GET_STATUS: SyncChannel = "sync:get-status";
+const CH_SYNC_NOW: SyncChannel = "sync:sync-now";
+const CH_SYNC_STATUS_CHANGED: SyncChannel = "sync:status-changed";
 
 const activities: CaferideActivitiesBridge = {
   record: (summary) => ipcRenderer.invoke(CH_ACTIVITY_RECORD, summary),
@@ -70,6 +78,23 @@ const auth: CaferideAuthBridge = {
   cancelPending: () => ipcRenderer.invoke(CH_AUTH_CANCEL_PENDING),
 };
 
+// Sync status is a projected snapshot (counts, timestamps, generic messages);
+// tokens/errors stay in main. Malformed payloads are ignored and the returned
+// function removes exactly this listener.
+const sync: CaferideSyncBridge = {
+  getStatus: () => ipcRenderer.invoke(CH_SYNC_GET_STATUS),
+  syncNow: () => ipcRenderer.invoke(CH_SYNC_NOW),
+  onChange: (callback: (status: SyncStatus) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, status: SyncStatus): void => {
+      if (status && typeof status === "object") callback(status);
+    };
+    ipcRenderer.on(CH_SYNC_STATUS_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_SYNC_STATUS_CHANGED, listener);
+    };
+  },
+};
+
 const bridge: CaferideBridge = {
   showHud: (preferencesJson?: HudPreferencesJson): void =>
     ipcRenderer.send(CH_SHOW, preferencesJson),
@@ -84,6 +109,7 @@ const bridge: CaferideBridge = {
   exitFullscreen: (): void => ipcRenderer.send(CH_EXIT_FULLSCREEN),
   activities,
   auth,
+  sync,
 };
 
 contextBridge.exposeInMainWorld("caferide", bridge);

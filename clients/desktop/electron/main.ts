@@ -14,6 +14,8 @@ import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
 import { ActivityService } from "./activity-service";
 import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
 import { registerAuthIpc } from "./auth-runtime";
+import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
+import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
 
 let mainWindow: MainWindow | null = null;
 // Local SQLite ride history lives only in the main process; opened lazily so
@@ -84,13 +86,26 @@ function registerIpcHandlers(): () => void {
   };
 }
 
-function registerActivityIpc(service: ActivityService): () => void {
+function registerActivityIpc(
+  service: ActivityService,
+  hooks: { onRecorded?: () => void } = {},
+): () => void {
   // Every handler returns a typed result object and never rejects: renderer
   // ride completion must keep working even if the local database is broken.
   ipcMain.removeHandler(ACTIVITY_CHANNELS.record);
-  ipcMain.handle(ACTIVITY_CHANNELS.record, (_event, payload: unknown) =>
-    service.record(payload),
-  );
+  ipcMain.handle(ACTIVITY_CHANNELS.record, (_event, payload: unknown) => {
+    const result = service.record(payload);
+    // A finished ride triggers a background sync pass while signed in; sync
+    // errors are swallowed inside syncRuntime and never affect recording.
+    if (result.ok) {
+      try {
+        hooks.onRecorded?.();
+      } catch {
+        // Sync triggering must never break ride recording.
+      }
+    }
+    return result;
+  });
   ipcMain.removeHandler(ACTIVITY_CHANNELS.list);
   ipcMain.handle(ACTIVITY_CHANNELS.list, (_event, query: unknown) => service.list(query));
   ipcMain.removeHandler(ACTIVITY_CHANNELS.get);
@@ -111,7 +126,10 @@ function registerActivityIpc(service: ActivityService): () => void {
 }
 
 const unregisterIpcHandlers = registerIpcHandlers();
-const unregisterActivityIpc = registerActivityIpc(activityService);
+let syncRuntime: SyncRuntime | null = null;
+const unregisterActivityIpc = registerActivityIpc(activityService, {
+  onRecorded: () => syncRuntime?.notifyActivityRecorded(),
+});
 
 // Cloud accounts: the Supabase client, tokens and encrypted session file live
 // only in main. The renderer receives the projected AuthState (never tokens)
@@ -121,7 +139,26 @@ function broadcastAuthState(state: AuthState): void {
     if (!win.isDestroyed()) win.webContents.send(AUTH_CHANNELS.stateChanged, state);
   }
 }
-const authRuntime = registerAuthIpc({ onStateChange: broadcastAuthState });
+function broadcastSyncStatus(status: SyncStatus): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(SYNC_CHANNELS.statusChanged, status);
+  }
+}
+const authRuntime = registerAuthIpc({
+  onStateChange: (state) => {
+    // Sync reacts synchronously (claim guest rides, update the History viewer
+    // scope, start/stop timers) before the window hears about the new state.
+    syncRuntime?.handleAuthState(state);
+    broadcastAuthState(state);
+  },
+});
+// Cloud ride sync: main-process SQLite outbox + Supabase activities; the
+// renderer only gets sync:get-status / sync:sync-now / sync:status-changed.
+syncRuntime = registerSyncIpc({
+  authService: authRuntime.service,
+  onStatusChange: broadcastSyncStatus,
+  onViewerChange: (userId) => activityService.setViewer(userId),
+});
 
 function buildApplicationMenu(): void {
   const isMac = process.platform === "darwin";
@@ -202,6 +239,12 @@ app.whenReady().then(() => {
   mainWindow = createMainWindow();
   buildApplicationMenu();
 
+  // Focus refresh is throttled in the sync service; picking the window back up
+  // also catches rides saved on another device.
+  app.on("browser-window-focus", () => {
+    syncRuntime?.notifyWindowFocus();
+  });
+
   app.on("activate", () => {
     if (mainWindow) {
       mainWindow.show();
@@ -214,6 +257,8 @@ app.whenReady().then(() => {
 app.on("before-quit", () => {
   unregisterIpcHandlers();
   unregisterActivityIpc();
+  syncRuntime?.dispose();
+  syncRuntime = null;
   authRuntime.dispose();
   hudSession.dispose();
 });

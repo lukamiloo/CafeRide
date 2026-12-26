@@ -12,7 +12,7 @@ export interface LockerSection {
 export const LOCKER_SECTIONS: readonly LockerSection[] = [
   { id: "history", title: "History", hint: "Rides & progress" },
   { id: "rider", title: "Rider", hint: "Profile, FTP & units" },
-  { id: "account", title: "Account", hint: "Sign in & cloud profile" },
+  { id: "account", title: "Account", hint: "Sign in & cloud sync" },
 ];
 
 // First open lands on History; the active section is kept in memory so leaving

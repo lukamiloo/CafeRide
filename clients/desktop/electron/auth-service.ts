@@ -421,6 +421,15 @@ export class AuthService {
     return this.ok("Signed out. Your rides and rider details are still saved on this device.");
   }
 
+  // Main-process-only accessor for the authenticated Supabase client, used by
+  // the sync service (sync-runtime.ts). Never exposed through preload/IPC to
+  // the renderer. Returns null while unavailable or signed out.
+  getCloudClient(): AuthServiceClient | null {
+    if (!this.config.configured || this.disposed) return null;
+    if (this.state.status !== "signed_in") return null;
+    return this.client;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.dropPendingFlow();

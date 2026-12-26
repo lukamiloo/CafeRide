@@ -57,9 +57,12 @@ handcrafted routes.
   weight and units in sync with Settings and the HUD. The **Account** tab creates an
   account or signs you in with email and password, a one-time email link or Google
   where configured, shows your rider handle and cloud profile, keeps you signed in
-  between launches and signs out cleanly. Rides and rider details stay on your computer
-  and CafeRide works fully offline without an account; ride sync, gear, appearance and
-  friends are coming in later updates.
+  between launches and signs out cleanly. While you're signed in, finished rides back
+  up to your account automatically and show up on your other computers, with a sync
+  status line and **Sync now** in History and Account; rides that couldn't upload retry
+  on their own, and guest rides are claimed the next time you sign in. Everything works
+  fully offline without an account, and rider details stay on your computer for now.
+  Gear, appearance and friends are coming in later updates.
 
 ## Quick start
 
@@ -101,15 +104,26 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-26
 
+- **Cloud ride sync** — signed in? Finished rides now back up to your CafeRide account
+  automatically, and rides saved on your other computers download into your local
+  history when you sign in, so your progress, stats and ride list follow you between
+  devices. History gets a subtle sync strip with a **Sync now** button and reloads by
+  itself when a sync finishes; the Account tab adds a **Ride sync** row with last-synced
+  and waiting-ride details plus its own **Sync now**. Rides finished while offline (or
+  during a connection blip) wait in a retry queue and upload on their own with backoff,
+  or right away when you press Sync now. Guest rides are claimed the next time you sign
+  in, signing out keeps your local rides on this computer while hiding cloud-only cache,
+  and a different account only ever sees and uploads its own rides. Ride summaries only
+  for now — deleting, per-ride visibility, gear links and rider-detail sync come later,
+  and you can still ride and keep history without an account.
 - **Bike Locker accounts** — Bike Locker now has an **Account** tab alongside History
   and Rider. Create an account or sign in with email and password, ask for a one-time
   **magic link** by email, or continue with **Google** when it's enabled for your
   server; when accounts aren't configured, the tab simply explains that local mode is
   active. Signed in, you'll see your rider name, generated handle and email with a
   **Signed in** badge in the header and Account tab, and you can sign out at any time.
-  Your session is kept encrypted in your computer's keychain-backed app storage, and
-  rides and rider details stay on this computer until cloud sync arrives in a later
-  update.
+  Your session is kept encrypted in your computer's keychain-backed app storage; rider
+  details stay on this computer and your rides sync while you're signed in.
 - **Bike Locker is here** — a new card on Home opens your personal hub with
   **History**, **Rider** and **Account**. History lists every saved ride (finished
   workouts, Free Rides and rides saved early with End & Save) newest first, with
@@ -119,7 +133,8 @@ See [`LICENSE`](LICENSE) for license details.
   with a crisp distance chart that redraws as you switch periods. **Rider** edits your
   name, FTP, weight and Metric / Imperial units and stays in lockstep with Settings,
   the Home greeting, the HUD and History. Rides and rider details stay on this
-  computer for now — gear, appearance and friends arrive later.
+  computer without an account (sign in to sync rides) — gear, appearance and friends
+  arrive later.
 - **Home, ready for five cards** — Home now shows **Free Ride**, **Workouts** and
   **Bike Locker** across the top row, with **Settings** starting the second row in its
   own card. The layout keeps room for a future **Friends** card beside it and stacks

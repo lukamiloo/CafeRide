@@ -1029,3 +1029,39 @@ describe("auth service: Google OAuth gating + PKCE loopback", () => {
     await expect(fetch(`${redirectTo}?code=late`)).rejects.toThrow();
   });
 });
+
+describe("auth service: main-process cloud client accessor", () => {
+  it("exposes the authenticated client only while configured and signed in", async () => {
+    const unconfigured = createHarness({ env: {} });
+    await unconfigured.service.init();
+    expect(unconfigured.service.getCloudClient()).toBeNull();
+
+    const h = createHarness();
+    await h.service.init();
+    expect(h.fake().calls.some((call) => call.method === "getSession")).toBe(true);
+    // Signed out: no client leaks to the sync service.
+    expect(h.service.getCloudClient()).toBeNull();
+
+    const signedUp = await h.service.signUp({
+      email: "sync-rider@example.test",
+      password: "ProbePass123",
+      displayName: "Sync Rider",
+    });
+    expect(signedUp.ok).toBe(true);
+    if (signedUp.ok) expect(signedUp.state.status).toBe("signed_in");
+    // While signed in, sync borrows the same authenticated client (same JWT).
+    expect(h.service.getCloudClient()).toBe(h.fake());
+
+    await h.service.signOut();
+    expect(h.service.getCloudClient()).toBeNull();
+
+    const signedIn = await h.service.signInWithPassword({
+      email: "sync-rider@example.test",
+      password: "ProbePass123",
+    });
+    expect(signedIn.ok).toBe(true);
+    expect(h.service.getCloudClient()).toBe(h.fake());
+    h.service.dispose();
+    expect(h.service.getCloudClient()).toBeNull();
+  });
+});

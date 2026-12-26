@@ -284,6 +284,52 @@
 .history-refresh { padding: 0.3rem 0.6rem; font-size: 0.58rem; }
 .history-refresh-icon { display: inline-block; font-size: 0.72rem; line-height: 1; }
 
+/* Subtle cloud-sync strip above the History content (signed out: local note;
+   signed in: synced/syncing/pending/error + Sync now). */
+.history-sync {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+  padding: 0.36rem 0.7rem;
+  background: rgba(7, 10, 18, 0.42);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-display);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.history-sync-dot {
+  flex-shrink: 0;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.history-sync-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.history-sync[data-sync-tone="ok"] { border-color: rgba(79, 209, 197, 0.32); color: var(--accent); }
+.history-sync[data-sync-tone="ok"] .history-sync-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px rgba(79, 209, 197, 0.2);
+}
+.history-sync[data-sync-tone="busy"],
+.history-sync[data-sync-tone="warn"] {
+  border-color: rgba(246, 200, 95, 0.4);
+  color: var(--amber);
+}
+.history-sync[data-sync-tone="busy"] .history-sync-dot,
+.history-sync[data-sync-tone="warn"] .history-sync-dot { background: var(--amber); }
+.history-sync[data-sync-tone="error"] { border-color: rgba(251, 113, 133, 0.45); color: #ffb3bf; }
+.history-sync[data-sync-tone="error"] .history-sync-dot { background: var(--danger); }
+.history-sync-btn { flex-shrink: 0; padding: 0.24rem 0.55rem; font-size: 0.56rem; }
+
 .locker-state {
   max-width: 34rem;
   margin: 0.4rem auto 0;
@@ -1183,6 +1229,24 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+.account-sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.65rem;
+  background: rgba(7, 10, 18, 0.32);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+.account-sync-detail {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin: 0;
+}
+.account-sync-btn { flex-shrink: 0; padding: 0.32rem 0.65rem; font-size: 0.58rem; }
 .account-signout-row {
   display: flex;
   justify-content: flex-end;
@@ -1233,6 +1297,8 @@
   .account-detail-row dd { text-align: left; }
   .account-signout-row { justify-content: stretch; }
   .account-signout { width: 100%; }
+  .account-sync { align-items: stretch; }
+  .account-sync-btn { width: 100%; }
 }
 
 @media (max-width: 420px) {
