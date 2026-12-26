@@ -144,5 +144,5 @@ See [`LICENSE`](LICENSE) for license details.
   descents and dense on steep climbs.
 - **A smoother, richer world** — hills and inclines now slide into view along the
   route's real elevation profile while Cade leans to the road beneath him, static
-  props and sign art stay locked to the terrain and their lettering, and scrolling
+  props, sign art and start/finish arches stay locked to the terrain while scrolling
   stays calm across every biome.
