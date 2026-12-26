@@ -118,6 +118,38 @@ CafeRide/
 
 ---
 
+### 3.1 Desktop shell, local ride history & IPC (2026-12-26)
+
+- **Ownership:** the Electron main process (`clients/desktop/electron/local-store.ts`)
+  is the only writer of local ride history. It uses Node's built-in `node:sqlite`
+  (`DatabaseSync`, loaded via `process.getBuiltinModule`), avoiding native addon
+  rebuild/packaging. The DB defaults to `~/.caferide/caferide.db` and is overridable
+  with `CAFERIDE_DB_FILE`. Each open enables WAL, foreign keys and a 5 s busy timeout;
+  versioned migrations (`schema_migrations` + `PRAGMA user_version`) create
+  `activities`, `gear` and `sync_queue`.
+- **Capture path (renderer):** `RideScreen` feeds pure `RideSummaryAccumulator`
+  (`app/ride-summary.ts`) and `RideCaptureController` (`app/ride-capture.ts`) from live
+  samples, workout transitions and Free Ride route progress (`FreeRideFlow` /
+  `PixelTrail`). One UUID is generated per ride session; natural completions save once,
+  End & Save records unfinished rides, Exit without saving / Stop / idle discard, and
+  Free Ride “Loop forever” resumes the same activity id. `summary_json` stores
+  provenance (`kind`, `completed`, `distanceSource`, `elevationSource`); absent sensor
+  metrics stay `null`.
+- **IPC boundary:** `activity-contract.ts` holds shared types, channel names and
+  payload sanitizers; `preload.ts` exposes promise-based
+  `window.caferide.activities.{record,list,get,stats}` via `ipcRenderer.invoke` with
+  literal channel names; `main.ts` registers `ipcMain.handle` handlers backed by
+  `ActivityService`, which lazily opens the store and converts validation/storage/open
+  failures into typed `{ ok: false, error }` results (it never rejects or throws into the
+  ride flow). Plain browser dev has no bridge and capture saves are silent no-ops.
+- **Readiness for later phases:** `sync_queue` already receives an activity `upsert` row
+  for every pending record (one per entity/operation) and `activities.upload_state`
+  defaults to `pending`; no network/cloud/auth code exists yet. `gear` has minimal
+  repository CRUD only. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision log,
+  verification and open questions.
+
+---
+
 ## 4. Binary wire protocol (v2)
 
 All integers are **little-endian** (matches BLE FTMS byte order). Every WebSocket

@@ -10,8 +10,13 @@ import {
 } from "./hud-contract";
 import { HudSession } from "./hud-session";
 import { MainWindow } from "./main-window";
+import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
+import { ActivityService } from "./activity-service";
 
 let mainWindow: MainWindow | null = null;
+// Local SQLite ride history lives only in the main process; opened lazily so
+// a storage failure never blocks window creation or ride recording.
+const activityService = new ActivityService();
 // HUD is created only while popped out and destroyed on hide so no hidden
 // always-on-top panel lingers on every Space/display.
 const hudSession = new HudSession({
@@ -77,7 +82,34 @@ function registerIpcHandlers(): () => void {
   };
 }
 
+function registerActivityIpc(service: ActivityService): () => void {
+  // Every handler returns a typed result object and never rejects: renderer
+  // ride completion must keep working even if the local database is broken.
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.record);
+  ipcMain.handle(ACTIVITY_CHANNELS.record, (_event, payload: unknown) =>
+    service.record(payload),
+  );
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.list);
+  ipcMain.handle(ACTIVITY_CHANNELS.list, (_event, query: unknown) => service.list(query));
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.get);
+  ipcMain.handle(ACTIVITY_CHANNELS.get, (_event, id: unknown) => service.get(id));
+  ipcMain.removeHandler(ACTIVITY_CHANNELS.stats);
+  ipcMain.handle(ACTIVITY_CHANNELS.stats, () => service.stats());
+
+  const channels: ActivityChannel[] = [
+    ACTIVITY_CHANNELS.record,
+    ACTIVITY_CHANNELS.list,
+    ACTIVITY_CHANNELS.get,
+    ACTIVITY_CHANNELS.stats,
+  ];
+  return () => {
+    for (const channel of channels) ipcMain.removeHandler(channel);
+    service.close();
+  };
+}
+
 const unregisterIpcHandlers = registerIpcHandlers();
+const unregisterActivityIpc = registerActivityIpc(activityService);
 
 function buildApplicationMenu(): void {
   const isMac = process.platform === "darwin";
@@ -166,6 +198,7 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   unregisterIpcHandlers();
+  unregisterActivityIpc();
   hudSession.dispose();
 });
 

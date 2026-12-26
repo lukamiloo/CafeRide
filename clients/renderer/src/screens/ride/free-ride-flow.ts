@@ -3,6 +3,7 @@
 // RideScreen drives root-level layout (free-ride class / workout vs Free Ride)
 // and hooks picker opening to release ERG and clear pop-out HUD state.
 import type { AppStore } from "../../app/store";
+import { routeElevationGainM } from "../../app/ride-summary";
 import type { RiderTelemetry } from "../../game/pixel-trail/rider-telemetry";
 import {
   PixelTrail,
@@ -13,11 +14,17 @@ import type { Trail } from "../../game/pixel-trail/types";
 import { TrailPicker } from "../trail-picker";
 
 // Live Free Ride trail state surfaced to the Ride screen for trainer
-// simulation orchestration (grade is the raw trail grade in percent).
+// simulation orchestration (grade is the raw trail grade in percent) and
+// ride-summary capture (route identity, cumulative distance/time/ascent).
 export interface FreeRideRideState {
   riding: boolean;
   finished: boolean;
   gradePct: number;
+  trailId: string;
+  trailName: string;
+  distanceM: number;
+  elapsedS: number;
+  elevationGainM: number;
 }
 
 export interface FreeRideCallbacks {
@@ -26,6 +33,8 @@ export interface FreeRideCallbacks {
   onOpenPicker(): void;
   // Trail start/grade tick/finish/idle changes for resistance mirroring.
   onRideState?(state: FreeRideRideState): void;
+  // Completion overlay "Loop forever" continues the same ride session.
+  onResumeRide?(): void;
 }
 
 export class FreeRideFlow {
@@ -49,6 +58,7 @@ export class FreeRideFlow {
     this.pixelTrail = new PixelTrail(store, {
       ...(telemetry ? { telemetry } : {}),
       onRideSignal: (signal) => this.handleRideSignal(signal),
+      onResumeFromFinish: () => this.callbacks.onResumeRide?.(),
     });
     this.trailPicker = new TrailPicker({
       onHome: () => this.callbacks.onHome(),
@@ -84,10 +94,17 @@ export class FreeRideFlow {
   private handleRideSignal(signal: PixelTrailRideSignal): void {
     this.rideStatus = signal.status;
     this.gradePct = signal.gradePct;
+    const trail = this.pixelTrail.trail;
+    const distanceM = this.pixelTrail.totalDistanceM;
     this.callbacks.onRideState?.({
       riding: signal.status === "riding",
       finished: signal.status === "finished",
       gradePct: signal.gradePct,
+      trailId: trail.id,
+      trailName: trail.name,
+      distanceM,
+      elapsedS: this.pixelTrail.elapsedS,
+      elevationGainM: routeElevationGainM(trail, distanceM),
     });
   }
 

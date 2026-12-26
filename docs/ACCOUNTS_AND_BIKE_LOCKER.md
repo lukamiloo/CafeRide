@@ -1,6 +1,6 @@
 # User Accounts, Progress & Bike Locker — Architecture Plan
 
-> **Status:** Proposed — design/plan only, not implemented  
+> **Status:** Phase 1 Step 1 implemented — local SQLite ride-history store, ride-summary capture and typed IPC bridge. Cloud/auth/History UI pending.
 > **Updated:** 2026-12-26  
 > **Scope:** Account system, saved ride stats/history, Bike Locker (rider/gear/customization), friends & leaderboards, Strava upload, and the architectural hooks for later sync/realtime features.
 
@@ -573,3 +573,138 @@ Watch-outs:
 | 2026-12-26 | Strava upload-only for own rides; import/GPX/TrainingPeaks deferred | OAuth tokens encrypted server-side; idempotent upload queue |
 | 2026-12-26 | Bike Locker: rider profile, gear, appearance (colour codes) synced across devices | Appearance JSON versioned; gear linked to activities; entitlements later |
 | 2026-12-26 | 1,000-user NA target on a single 4 GB VPS | VPS + backups ≈ $12–24/month; vertical/scaling path defined |
+| 2026-12-26 | **Step 1 local SQLite uses built-in `node:sqlite`, not a native module** | Electron 45 bundles Node 24.23 / SQLite 3.54.1; system Node 22.23 (SQLite 3.53.4) runs the same store in unit tests. No `better-sqlite3` rebuild/packaging. Main-process only, opened lazily; DB at `~/.caferide/caferide.db`, override `CAFERIDE_DB_FILE`; WAL + foreign keys + 5 s busy timeout |
+| 2026-12-26 | **Step 1 `recordActivity` is an idempotent upsert by client UUID; default `upload_state = 'pending'`** | First write inserts (`created: true`); same id updates the row in place, preserves `id`/`created_at`/`user_id`, resets `upload_state` and keeps one `sync_queue` row per `(entity_type, entity_id, operation)`. Pending rides enqueue an activity upsert atomically; `local` is reserved for deliberately unqueued rows |
+| 2026-12-26 | **Step 1 capture policy: natural completions auto-save once; unfinished rides need End & Save** | Workout FINISHED → saved once automatically; active workout End & Save → `completed: false`; Exit without saving / Stop / idle → no write. Free Ride natural finish → saved once; Home mid-ride → Cancel / Exit without saving / End & Save; Loop forever resumes the same activity id so the row is extended, not duplicated; choosing Trails mid-ride still discards (existing picker behavior) |
+
+---
+
+## 17. Implementation Progress
+
+### Step 1 — Local data foundation + ride summary capture (implemented 2026-12-26)
+
+Scope delivered: durable local ride summaries for finished workouts / Free Rides, a
+versioned SQLite store owned by Electron main, and a typed IPC bridge ready for the
+upcoming History/Progress UI and cloud sync. No cloud calls, auth, or new nav/History
+screen yet.
+
+**Storage choice.** The desktop main process uses Node's built-in `node:sqlite`
+(`DatabaseSync`) loaded lazily through `process.getBuiltinModule("node:sqlite")`.
+Electron 45.7 bundles Node 24.23 / SQLite 3.54.1, and the repo's test runtime (Node
+22.23 / SQLite 3.53.4) exposes the same API, so there is no native addon to rebuild or
+package. The DB lives at `~/.caferide/caferide.db` by default and is overridable with
+`CAFERIDE_DB_FILE` (tests and smoke runs always point at a temp path; `~/.caferide` is
+never touched by tests). Every open configures `journal_mode = WAL`,
+`foreign_keys = ON`, `busy_timeout = 5000` and `synchronous = NORMAL`.
+
+**Schema v1** (`schema_migrations` + `PRAGMA user_version`, applied transactionally once):
+
+| Table | Columns / indexes |
+|---|---|
+| `activities` | `id` UUID PK; `user_id` nullable (guest/local until auth); `started_at`, `ended_at`; `duration_s`; `distance_m`; `elevation_gain_m`; nullable `avg_power_w`, `max_power_w`, `avg_hr_bpm`, `max_hr_bpm`, `avg_cadence_rpm`, `max_cadence_rpm`, `avg_speed_mps`, `max_speed_mps`, `calories`, `tss_load`, `workout_id`, `workout_name`, `route_id`, `route_name`, `gear_id` (FK → `gear.id` ON DELETE SET NULL); `source` (`caderide`); `is_historic`; `summary_json`; `upload_state` (`local`/`pending`/`synced`/`failed`, default `pending`); `created_at`, `updated_at`, `deleted_at`. Partial indexes on `(started_at DESC, created_at DESC, id DESC) WHERE deleted_at IS NULL`, `(user_id, started_at DESC)` and `upload_state`. |
+| `gear` | `id` UUID PK; `name`; `kind` (`bike`/`shoes`/`trainer`/`other`); `is_default` (partial unique index allows at most one default); `appearance_json`; `mileage_m`; `retired_at`; `created_at`, `updated_at`. Minimal `upsertGear` / `listGear` repository only; no UI. |
+| `sync_queue` | `id` autoincrement; `entity_type`; `entity_id`; `operation` (`upsert`/`delete`); `payload_json`; `attempts`; `next_attempt_at`; `last_error`; `created_at`; unique `(entity_type, entity_id, operation)`; index on `(next_attempt_at, id)`. Skeleton outbox only — no worker yet. |
+
+**Repository behavior.**
+
+- `recordActivity(summary)` validates/sanitizes at the boundary, then upserts by UUID.
+  The first write returns `created: true`; recording the same id again updates metrics
+  in place (`created: false`), preserves `id`/`created_at`/`user_id`, resets
+  `upload_state` to the supplied state (main always uses `pending`) and never creates a
+  duplicate row. Pending records enqueue one `('activity', id, 'upsert')` outbox row in
+  the same transaction; re-recording the same id keeps the single queue row.
+- `listActivities({ limit, offset })` is newest first (`started_at DESC, created_at
+  DESC, id DESC`), defaults 50 / max 200, excludes soft-deleted rows; `getActivity(id)`;
+  `countActivities()`; `activityStats()` returns ride count, total duration/distance/
+  elevation, duration-weighted average power and HR (null when no ride has that
+  metric), max power, total calories/TSS.
+- Missing sensor metrics stay SQL `NULL` all the way through the renderer summary; they
+  are never coerced to `0`. Distance and elevation are `NOT NULL DEFAULT 0` per §6.3,
+  and `summary_json` records provenance (`distanceSource`: `route`/`samples`/`none`,
+  `elevationSource`: `route`/`none`) so the UI can distinguish measured-from-route from
+  unavailable later.
+- Every direct repository call throws `LocalStoreValidationError` for bad input; the
+  IPC-facing `ActivityService` catches everything and returns typed `{ ok: false, error:
+  { code: 'invalid_input' | 'unavailable' | 'storage_error', message } }` results, so a
+  missing/corrupt DB or malformed payload never throws into ride recording.
+
+**Ride capture.**
+
+- Pure `clients/renderer/src/app/ride-summary.ts` (`RideSummaryAccumulator`,
+  `generateActivityId`, `routeElevationGainM`) creates a fresh UUID per session,
+  averages/maxes valid sensor samples (ignores non-finite/negative readings, HR `0`/out
+  of range, keeps true zero power/cadence/speed), integrates route elevation gain from
+  the trail profile (full loops + partial lap), uses route distance/elevation when
+  available, falls back to cumulative backend `METRIC_DISTANCE` deltas (reset-tolerant)
+  for classic workouts, and takes duration from the runner's active elapsed time
+  (pauses excluded) or the route session clock. `finish()` returns `null` if called
+  again; `resume()` reopens a naturally finished session for "Loop forever";
+  `discard()` drops it. Each summary's `summary_json` includes `{ kind: 'workout' |
+  'free-ride', completed, distanceSource, elevationSource }`.
+- Pure `clients/renderer/src/app/ride-capture.ts` (`RideCaptureController`) owns the
+  lifecycle policies and is unit-tested; `RideScreen` feeds it store/sample/Free Ride
+  signals:
+  - **Workout natural finish** (`WORKOUT_STATUS_FINISHED`) → saved once automatically
+    (`completed: true`), distance/elevation from the game-mode map when active or
+    telemetry distance samples for classic workouts. Extra FINISHED frames do nothing.
+  - **End & Save** in the leave modal for an active/paused workout → saved once with
+    `completed: false` and the runner's current active elapsed time; late RUNNING/
+    FINISHED frames for the stopping session are suppressed and can never double-save.
+  - **Exit without saving / Cancel / Stop / idle** → Cancel keeps riding; Exit without
+    saving and Stop discard the capture with no DB write. Completed workouts are
+    already saved when they finish, so the leave modal for a finished workout only
+    offers Cancel / Leave (no misleading discard/re-save option).
+  - **Free Ride natural finish** → saved once automatically with trail id/name, total
+    distance across loops, ride time and actual route ascent. "Ride again" starts a new
+    activity id; "Loop forever" resumes the same session id so a later End & Save
+    extends that row instead of duplicating it.
+  - **Free Ride Home while riding** (partial or looping ride) → Cancel / Exit without
+    saving / End & Save. Exit without saving discards. Choosing Trails from the
+    in-game menubar mid-ride still opens the picker and discards the in-progress ride
+    (existing behavior); app close mid-ride is not recoverable yet.
+  - **Plain browser dev** (`window.caferide` absent) → capture runs normally but the
+    save call is a silent no-op. IPC/DB failures are logged and never interrupt the
+    ride UI.
+
+**IPC bridge.**
+
+- `window.caferide.activities`: `record(summary)`, `list(query?)`, `get(id)`,
+  `stats()`; channels `activities:record`, `activities:list`, `activities:get`,
+  `activities:stats` (`ipcRenderer.invoke` / `ipcMain.handle`). Preload channel names
+  stay literal and the sandbox-safe preload only imports types; shared types/guards
+  live in `clients/desktop/electron/activity-contract.ts` (validators enforce UUIDs,
+  ISO timestamps with `endedAt >= startedAt`, non-negative metrics and generous
+  plausibility bounds, trimmed names, JSON-object summaries ≤ 16 KB, allowlisted gear
+  kinds and sync operations; server-managed fields from the renderer are ignored).
+- `clients/desktop/electron/local-store.ts` is the driver/migrations/repository,
+  `activity-service.ts` the validated lazy service, and `main.ts` registers the four
+  handlers and closes the store on `before-quit`.
+
+**Verification (2026-12-26).** Renderer `npx tsc --noEmit`, full `npm test` (50 files /
+585 tests including 48 new tests: `local-store`, `activity-service` + contract
+normalization, `ride-summary`, `ride-capture`) and `npm run build`; desktop
+`npm run build`; root `npm run protocol:check`. Electron smoke on isolated temp
+`HOME`/`CAFERIDE_WORKOUTS_FILE`/`CAFERIDE_DB_FILE` + mock backend + Vite + CDP:
+recorded/updated/list/stats over IPC; started Brew Bay in the real Free Ride UI,
+captured ~3 s of mock telemetry, verified Cancel kept riding, End & Save wrote one
+`summary_json` provenance row, and Exit without saving added none; confirmed the DB file
+was created with WAL, `user_version = 1`, one migration row, and matching outbox rows.
+
+**Known limitations / deferred.** No History/Progress UI or cloud sync worker yet;
+`gear` has repository/tests but no UI or automatic mileage increment; calories, TSS and
+normalized power remain `null` (not estimated yet); app quit/crash mid-ride loses the
+in-progress session (no draft/recovery row yet); the Free Ride Trails-button abandon
+has no save prompt; SQLite `node:sqlite` emits an experimental warning on Node 22 tests
+(Electron 45's Node 24 is quiet); real BLE hardware was not tested for this feature.
+
+**Open product questions from Step 1.**
+
+1. Should clicking **Trails** mid-ride also present Cancel / Exit without saving / End
+   & Save (consistent with Home), or keep silently abandoning the current ride?
+2. Should **Exit without saving** on an already-completed (auto-saved) ride offer a
+   true delete/soft-delete, or is the current saved-on-completion behavior right?
+3. Should a recovering **crash/quit mid-ride** use the `active` ride-session draft
+   described in `docs/WORKOUT_EXPERIENCE.md` §3.5, and should that draft write to a
+   separate draft table (not `activities`) until finalized?
+4. Default **leaderboard/privacy** fields in the local schema can wait for auth; should
+   `activities` gain a `visibility` column now or with the first sync/cloud migration?
