@@ -195,35 +195,30 @@ export function groupWorkouts(workouts: readonly Workout[]): WorkoutGroup[] {
   return groups;
 }
 
-// ---- Per-section list-mode expand/collapse state (pure, DOM-free) ---------
+// ---- Accordion open-section state (pure, DOM-free) ------------------------
 
-// Toggle one subcategory section's detailed list mode, returning a fresh set so
-// callers can keep state immutable across re-renders.
-export function toggleExpandedSection(
-  expanded: ReadonlySet<string>,
-  subcategoryId: string,
-): Set<string> {
-  const next = new Set(expanded);
-  if (next.has(subcategoryId)) next.delete(subcategoryId);
-  else next.add(subcategoryId);
-  return next;
+// One section is open at a time library-wide. Clicking the open section's
+// button closes it; clicking another section's button switches to that section.
+export function toggleOpenSection(
+  openSectionId: string | null,
+  sectionId: string,
+): string | null {
+  return openSectionId === sectionId ? null : sectionId;
 }
 
-// Drop expanded ids whose section is no longer visible after filtering (or is
-// gone from the library); visible expanded sections stay open.
-export function pruneExpandedSections(
-  expanded: ReadonlySet<string>,
+// Close the open section if a filter/FTP change makes it disappear (or empty);
+// an open section that is still visible stays open across re-renders.
+export function pruneOpenSection(
+  openSectionId: string | null,
   groups: readonly WorkoutGroup[],
-): Set<string> {
-  const visible = new Set<string>();
+): string | null {
+  if (openSectionId === null) return null;
   for (const group of groups) {
-    for (const subgroup of group.subgroups) visible.add(subgroup.subcategory.id);
+    for (const subgroup of group.subgroups) {
+      if (subgroup.subcategory.id === openSectionId) return openSectionId;
+    }
   }
-  const next = new Set<string>();
-  for (const id of expanded) {
-    if (visible.has(id)) next.add(id);
-  }
-  return next;
+  return null;
 }
 
 export function activeFilterCount(filters: WorkoutFilters): number {

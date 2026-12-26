@@ -61,27 +61,34 @@ Use explicit labels while this is still being designed:
   **Difficulty labels are FTP-aware and stricter:** every card computes an effective
   tier from its step targets relative to the rider's FTP preference (Settings → Rider,
   default 200 W), so the same threshold session reads Hard at 200 W, Extreme at 150 W
-  and Moderate at 250 W. Workouts are organized as **category → subcategory sections**
-  (for example Threshold → Classic Blocks / Over-Under / Ramps, Climb / Gradient →
-  Rolling Hills / Hill Repeats / Summit & Descent / Mixed ERG + SIM), derived in the
-  pure `workout-subcategories.ts` helper with structural fallbacks for custom and
-  legacy workouts. Sections default to compact quick-start rows — mode chip
-  (ERG / SIM / ERG+SIM), name, preset and active markers, FTP-aware effective
-  difficulty badge, duration and one-click **Start** — while a keyboard-accessible
-  per-section **List mode / Hide list** toggle reveals that section's detailed cards
+  and Moderate at 250 W. The library is organized as **collapsible section
+  buttons**: most categories are a single section, so the category heading itself
+  is the button, while Sweet Spot, Threshold, VO2 Max and Climb / Gradient split
+  into two section buttons — **Sweet Spot / Threshold:** Classic Blocks (incl.
+  2×15, 2×20, FTP Builder, Staircase and Ramps) and Over-Under; **VO2 Max:**
+  Classic Intervals and Micro-intervals; **Climb / Gradient:** Hills & Repeats
+  (rolling hills + hill repeats) and Summit & Mixed (summit climbs/descents +
+  mixed ERG + SIM grind). Every category has at most two sections (15 total),
+  derived in the pure `workout-subcategories.ts` helper keyed by stable preset ids
+  with structural fallbacks for custom and legacy workouts. Sections start
+  collapsed — the library shows just the section buttons (label, blurb, workout
+  count and a chevron, with `aria-expanded` / `aria-controls`) — and opening a
+  button lists all of that section's workouts with the classic full cards
   (colored mixed ERG/SIM profile strip, category/difficulty/time badges with
   `Hard · 88% FTP avg · IF 0.90 · Peak 125% FTP · Load 67` tooltips, focus
-  description, steps/mode/IF/peak/load meta, and Start / Edit / Delete). Expanded
-  sections persist across re-renders, filters and live FTP re-rating and are pruned
-  only when a section disappears. Above the groups, keyboard-friendly filter chips
-  filter by **Category**, **Difficulty** (All / Easy / Moderate / Hard / Extreme, each
-  with a live count for the current category/time filters) and **Time** (Any length /
-  ≤ 20 min / 20–40 min / 40–60 min / 60+ min). Matching workouts sit under category
-  headings with a count and blurb; a live “Showing X of Y” count, a clear-filters
-  action and a dedicated empty-filter state keep the library browsable.
+  description, steps/mode/IF/peak/load meta, and Start / Edit / Delete). One
+  section is open at a time (accordion); clicking the open button collapses it and
+  opening another section switches to it. The open section persists across
+  re-renders and live FTP re-rating while it stays visible, closes when filters or
+  FTP remove it, and saving a workout reopens its section. Above the sections,
+  keyboard-friendly filter chips filter by **Category**, **Difficulty** (All /
+  Easy / Moderate / Hard / Extreme, each with a live count for the current
+  category/time filters) and **Time** (Any length / ≤ 20 min / 20–40 min / 40–60
+  min / 60+ min). A live “Showing X of Y” count, a clear-filters action and a
+  dedicated empty-filter state keep the library browsable.
   Editing FTP in Settings re-rates badges, facet counts and active difficulty filters
-  live (no reload needed). Filters reset to All after a successful save so the new or
-  updated workout is visible.
+  live (no reload needed). Filters reset to All after a successful save and the
+  saved workout's section opens so the new or updated workout is visible.
 - **Universal workout creator [implemented]** — `New workout` / `Edit` opens a full-width
   creator with two synced authoring tabs over the same draft: **Data entry** (editable
   table of intervals: label, `mm:ss` duration, ERG power / SIM grade mode, start→end
@@ -411,9 +418,17 @@ protocol tail fields, server validation/store, library UI and creator).
   (`effectiveWorkoutDifficulty(workout, ftpW)`), never raw `meta.difficulty`. Time
   buckets: ≤ 20 min (≤ 1200 s), 20–40 min (> 1200–2400 s), 40–60 min (> 2400–3600 s),
   60+ min (> 3600 s). Grouping follows the category catalog order with General last;
-  empty groups are omitted. `selectWorkoutLibrary` also returns `ftpW` and
-  `difficultyCounts` (per-tier counts after the category/time filters, ignoring the
-  active difficulty chip) so difficulty chips show live counts like `Hard (9)`.
+  empty groups are omitted. `groupWorkouts` attaches ordered non-empty `subgroups`
+  using `workoutSubcategory` from `packages/core/src/workout-subcategories.ts`
+  (`WORKOUT_SUBCATEGORIES`, `PRESET_SUBCATEGORY_IDS`, `subcategoryInfo`,
+  `subcategoriesForCategory`); the taxonomy is 15 sections with at most two per
+  category. `toggleOpenSection` / `pruneOpenSection` implement the one-open-section
+  accordion state: opening another section closes the previous one, clicking the
+  open button collapses it, and a section that a filter/FTP change hides or empties
+  closes while a still-visible open section stays open. `selectWorkoutLibrary` also
+  returns `ftpW` and `difficultyCounts` (per-tier counts after the category/time
+  filters, ignoring the active difficulty chip) so difficulty chips show live counts
+  like `Hard (9)`.
 - **Creator UX:** a metadata row under the name/summary holds the Category select, an
   auto-derived **Difficulty (auto)** readout and the Focus / description input. The
   readout (badge + `% FTP avg · IF · Peak % FTP`, with the full summary in its tooltip)
@@ -1778,7 +1793,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-24 | Pop-out HUD lifecycle: **WORKOUT COMPLETE** / **TRAIL COMPLETE** states; auto-closes on workout stop / leaving Ride / returning to trail picker; route state + incline cached/cleared over IPC (`hud:ride-state`, `hud:incline`) | Implemented (`screens/ride.ts`, `screens/hud.ts`, `app/hud-state.ts`, Electron IPC) |
 | 2026-12-21 | Fix pedal cadence clock: pedalAngle is in radians, so convert cadence rev/s to angular velocity with `2π` (`PEDAL_ANIM_FACTOR = 2π`) in both the game and HUD cam; previously it advanced by rev/s directly, so legs ran ~6× slow | Implemented |
 | 2026-12-24 | Physical trainer grade resistance via FTMS `0x11` simulation mode: locked `wind 0` / `Crr 0.005 (50)` / `Cw 0.21 (21)` constants, live trail grade only clamped ±20 %, WS `MSG_SET_TRAINER_SIM` + `TRAINER_MODE_SIM` + trailing sim grade, ERG/workout priority, renderer `TrainerClient` eligibility/0.1 % + 500 ms throttle/≤1 Hz retry/release on picker/Home/finish, ERG pod `SIM · +x.x%` status | Implemented (`protocol/spec.json`, core protocol/client, `server/src/*`, `trainer-client.ts`, `pixel-trail.ts`, `free-ride-flow.ts`, `ride.ts`, `erg-pod-view.ts`); see `docs/plans/TRAINER_GRADE_RESISTANCE.md`; real-trainer feature bit 13 / weight validation remains |
-| 2026-12-25 | **Workout library subcategories + gated list mode**: library workouts now group as category → ordered subcategory sections (e.g. Base / Endurance → Endurance / Cadence & Drills / Long Ride; Sweet Spot → Classic Blocks / Over-Under / Staircase; Climb / Gradient → Rolling Hills / Hill Repeats / Summit & Descent / Mixed ERG + SIM) via pure `workout-subcategories.ts` helpers keyed by stable preset ids with category-guarded structural fallbacks for custom/legacy/edited workouts; sections default to compact quick-start rows (mode chip, effective difficulty, duration, badges, one-click Start) and a per-section **List mode / Hide list** toggle (`aria-expanded`) reveals the existing detailed cards for just that section; expanded sections survive re-renders, filters and FTP re-rating, pruning only missing sections. Category/difficulty/time filters, live counts, creator, active badge and Start/Edit/Delete flows are unchanged; wire/store layouts are unchanged | Implemented (`packages/core/src/{workout-subcategories,index}.ts`, `screens/workouts.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-subcategories.test.ts`, docs, README) |
+| 2026-12-25 | **Workout library section buttons + classic full list (simplified taxonomy)**: pruned the 25 subcategories to 15 sections (at most two per category) — single-section categories (Base / Endurance, Recovery, Tempo, Sprint / Anaerobic, Mixed / Race, Warm-up / Opener, General) render the category heading itself as one toggle button, while Sweet Spot and Threshold split into Classic Blocks (staircase/ramps folded in) + Over-Under, VO2 Max into Classic Intervals + Micro-intervals, and Climb / Gradient into Hills & Repeats (rolling hills + hill repeats) + Summit & Mixed (summits/descents + mixed ERG + SIM); all 33 presets still map via stable ids with category-guarded structural fallbacks for custom/legacy/edited workouts in pure `workout-subcategories.ts`. The earlier compact quick-start rows and per-section List mode wording are removed: sections start collapsed as accessible buttons (label, blurb, count, chevron, `aria-expanded`/`aria-controls`) and opening a button renders that section's workouts with the classic full `.workout-item` cards (profile, badges, description, meta, Start/Edit/Delete); one section opens at a time (accordion), the open section survives re-renders and live FTP re-rating while visible, closes when filtered away, and saving a workout opens its section. Category/difficulty/time filters, live counts, creator, active badge and wire/store layouts are unchanged | Implemented (`packages/core/src/workout-subcategories.ts`, `screens/workouts.ts`, `screens/workouts/workout-filters.ts`, `styles/workouts.css`, `tests/app/workout-subcategories.test.ts`, docs, README) |
 | 2026-12-25 | **No-nonsense workout cockpit + live Power × Heart Rate graph**: classic mode is reorganized into one compact panel (hero interval + power/cadence guidance, workout map + next, metrics dock, bottom graph) that fits ~1280×768 without scrolling; the metrics dock adds a live **Gradient** tile only for SIM steps (interpolated grade, ramp arrow/end, mini gauge, SIM badge) and hides it on ERG steps; a full-width canvas at the bottom overlays **Power and Heart Rate as filled volumes** colored per effort zone (power zones from stored FTP preference; HR bpm zones) over a rolling 3:00 window with sparse axes, current-value legend and zone chips, resetting per workout, freezing while paused, handling missing HR/stale samples, updating live (no rAF loop; skips hidden/paused redraws) and honoring reduced motion. Pure logic lives in `workout-live-chart.ts` / `workout-zones.ts` / `workout-gradient.ts` with unit tests; no "live" label, no protocol/store changes | Implemented (`screens/ride/workout-ride-view.ts`, `screens/ride.ts`, `components/{metric-card,workout-live-graph}.ts`, `app/{workout-live-chart,workout-zones,workout-gradient}.ts`, `styles/workout-ride.css`, tests, docs, README) |
 | 2026-12-25 | **Existing workout libraries gain the expanded sample catalog**: `workout_store.cpp` now writes a `V|2` seed-version header and migrates legacy `v1` files (the original three starter presets) once on load — appending the 15 newer classified presets, filling missing category/difficulty/description metadata on untouched legacy preset rows, preserving custom workouts, and leaving previously deleted legacy presets deleted; after the `V|2` save, deleting any preset persists on later loads | Implemented (`workout_store.cpp`, `workout_store.hpp`, `server/tests/unit_tests.cpp`, docs) |
 | 2026-12-25 | **Route gates locked to sliding terrain**: start, section and finish gantries (plus the checkered finish strip) now draw in one fractional anchor frame at `translate(gate.x, terrainLineY(terrainLine, gate.x))` instead of rounding left/right/centre baselines and `topY` in absolute screen coordinates each frame. Posts/plates reach the local terrain under their feet with fractional heights, banner/bunting/checkers use stable local rows, and the finish strip shares the gate frame — eliminating whole-pixel vertical bounce of start/finish lines on inclines and descents | Implemented (`renderer.ts`, `renderer.test.ts`) |

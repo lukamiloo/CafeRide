@@ -16,6 +16,7 @@ import {
   workoutDifficultyInfo,
   workoutEffort,
   workoutEffortSummary,
+  workoutSubcategory,
   type Workout,
 } from "@caferide/core";
 import {
@@ -57,9 +58,9 @@ import {
 import {
   DURATION_BUCKETS,
   clearWorkoutFilters,
-  pruneExpandedSections,
+  pruneOpenSection,
   selectWorkoutLibrary,
-  toggleExpandedSection,
+  toggleOpenSection,
   workoutDurationS,
   type DurationBucketId,
   type WorkoutDifficultyCounts,
@@ -146,9 +147,9 @@ export class WorkoutsScreen {
   private saving = false;
   private filters: WorkoutFilters = clearWorkoutFilters();
   private pendingFilterFocus: string | null = null;
-  /** Subcategory sections currently showing their detailed list mode. */
-  private expandedSections = new Set<string>();
-  private pendingListToggle: string | null = null;
+  /** Section id whose full workout list is open (accordion, one at a time). */
+  private openSectionId: string | null = null;
+  private pendingSectionFocus: string | null = null;
   /** Rider FTP used for effective difficulty labels (Settings → Rider). */
   private ftpW: number = DEFAULT_RIDER_FTP_W;
 
@@ -230,10 +231,20 @@ export class WorkoutsScreen {
 
     const libraryChanged = state.workoutLibrary !== prev?.workoutLibrary;
     if (libraryChanged) {
+      const savedDraft = this.draft;
       this.workouts = state.workoutLibrary;
       if (this.saving) {
-        // Show the newly saved/updated workout by returning to the full library.
+        // Show the newly saved/updated workout by returning to the full
+        // library with its section open (filters reset to All).
         this.filters = clearWorkoutFilters();
+        if (savedDraft) {
+          const saved = savedDraft.id
+            ? state.workoutLibrary.find((w) => w.id === savedDraft.id)
+            : [...state.workoutLibrary]
+                .reverse()
+                .find((w) => w.name === savedDraft.name.trim());
+          if (saved) this.openSectionId = workoutSubcategory(saved).id;
+        }
         this.closeEditor();
       }
       this.clearBanner();
@@ -282,9 +293,9 @@ export class WorkoutsScreen {
     if (this.workouts.length === 0) return;
 
     const result = selectWorkoutLibrary(this.workouts, this.filters, this.ftpW);
-    // Keep expanded sections across re-renders (filters, FTP re-rating), but
-    // drop ids whose section is no longer visible.
-    this.expandedSections = pruneExpandedSections(this.expandedSections, result.groups);
+    // Keep the open section across re-renders (filters, FTP re-rating), but
+    // close it if a filter/FTP change makes that section disappear or empty.
+    this.openSectionId = pruneOpenSection(this.openSectionId, result.groups);
     const controls = this.buildLibraryControls(
       result.total,
       result.shown,
@@ -295,22 +306,22 @@ export class WorkoutsScreen {
     this.restoreFilterFocus(controls);
 
     if (result.shown === 0) {
-      this.pendingListToggle = null;
+      this.pendingSectionFocus = null;
       this.listEl.append(this.buildFilteredEmpty(result.total));
       return;
     }
     for (const group of result.groups) {
       this.listEl.append(this.buildGroup(group));
     }
-    this.restoreListToggleFocus();
+    this.restoreSectionFocus();
   }
 
-  private restoreListToggleFocus(): void {
-    const subcategoryId = this.pendingListToggle;
-    this.pendingListToggle = null;
-    if (!subcategoryId) return;
+  private restoreSectionFocus(): void {
+    const sectionId = this.pendingSectionFocus;
+    this.pendingSectionFocus = null;
+    if (!sectionId) return;
     this.listEl
-      .querySelector<HTMLButtonElement>(`[data-list-toggle="${subcategoryId}"]`)
+      .querySelector<HTMLButtonElement>(`[data-section-toggle="${sectionId}"]`)
       ?.focus();
   }
 
@@ -465,7 +476,34 @@ export class WorkoutsScreen {
   private buildGroup(group: WorkoutGroup): HTMLElement {
     const section = document.createElement("section");
     section.className = "workout-group";
+    section.dataset.category = group.category.key;
     section.setAttribute("aria-label", `${group.category.label} workouts`);
+
+    // A category with one visible section uses the category heading itself as
+    // the section button, avoiding a redundant heading + button stack.
+    if (group.subgroups.length === 1) {
+      const subgroup = group.subgroups[0];
+      const heading = document.createElement("h3");
+      heading.className = "workout-group-title workout-category-title";
+      heading.append(
+        this.buildSectionToggle({
+          subgroup,
+          label: group.category.label,
+          blurb: group.category.blurb,
+          count: group.workouts.length,
+          categoryToggle: true,
+        }),
+      );
+      section.append(heading);
+      section.append(
+        this.buildSectionPanel(
+          subgroup,
+          group.category.label,
+          this.sectionPanelId(subgroup.subcategory.id),
+        ),
+      );
+      return section;
+    }
 
     const head = div("workout-group-head");
     const title = document.createElement("h3");
@@ -475,132 +513,99 @@ export class WorkoutsScreen {
     count.setAttribute("aria-label", `${group.workouts.length} workout${group.workouts.length === 1 ? "" : "s"}`);
     const blurb = span("workout-group-blurb", group.category.blurb);
     head.append(title, count, blurb);
+    section.append(head);
 
-    const subgroups = div("workout-subgroups");
+    const sections = div("workout-sections");
     for (const subgroup of group.subgroups) {
-      subgroups.append(this.buildSubgroup(subgroup));
+      const wrapper = div("workout-section");
+      wrapper.dataset.subcategory = subgroup.subcategory.id;
+      wrapper.append(
+        this.buildSectionToggle({
+          subgroup,
+          label: subgroup.subcategory.label,
+          blurb: subgroup.subcategory.blurb,
+          count: subgroup.workouts.length,
+          categoryToggle: false,
+        }),
+      );
+      wrapper.append(
+        this.buildSectionPanel(
+          subgroup,
+          subgroup.subcategory.label,
+          this.sectionPanelId(subgroup.subcategory.id),
+        ),
+      );
+      sections.append(wrapper);
     }
-    section.append(head, subgroups);
+    section.append(sections);
     return section;
   }
 
-  private buildSubgroup(subgroup: WorkoutSubgroup): HTMLElement {
-    const sub = subgroup.subcategory;
-    const expanded = this.expandedSections.has(sub.id);
-    const titleId = `wk-sub-${sub.id}-title`;
-    const rowsId = `wk-sub-${sub.id}-rows`;
-    const listId = `wk-sub-${sub.id}-list`;
+  private sectionPanelId(subcategoryId: string): string {
+    return `wk-section-${subcategoryId}-panel`;
+  }
 
-    const section = document.createElement("section");
-    section.className = "workout-subgroup";
-    section.dataset.subcategory = sub.id;
-    section.setAttribute("aria-labelledby", titleId);
-    section.classList.toggle("list-open", expanded);
-
-    const head = div("workout-subgroup-head");
-    const heading = div("workout-subgroup-heading");
-    const title = document.createElement("h4");
-    title.className = "workout-subgroup-title";
-    title.id = titleId;
-    title.textContent = sub.label;
-    const count = span("workout-subgroup-count", String(subgroup.workouts.length));
-    count.setAttribute(
-      "aria-label",
-      `${subgroup.workouts.length} workout${subgroup.workouts.length === 1 ? "" : "s"}`,
-    );
-    const blurb = span("workout-subgroup-blurb", sub.blurb);
-    heading.append(title, count, blurb);
-
-    // List mode is gated per subcategory section: defaults to compact rows and
-    // reveals the detailed cards for this section only.
-    const toggle = makeButton(expanded ? "Hide list" : "List mode", {
-      className: "workout-list-toggle",
-      ariaLabel: `${expanded ? "Hide" : "Show"} detailed list for ${sub.label}`,
-      title: expanded
-        ? `Back to compact rows for ${sub.label}`
-        : `Show detailed cards for ${sub.label}`,
+  private buildSectionToggle(opts: {
+    subgroup: WorkoutSubgroup;
+    label: string;
+    blurb: string;
+    count: number;
+    categoryToggle: boolean;
+  }): HTMLButtonElement {
+    const id = opts.subgroup.subcategory.id;
+    const expanded = this.openSectionId === id;
+    const noun = opts.count === 1 ? "workout" : "workouts";
+    const toggle = makeButton("", {
+      className: `workout-section-toggle${opts.categoryToggle ? " workout-category-toggle" : ""}`,
+      ariaLabel: `${opts.label}, ${opts.count} ${noun}`,
     });
+    toggle.dataset.sectionToggle = id;
     toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.setAttribute("aria-controls", listId);
-    toggle.dataset.listToggle = sub.id;
+    toggle.setAttribute("aria-controls", this.sectionPanelId(id));
+    toggle.title = expanded
+      ? `Hide the ${opts.count} ${noun} in ${opts.label}`
+      : `Show the ${opts.count} ${noun} in ${opts.label}`;
+
+    const chevron = span("workout-section-chevron");
+    chevron.setAttribute("aria-hidden", "true");
+    const main = span("workout-section-main");
+    main.append(
+      span("workout-section-name", opts.label),
+      span("workout-section-blurb", opts.blurb),
+    );
+    const count = span("workout-section-count", String(opts.count));
+    count.setAttribute("aria-hidden", "true");
+    toggle.append(chevron, main, count);
+
     toggle.addEventListener("click", () => {
-      this.expandedSections = toggleExpandedSection(this.expandedSections, sub.id);
-      this.pendingListToggle = sub.id;
+      this.openSectionId = toggleOpenSection(this.openSectionId, id);
+      this.pendingSectionFocus = id;
       this.renderLibrary();
     });
-    head.append(heading, toggle);
-
-    const rows = div("workout-subgroup-rows");
-    rows.id = rowsId;
-    rows.hidden = expanded;
-    for (const w of subgroup.workouts) rows.append(this.buildCompactRow(w));
-
-    const list = div("workout-group-list workout-subgroup-list");
-    list.id = listId;
-    list.hidden = !expanded;
-    for (const w of subgroup.workouts) list.append(this.buildItem(w));
-
-    section.append(head, rows, list);
-    return section;
+    return toggle;
   }
 
-  private buildCompactRow(w: Workout): HTMLElement {
-    const summary = summarizeSteps(w.steps);
-    const effort = workoutEffort(w, this.ftpW);
-    const difficulty = workoutDifficultyInfo(effort.difficulty);
-    const isActive = w.id === this.activeId;
-
-    const row = div("workout-row");
-    row.dataset.workoutId = w.id;
-    row.classList.toggle("active", isActive);
-    if (isActive) row.dataset.active = "true";
-
-    const modeKind =
-      summary.simCount > 0 ? (summary.ergCount > 0 ? "mixed" : "sim") : "erg";
-    const mode = span(
-      `workout-row-mode ${modeKind}`,
-      modeKind === "mixed" ? "ERG+SIM" : modeKind === "sim" ? "SIM" : "ERG",
-    );
-    mode.title =
-      modeKind === "mixed"
-        ? "Mixed ERG power and SIM grade workout"
-        : modeKind === "sim"
-          ? "SIM grade workout"
-          : "ERG power workout";
-
-    const info = div("workout-row-info");
-    const nameRow = div("workout-name");
-    nameRow.append(document.createTextNode(w.name));
-    if (w.id.startsWith("preset-")) {
-      nameRow.append(span("badge preset", "preset"));
+  // Only the open section renders its classic full workout card list; a
+  // collapsed section keeps an empty hidden panel as the button's
+  // aria-controls target and shows no workout rows.
+  private buildSectionPanel(
+    subgroup: WorkoutSubgroup,
+    label: string,
+    panelId: string,
+  ): HTMLElement {
+    const open = this.openSectionId === subgroup.subcategory.id;
+    const panel = div("workout-section-panel");
+    panel.id = panelId;
+    panel.dataset.sectionPanel = subgroup.subcategory.id;
+    panel.setAttribute("role", "region");
+    panel.setAttribute("aria-label", `${label} workouts`);
+    panel.hidden = !open;
+    if (open) {
+      const list = div("workout-group-list");
+      for (const w of subgroup.workouts) list.append(this.buildItem(w));
+      panel.append(list);
     }
-    if (isActive) {
-      nameRow.append(span("badge active-badge", "active"));
-    }
-    info.append(nameRow);
-
-    const difficultyBadge = span(
-      `badge difficulty-badge diff-${difficulty.key}`,
-      difficulty.label,
-    );
-    difficultyBadge.title = `Difficulty: ${workoutEffortSummary(effort)}`;
-    difficultyBadge.dataset.difficulty = difficulty.key;
-    const badges = div("workout-row-badges");
-    badges.append(
-      difficultyBadge,
-      span("badge time-badge", formatClock(workoutDurationS(w))),
-    );
-
-    const startBtn = makeButton("Start", {
-      className: "primary workout-row-start",
-      ariaLabel: `Start ${w.name}`,
-      title: `Start ${w.name}`,
-    });
-    startBtn.disabled = !this.connected;
-    startBtn.addEventListener("click", () => this.callbacks.onStart(w.id));
-
-    row.append(mode, info, badges, startBtn);
-    return row;
+    return panel;
   }
 
   private buildItem(w: Workout): HTMLElement {

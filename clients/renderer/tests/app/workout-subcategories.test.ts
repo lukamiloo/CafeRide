@@ -31,13 +31,13 @@ import {
   clearWorkoutFilters,
   groupWorkouts,
   groupWorkoutsBySubcategory,
-  pruneExpandedSections,
+  pruneOpenSection,
   selectWorkoutLibrary,
-  toggleExpandedSection,
+  toggleOpenSection,
   type WorkoutFilters,
 } from "../../src/screens/workouts/workout-filters";
 
-function ergStep(durationS: number, powerW = 150, cadence = 0): WorkoutStep {
+function ergStep(durationS: number, powerW = 150): WorkoutStep {
   return {
     label: "ERG",
     durationS,
@@ -46,7 +46,7 @@ function ergStep(durationS: number, powerW = 150, cadence = 0): WorkoutStep {
     endPowerW: powerW,
     startGradeCentiPct: 0,
     endGradeCentiPct: 0,
-    targetCadenceRpm: cadence,
+    targetCadenceRpm: 0,
   };
 }
 
@@ -74,33 +74,32 @@ function simStep(
 interface PresetFixture {
   id: string;
   category: number;
-  /** Expected subcategory id and label. */
   subcategory: string;
 }
 
 // Mirrors the 33 built-in presets in server/src/workout_store.cpp (seed v3).
 const PRESET_FIXTURES: readonly PresetFixture[] = [
-  { id: "preset-warmup", category: WORKOUT_CATEGORY_WARMUP, subcategory: "warmup-warmups" },
-  { id: "preset-opener", category: WORKOUT_CATEGORY_WARMUP, subcategory: "warmup-openers" },
+  { id: "preset-warmup", category: WORKOUT_CATEGORY_WARMUP, subcategory: "warmup-all" },
+  { id: "preset-opener", category: WORKOUT_CATEGORY_WARMUP, subcategory: "warmup-all" },
 
-  { id: "preset-recovery", category: WORKOUT_CATEGORY_RECOVERY, subcategory: "recovery-easy-spin" },
+  { id: "preset-recovery", category: WORKOUT_CATEGORY_RECOVERY, subcategory: "recovery-spins" },
   {
     id: "preset-recovery-spin-10",
     category: WORKOUT_CATEGORY_RECOVERY,
-    subcategory: "recovery-flush",
+    subcategory: "recovery-spins",
   },
 
   { id: "preset-endurance", category: WORKOUT_CATEGORY_BASE, subcategory: "base-endurance" },
-  { id: "preset-long-ride", category: WORKOUT_CATEGORY_BASE, subcategory: "base-long-ride" },
-  { id: "preset-cadence-drills", category: WORKOUT_CATEGORY_BASE, subcategory: "base-cadence" },
+  { id: "preset-long-ride", category: WORKOUT_CATEGORY_BASE, subcategory: "base-endurance" },
+  { id: "preset-cadence-drills", category: WORKOUT_CATEGORY_BASE, subcategory: "base-endurance" },
   {
     id: "preset-progressive-long-ride",
     category: WORKOUT_CATEGORY_BASE,
-    subcategory: "base-long-ride",
+    subcategory: "base-endurance",
   },
 
-  { id: "preset-tempo", category: WORKOUT_CATEGORY_TEMPO, subcategory: "tempo-steady" },
-  { id: "preset-tempo-surges", category: WORKOUT_CATEGORY_TEMPO, subcategory: "tempo-surges" },
+  { id: "preset-tempo", category: WORKOUT_CATEGORY_TEMPO, subcategory: "tempo-rides" },
+  { id: "preset-tempo-surges", category: WORKOUT_CATEGORY_TEMPO, subcategory: "tempo-rides" },
 
   {
     id: "preset-sweetspot",
@@ -120,7 +119,7 @@ const PRESET_FIXTURES: readonly PresetFixture[] = [
   {
     id: "preset-sweetspot-staircase",
     category: WORKOUT_CATEGORY_SWEET_SPOT,
-    subcategory: "sweet-spot-staircase",
+    subcategory: "sweet-spot-classic",
   },
 
   {
@@ -146,7 +145,7 @@ const PRESET_FIXTURES: readonly PresetFixture[] = [
   {
     id: "preset-threshold-ramps",
     category: WORKOUT_CATEGORY_THRESHOLD,
-    subcategory: "threshold-ramps",
+    subcategory: "threshold-classic",
   },
 
   { id: "preset-vo2-short", category: WORKOUT_CATEGORY_VO2_MAX, subcategory: "vo2-micro" },
@@ -154,26 +153,38 @@ const PRESET_FIXTURES: readonly PresetFixture[] = [
   { id: "preset-vo2-4x4", category: WORKOUT_CATEGORY_VO2_MAX, subcategory: "vo2-classic" },
   { id: "preset-vo2-40-20", category: WORKOUT_CATEGORY_VO2_MAX, subcategory: "vo2-micro" },
 
-  { id: "preset-sprint", category: WORKOUT_CATEGORY_SPRINT, subcategory: "sprint-neuromuscular" },
-  { id: "preset-anaerobic", category: WORKOUT_CATEGORY_SPRINT, subcategory: "sprint-anaerobic" },
+  {
+    id: "preset-sprint",
+    category: WORKOUT_CATEGORY_SPRINT,
+    subcategory: "sprint-intervals",
+  },
+  {
+    id: "preset-anaerobic",
+    category: WORKOUT_CATEGORY_SPRINT,
+    subcategory: "sprint-intervals",
+  },
   {
     id: "preset-neuro-sprints",
     category: WORKOUT_CATEGORY_SPRINT,
-    subcategory: "sprint-neuromuscular",
+    subcategory: "sprint-intervals",
   },
-  { id: "preset-microbursts", category: WORKOUT_CATEGORY_SPRINT, subcategory: "sprint-microbursts" },
+  {
+    id: "preset-microbursts",
+    category: WORKOUT_CATEGORY_SPRINT,
+    subcategory: "sprint-intervals",
+  },
 
-  { id: "preset-rolling-hills", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-rolling-hills" },
+  { id: "preset-rolling-hills", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-hills" },
   { id: "preset-alpine-climb", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-summit" },
-  { id: "preset-hill-repeats", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-hill-repeats" },
+  { id: "preset-hill-repeats", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-hills" },
   { id: "preset-mountain-updown", category: WORKOUT_CATEGORY_CLIMB, subcategory: "climb-summit" },
   {
     id: "preset-low-cadence-grind",
     category: WORKOUT_CATEGORY_CLIMB,
-    subcategory: "climb-mixed",
+    subcategory: "climb-summit",
   },
 
-  { id: "preset-mixed-race", category: WORKOUT_CATEGORY_MIXED, subcategory: "mixed-race-sim" },
+  { id: "preset-mixed-race", category: WORKOUT_CATEGORY_MIXED, subcategory: "mixed-race" },
 ];
 
 function presetWorkout(fixture: PresetFixture): Workout {
@@ -224,8 +235,9 @@ function subgroupSummary(groups: ReturnType<typeof groupWorkouts>): Array<{
   }));
 }
 
-describe("workout subcategory catalog", () => {
-  it("defines unique ids and keeps every subcategory under a valid category", () => {
+describe("pruned workout section catalog", () => {
+  it("defines 15 ordered sections with at most two per category", () => {
+    expect(WORKOUT_SUBCATEGORIES).toHaveLength(15);
     const ids = WORKOUT_SUBCATEGORIES.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);
     const categoryIds = new Set(WORKOUT_CATEGORIES.map((c) => c.id));
@@ -235,12 +247,12 @@ describe("workout subcategory catalog", () => {
       expect(sub.blurb.length).toBeGreaterThan(0);
       expect(subcategoryInfo(sub.id)).toBe(sub);
     }
-    // Unknown ids fall back to the General / Other bucket.
-    expect(subcategoryInfo("does-not-exist").id).toBe("general-other");
-    expect(subcategoryInfo(undefined).id).toBe("general-other");
+    // Unknown ids fall back to the single General section.
+    expect(subcategoryInfo("does-not-exist").id).toBe("general-custom");
+    expect(subcategoryInfo(undefined).id).toBe("general-custom");
 
-    // Every category has at least one subcategory, and catalog order matches
-    // the top-level category order (subcategories grouped by category).
+    // Catalog order follows category order with sections grouped under their
+    // category, and every category has one or two sections.
     const order = new Map(WORKOUT_CATEGORIES.map((c, i) => [c.id, i]));
     let last = -1;
     for (const sub of WORKOUT_SUBCATEGORIES) {
@@ -249,11 +261,26 @@ describe("workout subcategory catalog", () => {
       last = idx;
     }
     for (const category of WORKOUT_CATEGORIES) {
-      expect(subcategoriesForCategory(category.id).length).toBeGreaterThan(0);
+      const sections = subcategoriesForCategory(category.id);
+      expect(sections.length).toBeGreaterThanOrEqual(1);
+      expect(sections.length).toBeLessThanOrEqual(2);
     }
+    // Only Sweet Spot, Threshold, VO2 Max and Climb keep two section buttons;
+    // every other category is one section rendered as the category button.
+    expect(
+      WORKOUT_CATEGORIES.filter((c) => subcategoriesForCategory(c.id).length === 2).map(
+        (c) => c.key,
+      ),
+    ).toEqual(["sweet-spot", "threshold", "vo2-max", "climb"]);
+    expect(subcategoriesForCategory(WORKOUT_CATEGORY_SPRINT).map((s) => s.id)).toEqual([
+      "sprint-intervals",
+    ]);
+    expect(subcategoriesForCategory(WORKOUT_CATEGORY_GENERAL).map((s) => s.id)).toEqual([
+      "general-custom",
+    ]);
   });
 
-  it("maps all 33 built-in presets explicitly to the expected subcategory", () => {
+  it("maps all 33 built-in presets explicitly to the pruned sections", () => {
     expect(PRESET_FIXTURES).toHaveLength(33);
     expect(Object.keys(PRESET_SUBCATEGORY_IDS)).toHaveLength(33);
     expect(new Set(PRESET_FIXTURES.map((f) => f.id)).size).toBe(33);
@@ -263,7 +290,6 @@ describe("workout subcategory catalog", () => {
       expect(sub.id, fixture.id).toBe(fixture.subcategory);
       expect(sub.category, fixture.id).toBe(fixture.category);
       expect(sub.label.length, fixture.id).toBeGreaterThan(0);
-      expect(sub.id, fixture.id).not.toBe("general-other");
       expect(PRESET_SUBCATEGORY_IDS[fixture.id], fixture.id).toBe(fixture.subcategory);
     }
     // The id map has no stale entries beyond the 33 catalog presets.
@@ -273,45 +299,33 @@ describe("workout subcategory catalog", () => {
     }
   });
 
-  it("groups the 33 presets into ordered subcategory sections per category", () => {
+  it("groups the 33 presets into 15 ordered sections across the ten categories", () => {
     const groups = groupWorkouts(PRESET_LIBRARY);
     expect(subgroupSummary(groups)).toEqual([
       {
         category: "base",
-        subgroups: [
-          ["base-endurance", "Endurance", 1],
-          ["base-cadence", "Cadence & Drills", 1],
-          ["base-long-ride", "Long Ride", 2],
-        ],
+        subgroups: [["base-endurance", "Endurance", 4]],
       },
       {
         category: "recovery",
-        subgroups: [
-          ["recovery-flush", "Flush", 1],
-          ["recovery-easy-spin", "Easy Spin", 1],
-        ],
+        subgroups: [["recovery-spins", "Recovery Spins", 2]],
       },
       {
         category: "tempo",
-        subgroups: [
-          ["tempo-steady", "Steady Tempo", 1],
-          ["tempo-surges", "Tempo Surges", 1],
-        ],
+        subgroups: [["tempo-rides", "Tempo & Surges", 2]],
       },
       {
         category: "sweet-spot",
         subgroups: [
-          ["sweet-spot-classic", "Classic Blocks", 2],
+          ["sweet-spot-classic", "Classic Blocks", 3],
           ["sweet-spot-over-under", "Over-Under", 1],
-          ["sweet-spot-staircase", "Staircase", 1],
         ],
       },
       {
         category: "threshold",
         subgroups: [
-          ["threshold-classic", "Classic Blocks", 3],
+          ["threshold-classic", "Classic Blocks", 4],
           ["threshold-over-under", "Over-Under", 1],
-          ["threshold-ramps", "Ramps", 1],
         ],
       },
       {
@@ -323,75 +337,99 @@ describe("workout subcategory catalog", () => {
       },
       {
         category: "sprint",
-        subgroups: [
-          ["sprint-neuromuscular", "Neuromuscular Sprints", 2],
-          ["sprint-anaerobic", "Anaerobic Power", 1],
-          ["sprint-microbursts", "Microbursts", 1],
-        ],
+        subgroups: [["sprint-intervals", "Sprints & Microbursts", 4]],
       },
       {
         category: "climb",
         subgroups: [
-          ["climb-rolling-hills", "Rolling Hills", 1],
-          ["climb-hill-repeats", "Hill Repeats", 1],
-          ["climb-summit", "Summit & Descent", 2],
-          ["climb-mixed", "Mixed ERG + SIM", 1],
+          ["climb-hills", "Hills & Repeats", 2],
+          ["climb-summit", "Summit & Mixed", 3],
         ],
       },
       {
         category: "mixed",
-        subgroups: [["mixed-race-sim", "Race Simulations", 1]],
+        subgroups: [["mixed-race", "Race Simulations", 1]],
       },
       {
         category: "warmup",
-        subgroups: [
-          ["warmup-warmups", "Warm-ups", 1],
-          ["warmup-openers", "Openers", 1],
-        ],
+        subgroups: [["warmup-all", "Warm-ups & Openers", 2]],
       },
     ]);
 
-    // Subgroup contents preserve library order and match the flat group list.
+    const byCategory = new Map(groups.map((g) => [g.category.key, g]));
+    const idsFor = (category: string, section: string): string[] =>
+      byCategory
+        .get(category)!
+        .subgroups.find((s) => s.subcategory.id === section)!
+        .workouts.map((w) => w.id);
+
+    // Consolidated sections: long rides stay in Endurance, staircase and ramps
+    // stay in Classic Blocks, all sprint types share one section, and climbs
+    // split only into Hills & Repeats vs Summit & Mixed.
+    expect(idsFor("base", "base-endurance")).toEqual([
+      "preset-endurance",
+      "preset-long-ride",
+      "preset-cadence-drills",
+      "preset-progressive-long-ride",
+    ]);
+    expect(idsFor("sweet-spot", "sweet-spot-classic")).toEqual([
+      "preset-sweetspot",
+      "preset-sweetspot-2x15",
+      "preset-sweetspot-staircase",
+    ]);
+    expect(idsFor("threshold", "threshold-classic")).toEqual([
+      "preset-threshold",
+      "preset-ftp-builder",
+      "preset-threshold-2x20",
+      "preset-threshold-ramps",
+    ]);
+    expect(idsFor("sprint", "sprint-intervals")).toEqual([
+      "preset-sprint",
+      "preset-anaerobic",
+      "preset-neuro-sprints",
+      "preset-microbursts",
+    ]);
+    expect(idsFor("climb", "climb-hills")).toEqual([
+      "preset-rolling-hills",
+      "preset-hill-repeats",
+    ]);
+    expect(idsFor("climb", "climb-summit")).toEqual([
+      "preset-alpine-climb",
+      "preset-mountain-updown",
+      "preset-low-cadence-grind",
+    ]);
+
+    // Subgroup contents preserve library order and add up to the flat group.
     for (const group of groups) {
-      const flattened = group.subgroups.flatMap((sub) => sub.workouts.map((w) => w.id));
-      expect(flattened.slice().sort()).toEqual(group.workouts.map((w) => w.id).slice().sort());
       expect(group.workouts.every((w) => workoutClassification(w).category === group.category.id)).toBe(
         true,
       );
       expect(group.subgroups.reduce((sum, sub) => sum + sub.workouts.length, 0)).toBe(
         group.workouts.length,
       );
+      const flattened = group.subgroups.flatMap((sub) => sub.workouts.map((w) => w.id));
+      expect(flattened.slice().sort()).toEqual(group.workouts.map((w) => w.id).slice().sort());
     }
-    const baseLongRide = groups[0].subgroups[2];
-    expect(baseLongRide.workouts.map((w) => w.id)).toEqual([
-      "preset-long-ride",
-      "preset-progressive-long-ride",
-    ]);
-    // Empty subcategories (e.g. mixed-erg-sim, general-custom) are omitted.
-    expect(groups.flatMap((g) => g.subgroups.map((s) => s.subcategory.id))).not.toContain(
-      "mixed-erg-sim",
-    );
-    expect(groups.flatMap((g) => g.subgroups.map((s) => s.subcategory.id))).not.toContain(
-      "general-custom",
-    );
   });
 
   it("orders standalone subcategory groups by global catalog order", () => {
     const threshold = customWorkout("t1", WORKOUT_CATEGORY_THRESHOLD, [ergStep(600, 200)]);
     const base = customWorkout("b1", WORKOUT_CATEGORY_BASE, [ergStep(600, 150)]);
     const sweetSpot = customWorkout("s1", WORKOUT_CATEGORY_SWEET_SPOT, [ergStep(600, 175)]);
-    const subgroups = groupWorkoutsBySubcategory([threshold, base, sweetSpot]);
+    const climb = customWorkout("c1", WORKOUT_CATEGORY_CLIMB, [simStep(300, 200, 500)]);
+    const subgroups = groupWorkoutsBySubcategory([threshold, base, sweetSpot, climb]);
     expect(subgroups.map((s) => s.subcategory.id)).toEqual([
       "base-endurance",
       "sweet-spot-classic",
       "threshold-classic",
+      "climb-hills",
     ]);
     expect(groupWorkoutsBySubcategory([])).toEqual([]);
   });
 });
 
-describe("subcategory fallback for custom, legacy and edited workouts", () => {
-  it("keeps General explicit custom workouts and legacy/invalid rows separate", () => {
+describe("section fallback for custom, legacy and edited workouts", () => {
+  it("routes General custom, legacy, invalid and unknown-preset rows to General", () => {
     const custom = customWorkout("w-custom", WORKOUT_CATEGORY_GENERAL, [ergStep(600, 150)]);
     const legacy = customWorkout("w-legacy", undefined, [ergStep(600, 150)]);
     const invalid = customWorkout("w-invalid", 999, [ergStep(600, 150)]);
@@ -399,72 +437,58 @@ describe("subcategory fallback for custom, legacy and edited workouts", () => {
       ergStep(600, 150),
     ]);
     expect(subcategoryId(custom)).toBe("general-custom");
-    expect(subcategoryId(legacy)).toBe("general-other");
-    expect(subcategoryId(invalid)).toBe("general-other");
-    expect(subcategoryId(unknownPreset)).toBe("general-other");
+    expect(subcategoryId(legacy)).toBe("general-custom");
+    expect(subcategoryId(invalid)).toBe("general-custom");
+    expect(subcategoryId(unknownPreset)).toBe("general-custom");
+    expect(groupWorkouts([custom, legacy, invalid, unknownPreset]).map((g) => ({
+      category: g.category.key,
+      subgroups: g.subgroups.map((s) => [s.subcategory.id, s.workouts.length]),
+    }))).toEqual([
+      { category: "general", subgroups: [["general-custom", 4]] },
+    ]);
 
-    // Unknown preset ids in other categories fall back structurally instead of
-    // disappearing or leaking into General.
+    // Unknown preset ids in other categories fall back to that category's
+    // section instead of disappearing or leaking into General.
     const futureTempo = customWorkout("preset-future", WORKOUT_CATEGORY_TEMPO, [
       ergStep(300, 170),
     ]);
-    expect(subcategoryId(futureTempo)).toBe("tempo-steady");
+    expect(subcategoryId(futureTempo)).toBe("tempo-rides");
 
-    // A preset moved to another category must not keep its old subcategory.
+    // A preset moved to another category must not keep its old section.
     const movedThreshold = customWorkout("preset-threshold", WORKOUT_CATEGORY_BASE, [
       ergStep(600, 200),
     ]);
     expect(subcategoryId(movedThreshold)).toBe("base-endurance");
-    // In its own category the stable preset id still wins.
     const keptThreshold = customWorkout("preset-threshold", WORKOUT_CATEGORY_THRESHOLD, [
       ergStep(600, 200),
     ]);
     expect(subcategoryId(keptThreshold)).toBe("threshold-classic");
   });
 
-  it("classifies custom Base, Recovery, Tempo and Warm-up workouts structurally", () => {
+  it("classifies custom sessions structurally only where a category has two sections", () => {
+    // Single-section categories always land in their one section.
     expect(
-      subcategoryId(customWorkout("b1", WORKOUT_CATEGORY_BASE, [ergStep(2400, 145)])),
+      subcategoryId(customWorkout("b1", WORKOUT_CATEGORY_BASE, [ergStep(80 * 60, 145)])),
     ).toBe("base-endurance");
     expect(
-      subcategoryId(customWorkout("b2", WORKOUT_CATEGORY_BASE, [ergStep(80 * 60, 145)])),
-    ).toBe("base-long-ride");
-    expect(
-      subcategoryId(
-        customWorkout("b3", WORKOUT_CATEGORY_BASE, [ergStep(600, 140, 105), ergStep(600, 150, 70)]),
-      ),
-    ).toBe("base-cadence");
-
-    expect(
       subcategoryId(customWorkout("r1", WORKOUT_CATEGORY_RECOVERY, [ergStep(600, 90)])),
-    ).toBe("recovery-flush");
-    expect(
-      subcategoryId(customWorkout("r2", WORKOUT_CATEGORY_RECOVERY, [ergStep(1500, 100)])),
-    ).toBe("recovery-easy-spin");
-
-    expect(subcategoryId(customWorkout("t1", WORKOUT_CATEGORY_TEMPO, [ergStep(900, 170)]))).toBe(
-      "tempo-steady",
-    );
+    ).toBe("recovery-spins");
     expect(
       subcategoryId(
-        customWorkout("t2", WORKOUT_CATEGORY_TEMPO, [
-          ergStep(150, 170),
-          ergStep(30, 215),
-          ergStep(150, 170),
-          ergStep(30, 215),
-        ]),
+        customWorkout("t1", WORKOUT_CATEGORY_TEMPO, [ergStep(150, 170), ergStep(30, 215)]),
       ),
-    ).toBe("tempo-surges");
+    ).toBe("tempo-rides");
+    expect(subcategoryId(customWorkout("spr", WORKOUT_CATEGORY_SPRINT, [ergStep(60, 350)]))).toBe(
+      "sprint-intervals",
+    );
+    expect(subcategoryId(customWorkout("mix", WORKOUT_CATEGORY_MIXED, [ergStep(300, 180)]))).toBe(
+      "mixed-race",
+    );
+    expect(subcategoryId(customWorkout("wu", WORKOUT_CATEGORY_WARMUP, [ergStep(300, 100)]))).toBe(
+      "warmup-all",
+    );
 
-    expect(
-      subcategoryId(customWorkout("wu1", WORKOUT_CATEGORY_WARMUP, [ergStep(300, 100)])),
-    ).toBe("warmup-warmups");
-  });
-
-  it("classifies custom Sweet Spot, Threshold and VO2 Max structures", () => {
-    expect(
-      subcategoryId(customWorkout("ss1", WORKOUT_CATEGORY_SWEET_SPOT, [ergStep(900, 175)])),
-    ).toBe("sweet-spot-classic");
+    // Sweet Spot: over-under alternation splits off; staircases stay classic.
     const overUnder = [
       ergRamp(300, 100, 150),
       ergStep(120, 190),
@@ -474,9 +498,12 @@ describe("subcategory fallback for custom, legacy and edited workouts", () => {
       ergStep(120, 190),
       ergStep(60, 165),
     ];
-    expect(subcategoryId(customWorkout("ss2", WORKOUT_CATEGORY_SWEET_SPOT, overUnder))).toBe(
+    expect(subcategoryId(customWorkout("ss1", WORKOUT_CATEGORY_SWEET_SPOT, overUnder))).toBe(
       "sweet-spot-over-under",
     );
+    expect(
+      subcategoryId(customWorkout("ss2", WORKOUT_CATEGORY_SWEET_SPOT, [ergStep(900, 175)])),
+    ).toBe("sweet-spot-classic");
     const staircase = [
       ergRamp(300, 100, 150),
       ergStep(300, 158),
@@ -486,14 +513,10 @@ describe("subcategory fallback for custom, legacy and edited workouts", () => {
       ergStep(300, 190),
     ];
     expect(subcategoryId(customWorkout("ss3", WORKOUT_CATEGORY_SWEET_SPOT, staircase))).toBe(
-      "sweet-spot-staircase",
+      "sweet-spot-classic",
     );
 
-    expect(
-      subcategoryId(
-        customWorkout("th1", WORKOUT_CATEGORY_THRESHOLD, [ergStep(600, 200), ergStep(600, 200)]),
-      ),
-    ).toBe("threshold-classic");
+    // Threshold: over-under splits off; ramps and square-wave blocks are classic.
     const thresholdOverUnder = [
       ergStep(60, 215),
       ergStep(120, 185),
@@ -501,13 +524,19 @@ describe("subcategory fallback for custom, legacy and edited workouts", () => {
       ergStep(120, 185),
     ];
     expect(
-      subcategoryId(customWorkout("th2", WORKOUT_CATEGORY_THRESHOLD, thresholdOverUnder)),
+      subcategoryId(customWorkout("th1", WORKOUT_CATEGORY_THRESHOLD, thresholdOverUnder)),
     ).toBe("threshold-over-under");
+    expect(
+      subcategoryId(
+        customWorkout("th2", WORKOUT_CATEGORY_THRESHOLD, [ergStep(600, 200), ergStep(600, 200)]),
+      ),
+    ).toBe("threshold-classic");
     const thresholdRamps = [ergRamp(600, 185, 215), ergRamp(600, 215, 185)];
     expect(subcategoryId(customWorkout("th3", WORKOUT_CATEGORY_THRESHOLD, thresholdRamps))).toBe(
-      "threshold-ramps",
+      "threshold-classic",
     );
 
+    // VO2 Max: short-interval sessions split into Micro-intervals.
     expect(
       subcategoryId(
         customWorkout("v1", WORKOUT_CATEGORY_VO2_MAX, [ergStep(240, 250), ergStep(180, 115)]),
@@ -522,45 +551,9 @@ describe("subcategory fallback for custom, legacy and edited workouts", () => {
       ergStep(20, 110),
     ];
     expect(subcategoryId(customWorkout("v2", WORKOUT_CATEGORY_VO2_MAX, micros))).toBe("vo2-micro");
-  });
 
-  it("classifies custom Sprint and Climb structures", () => {
-    const neuro = [
-      ergStep(15, 480),
-      ergStep(165, 100),
-      ergStep(15, 480),
-      ergStep(165, 100),
-      ergStep(15, 480),
-      ergStep(165, 100),
-      ergStep(15, 480),
-      ergStep(165, 100),
-    ];
-    expect(subcategoryId(customWorkout("sp1", WORKOUT_CATEGORY_SPRINT, neuro))).toBe(
-      "sprint-neuromuscular",
-    );
-    expect(
-      subcategoryId(
-        customWorkout("sp2", WORKOUT_CATEGORY_SPRINT, [ergStep(60, 350), ergStep(150, 110)]),
-      ),
-    ).toBe("sprint-anaerobic");
-    const microbursts = [
-      ergStep(20, 330),
-      ergStep(40, 120),
-      ergStep(20, 330),
-      ergStep(40, 120),
-      ergStep(20, 330),
-      ergStep(40, 120),
-      ergStep(20, 330),
-      ergStep(40, 120),
-      ergStep(20, 330),
-      ergStep(40, 120),
-      ergStep(20, 330),
-      ergStep(40, 120),
-    ];
-    expect(subcategoryId(customWorkout("sp3", WORKOUT_CATEGORY_SPRINT, microbursts))).toBe(
-      "sprint-microbursts",
-    );
-
+    // Climb: mixed ERG+SIM or descending SIM sessions go to Summit & Mixed;
+    // rolling hills, steep repeats and ERG-only rows stay in Hills & Repeats.
     expect(
       subcategoryId(
         customWorkout("cl1", WORKOUT_CATEGORY_CLIMB, [
@@ -569,17 +562,16 @@ describe("subcategory fallback for custom, legacy and edited workouts", () => {
           simStep(60, 50, 150),
         ]),
       ),
-    ).toBe("climb-rolling-hills");
-    const steepRepeats = [
-      simStep(90, 500, 800),
-      simStep(120, 50, 50),
-      simStep(90, 500, 800),
-      simStep(120, 50, 50),
-      simStep(90, 500, 800),
-    ];
-    expect(subcategoryId(customWorkout("cl2", WORKOUT_CATEGORY_CLIMB, steepRepeats))).toBe(
-      "climb-hill-repeats",
-    );
+    ).toBe("climb-hills");
+    expect(
+      subcategoryId(
+        customWorkout("cl2", WORKOUT_CATEGORY_CLIMB, [
+          simStep(90, 500, 800),
+          simStep(120, 50, 50),
+          simStep(90, 500, 800),
+        ]),
+      ),
+    ).toBe("climb-hills");
     expect(
       subcategoryId(
         customWorkout("cl3", WORKOUT_CATEGORY_CLIMB, [
@@ -593,45 +585,33 @@ describe("subcategory fallback for custom, legacy and edited workouts", () => {
       subcategoryId(
         customWorkout("cl4", WORKOUT_CATEGORY_CLIMB, [ergStep(360, 175), simStep(240, 400, 700)]),
       ),
-    ).toBe("climb-mixed");
-    // ERG-only rows in Climb stay in the category fallback rather than vanish.
+    ).toBe("climb-summit");
     expect(
       subcategoryId(customWorkout("cl5", WORKOUT_CATEGORY_CLIMB, [ergStep(600, 175)])),
-    ).toBe("climb-rolling-hills");
-
-    expect(
-      subcategoryId(
-        customWorkout("mx1", WORKOUT_CATEGORY_MIXED, [ergStep(300, 180), simStep(300, 300, 500)]),
-      ),
-    ).toBe("mixed-erg-sim");
-    expect(
-      subcategoryId(customWorkout("mx2", WORKOUT_CATEGORY_MIXED, [ergStep(300, 180)])),
-    ).toBe("mixed-race-sim");
+    ).toBe("climb-hills");
   });
 
-  it("always resolves a custom workout into its own category", () => {
+  it("always resolves a custom workout into its own category and a known section", () => {
     const sampleSteps = [
       [ergStep(600, 150)],
       [simStep(600, 300, 600)],
       [ergStep(300, 200), simStep(300, 500, 700)],
       [],
     ];
+    const known = new Map(WORKOUT_SUBCATEGORIES.map((s) => [s.id, s]));
     for (const category of WORKOUT_CATEGORIES) {
       for (const steps of sampleSteps) {
         const workout = customWorkout(`custom-${category.id}-${steps.length}`, category.id, steps);
         const sub = workoutSubcategory(workout);
         expect(sub.category, `${category.key} / ${workout.id}`).toBe(category.id);
-        expect(sub.id.length).toBeGreaterThan(0);
-        expect(sub.label.length).toBeGreaterThan(0);
-        expect(
-          WORKOUT_SUBCATEGORIES.some((s) => s.id === sub.id && s.category === category.id),
-        ).toBe(true);
+        expect(known.get(sub.id)).toBe(sub);
+        expect(sub.category).toBe(category.id);
       }
     }
   });
 });
 
-describe("subcategory grouping with filters and effective difficulty", () => {
+describe("section grouping with filters, effective difficulty and accordion state", () => {
   const sweetSpot: Workout = {
     id: "preset-sweetspot",
     name: "Sweet Spot",
@@ -669,7 +649,7 @@ describe("subcategory grouping with filters and effective difficulty", () => {
   };
   const LIBRARY = [sweetSpot, threshold, longRide, anaerobic, recovery];
 
-  it("shows only non-empty subcategory sections for the filtered workouts", () => {
+  it("shows only non-empty sections for the filtered workouts", () => {
     const result = selectWorkoutLibrary(
       LIBRARY,
       filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
@@ -678,11 +658,11 @@ describe("subcategory grouping with filters and effective difficulty", () => {
     expect(result.shown).toBe(3);
     expect(result.total).toBe(5);
     expect(subgroupSummary(result.groups)).toEqual([
-      { category: "base", subgroups: [["base-long-ride", "Long Ride", 1]] },
+      { category: "base", subgroups: [["base-endurance", "Endurance", 1]] },
       { category: "sweet-spot", subgroups: [["sweet-spot-classic", "Classic Blocks", 1]] },
       { category: "threshold", subgroups: [["threshold-classic", "Classic Blocks", 1]] },
     ]);
-    // Facet counts remain FTP-aware and independent of subcategory grouping.
+    // Facet counts remain FTP-aware and independent of section grouping.
     expect(result.difficultyCounts).toEqual({
       [WORKOUT_DIFFICULTY_EASY]: 1,
       [WORKOUT_DIFFICULTY_MODERATE]: 0,
@@ -697,7 +677,16 @@ describe("subcategory grouping with filters and effective difficulty", () => {
     );
     expect(byCategory.shown).toBe(1);
     expect(subgroupSummary(byCategory.groups)).toEqual([
-      { category: "sprint", subgroups: [["sprint-anaerobic", "Anaerobic Power", 1]] },
+      { category: "sprint", subgroups: [["sprint-intervals", "Sprints & Microbursts", 1]] },
+    ]);
+
+    const sweetSpotOnly = selectWorkoutLibrary(
+      LIBRARY,
+      filters({ category: WORKOUT_CATEGORY_SWEET_SPOT }),
+      200,
+    );
+    expect(subgroupSummary(sweetSpotOnly.groups)).toEqual([
+      { category: "sweet-spot", subgroups: [["sweet-spot-classic", "Classic Blocks", 1]] },
     ]);
 
     const none = selectWorkoutLibrary(
@@ -709,11 +698,11 @@ describe("subcategory grouping with filters and effective difficulty", () => {
     expect(none.groups).toEqual([]);
   });
 
-  it("re-groups subcategory contents when FTP re-rates effective difficulty", () => {
+  it("re-groups section contents when FTP re-rates effective difficulty", () => {
     const hard = filters({ difficulty: WORKOUT_DIFFICULTY_HARD });
     const at200 = selectWorkoutLibrary(LIBRARY, hard, 200);
     expect(subgroupSummary(at200.groups)).toEqual([
-      { category: "base", subgroups: [["base-long-ride", "Long Ride", 1]] },
+      { category: "base", subgroups: [["base-endurance", "Endurance", 1]] },
       { category: "sweet-spot", subgroups: [["sweet-spot-classic", "Classic Blocks", 1]] },
       { category: "threshold", subgroups: [["threshold-classic", "Classic Blocks", 1]] },
     ]);
@@ -721,46 +710,40 @@ describe("subcategory grouping with filters and effective difficulty", () => {
     const at250 = selectWorkoutLibrary(LIBRARY, hard, 250);
     expect(at250.shown).toBe(1);
     expect(subgroupSummary(at250.groups)).toEqual([
-      { category: "base", subgroups: [["base-long-ride", "Long Ride", 1]] },
+      { category: "base", subgroups: [["base-endurance", "Endurance", 1]] },
     ]);
     expect(at250.difficultyCounts[WORKOUT_DIFFICULTY_HARD]).toBe(1);
   });
 
-  it("toggles and prunes per-section expanded state immutably", () => {
-    const initial = new Set<string>();
-    const opened = toggleExpandedSection(initial, "threshold-classic");
-    expect(initial.size).toBe(0);
-    expect([...opened]).toEqual(["threshold-classic"]);
-    const alsoOpened = toggleExpandedSection(opened, "sweet-spot-classic");
-    expect([...alsoOpened].sort()).toEqual(["sweet-spot-classic", "threshold-classic"]);
-    expect([...opened]).toEqual(["threshold-classic"]);
-    const closed = toggleExpandedSection(alsoOpened, "threshold-classic");
-    expect([...closed]).toEqual(["sweet-spot-classic"]);
+  it("opens one section at a time and closes it when clicked again", () => {
+    expect(toggleOpenSection(null, "threshold-classic")).toBe("threshold-classic");
+    expect(toggleOpenSection("threshold-classic", "threshold-classic")).toBeNull();
+    expect(toggleOpenSection("threshold-classic", "sweet-spot-classic")).toBe(
+      "sweet-spot-classic",
+    );
+    expect(toggleOpenSection("sweet-spot-classic", "base-endurance")).toBe("base-endurance");
+  });
 
+  it("keeps a visible open section across re-renders and closes vanished ones", () => {
     const at200 = selectWorkoutLibrary(
       LIBRARY,
       filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
       200,
     );
-    const kept = pruneExpandedSections(alsoOpened, at200.groups);
-    expect([...kept].sort()).toEqual(["sweet-spot-classic", "threshold-classic"]);
-
-    // Sections that disappear after a filter/FTP change are dropped; visible
-    // expanded sections survive so FTP changes never collapse open sections.
-    // At 250 W sweet spot and threshold soften; the long ride stays Hard.
     const at250 = selectWorkoutLibrary(
       LIBRARY,
       filters({ difficulty: WORKOUT_DIFFICULTY_HARD }),
       250,
     );
-    const allOpen = new Set([
-      "sweet-spot-classic",
-      "threshold-classic",
-      "base-long-ride",
-      "gone-section",
-    ]);
-    expect([...pruneExpandedSections(allOpen, at250.groups)]).toEqual(["base-long-ride"]);
-    expect([...pruneExpandedSections(new Set(), at200.groups)]).toEqual([]);
-    expect([...pruneExpandedSections(allOpen, [])]).toEqual([]);
+
+    // Still visible after re-render / FTP change -> stays open.
+    expect(pruneOpenSection("base-endurance", at200.groups)).toBe("base-endurance");
+    expect(pruneOpenSection("base-endurance", at250.groups)).toBe("base-endurance");
+    expect(pruneOpenSection("threshold-classic", at200.groups)).toBe("threshold-classic");
+    // Hidden by the new filter/FTP result or removed -> closed.
+    expect(pruneOpenSection("threshold-classic", at250.groups)).toBeNull();
+    expect(pruneOpenSection("sweet-spot-classic", at250.groups)).toBeNull();
+    expect(pruneOpenSection("anything", [])).toBeNull();
+    expect(pruneOpenSection(null, at200.groups)).toBeNull();
   });
 });
