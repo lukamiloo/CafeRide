@@ -2,11 +2,24 @@
 // reusable windowed skyline layer. Biomes keep their own element catalogs in
 // their module (`elements: BiomeElement[]`) and paint with these primitives.
 import { hash, px, wrapMod } from "../pixel";
-import type { Biome, BiomeElement, Ctx } from "../types";
+import type { Biome, BiomeElement, Ctx, ElementAnim } from "../types";
 
 export interface PickedElement {
   element: BiomeElement;
   variant: number;
+}
+
+// Elapsed time an animated element should paint for. Static/preview callers
+// pass no anim context and reduced-motion riders get a frozen clock, so both
+// land on the same deterministic rest pose (t = 0).
+export function animTime(anim?: ElementAnim): number {
+  return anim && !anim.reducedMotion ? anim.t : 0;
+}
+
+// The anim context forwarded to element painters: reduced-motion scenes drop
+// it entirely so elements never even see a moving clock.
+export function effectiveAnim(anim?: ElementAnim): ElementAnim | undefined {
+  return anim && !anim.reducedMotion ? anim : undefined;
 }
 
 // Elements that repeat in the roadside rotation. Start-only elements (city
@@ -60,10 +73,11 @@ export function drawBiomeProp(
   biome: Biome,
   index: number,
   zone: number,
+  anim?: ElementAnim,
 ): void {
   const picked = pickBiomeElement(biome.elements, zone, index);
   if (!picked) return;
-  picked.element.draw(ctx, 0, 0, picked.variant);
+  picked.element.draw(ctx, 0, 0, picked.variant, effectiveAnim(anim));
 }
 
 // Draw a named element from a biome catalog (used by curated scenes like the
@@ -77,13 +91,14 @@ export function drawBiomeElement(
   base: number,
   variant = 0,
   fallbackIndex = 0,
+  anim?: ElementAnim,
 ): void {
   const el =
     biome.elements.find((item) => item.id === id) ??
     biome.elements[fallbackIndex] ??
     biome.elements[0];
   if (!el) return;
-  el.draw(ctx, x, base, variant);
+  el.draw(ctx, x, base, variant, effectiveAnim(anim));
 }
 
 // ---- Tiny 4x5 block font for roadside signs (TORONTO, BAGEL, SUMMIT...) ----

@@ -1,5 +1,5 @@
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "frame": {
     "headerBytes": 3,
     "type": "u8",
@@ -66,7 +66,7 @@
       "value": 10,
       "name": "SAVE_WORKOUT",
       "direction": "client->server",
-      "description": "Create (empty id) or update a workout (id string, name string, step_count:u8, steps)."
+      "description": "Create (empty id) or update a workout (id string, name string, step_count:u8, steps with duration, ERG power or SIM grade targets, cadence, label)."
     },
     "MSG_DELETE_WORKOUT": {
       "value": 11,
@@ -96,13 +96,13 @@
       "value": 15,
       "name": "WORKOUT_LIST",
       "direction": "server->client",
-      "description": "Full workout library snapshot (count:u8, repeated id/name/step records)."
+      "description": "Full workout library snapshot (count:u8, repeated id/name/step records with mode and ERG power / SIM grade targets)."
     },
     "MSG_WORKOUT_STATE": {
       "value": 16,
       "name": "WORKOUT_STATE",
       "direction": "server->client",
-      "description": "Progress snapshot for the active workout (status, pause reason, step progress, targets, timers)."
+      "description": "Progress snapshot for the active workout (status, pause reason, step progress, target mode with ERG power or SIM grade, timers)."
     },
     "MSG_SET_TRAINER_SIM": {
       "value": 17,
@@ -262,6 +262,16 @@
       "WORKOUT_PAUSE_TRAINER": {
         "value": 2,
         "description": "Auto-paused because the trainer is disconnected or ERG control is unavailable."
+      }
+    },
+    "workoutStepModes": {
+      "WORKOUT_STEP_MODE_ERG": {
+        "value": 0,
+        "description": "Interval targets ERG power in watts (start_power_w to end_power_w)."
+      },
+      "WORKOUT_STEP_MODE_SIM": {
+        "value": 1,
+        "description": "Interval targets SIM gradient in 0.01 % units (start_grade_centi_pct to end_grade_centi_pct, -2000..+2000)."
       }
     }
   }

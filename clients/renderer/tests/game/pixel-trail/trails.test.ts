@@ -55,6 +55,7 @@ describe("trail catalog shape", () => {
       "mount-royal-grind",
       "redwood-rail-trail",
       "mount-neverest",
+      "flatlands-of-bore",
     ]);
     expect(new Set(TRAILS.map((t) => t.id)).size).toBe(TRAILS.length);
     expect(TRAILS.length).toBe(trailsJson.trails.length);
@@ -134,8 +135,15 @@ describe("per-trail elevation and grade functions", () => {
   it("derives elevation gain and max grade consistently with the profile", () => {
     for (const trail of TRAILS) {
       expect(Number.isInteger(trail.elevationGainM)).toBe(true);
-      expect(trail.elevationGainM).toBeGreaterThan(0);
-      expect(trail.maxGradePct).toBeGreaterThan(0);
+      expect(trail.maxGradePct).toBeGreaterThanOrEqual(0);
+      // Every route climbs except the dead-flat Flatlands of Bore (exact zero).
+      if (trail.id === "flatlands-of-bore") {
+        expect(trail.elevationGainM).toBe(0);
+        expect(trail.maxGradePct).toBe(0);
+      } else {
+        expect(trail.elevationGainM).toBeGreaterThan(0);
+        expect(trail.maxGradePct).toBeGreaterThan(0);
+      }
       expect(Math.abs(trail.maxGradePct * 10 - Math.round(trail.maxGradePct * 10))).toBeLessThan(
         1e-9,
       );
@@ -198,6 +206,140 @@ describe("per-trail sections", () => {
         expect(s.endM).toBe(Math.round(rawSection.endPct * raw.distanceM));
       });
     });
+  });
+});
+
+describe("The Flatlands of Bore (dead-flat 100 km)", () => {
+  const trail = getTrail("flatlands-of-bore")!;
+
+  it("is a 100 km Moderate prairie route with no street grid", () => {
+    expect(trail).toBeDefined();
+    expect(trail.name).toBe("The Flatlands of Bore");
+    expect(trail.difficulty).toBe("Moderate");
+    expect(trail.biome.id).toBe("flatlands");
+    expect(trail.distanceM).toBe(100_000);
+    expect(trail.estimatedMin).toBe(250);
+    expect(trail.accent).toBe("#e7c05c");
+    expect(trail.tagline.length).toBeGreaterThan(0);
+    expect(trail.streets).toBeUndefined();
+    const raw = trailsJson.trails.find((t) => t.id === "flatlands-of-bore");
+    expect(raw?.profile).toEqual({ climbM: 0, waves: [] });
+  });
+
+  it("has zero elevation and zero grade everywhere, with no NaN or Infinity", () => {
+    const samples = [
+      0, 0.001, 1, 13.7, 500, 1000, 16000, 33333.3, 50000, 54000, 88000, 99999.9, 100000,
+    ];
+    for (const m of samples) {
+      expect(trail.elevationAt(m)).toBe(0);
+      expect(trail.gradePctAt(m)).toBe(0);
+    }
+    for (let i = 0; i <= 200; i++) {
+      const m = (i / 200) * trail.distanceM;
+      const e = trail.elevationAt(m);
+      const g = trail.gradePctAt(m);
+      expect(Number.isFinite(e)).toBe(true);
+      expect(Number.isFinite(g)).toBe(true);
+      expect(e).toBe(0);
+      expect(g).toBe(0);
+    }
+    // Clamping outside the route stays exactly flat too.
+    expect(trail.elevationAt(-100)).toBe(0);
+    expect(trail.elevationAt(trail.distanceM + 100)).toBe(0);
+    expect(trail.gradePctAt(-100)).toBe(0);
+    expect(trail.gradePctAt(trail.distanceM + 100)).toBe(0);
+    expect(trail.elevationGainM).toBe(0);
+    expect(trail.maxGradePct).toBe(0);
+  });
+
+  it("splits into six contiguous named flat zones with zero gain or grade", () => {
+    expect(trail.sections.map((s) => s.name)).toEqual([
+      "Bore Flats",
+      "Silo Stretch",
+      "Telephone Mile",
+      "Wheatline",
+      "Tumbleweed Straight",
+      "The Longest Straight",
+    ]);
+    expect(trail.sections.length).toBe(6);
+    expect(trail.sections[0].startM).toBe(0);
+    expect(trail.sections[trail.sections.length - 1].endM).toBe(100_000);
+    trail.sections.forEach((s, i) => {
+      expect(s.gainM).toBe(0);
+      expect(s.maxGradePct).toBe(0);
+      expect(s.minGradePct).toBe(0);
+      if (i > 0) expect(s.startM).toBe(trail.sections[i - 1].endM);
+    });
+  });
+});
+
+describe("London maps (internal biome id stays 'city')", () => {
+  const byId = (id: string): Trail => {
+    const t = getTrail(id);
+    if (!t) throw new Error(`missing trail ${id}`);
+    return t;
+  };
+
+  it("names the 20 km map exactly London and keeps stable trail ids", () => {
+    const london = byId("city-grand-tour");
+    expect(london.name).toBe("London");
+    expect(london.biome.id).toBe("city");
+    expect(london.biome.name).toBe("London");
+    expect(london.distanceM).toBe(20_000);
+    expect(london.difficulty).toBe("Hard");
+    expect(london.tagline).toMatch(/Thames/);
+    expect(london.sections.map((s) => s.name)).toEqual([
+      "Thames Quayside",
+      "Tower Bridge Mile",
+      "Westminster",
+      "Hyde Park Loop",
+      "Buckingham Finish",
+    ]);
+    expect(london.streets?.intervalM).toBe(250);
+    expect(london.streets?.names).toContain("The Mall");
+    expect(london.streets?.names).toContain("Tower Hill");
+  });
+
+  it("renames the 8 km city route London Trail with London zones and streets", () => {
+    const short = byId("city-trail");
+    expect(short.name).toBe("London Trail");
+    expect(short.biome).toBe(byId("city-grand-tour").biome);
+    expect(short.distanceM).toBe(8_000);
+    expect(short.sections.map((s) => s.name)).toEqual([
+      "Thames Embankment",
+      "Tower Bridge Climb",
+      "Westminster",
+      "St James's Park",
+      "Buckingham Finish",
+    ]);
+    expect(short.streets?.intervalM).toBe(200);
+    expect(short.streets?.names).toContain("Whitehall");
+    expect(short.streets?.names).toContain("Victoria Embankment");
+    expect(short.streets?.names).toContain("Buckingham Palace Rd");
+  });
+
+  it("ships London's non-building and dynamic roadside cast", () => {
+    const ids = byId("city-grand-tour").biome.elements.map((el) => el.id);
+    for (const id of [
+      "london-sign",
+      "double_decker",
+      "black_cab",
+      "tube_station",
+      "telephone_box",
+      "royal_guard",
+      "london_pigeons",
+      "thames_swan",
+      "thames_barge",
+      "bus_stop",
+      "street_musician",
+    ]) {
+      expect(ids).toContain(id);
+    }
+    // The gateway sign is start-only and never joins the scatter rotation.
+    const startIds = byId("city-grand-tour").biome.elements
+      .filter((el) => el.placement === "start")
+      .map((el) => el.id);
+    expect(startIds).toEqual(["london-sign"]);
   });
 });
 
@@ -273,7 +415,13 @@ describe("trail catalog variety", () => {
         "redwood-rail-trail",
       ]),
     );
-    for (const id of ["toronto-waterfront", "lake-ontario-century", "montreal-canal-run", "redwood-rail-trail"]) {
+    for (const id of [
+      "toronto-waterfront",
+      "lake-ontario-century",
+      "montreal-canal-run",
+      "redwood-rail-trail",
+      "flatlands-of-bore",
+    ]) {
       expect(byId(id).maxGradePct).toBeLessThanOrEqual(1.0);
     }
 
@@ -290,9 +438,20 @@ describe("trail catalog variety", () => {
     expect(neverest.gradePctAt(0)).toBeGreaterThan(5);
     expect(endGrade(neverest)).toBeGreaterThan(10);
 
+    // Two 100 km routes: the rolling lakeshore century and the dead-flat prairie.
     const centuries = TRAILS.filter((t) => t.distanceM === 100_000);
-    expect(centuries.map((t) => t.id)).toEqual(["lake-ontario-century"]);
+    expect(centuries.map((t) => t.id)).toEqual([
+      "lake-ontario-century",
+      "flatlands-of-bore",
+    ]);
     for (const t of TRAILS) expect(t.distanceM % 1000).toBe(0);
+
+    const flatlands = byId("flatlands-of-bore");
+    expect(flatlands.biome.id).toBe("flatlands");
+    expect(flatlands.distanceM).toBe(100_000);
+    expect(flatlands.elevationGainM).toBe(0);
+    expect(flatlands.maxGradePct).toBe(0);
+    expect(flatlands.streets).toBeUndefined();
 
     const forest = byId("redwood-rail-trail");
     expect(forest.biome.id).toBe("forest");
@@ -315,19 +474,23 @@ describe("trail catalog variety", () => {
     for (const id of ["brew-bay", "city-trail", "brew-bay-grand-tour", "vancouver-seawall", "mount-royal-grind"]) {
       expect(endGrade(byId(id))).toBeLessThanOrEqual(-0.7);
     }
-    // Flat finishes: rail trails, canal path, lakeshore century, valley run-in.
-    for (const id of ["redwood-rail-trail", "lake-ontario-century", "montreal-canal-run", "toronto-waterfront", "pinewood-pump", "sea-to-sky-gran-fondo"]) {
+    // Flat finishes: rail trails, canal path, lakeshore century, valley run-in
+    // and the dead-flat prairie century.
+    for (const id of ["redwood-rail-trail", "lake-ontario-century", "montreal-canal-run", "toronto-waterfront", "pinewood-pump", "sea-to-sky-gran-fondo", "flatlands-of-bore"]) {
       expect(Math.abs(endGrade(byId(id)))).toBeLessThanOrEqual(0.5);
     }
     // All routes keep their finish at or above trailhead elevation.
     for (const t of TRAILS) expect(t.elevationAt(t.distanceM)).toBeGreaterThanOrEqual(0);
   });
 
-  it("covers forest, alpine, Toronto, Vancouver and Montreal with landmarks and street grids", () => {
+  it("covers forest, alpine, Toronto, Vancouver, Montreal and the Flatlands with landmarks and street grids", () => {
     const biomeIds = new Set(TRAILS.map((t) => t.biome.id));
-    for (const id of ["toronto", "vancouver", "montreal", "forest", "alpine"]) {
+    for (const id of ["toronto", "vancouver", "montreal", "forest", "alpine", "flatlands"]) {
       expect(biomeIds.has(id as BiomeId)).toBe(true);
     }
+    // The active catalog spans all ten biome themes, each used by a trail.
+    expect(BIOMES).toHaveLength(10);
+    expect(biomeIds.size).toBe(10);
     for (const biome of BIOMES) {
       expect(biome.elements.length).toBeGreaterThanOrEqual(8);
       const ids = biome.elements.map((e) => e.id);

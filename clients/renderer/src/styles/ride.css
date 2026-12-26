@@ -208,6 +208,28 @@
   padding: 0.18rem 0.5rem;
   white-space: nowrap;
 }
+.wp-mode-badge {
+  font-family: var(--font-display);
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.22rem;
+  padding: 0.16rem 0.42rem;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.wp-mode-badge.erg {
+  color: var(--amber);
+  border-color: rgba(246, 200, 95, 0.45);
+  background: rgba(246, 200, 95, 0.1);
+}
+.wp-mode-badge.sim {
+  color: var(--accent);
+  border-color: rgba(79, 209, 197, 0.45);
+  background: rgba(79, 209, 197, 0.12);
+}
 #wp-step-label { font-size: 0.96rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cream); }
 .wp-countdown {
   font-family: var(--font-display);
@@ -251,6 +273,7 @@
   transition: border-color 0.15s;
 }
 .wp-live.off { border-color: rgba(251, 113, 133, 0.55); }
+.wp-live.sim { border-color: rgba(79, 209, 197, 0.48); }
 .wp-live-label {
   font-family: var(--font-display);
   font-size: 0.56rem;
@@ -274,8 +297,21 @@
 }
 .wp-live.off .wp-live-value { color: var(--danger); }
 .wp-live-unit { font-size: 0.78rem; font-weight: 700; color: var(--muted); letter-spacing: 0; }
-.wp-live-target { font-family: var(--font-display); font-size: 0.62rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wp-live-target {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.14rem;
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .wp-live-target b { color: var(--effort, var(--accent)); font-weight: 800; font-size: 0.76rem; }
+.workout-panel[data-mode="SIM"] .wp-live-target b { color: var(--accent); }
+#wp-target-end { color: var(--muted); font-weight: 700; }
+.wp-live.sim .wp-live-guide { color: var(--muted); }
 .wp-live-guide {
   font-family: var(--font-display);
   font-size: 0.62rem;

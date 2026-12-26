@@ -2,6 +2,7 @@ import { ALPINE_BIOME } from "./alpine";
 import { AURORA_ASCENT } from "./aurora-ascent";
 import { BREW_BAY } from "./brew-bay";
 import { CITY_TRAIL } from "./city-trail";
+import { FLATLANDS_BIOME } from "./flatlands";
 import { FOREST_BIOME } from "./forest";
 import { MONTREAL_BIOME } from "./montreal";
 import { PINEWOOD_PUMP } from "./pinewood-pump";
@@ -22,6 +23,7 @@ export const BIOMES: readonly Biome[] = [
   MONTREAL_BIOME,
   FOREST_BIOME,
   ALPINE_BIOME,
+  FLATLANDS_BIOME,
 ];
 
 export function stampSvg(biome: Biome): string {

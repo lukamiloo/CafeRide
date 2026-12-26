@@ -62,6 +62,10 @@ export const WORKOUT_PAUSE_NONE = 0;
 export const WORKOUT_PAUSE_USER = 1;
 export const WORKOUT_PAUSE_TRAINER = 2;
 
+// ---- Workout step modes ------------------------------------------
+export const WORKOUT_STEP_MODE_ERG = 0;
+export const WORKOUT_STEP_MODE_SIM = 1;
+
 // ---- Metric display metadata --------------------------------
 export const METRIC_NAMES: Record<number, string> = {
   [METRIC_POWER]: "Power",

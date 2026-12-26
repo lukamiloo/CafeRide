@@ -24,6 +24,11 @@ int clampi(int v, int lo, int hi) {
     return std::clamp(v, lo, hi);
 }
 
+bool is_valid_mode(WorkoutStepMode mode) {
+    const uint8_t raw = static_cast<uint8_t>(mode);
+    return raw == WORKOUT_STEP_MODE_ERG || raw == WORKOUT_STEP_MODE_SIM;
+}
+
 } // namespace
 
 bool validate_workout(const Workout& workout, std::string& error_out) {
@@ -55,10 +60,24 @@ bool validate_workout(const Workout& workout, std::string& error_out) {
             error_out = prefix + "duration must be 1-3600 s";
             return false;
         }
-        if (st.start_power_w < 0 || st.start_power_w > kMaxPowerW ||
-            st.end_power_w < 0 || st.end_power_w > kMaxPowerW) {
-            error_out = prefix + "power must be 0-2000 W";
+        if (!is_valid_mode(st.mode)) {
+            error_out = prefix + "target mode must be ERG or SIM";
             return false;
+        }
+        if (st.mode == WorkoutStepMode::Erg) {
+            if (st.start_power_w < 0 || st.start_power_w > kMaxPowerW ||
+                st.end_power_w < 0 || st.end_power_w > kMaxPowerW) {
+                error_out = prefix + "power must be 0-2000 W";
+                return false;
+            }
+        } else {
+            if (st.start_grade_centi_pct < kMinSimGradeCentiPct ||
+                st.start_grade_centi_pct > kMaxSimGradeCentiPct ||
+                st.end_grade_centi_pct < kMinSimGradeCentiPct ||
+                st.end_grade_centi_pct > kMaxSimGradeCentiPct) {
+                error_out = prefix + "grade must be -20.00% to +20.00%";
+                return false;
+            }
         }
         if (st.target_cadence_rpm != 0 &&
             (st.target_cadence_rpm < 30 || st.target_cadence_rpm > 200)) {
@@ -140,14 +159,32 @@ void WorkoutRunner::tick(TimePoint now, bool trainer_ready) {
     }
 }
 
+WorkoutStepMode WorkoutRunner::target_mode() const {
+    if (!active() || step_index_ >= workout_.steps.size()) return WorkoutStepMode::Erg;
+    const auto mode = workout_.steps[step_index_].mode;
+    return is_valid_mode(mode) ? mode : WorkoutStepMode::Erg;
+}
+
 int WorkoutRunner::target_power_w() const {
     if (!active() || step_index_ >= workout_.steps.size()) return 0;
     const auto& st = workout_.steps[step_index_];
+    if (is_valid_mode(st.mode) && st.mode == WorkoutStepMode::Sim) return 0;
     const double dur = double(std::max(1, st.duration_s));
     const double frac = std::clamp(step_elapsed_s_ / dur, 0.0, 1.0);
     const double p =
         double(st.start_power_w) + double(st.end_power_w - st.start_power_w) * frac;
     return clampi(int(std::lround(p)), 0, kMaxPowerW);
+}
+
+int WorkoutRunner::target_grade_centi_pct() const {
+    if (!active() || step_index_ >= workout_.steps.size()) return 0;
+    const auto& st = workout_.steps[step_index_];
+    if (!is_valid_mode(st.mode) || st.mode != WorkoutStepMode::Sim) return 0;
+    const double dur = double(std::max(1, st.duration_s));
+    const double frac = std::clamp(step_elapsed_s_ / dur, 0.0, 1.0);
+    const double g = double(st.start_grade_centi_pct) +
+                     double(st.end_grade_centi_pct - st.start_grade_centi_pct) * frac;
+    return clampi(int(std::lround(g)), kMinSimGradeCentiPct, kMaxSimGradeCentiPct);
 }
 
 WorkoutSnapshot WorkoutRunner::snapshot() const {
@@ -177,7 +214,10 @@ WorkoutSnapshot WorkoutRunner::snapshot() const {
         if (remaining < 0.0) remaining = 0.0;
         s.step_remaining_s =
             static_cast<uint16_t>(clampi(int(std::ceil(remaining)), 0, 65535));
+        s.target_mode = static_cast<uint8_t>(target_mode());
         s.target_power_w = static_cast<uint16_t>(target_power_w());
+        s.target_grade_centi_pct =
+            static_cast<int16_t>(target_grade_centi_pct());
         s.target_cadence_rpm = static_cast<uint8_t>(clampi(st.target_cadence_rpm, 0, 255));
         double total_remaining = remaining;
         for (size_t j = step_index_ + 1; j < workout_.steps.size(); ++j) {

@@ -153,7 +153,7 @@ std::vector<uint8_t> WebSocketServer::read_frame(int fd, bool& more, std::string
     bool fin     = (header[0] & 0x80) != 0;
     uint8_t op   = uint8_t(header[0] & 0x0F);
     bool masked = (header[1] & 0x80) != 0;
-    uint64_t len  = header[1] & 0x3F;
+    uint64_t len  = header[1] & 0x7F;
 
     if (len == 126) {
         uint8_t ext[2];

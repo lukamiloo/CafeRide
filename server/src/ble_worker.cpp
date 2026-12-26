@@ -745,7 +745,16 @@ void BleWorker::apply_trainer_targets() {
     }
 
     if (cmd.mode == ble::ControlPoint::DesiredMode::Sim) {
-        if (sim_unsupported_) return; // rejected once; don't retry every tick
+        if (sim_unsupported_) {
+            // Simulation was rejected for this connection. If we are stepping
+            // here from ERG, release the stale target instead of holding it.
+            if (ctrl_.has_control() && (ctrl_.erg_active() || ctrl_.target_w() > 0)) {
+                if (send_target_power(trainer, trainer_ftms_svc_, trainer_ctl_chr_, 0)) {
+                    ctrl_.apply_target(0);
+                }
+            }
+            return; // rejected once; don't retry every tick
+        }
         if (!ctrl_.has_control() &&
             !request_control(trainer, trainer_ftms_svc_, trainer_ctl_chr_)) {
             std::printf("[ble] simulation ignored: control not granted\n");

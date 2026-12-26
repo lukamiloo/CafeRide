@@ -1,5 +1,8 @@
-// Basic golden-hour city trail — warm brick, townhouses and a parkway skyline.
-// Deliberately no neon: this is the everyday city before a later neon theme.
+// London — golden-hour ride along the Thames: warm brick townhouses, red
+// double-deckers, black cabs, Tube roundels and royal sentries under a skyline
+// of St Paul's, the London Eye, Big Ben and Tower Bridge. No neon here; this
+// is the everyday city before a later neon theme. The internal biome id stays
+// "city" (and the trail ids city-trail / city-grand-tour) for compatibility.
 
 import { px } from "../../pixel";
 import type { Ctx, Biome } from "../../types";
@@ -24,7 +27,7 @@ function drawVerge(ctx: Ctx, x: number, topY: number, variant: number): void {
 
 export const CITY_TRAIL: Biome = {
   id: "city",
-  name: "City Trail",
+  name: "London",
   sky: ["#27436b", "#3c6490", "#6d8fb0", "#b7a99f", "#e8b784", "#f6d39b"],
   sun: "#fff1c9",
   sunX: 392,

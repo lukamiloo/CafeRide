@@ -1,12 +1,54 @@
 import { describe, expect, it } from "vitest";
-import type { BiomeElement, Ctx } from "../../../../src/game/pixel-trail/types";
-import { pickBiomeElement, pixelWordWidth } from "../../../../src/game/pixel-trail/biomes/kit";
+import type {
+  Biome,
+  BiomeElement,
+  Ctx,
+  ElementAnim,
+} from "../../../../src/game/pixel-trail/types";
+import {
+  animTime,
+  drawBiomeElement,
+  drawBiomeProp,
+  effectiveAnim,
+  pickBiomeElement,
+  pixelWordWidth,
+} from "../../../../src/game/pixel-trail/biomes/kit";
 
 const noop = (_ctx: Ctx, _x: number, _base: number, _variant: number): void => {};
 
 function element(id: string, weights: number[]): BiomeElement {
   return { id, weights, draw: noop };
 }
+
+function fakeCtx(): { ctx: Ctx; calls: unknown[] } {
+  const calls: unknown[] = [];
+  const target: Record<string, unknown> = {};
+  const ctx = new Proxy(target, {
+    get(t, prop) {
+      if (prop in t) return t[prop as string];
+      if (typeof prop === "string" && !["fillStyle", "font", "globalAlpha"].includes(prop)) {
+        return (...args: unknown[]) => {
+          calls.push([prop, ...args]);
+          return { width: 8 };
+        };
+      }
+      return undefined;
+    },
+    set(t, prop, value) {
+      t[prop as string] = value;
+      calls.push(["set", prop, value]);
+      return true;
+    },
+  }) as unknown as Ctx;
+  return { ctx, calls };
+}
+
+function fakeBiome(elements: BiomeElement[]): Biome {
+  return { elements } as unknown as Biome;
+}
+
+const MOTION: ElementAnim = { t: 2.5, scrollPx: 42, reducedMotion: false };
+const FROZEN: ElementAnim = { t: 2.5, scrollPx: 42, reducedMotion: true };
 
 describe("biome element catalog selection", () => {
   it("picks deterministically with variants 0..3", () => {
@@ -83,5 +125,70 @@ describe("biome element catalog selection", () => {
     expect(pixelWordWidth("A", 1)).toBe(4);
     expect(pixelWordWidth("AB", 1)).toBe(9);
     expect(pixelWordWidth("TORONTO", 2)).toBe(7 * 5 * 2 - 2);
+  });
+});
+
+describe("biome element animation context plumbing", () => {
+  it("animTime freezes to zero without an anim or under reduced motion", () => {
+    expect(animTime(undefined)).toBe(0);
+    expect(animTime(MOTION)).toBe(2.5);
+    expect(animTime(FROZEN)).toBe(0);
+    expect(animTime({ t: -3, scrollPx: 0, reducedMotion: false })).toBe(-3);
+    expect(effectiveAnim(undefined)).toBeUndefined();
+    expect(effectiveAnim(MOTION)).toBe(MOTION);
+    // Reduced motion drops the context entirely so elements paint rest poses.
+    expect(effectiveAnim(FROZEN)).toBeUndefined();
+  });
+
+  it("drawBiomeProp forwards the anim context (5th arg) to the picked element", () => {
+    const seen: Array<ElementAnim | undefined> = [];
+    const animated: BiomeElement = {
+      id: "flag",
+      weights: [1],
+      draw: (ctx, x, base, variant, anim) => {
+        seen.push(anim);
+        void ctx;
+        void x;
+        void base;
+        void variant;
+      },
+    };
+    const biome = fakeBiome([animated]);
+    const { ctx } = fakeCtx();
+
+    // Static / preview call (no anim): element receives undefined -> rest pose.
+    drawBiomeProp(ctx, biome, 3, 0);
+    expect(seen[0]).toBeUndefined();
+    // Animated scene: the same context object reaches the element painter.
+    drawBiomeProp(ctx, biome, 3, 0, MOTION);
+    expect(seen[1]).toBe(MOTION);
+    // Reduced motion: no anim context reaches the element (frozen rest pose).
+    drawBiomeProp(ctx, biome, 3, 0, FROZEN);
+    expect(seen[2]).toBeUndefined();
+    // Backwards compatible: a 4-arg element still draws with the anim around.
+    const legacy: BiomeElement = { id: "tree", weights: [1], draw: noop };
+    expect(() => drawBiomeProp(ctx, fakeBiome([legacy]), 1, 0, MOTION)).not.toThrow();
+  });
+
+  it("drawBiomeElement resolves by id, falls back, and forwards anim", () => {
+    const seen: Array<[string, number, number, number, ElementAnim | undefined]> = [];
+    const make = (id: string): BiomeElement => ({
+      id,
+      weights: [1],
+      draw: (_ctx, x, base, variant, anim) => {
+        seen.push([id, x, base, variant, anim]);
+      },
+    });
+    const biome = fakeBiome([make("tree"), make("london-sign")]);
+    const { ctx } = fakeCtx();
+
+    drawBiomeElement(ctx, biome, "london-sign", 10, 20, 2, 0, MOTION);
+    expect(seen[0]).toEqual(["london-sign", 10, 20, 2, MOTION]);
+    // Ghost id falls back to the catalog index (used by curated scenes).
+    drawBiomeElement(ctx, biome, "missing", 0, 0, 0, 1, FROZEN);
+    expect(seen[1]).toEqual(["london-sign", 0, 0, 0, undefined]);
+    // Omitting anim keeps static callers deterministic.
+    drawBiomeElement(ctx, biome, "tree", 1, 2);
+    expect(seen[2]).toEqual(["tree", 1, 2, 0, undefined]);
   });
 });

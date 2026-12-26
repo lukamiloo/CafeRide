@@ -7,7 +7,7 @@ import {
   planScene,
   RIDER_SCALE,
   ROAD_Y,
-  terrainY,
+  terrainLineY,
   TRAIL_HEIGHT,
   TRAIL_WIDTH,
   type GateStyle,
@@ -18,9 +18,10 @@ import {
   type SceneProp,
   type SceneStartProp,
   type SceneStreetSign,
+  type SceneTerrainPoint,
   type SceneZoneSign,
 } from "./scene-planner";
-import type { Biome, Ctx, VisualState, WorldInfo } from "./types";
+import type { Biome, Ctx, ElementAnim, VisualState, WorldInfo } from "./types";
 import { effortColorForPower } from "./world";
 
 export { BIKE_X, ROAD_Y, TRAIL_HEIGHT, TRAIL_WIDTH };
@@ -131,24 +132,34 @@ export function drawSky(
   }
 }
 
-function drawProps(ctx: Ctx, b: Biome, props: SceneProp[]): void {
+function drawProps(
+  ctx: Ctx,
+  b: Biome,
+  props: SceneProp[],
+  anim: ElementAnim,
+): void {
   for (const prop of props) {
     ctx.save();
     ctx.translate(prop.x, prop.baseY);
     ctx.scale(prop.scale, prop.scale);
-    drawBiomeProp(ctx, b, prop.index, prop.zone);
+    drawBiomeProp(ctx, b, prop.index, prop.zone, anim);
     ctx.restore();
   }
 }
 
 // Start-only gateway signs (e.g. the city-name board) drawn with the scenery
 // layer, so they sit behind the road/verge and obey the same grounding.
-function drawStartProps(ctx: Ctx, b: Biome, props: SceneStartProp[]): void {
+function drawStartProps(
+  ctx: Ctx,
+  b: Biome,
+  props: SceneStartProp[],
+  anim: ElementAnim,
+): void {
   for (const prop of props) {
     ctx.save();
     ctx.translate(prop.x, prop.baseY);
     ctx.scale(prop.scale, prop.scale);
-    drawBiomeElement(ctx, b, prop.id, 0, 0, prop.variant);
+    drawBiomeElement(ctx, b, prop.id, 0, 0, prop.variant, 0, anim);
     ctx.restore();
   }
 }
@@ -170,6 +181,8 @@ function drawLandmarkSign(
         ? "#40306f"
         : "#6b4a2f";
   const label = `KM ${landmark.km}`;
+  // One fractional anchor frame for the post, board, stamp, glow line and
+  // writing so every part of the sign glides together with the terrain.
   ctx.save();
   ctx.translate(landmark.x, landmark.baseY);
   ctx.font = LANDMARK_KM_FONT;
@@ -204,8 +217,8 @@ function drawGate(
   ctx: Ctx,
   b: Biome,
   x: number,
-  slope: number,
   style: GateStyle,
+  terrainLine: readonly SceneTerrainPoint[],
 ): void {
   const halfW = 33;
   const height = 58;
@@ -214,9 +227,10 @@ function drawGate(
   const cx = Math.round(x);
   const lx = Math.round(x - halfW);
   const rx = Math.round(x + halfW) - postW;
-  const baseL = Math.round(terrainY(lx + postW / 2, slope));
-  const baseR = Math.round(terrainY(rx + postW / 2, slope));
-  const baseC = Math.round(terrainY(cx, slope));
+  // Posts plant on the world-anchored terrain curve under their own feet.
+  const baseL = Math.round(terrainLineY(terrainLine, lx + postW / 2));
+  const baseR = Math.round(terrainLineY(terrainLine, rx + postW / 2));
+  const baseC = Math.round(terrainLineY(terrainLine, cx));
   const topY = Math.round((baseL + baseR) / 2) - height;
 
   // Checkered strip across the road surface (finish only).
@@ -235,7 +249,7 @@ function drawGate(
     }
   }
 
-  // Posts anchored on the sloped ground.
+  // Posts anchored on the terrain curve.
   const stripe = style === "finish" ? "#f1e4cf" : style === "start" ? "#f6c85f" : b.accent;
   px(ctx, lx, topY, postW, baseL - topY, "#101624");
   px(ctx, rx, topY, postW, baseR - topY, "#101624");
@@ -295,7 +309,7 @@ function drawZoneSigns(
   ctx: Ctx,
   b: Biome,
   signs: SceneZoneSign[],
-  slope: number,
+  terrainLine: readonly SceneTerrainPoint[],
 ): void {
   if (signs.length === 0) return;
   ctx.save();
@@ -316,50 +330,64 @@ function drawZoneSigns(
     const detailW = ctx.measureText(detail).width;
     const bw = Math.ceil(Math.max(titleW, detailW) + 14);
     const bh = 25;
-    const leftX = sign.x - bw / 2;
-    const rightX = sign.x + bw / 2;
-    const baseL = terrainY(leftX + 5, slope);
-    const baseR = terrainY(rightX - 5, slope);
-    const boardBottom = Math.min(baseL, baseR) - 15;
+    // Board, warning glyph and text share one local pixel frame anchored at
+    // (sign.x, sign.baseY). Local coordinates are integers, the fractional
+    // anchor translation carries the subpixel scroll/terrain glide for ALL of
+    // them together, so the writing stays pixel-locked inside its board on
+    // every incline.
+    const anchorX = sign.x;
+    const anchorY = sign.baseY;
+    const left = -Math.round(bw / 2);
+    const right = left + bw;
+    // Post feet follow the world-anchored terrain curve under each post's own
+    // local x while the board + writing stay rigidly locked to the anchor frame.
+    const footL = terrainLineY(terrainLine, anchorX + left + 5) - anchorY;
+    const footR = terrainLineY(terrainLine, anchorX + right - 7) - anchorY;
+    const boardBottom = -15;
     const boardTop = boardBottom - bh;
     const edge = sign.style === "climb" ? "#f6c85f" : sign.style === "descent" ? "#4fd1c5" : b.accent;
     const bg = sign.style === "climb" ? "#2a1c12" : sign.style === "descent" ? "#102634" : "#141c2b";
     const detailColor = sign.style === "climb" ? "#ffe7a3" : sign.style === "descent" ? "#8be8de" : "#cbd5e6";
 
-    // Two wooden posts reaching down to the sloped ground (slightly embedded
-    // so neither edge floats on a climb/descent).
-    px(ctx, leftX + 5, boardBottom - 1, 2, baseL - boardBottom + 2, "#101624");
-    px(ctx, rightX - 7, boardBottom - 1, 2, baseR - boardBottom + 2, "#101624");
-    px(ctx, leftX + 5, boardBottom - 1, 1, baseL - boardBottom + 1, "#7a5436");
-    px(ctx, rightX - 7, boardBottom - 1, 1, baseR - boardBottom + 1, "#7a5436");
+    ctx.save();
+    ctx.translate(anchorX, anchorY);
+
+    // Two wooden posts reaching down to the terrain curve (slightly embedded
+    // at each foot so neither edge floats on a climb/descent).
+    px(ctx, left + 5, boardBottom - 1, 2, footL - boardBottom + 2, "#101624");
+    px(ctx, right - 7, boardBottom - 1, 2, footR - boardBottom + 2, "#101624");
+    px(ctx, left + 5, boardBottom - 1, 1, footL - boardBottom + 1, "#7a5436");
+    px(ctx, right - 7, boardBottom - 1, 1, footR - boardBottom + 1, "#7a5436");
 
     // Board with outline, header accent and a small pixel warning triangle.
-    px(ctx, leftX - 1, boardTop - 1, bw + 2, bh + 2, "#0a0e16");
-    px(ctx, leftX, boardTop, bw, bh, bg);
-    px(ctx, leftX, boardTop, bw, 2, edge);
-    px(ctx, leftX, boardBottom - 1, bw, 1, edge);
-    px(ctx, leftX, boardTop, 1, bh, "rgba(255,255,255,0.12)");
+    px(ctx, left - 1, boardTop - 1, bw + 2, bh + 2, "#0a0e16");
+    px(ctx, left, boardTop, bw, bh, bg);
+    px(ctx, left, boardTop, bw, 2, edge);
+    px(ctx, left, boardBottom - 1, bw, 1, edge);
+    px(ctx, left, boardTop, 1, bh, "rgba(255,255,255,0.12)");
     // Warning/zone glyph on the left edge.
     if (sign.style === "climb") {
-      px(ctx, leftX + 3, boardTop + 8, 1, 1, edge);
-      px(ctx, leftX + 2, boardTop + 9, 3, 1, edge);
-      px(ctx, leftX + 1, boardTop + 10, 5, 1, edge);
-      px(ctx, leftX + 1, boardTop + 11, 1, 1, edge);
-      px(ctx, leftX + 5, boardTop + 11, 1, 1, edge);
+      px(ctx, left + 3, boardTop + 8, 1, 1, edge);
+      px(ctx, left + 2, boardTop + 9, 3, 1, edge);
+      px(ctx, left + 1, boardTop + 10, 5, 1, edge);
+      px(ctx, left + 1, boardTop + 11, 1, 1, edge);
+      px(ctx, left + 5, boardTop + 11, 1, 1, edge);
     } else if (sign.style === "descent") {
-      px(ctx, leftX + 1, boardTop + 9, 5, 1, edge);
-      px(ctx, leftX + 2, boardTop + 10, 3, 1, edge);
-      px(ctx, leftX + 3, boardTop + 11, 1, 1, edge);
+      px(ctx, left + 1, boardTop + 9, 5, 1, edge);
+      px(ctx, left + 2, boardTop + 10, 3, 1, edge);
+      px(ctx, left + 3, boardTop + 11, 1, 1, edge);
     } else {
-      px(ctx, leftX + 2, boardTop + 9, 3, 3, edge);
-      px(ctx, leftX + 3, boardTop + 10, 1, 1, bg);
+      px(ctx, left + 2, boardTop + 9, 3, 3, edge);
+      px(ctx, left + 3, boardTop + 10, 1, 1, bg);
     }
     ctx.font = font;
     ctx.fillStyle = "#f1e4cf";
-    ctx.fillText(title, sign.x + 3, boardTop + 9);
+    ctx.fillText(title, 3, boardTop + 9);
     ctx.font = SIGN_DETAIL_FONT;
     ctx.fillStyle = detailColor;
-    ctx.fillText(detail, sign.x + 3, boardTop + 19);
+    ctx.fillText(detail, 3, boardTop + 19);
+
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -379,7 +407,6 @@ function drawStreetSigns(
   ctx: Ctx,
   b: Biome,
   signs: SceneStreetSign[],
-  slope: number,
 ): void {
   if (signs.length === 0) return;
   const style = b.streetSign ?? STREET_SIGN_FALLBACK;
@@ -398,7 +425,10 @@ function drawStreetSigns(
     }
     const bw = Math.min(112, Math.ceil(tw) + 10);
     const bh = 11;
-    const groundY = terrainY(sign.x, slope);
+    const groundY = sign.baseY;
+    // Local anchored frame: post/board/glyph rects and the street-name text
+    // all share the same fractional translate, so they scroll and follow the
+    // terrain curve as one rigid sign.
     ctx.save();
     ctx.translate(sign.x, groundY);
     // Slim post embedded into the terrain and a small base plate.
@@ -430,7 +460,7 @@ function drawRouteGates(
   ctx: Ctx,
   b: Biome,
   gates: SceneGate[],
-  slope: number,
+  terrainLine: readonly SceneTerrainPoint[],
 ): void {
   for (const gate of gates) {
     // Draw gate art on integer pixels but translate by the fractional part so
@@ -439,26 +469,23 @@ function drawRouteGates(
     const fractionalX = gate.x - baseX;
     ctx.save();
     if (fractionalX !== 0) ctx.translate(fractionalX, 0);
-    drawGate(ctx, b, baseX, slope, gate.style);
+    drawGate(ctx, b, baseX, gate.style, terrainLine);
     ctx.restore();
   }
 }
 
-// Fill a band that follows the terrain slope between two x positions. Using
-// canvas paths keeps the road edge a continuous anti-aliased line instead of a
-// 2px staircase; the renderer's backing store is device-resolution, so these
-// edges stay crisp and glide smoothly as the grade changes.
-function fillTerrainBand(
+// Fill a band that follows the sampled terrain curve between two x positions.
+// Using canvas paths keeps the road edge a continuous anti-aliased line as
+// hills slide through the viewport.
+function fillTerrainQuad(
   ctx: Ctx,
   x0: number,
+  y0: number,
   x1: number,
-  slope: number,
-  topOffset: number,
+  y1: number,
   height: number,
   color: string,
 ): void {
-  const y0 = terrainY(x0, slope) + topOffset;
-  const y1 = terrainY(x1, slope) + topOffset;
   ctx.beginPath();
   ctx.moveTo(x0, y0);
   ctx.lineTo(x1, y1);
@@ -469,67 +496,102 @@ function fillTerrainBand(
   ctx.fill();
 }
 
-function drawGround(
+function fillTerrainStrip(
   ctx: Ctx,
-  b: Biome,
-  layout: SceneLayout,
-  slope: number,
+  line: readonly SceneTerrainPoint[],
+  topOffset: number,
+  height: number,
+  color: string,
 ): void {
+  if (line.length === 0) return;
+  const first = line[0]!;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y + topOffset);
+  for (let i = 1; i < line.length; i++) {
+    const p = line[i]!;
+    ctx.lineTo(p.x, p.y + topOffset);
+  }
+  for (let i = line.length - 1; i >= 0; i--) {
+    const p = line[i]!;
+    ctx.lineTo(p.x, p.y + topOffset + height);
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function drawGround(ctx: Ctx, b: Biome, layout: SceneLayout): void {
   const viewWidth = layout.viewport.width;
   const viewHeight = layout.viewport.height;
+  const terrainLine = layout.terrainLine;
 
-  // Smooth sloped ground plane: fill from the continuous terrain line down to
-  // the bottom edge, then lay the surface strips along the same smooth line.
-  const leftY = terrainY(0, slope);
-  const rightY = terrainY(viewWidth, slope);
-  ctx.beginPath();
-  ctx.moveTo(0, leftY);
-  ctx.lineTo(viewWidth, rightY);
-  ctx.lineTo(viewWidth, viewHeight);
-  ctx.lineTo(0, viewHeight);
-  ctx.closePath();
-  ctx.fillStyle = b.groundBody;
-  ctx.fill();
+  // World-anchored sloped ground plane: fill from the sampled terrain curve
+  // down to the bottom edge, then lay the surface strips along the same curve.
+  if (terrainLine.length > 0) {
+    const first = terrainLine[0]!;
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < terrainLine.length; i++) {
+      const p = terrainLine[i]!;
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.lineTo(viewWidth, viewHeight);
+    ctx.lineTo(0, viewHeight);
+    ctx.closePath();
+    ctx.fillStyle = b.groundBody;
+    ctx.fill();
+  }
 
-  fillTerrainBand(ctx, 0, viewWidth, slope, 0, 2, b.groundTop);
-  fillTerrainBand(ctx, 0, viewWidth, slope, 2, 2, b.groundEdge);
-  fillTerrainBand(ctx, 0, viewWidth, slope, 4, 2, b.verge);
+  fillTerrainStrip(ctx, terrainLine, 0, 2, b.groundTop);
+  fillTerrainStrip(ctx, terrainLine, 2, 2, b.groundEdge);
+  fillTerrainStrip(ctx, terrainLine, 4, 2, b.verge);
 
-  // Road markings follow the same smooth terrain line (and scroll with
-  // subpixel positions from the planner).
-  const terrainOffset = (y: number, x: number, width: number): number =>
-    y - terrainY(x + width / 2, slope);
+  // Road markings ride on the same terrain curve and keep their subpixel
+  // scroll positions, so dashes/sheen/shadow slide with the hill instead of
+  // being re-tilted around the bike.
   for (const dash of layout.roadDashes) {
     if (dash.lanes.length > 0) {
       const first = dash.lanes[0];
       const last = dash.lanes[dash.lanes.length - 1];
       const dashX0 = first.x;
       const dashX1 = last.x + last.width;
-      const offset = terrainOffset(first.y, first.x, first.width);
-      fillTerrainBand(ctx, dashX0, dashX1, slope, offset, 2, b.pathDot);
+      const offset = first.y - terrainLineY(terrainLine, first.x + first.width / 2);
+      fillTerrainQuad(
+        ctx,
+        dashX0,
+        terrainLineY(terrainLine, dashX0) + offset,
+        dashX1,
+        terrainLineY(terrainLine, dashX1) + offset,
+        2,
+        b.pathDot,
+      );
     }
-    fillTerrainBand(
+    const sheenOffset =
+      dash.sheen.y - terrainLineY(terrainLine, dash.sheen.x + dash.sheen.width / 2);
+    fillTerrainQuad(
       ctx,
       dash.sheen.x,
+      terrainLineY(terrainLine, dash.sheen.x) + sheenOffset,
       dash.sheen.x + dash.sheen.width,
-      slope,
-      terrainOffset(dash.sheen.y, dash.sheen.x, dash.sheen.width),
+      terrainLineY(terrainLine, dash.sheen.x + dash.sheen.width) + sheenOffset,
       1,
       "rgba(255,255,255,0.12)",
     );
-    fillTerrainBand(
+    const shadowOffset =
+      dash.shadow.y - terrainLineY(terrainLine, dash.shadow.x + dash.shadow.width / 2);
+    fillTerrainQuad(
       ctx,
       dash.shadow.x,
+      terrainLineY(terrainLine, dash.shadow.x) + shadowOffset,
       dash.shadow.x + dash.shadow.width,
-      slope,
-      terrainOffset(dash.shadow.y, dash.shadow.x, dash.shadow.width),
+      terrainLineY(terrainLine, dash.shadow.x + dash.shadow.width) + shadowOffset,
       1,
       "rgba(0,0,0,0.2)",
     );
   }
 
   // Verge tufts keep integer local pixels but ride on fractional terrain
-  // anchors so they glide with the smooth road line.
+  // anchors so they glide with the smooth ground curve.
   for (const verge of layout.verges) {
     ctx.save();
     ctx.translate(verge.x, verge.topY);
@@ -874,20 +936,30 @@ export function drawScene(
   // All layers use the zoomed-out camera speed; the backdrop keeps its size so
   // the smaller rider/props read as a further-back view of the same world.
   drawSky(ctx, b, t, visual.reducedMotion, layout.scrollScaledPx);
+  // One animation context drives every animated scenery painter (landmarks,
+  // roadside elements, gateway signs). Elements receive no context in
+  // reduced-motion mode so they hold their deterministic rest pose.
+  const anim: ElementAnim = {
+    t,
+    scrollPx: layout.scrollScaledPx,
+    reducedMotion: visual.reducedMotion,
+  };
   // Side-view backdrop: terrain sits behind the taller sky and the ground.
   ctx.save();
   ctx.translate(0, layout.farShift);
-  b.drawFar(ctx, layout.scrollScaledPx, ROAD_Y - 74);
+  b.drawFar(ctx, layout.scrollScaledPx, ROAD_Y - 74, t, visual.reducedMotion);
   ctx.restore();
   px(ctx, 0, layout.farBase, viewWidth, viewHeight - layout.farBase, b.far2);
-  drawProps(ctx, b, layout.props);
-  drawStartProps(ctx, b, layout.startProps);
+  drawProps(ctx, b, layout.props, anim);
+  drawStartProps(ctx, b, layout.startProps, anim);
   drawLandmarkSign(ctx, b, layout.landmark, t, visual.reducedMotion);
-  drawGround(ctx, b, layout, layout.slope);
-  drawZoneSigns(ctx, b, layout.zoneSigns, layout.slope);
-  drawStreetSigns(ctx, b, layout.streetSigns, layout.slope);
-  drawRouteGates(ctx, b, layout.gates, layout.slope);
+  drawGround(ctx, b, layout);
+  drawZoneSigns(ctx, b, layout.zoneSigns, layout.terrainLine);
+  drawStreetSigns(ctx, b, layout.streetSigns);
+  drawRouteGates(ctx, b, layout.gates, layout.terrainLine);
   drawBeans(ctx, layout.beans, t, visual.reducedMotion);
+  // Cade leans to the local terrain slope under the bike, which is exactly
+  // the visible ground tangent at BIKE_X.
   drawCadeRider(ctx, b, visual, t, BIKE_X, ROAD_Y, layout.slope, RIDER_SCALE);
   drawHeartbeatVignette(ctx, visual, t, viewWidth, viewHeight);
 }

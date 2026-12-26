@@ -1,11 +1,13 @@
 // Pure, deterministic scene layout planner for the Free Ride pixel trail.
 // Canvas-free: turns WorldInfo + scroll distance + viewport into typed positions
-// consumed by renderer.ts (which only paints). Terrain slope, prop slots,
-// landmark sign, route gates, golden beans and road marks all keep their
-// original deterministic hash seeds/offsets so visuals stay identical.
+// consumed by renderer.ts (which only paints). The ground is the route's own
+// elevation profile mapped into world coordinates, so hills slide into view as
+// the rider travels; props/signs/gates are anchored to that terrain under their
+// own x. Prop slots, landmark sign, route gates, golden beans and road marks
+// keep their deterministic hash seeds/offsets.
 import { beanSlotsInRange } from "./beans";
 import { hash, wrapMod } from "./pixel";
-import type { BiomeId, WorldInfo } from "./types";
+import type { BiomeId, Trail, WorldInfo } from "./types";
 import { VISUAL_PX_PER_M } from "./world";
 
 export const TRAIL_WIDTH = 480;
@@ -15,10 +17,10 @@ export const TRAIL_HEIGHT = 270;
 export const ROAD_Y = 188;
 export const BIKE_X = 158;
 
-// Side-view terrain tilts with the route's real grade: screen slope (dy/dx)
-// per percent. Pivot is Cade's wheel contact, so the ground rises ahead on
-// climbs and falls away on descents while the rider stays anchored on screen.
-// The cap is raised so steep mountain grades (7-10%+) visibly pitch the road.
+// Local screen slope (dy/dx) per percent of grade, capped so steep 7.5%+
+// mountain grades stay visibly pitched without becoming walls. The same
+// clamped slope drives the world-anchored terrain profile (hill shapes slide
+// into view) and Cade's lean (the road tangent under the bike).
 const SLOPE_PER_PCT = 0.024;
 const MAX_SLOPE = 0.18;
 
@@ -45,6 +47,7 @@ const PROP_SCALE_BY_BIOME: Record<BiomeId, number> = {
   montreal: 1.35,
   forest: 1.6,
   alpine: 1.65,
+  flatlands: 1.45,
 };
 
 const DASH_SPACING = 84 * VIEW_SCALE;
@@ -55,6 +58,17 @@ const DASH_LANES = 3;
 const VERGE_SPACING = 64 * VIEW_SCALE;
 const VERGE_OFFSET = 12 * VIEW_SCALE;
 const VERGE_COUNT = 20;
+// World-anchored terrain: horizontal world scale in logical px per metre. The
+// visual slope terrainSlope(g) is already a screen dy/dx, so integrating it
+// along route metres and multiplying by px per metre gives the terrain height
+// in screen pixels (a local grade of g% produces slope terrainSlope(g), the
+// same pitch the rider leans to). Cached per trail.
+const PX_PER_M_WORLD = VISUAL_PX_PER_M * VIEW_SCALE;
+const TERRAIN_PROFILE_STEP_M = 2;
+export const TERRAIN_SAMPLE_STEP_PX = 2;
+// Sample beyond both viewport edges so signs/gates/props entering from the
+// culling margins keep their posts planted on the real curve.
+const TERRAIN_LINE_MARGIN_PX = 120;
 
 export type GateStyle = "start" | "section" | "finish";
 
@@ -157,6 +171,13 @@ export interface SceneLayout {
   beans: SceneBean[];
   roadDashes: SceneRoadDash[];
   verges: SceneVerge[];
+  // World-anchored ground curve sampled across the viewport + culling margins.
+  terrainLine: SceneTerrainPoint[];
+}
+
+export interface SceneTerrainPoint {
+  x: number;
+  y: number;
 }
 
 export function terrainSlope(gradePct: number): number {
@@ -165,6 +186,123 @@ export function terrainSlope(gradePct: number): number {
 
 export function terrainY(x: number, slope: number): number {
   return ROAD_Y - slope * (x - BIKE_X);
+}
+
+interface TerrainProfile {
+  distanceM: number;
+  stepM: number;
+  // Clamped local screen slope (dy/dx) at each profile grid node.
+  slopes: Float64Array;
+  // Integral of slopes from the route start to each grid node.
+  cumulative: Float64Array;
+  // Exact shortcut for routes with one constant visual slope (flat/linear).
+  constantSlope: number | null;
+}
+
+const terrainProfiles = new WeakMap<Trail, TerrainProfile>();
+
+function terrainProfileFor(trail: Trail): TerrainProfile {
+  const distanceM = Math.max(0, trail.distanceM);
+  const cached = terrainProfiles.get(trail);
+  if (cached && cached.distanceM === distanceM) return cached;
+  const n = Math.max(1, Math.ceil(distanceM / TERRAIN_PROFILE_STEP_M));
+  const stepM = distanceM > 0 ? distanceM / n : 1;
+  const slopes = new Float64Array(n + 1);
+  const cumulative = new Float64Array(n + 1);
+  for (let i = 0; i <= n; i++) {
+    slopes[i] = terrainSlope(trail.gradePctAt(Math.min(distanceM, i * stepM)));
+  }
+  let constantSlope = slopes[0] ?? 0;
+  for (let i = 1; i <= n; i++) {
+    const a = slopes[i - 1] ?? 0;
+    const b = slopes[i] ?? 0;
+    cumulative[i] = (cumulative[i - 1] ?? 0) + ((a + b) / 2) * stepM;
+    if (b !== constantSlope) constantSlope = NaN;
+  }
+  const profile = {
+    distanceM,
+    stepM,
+    slopes,
+    cumulative,
+    constantSlope: Number.isNaN(constantSlope) ? null : constantSlope,
+  };
+  terrainProfiles.set(trail, profile);
+  return profile;
+}
+
+// Visual slope integral S(m) along the route. Past either route end the
+// endpoint slope continues linearly so finite routes and loop resets stay
+// continuous instead of flattening abruptly at the start/finish line.
+function terrainIntegral(profile: TerrainProfile, m: number): number {
+  const { distanceM, stepM, slopes, cumulative } = profile;
+  if (distanceM <= 0) return 0;
+  const firstSlope = slopes[0] ?? 0;
+  const lastIdx = slopes.length - 1;
+  const lastSlope = slopes[lastIdx] ?? 0;
+  if (m <= 0) return firstSlope * m;
+  if (m >= distanceM) {
+    return (cumulative[lastIdx] ?? 0) + lastSlope * (m - distanceM);
+  }
+  const pos = m / stepM;
+  const i = Math.min(slopes.length - 2, Math.floor(pos));
+  const a = cumulative[i] ?? 0;
+  const b = cumulative[i + 1] ?? 0;
+  return a + (b - a) * (pos - i);
+}
+
+// World-anchored ground height at screen x: the route's visual elevation
+// profile sampled at the world distance under x, shifted vertically so the
+// rider's contact point (BIKE_X) always lands on ROAD_Y. Because the profile
+// belongs to the route rather than the current grade, hills scroll across the
+// viewport and props stay planted on the ground beneath their own x.
+export function terrainSurfaceY(trail: Trail, riderM: number, x: number): number {
+  const profile = terrainProfileFor(trail);
+  if (profile.constantSlope !== null) {
+    return ROAD_Y - profile.constantSlope * (x - BIKE_X);
+  }
+  const worldM = riderM + (x - BIKE_X) / PX_PER_M_WORLD;
+  return (
+    ROAD_Y -
+    PX_PER_M_WORLD *
+      (terrainIntegral(profile, worldM) - terrainIntegral(profile, riderM))
+  );
+}
+
+// Interpolate the sampled ground polyline at any fractional screen x.
+export function terrainLineY(line: readonly SceneTerrainPoint[], x: number): number {
+  if (line.length === 0) return ROAD_Y;
+  const first = line[0]!;
+  const last = line[line.length - 1]!;
+  if (line.length === 1 || x <= first.x) return first.y;
+  if (x >= last.x) return last.y;
+  const i = Math.min(
+    line.length - 2,
+    Math.max(0, Math.floor((x - first.x) / TERRAIN_SAMPLE_STEP_PX)),
+  );
+  const a = line[i]!;
+  const b = line[i + 1]!;
+  const span = b.x - a.x;
+  return span === 0 ? b.y : a.y + ((b.y - a.y) * (x - a.x)) / span;
+}
+
+interface TerrainView {
+  trail: Trail;
+  riderM: number;
+}
+
+function groundY(view: TerrainView, x: number): number {
+  return terrainSurfaceY(view.trail, view.riderM, x);
+}
+
+// Wide props are anchored at the lowest point of their footprint so the
+// downhill edge never floats above a curved incline.
+function propBaseY(view: TerrainView, x: number, scale: number): number {
+  const half = 24 * scale;
+  return Math.max(
+    groundY(view, x - half),
+    groundY(view, x),
+    groundY(view, x + half),
+  );
 }
 
 // Which route section a world distance falls in (0-based). Used to theme the
@@ -181,7 +319,7 @@ function planProps(
   info: WorldInfo,
   scrollPx: number,
   viewWidth: number,
-  slope: number,
+  view: TerrainView,
 ): SceneProp[] {
   const b = info.biome;
   const spacing = b.propSpacing ?? SCENERY_SPACING;
@@ -209,10 +347,9 @@ function planProps(
     // Slot index drives the biome's zone mix and variants; a gentle per-slot
     // size variation adds skyline/roof variety on top.
     const scale = baseScale * (0.9 + h4 * 0.22);
-    // Wide props on a slope are anchored at the lowest point of their footprint
-    // (terrain at the centre + half-footprint * |slope|), so the downhill edge
-    // never floats above the smooth road line.
-    const baseY = terrainY(x, slope) + Math.abs(slope) * 24 * scale;
+    // Grounded on the world-anchored terrain under the prop's own x; the
+    // downhill footprint edge never floats on a curved climb/descent.
+    const baseY = propBaseY(view, x, scale);
     props.push({ x, baseY, scale, index: k, zone });
   }
   return props;
@@ -225,7 +362,7 @@ function planStartProps(
   info: WorldInfo,
   scrollPx: number,
   viewWidth: number,
-  slope: number,
+  view: TerrainView,
 ): SceneStartProp[] {
   const b = info.biome;
   const starts = b.elements.filter((el) => el.placement === "start");
@@ -242,7 +379,7 @@ function planStartProps(
     if (x < -110 || x > viewWidth + 110) continue;
     props.push({
       x,
-      baseY: terrainY(x, slope) + Math.abs(slope) * 24 * scale,
+      baseY: propBaseY(view, x, scale),
       scale,
       id: starts[i].id,
       variant: 0,
@@ -254,7 +391,7 @@ function planStartProps(
 function planLandmark(
   info: WorldInfo,
   viewWidth: number,
-  slope: number,
+  view: TerrainView,
 ): SceneLandmark | null {
   if (info.remainingM <= 0.01 || info.nextLandmarkM <= 0) return null;
   const sx = BIKE_X + info.nextLandmarkM * VISUAL_PX_PER_M * VIEW_SCALE;
@@ -263,7 +400,7 @@ function planLandmark(
   // subpixel-smoothly so signs glance past instead of stepping one pixel.
   return {
     x: sx,
-    baseY: terrainY(sx + 1.5, slope),
+    baseY: groundY(view, sx + 1.5),
     km: info.postcardCount + 1,
   };
 }
@@ -296,7 +433,7 @@ function planZoneSigns(
   info: WorldInfo,
   scrollPx: number,
   viewWidth: number,
-  slope: number,
+  view: TerrainView,
 ): SceneZoneSign[] {
   const curM = scrollPx / VISUAL_PX_PER_M;
   const pxPerM = VISUAL_PX_PER_M * VIEW_SCALE;
@@ -323,7 +460,7 @@ function planZoneSigns(
     if (style === "climb") {
       signs.push({
         x,
-        baseY: terrainY(x, slope),
+        baseY: groundY(view, x),
         style,
         title: section.name,
         detail: `CLIMB UP TO ${section.maxGradePct.toFixed(1)}%`,
@@ -331,7 +468,7 @@ function planZoneSigns(
     } else if (style === "descent") {
       signs.push({
         x,
-        baseY: terrainY(x, slope),
+        baseY: groundY(view, x),
         style,
         title: section.name,
         detail: `DOWN TO ${Math.abs(section.minGradePct).toFixed(1)}%`,
@@ -339,7 +476,7 @@ function planZoneSigns(
     } else {
       signs.push({
         x,
-        baseY: terrainY(x, slope),
+        baseY: groundY(view, x),
         style,
         title: section.name,
         detail: "ZONE AHEAD",
@@ -356,7 +493,7 @@ function planStreetSigns(
   info: WorldInfo,
   scrollPx: number,
   viewWidth: number,
-  slope: number,
+  view: TerrainView,
 ): SceneStreetSign[] {
   const streets = info.trail.streets;
   if (!streets || streets.names.length === 0) return [];
@@ -378,7 +515,7 @@ function planStreetSigns(
     if (x < -90 || x > viewWidth + 90) continue;
     signs.push({
       x,
-      baseY: terrainY(x, slope),
+      baseY: groundY(view, x),
       name: names[wrapMod(k, names.length)],
       index: k,
     });
@@ -392,7 +529,7 @@ function planBeans(
   info: WorldInfo,
   scrollPx: number,
   viewWidth: number,
-  slope: number,
+  view: TerrainView,
 ): SceneBean[] {
   const pxPerM = VISUAL_PX_PER_M * VIEW_SCALE;
   const curM = scrollPx / VISUAL_PX_PER_M;
@@ -402,7 +539,7 @@ function planBeans(
   for (const slot of beanSlotsInRange(info.trail, fromM, toM)) {
     const x = BIKE_X + (slot.m - curM) * pxPerM;
     if (x <= BIKE_X + 12 || x > viewWidth + 10) continue;
-    beans.push({ x, baseY: terrainY(x, slope), index: slot.index });
+    beans.push({ x, baseY: groundY(view, x), index: slot.index });
   }
   return beans;
 }
@@ -410,7 +547,7 @@ function planBeans(
 function planRoad(
   scrollPx: number,
   viewWidth: number,
-  slope: number,
+  view: TerrainView,
 ): { roadDashes: SceneRoadDash[]; verges: SceneVerge[] } {
   const sc = scrollPx * VIEW_SCALE;
   const roadDashes: SceneRoadDash[] = [];
@@ -427,7 +564,7 @@ function planRoad(
       const dx = x + i * DASH_STEP;
       lanes.push({
         x: dx,
-        y: terrainY(dx + DASH_STEP / 2, slope) + 10,
+        y: groundY(view, dx + DASH_STEP / 2) + 10,
         width: DASH_STEP,
       });
     }
@@ -435,12 +572,12 @@ function planRoad(
       lanes,
       sheen: {
         x: x + Math.round(34 * VIEW_SCALE),
-        y: terrainY(x + 38 * VIEW_SCALE, slope) + 18,
+        y: groundY(view, x + 38 * VIEW_SCALE) + 18,
         width: 6,
       },
       shadow: {
         x: x + Math.round(4 * VIEW_SCALE),
-        y: terrainY(x + 13 * VIEW_SCALE, slope) + 23,
+        y: groundY(view, x + 13 * VIEW_SCALE) + 23,
         width: 15,
       },
     });
@@ -454,7 +591,7 @@ function planRoad(
     if (x < -8 || x > viewWidth + 8) continue;
     verges.push({
       x,
-      topY: terrainY(x, slope),
+      topY: groundY(view, x),
       variant: wrapMod(k, 4),
     });
   }
@@ -467,29 +604,50 @@ export function planScene(
   viewport: SceneViewport = TRAIL_VIEWPORT,
 ): SceneLayout {
   const viewWidth = viewport.width;
+  const trail = info.trail;
+  const riderM = scrollPx / VISUAL_PX_PER_M;
+  const view: TerrainView = { trail, riderM };
+  // Local pitch under the bike: Cade leans to the same slope the visible
+  // terrain has at BIKE_X.
   const slope = terrainSlope(info.gradePct);
   const scrollScaledPx = scrollPx * VIEW_SCALE;
-  // Side-view backdrop: climbing pitches the far backdrop down slightly (more
-  // open sky ahead); descending lifts it (skyline rises as the road drops
-  // away). Distant ground plane sits behind the slope so dips reveal land/haze.
-  const farShift = 74 + Math.round(slope * 72);
+  // Sample the world-anchored ground curve across the viewport + margins.
+  const terrainLine: SceneTerrainPoint[] = [];
+  const lineEndX = viewWidth + TERRAIN_LINE_MARGIN_PX;
+  for (let x = -TERRAIN_LINE_MARGIN_PX; x < lineEndX; x += TERRAIN_SAMPLE_STEP_PX) {
+    terrainLine.push({ x, y: groundY(view, x) });
+  }
+  terrainLine.push({ x: lineEndX, y: groundY(view, lineEndX) });
+  // Backdrop pitch follows the visible terrain's average slope, so it eases
+  // with the hills sliding through the viewport instead of snapping to the
+  // live grade under the bike.
+  const profile = terrainProfileFor(trail);
+  const mLeft = riderM - BIKE_X / PX_PER_M_WORLD;
+  const mRight = mLeft + viewWidth / PX_PER_M_WORLD;
+  const spanM = mRight - mLeft;
+  const viewSlope =
+    spanM > 0
+      ? (terrainIntegral(profile, mRight) - terrainIntegral(profile, mLeft)) / spanM
+      : slope;
+  const farShift = 74 + Math.round(viewSlope * 72);
   const farBase = ROAD_Y + (farShift - 74);
-  const { roadDashes, verges } = planRoad(scrollPx, viewWidth, slope);
+  const { roadDashes, verges } = planRoad(scrollPx, viewWidth, view);
   return {
     viewport,
     slope,
     scrollScaledPx,
     farShift,
     farBase,
-    landmark: planLandmark(info, viewWidth, slope),
-    zoneSigns: planZoneSigns(info, scrollPx, viewWidth, slope),
-    streetSigns: planStreetSigns(info, scrollPx, viewWidth, slope),
+    landmark: planLandmark(info, viewWidth, view),
+    zoneSigns: planZoneSigns(info, scrollPx, viewWidth, view),
+    streetSigns: planStreetSigns(info, scrollPx, viewWidth, view),
     gates: planGates(info, scrollPx, viewWidth),
-    props: planProps(info, scrollPx, viewWidth, slope),
-    startProps: planStartProps(info, scrollPx, viewWidth, slope),
-    beans: planBeans(info, scrollPx, viewWidth, slope),
+    props: planProps(info, scrollPx, viewWidth, view),
+    startProps: planStartProps(info, scrollPx, viewWidth, view),
+    beans: planBeans(info, scrollPx, viewWidth, view),
     roadDashes,
     verges,
+    terrainLine,
   };
 }
 
@@ -498,5 +656,7 @@ export const TrailScenePlanner = {
   plan: planScene,
   terrainSlope,
   terrainY,
+  terrainSurfaceY,
+  terrainLineY,
   zoneAt,
 } as const;

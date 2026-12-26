@@ -7,9 +7,11 @@ import { HudScreen } from "./screens/hud";
 
 const root = document.getElementById("app") as HTMLElement;
 const store = new AppStore();
-const hud = new HudScreen(store);
-root.append(hud.el);
 const client = createTelemetryClient(store);
+const hud = new HudScreen(store, {
+  onSetPaused: (paused) => client.setWorkoutPaused(paused),
+});
+root.append(hud.el);
 let disposed = false;
 
 export function disposeHud(): void {

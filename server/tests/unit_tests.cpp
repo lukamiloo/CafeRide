@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1034,6 +1035,281 @@ void test_workout_runner() {
     CHECK(!caferide::validate_workout(bad, err));
 }
 
+void test_workout_mixed() {
+    using Runner = caferide::WorkoutRunner;
+    using Clock = Runner::Clock;
+    using WStatus = caferide::WorkoutStatus;
+    using Mode = caferide::WorkoutStepMode;
+
+    std::printf("workout mixed ERG/SIM\n");
+
+    // Validation: mixed ERG + SIM steps, grade bounds, invalid modes.
+    std::string err;
+    caferide::Workout good;
+    good.name = "Mixed";
+    good.steps = {
+        {"Erg", 60, 100, 150, 90},
+        {"Climb", 120, 0, 0, 0, Mode::Sim, -2000, 2000},
+    };
+    CHECK(caferide::validate_workout(good, err));
+
+    caferide::Workout bad = good;
+    bad.steps[1].start_grade_centi_pct = -2001;
+    CHECK(!caferide::validate_workout(bad, err));
+    CHECK(err.find("grade") != std::string::npos);
+    bad = good;
+    bad.steps[1].end_grade_centi_pct = 2001;
+    CHECK(!caferide::validate_workout(bad, err));
+    CHECK(err.find("grade") != std::string::npos);
+    bad = good;
+    bad.steps[1].mode = static_cast<Mode>(2);
+    CHECK(!caferide::validate_workout(bad, err));
+    CHECK(err.find("mode") != std::string::npos);
+    bad = good;
+    bad.steps[0].start_power_w = 2001;
+    CHECK(!caferide::validate_workout(bad, err));
+    bad = good;
+    bad.steps[1].target_cadence_rpm = 10;
+    CHECK(!caferide::validate_workout(bad, err));
+
+    // Runner: ERG -> SIM ramp -> SIM descent ramp -> ERG ramp.
+    caferide::Workout w;
+    w.id = "mix";
+    w.name = "Mixed";
+    w.steps = {
+        {"Warm", 10, 100, 100, 80},
+        {"Climb", 10, 0, 0, 0, Mode::Sim, 0, 1000},
+        {"Descent", 10, 0, 0, 0, Mode::Sim, 1000, -500},
+        {"Ramp", 10, 100, 200, 90},
+    };
+    CHECK(caferide::validate_workout(w, err));
+
+    const auto t0 = Clock::now();
+    auto at = [&](double s) {
+        return t0 + std::chrono::duration_cast<Clock::duration>(
+                        std::chrono::duration<double>(s));
+    };
+    auto advance = [&](Runner& r, double& cur, double to, bool ready = true) {
+        while (cur + 0.5 <= to + 1e-9) {
+            cur += 0.5;
+            r.tick(at(cur), ready);
+        }
+        if (cur < to - 1e-9) {
+            cur = to;
+            r.tick(at(cur), ready);
+        }
+    };
+
+    Runner r;
+    r.start(w, t0);
+    double cur = 0.0;
+    {
+        auto s = r.snapshot();
+        CHECK(s.target_mode == caferide::WORKOUT_STEP_MODE_ERG);
+        CHECK_EQ(s.target_power_w, 100);
+        CHECK_EQ(s.target_grade_centi_pct, 0);
+        CHECK_EQ(r.target_power_w(), 100);
+        CHECK_EQ(r.target_grade_centi_pct(), 0);
+        CHECK(r.target_mode() == Mode::Erg);
+
+        // SIM ramp: midpoint of 0..+10.00 % (0..1000) is +5.00 % (500).
+        advance(r, cur, 10.0);
+        s = r.snapshot();
+        CHECK_EQ(s.step_index, 1);
+        CHECK(s.target_mode == caferide::WORKOUT_STEP_MODE_SIM);
+        CHECK_EQ(s.target_power_w, 0);
+        CHECK_EQ(s.target_grade_centi_pct, 0);
+        CHECK_EQ(r.target_power_w(), 0);
+        CHECK(r.target_mode() == Mode::Sim);
+        advance(r, cur, 15.0);
+        s = r.snapshot();
+        CHECK(s.target_mode == caferide::WORKOUT_STEP_MODE_SIM);
+        CHECK_EQ(s.target_power_w, 0);
+        CHECK_EQ(s.target_grade_centi_pct, 500);
+        CHECK_EQ(r.target_grade_centi_pct(), 500);
+
+        // SIM descent ramp: +10.00 % -> -5.00 %, midpoint = +2.50 % (250).
+        advance(r, cur, 20.0);
+        s = r.snapshot();
+        CHECK_EQ(s.step_index, 2);
+        CHECK(s.target_mode == caferide::WORKOUT_STEP_MODE_SIM);
+        CHECK_EQ(s.target_grade_centi_pct, 1000);
+        advance(r, cur, 25.0);
+        s = r.snapshot();
+        CHECK_EQ(s.target_grade_centi_pct, 250);
+        CHECK_EQ(r.target_grade_centi_pct(), 250);
+        advance(r, cur, 30.0);
+        s = r.snapshot();
+        CHECK_EQ(s.step_index, 3);
+        CHECK(s.target_mode == caferide::WORKOUT_STEP_MODE_ERG);
+        CHECK_EQ(s.target_power_w, 100);
+        CHECK_EQ(s.target_grade_centi_pct, 0);
+
+        // ERG ramp resumes: midpoint of 100 -> 200 = 150 W, no grade.
+        advance(r, cur, 35.0);
+        s = r.snapshot();
+        CHECK_EQ(s.target_power_w, 150);
+        CHECK_EQ(s.target_grade_centi_pct, 0);
+        CHECK_EQ(r.target_power_w(), 150);
+        CHECK_EQ(r.target_grade_centi_pct(), 0);
+
+        advance(r, cur, 40.0);
+        s = r.snapshot();
+        CHECK(r.status() == WStatus::Finished);
+        CHECK(!r.active());
+        CHECK_EQ(s.target_power_w, 0);
+        CHECK_EQ(s.target_grade_centi_pct, 0);
+        CHECK_EQ(r.target_grade_centi_pct(), 0);
+    }
+
+    // Pausing keeps the current SIM target and mode exposed.
+    Runner rp;
+    rp.start(w, at(0.0));
+    {
+        double c = 0.0;
+        advance(rp, c, 15.0);
+        rp.set_user_paused(true, at(15.0));
+        auto s = rp.snapshot();
+        CHECK(s.status == WStatus::Paused);
+        CHECK(s.target_mode == caferide::WORKOUT_STEP_MODE_SIM);
+        CHECK_EQ(s.target_grade_centi_pct, 500);
+    }
+}
+
+void test_workout_protocol() {
+    std::printf("workout protocol\n");
+
+    caferide::Workout w;
+    w.id = "w1";
+    w.name = "Mix";
+    w.steps = {
+        {"Erg", 60, 100, 150, 90},
+        {"Sim", 120, 0, 0, 0, caferide::WorkoutStepMode::Sim, -250, 750},
+    };
+    auto list = caferide::build_workout_list({w});
+    CHECK_EQ(list[0], caferide::MSG_WORKOUT_LIST);
+    CHECK_EQ(list[1] | (list[2] << 8), list.size() - 3);
+    auto ru16 = [](const std::vector<uint8_t>& b, size_t o) {
+        return static_cast<int>(b[o]) | (static_cast<int>(b[o + 1]) << 8);
+    };
+    auto ri16 = [&](const std::vector<uint8_t>& b, size_t o) {
+        const int v = ru16(b, o);
+        return v >= 0x8000 ? v - 0x10000 : v;
+    };
+    size_t off = 3;
+    CHECK_EQ(list[off++], 1); // workout count
+    CHECK_EQ(list[off], 2);   // id "w1"
+    off += 1 + list[off];
+    CHECK_EQ(list[off], 3); // name "Mix"
+    off += 1 + list[off];
+    CHECK_EQ(list[off++], 2); // step count
+
+    // Step 1: ERG, powers 100 -> 150, cadence 90, grades 0, label "Erg".
+    CHECK_EQ(ru16(list, off), 60);
+    off += 2;
+    CHECK_EQ(ru16(list, off), 100);
+    off += 2;
+    CHECK_EQ(ru16(list, off), 150);
+    off += 2;
+    CHECK_EQ(list[off++], 90);
+    CHECK_EQ(list[off++], caferide::WORKOUT_STEP_MODE_ERG);
+    CHECK_EQ(ri16(list, off), 0);
+    off += 2;
+    CHECK_EQ(ri16(list, off), 0);
+    off += 2;
+    CHECK_EQ(list[off], 3);
+    off += 1;
+    CHECK(std::string(list.begin() + off, list.begin() + off + 3) == "Erg");
+    off += 3;
+
+    // Step 2: SIM, grade ramp -2.50 % (-250) -> +7.50 % (750), label "Sim".
+    CHECK_EQ(ru16(list, off), 120);
+    off += 2;
+    CHECK_EQ(ru16(list, off), 0);
+    off += 2;
+    CHECK_EQ(ru16(list, off), 0);
+    off += 2;
+    CHECK_EQ(list[off++], 0);
+    CHECK_EQ(list[off++], caferide::WORKOUT_STEP_MODE_SIM);
+    CHECK_EQ(ri16(list, off), -250);
+    off += 2;
+    CHECK_EQ(ri16(list, off), 750);
+    off += 2;
+    CHECK_EQ(list[off], 3);
+    off += 1;
+    CHECK(std::string(list.begin() + off, list.begin() + off + 3) == "Sim");
+    off += 3;
+    CHECK_EQ(off, list.size());
+
+    // WORKOUT_STATE appends target_mode + target_grade_centi_pct.
+    caferide::WorkoutSnapshot snap;
+    snap.status = caferide::WorkoutStatus::Running;
+    snap.workout_id = "w1";
+    snap.workout_name = "Mix";
+    snap.step_index = 1;
+    snap.step_count = 2;
+    snap.step_label = "Sim";
+    snap.step_duration_s = 120;
+    snap.step_remaining_s = 60;
+    snap.target_power_w = 0;
+    snap.target_mode = caferide::WORKOUT_STEP_MODE_SIM;
+    snap.target_grade_centi_pct = -425;
+    snap.target_cadence_rpm = 85;
+    snap.total_elapsed_s = 30;
+    snap.workout_remaining_s = 90;
+    auto ws = caferide::build_workout_state(snap);
+    CHECK_EQ(ws[0], caferide::MSG_WORKOUT_STATE);
+    CHECK_EQ(ws[1] | (ws[2] << 8), ws.size() - 3);
+    CHECK_EQ(ws[ws.size() - 3], caferide::WORKOUT_STEP_MODE_SIM);
+    CHECK_EQ(ri16(ws, ws.size() - 2), -425);
+}
+
+void test_trainer_mode_switching() {
+    std::printf("trainer mode switching\n");
+    caferide::MockSensorSource mock;
+    CHECK(mock.start());
+
+    // ERG -> SIM: simulation replaces ERG with no stale target power.
+    CHECK(mock.set_target_power(180));
+    CHECK(mock.erg_active());
+    CHECK_EQ(mock.target_power(), 180);
+    CHECK(!mock.sim_active());
+    CHECK(mock.set_simulation(425));
+    CHECK(mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 425);
+    CHECK(!mock.erg_active());
+    CHECK_EQ(mock.target_power(), 0);
+
+    // SIM -> ERG: ERG clears the simulation grade.
+    CHECK(mock.set_target_power(150));
+    CHECK(mock.erg_active());
+    CHECK_EQ(mock.target_power(), 150);
+    CHECK(!mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+
+    // SIM 0 % is still an active simulation target, not OFF.
+    CHECK(mock.set_simulation(0));
+    CHECK(mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+    CHECK(!mock.erg_active());
+    CHECK_EQ(mock.target_power(), 0);
+
+    // SIM -> ERG 0 W maps to released/off, clearing simulation.
+    CHECK(mock.set_target_power(0));
+    CHECK(!mock.erg_active());
+    CHECK(!mock.sim_active());
+    CHECK_EQ(mock.target_power(), 0);
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+
+    // Release clears both modes.
+    CHECK(mock.set_simulation(-350));
+    CHECK(mock.sim_active());
+    mock.release_control();
+    CHECK(!mock.erg_active());
+    CHECK(!mock.sim_active());
+    CHECK_EQ(mock.sim_grade_centi_pct(), 0);
+}
+
 void test_workout_store() {
     namespace fs = std::filesystem;
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -1089,6 +1365,64 @@ void test_workout_store() {
     CHECK(!store4.find(created.id).has_value());
     CHECK(!store4.find("preset-warmup").has_value());
 
+    // Mixed ERG/SIM steps round-trip through the store (S2 lines).
+    {
+        const fs::path mixed_path = dir / "mixed";
+        caferide::WorkoutStore ms(mixed_path.string());
+        ms.load();
+        std::vector<caferide::WorkoutStep> mixed = {
+            {"Erg", 60, 100, 150, 90},
+            {"Sim", 120, 0, 0, 0, caferide::WorkoutStepMode::Sim, -250, 425},
+        };
+        auto mw = ms.create("Mixed Store", mixed);
+        caferide::WorkoutStore ms2(mixed_path.string());
+        ms2.load();
+        auto found_mixed = ms2.find(mw.id);
+        CHECK(found_mixed.has_value());
+        if (found_mixed) {
+            CHECK_EQ(found_mixed->steps.size(), 2);
+            CHECK(found_mixed->steps[0].mode == caferide::WorkoutStepMode::Erg);
+            CHECK_EQ(found_mixed->steps[0].start_power_w, 100);
+            CHECK_EQ(found_mixed->steps[0].end_power_w, 150);
+            CHECK_EQ(found_mixed->steps[0].start_grade_centi_pct, 0);
+            CHECK(found_mixed->steps[1].mode == caferide::WorkoutStepMode::Sim);
+            CHECK_EQ(found_mixed->steps[1].start_grade_centi_pct, -250);
+            CHECK_EQ(found_mixed->steps[1].end_grade_centi_pct, 425);
+        }
+    }
+
+    // Legacy ERG-only files (S lines without mode/grade fields) load as ERG.
+    {
+        const fs::path legacy_path = dir / "legacy";
+        {
+            std::ofstream out(legacy_path);
+            out << "W|w1|Legacy\n";
+            out << "S|60|100|150|90|Warm\n";
+            out << "S|30|150|150|0|Easy\n";
+        }
+        caferide::WorkoutStore ls(legacy_path.string());
+        ls.load();
+        auto lw = ls.find("w1");
+        CHECK(lw.has_value());
+        if (lw) {
+            CHECK(lw->name == "Legacy");
+            CHECK_EQ(lw->steps.size(), 2);
+            if (lw->steps.size() == 2) {
+                CHECK(lw->steps[0].mode == caferide::WorkoutStepMode::Erg);
+                CHECK_EQ(lw->steps[0].duration_s, 60);
+                CHECK_EQ(lw->steps[0].start_power_w, 100);
+                CHECK_EQ(lw->steps[0].end_power_w, 150);
+                CHECK_EQ(lw->steps[0].target_cadence_rpm, 90);
+                CHECK_EQ(lw->steps[0].start_grade_centi_pct, 0);
+                CHECK_EQ(lw->steps[0].end_grade_centi_pct, 0);
+                CHECK(lw->steps[0].label == "Warm");
+                CHECK(lw->steps[1].mode == caferide::WorkoutStepMode::Erg);
+                CHECK_EQ(lw->steps[1].start_power_w, 150);
+                CHECK(lw->steps[1].label == "Easy");
+            }
+        }
+    }
+
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
@@ -1103,9 +1437,12 @@ int main() {
     test_ftms_codec();
     test_control_point();
     test_mock_trainer_sim();
+    test_trainer_mode_switching();
     test_sensor_cache();
     test_device_registry();
     test_workout_runner();
+    test_workout_mixed();
+    test_workout_protocol();
     test_workout_store();
 
     std::printf("\n%d checks, %d failures\n", checks, failures);

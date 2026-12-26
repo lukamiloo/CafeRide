@@ -2,13 +2,24 @@
 // active workout panel. X is time (proportional to step duration), Y is power
 // scaled to the workout's peak so blocks are comparable at a glance. Steps are
 // coloured by relative effort: blue → teal → amber → coral.
-import { effortColor, powerRatio } from "@caferide/core";
+import { effortColor, isSimStep, powerRatio, SIM_GRADE_COLOR } from "@caferide/core";
 import type { WorkoutStep } from "@caferide/core";
-import { formatClock, formatPowerRange } from "../app/format";
+import { formatClock, formatGradeRange, formatPowerRange } from "../app/format";
 
 export interface ProfileProgress {
   stepIndex: number;
   progress: number; // 0..1 elapsed within the current step
+}
+
+export interface PowerProfileOptions {
+  // Per-set label rows above each bar (default true when progress is given).
+  // The pop-out HUD's compact gradient map turns these off to give the bars
+  // and live marker the full chart height.
+  labels?: boolean;
+  // Auto-redraw when layout size changes (default true). The pop-out HUD
+  // disables this because it owns its redraw/resize cadence and reuses the same
+  // canvas for trail elevation profiles.
+  observeResize?: boolean;
 }
 
 // Fit a label into maxWidth, truncating with an ellipsis ("" when too narrow).
@@ -80,8 +91,11 @@ export function drawPowerProfile(
   canvas: HTMLCanvasElement,
   steps: WorkoutStep[],
   progress?: ProfileProgress,
+  options: PowerProfileOptions = {},
 ): void {
-  trackResize(canvas, () => drawPowerProfile(canvas, steps, progress));
+  if (options.observeResize !== false) {
+    trackResize(canvas, () => drawPowerProfile(canvas, steps, progress, options));
+  }
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
@@ -110,26 +124,101 @@ export function drawPowerProfile(
 
   let total = 0;
   let maxPower = 1;
+  let maxAbsGrade = 0;
+  let hasSim = false;
+  let hasErg = false;
   for (const s of steps) {
     total += Math.max(0, s.durationS);
-    maxPower = Math.max(maxPower, s.startPowerW, s.endPowerW);
+    if (isSimStep(s)) {
+      hasSim = true;
+      maxAbsGrade = Math.max(
+        maxAbsGrade,
+        Math.abs(s.startGradeCentiPct ?? 0),
+        Math.abs(s.endGradeCentiPct ?? 0),
+      );
+    } else {
+      hasErg = true;
+      maxPower = Math.max(maxPower, s.startPowerW, s.endPowerW);
+    }
   }
   if (total <= 0) return;
 
-  // Reserve a top strip for the two-line per-set labels when showing a live workout.
-  const padTop = progress ? 40 : 4;
+  // Reserve a top strip for the two-line per-set labels when showing a live
+  // workout. Compact (label-free) HUD profiles only reserve the marker strip.
+  const showLabels = progress !== undefined && options.labels !== false;
+  const padTop = progress ? (showLabels ? 40 : 12) : 4;
   const padBottom = 4;
   const baseline = h - padBottom;
   const usable = Math.max(1, baseline - padTop);
-  const yFor = (p: number): number => {
-    const v = Math.max(0, Math.min(p, maxPower));
-    return baseline - (v / maxPower) * usable;
-  };
   const xFor = (t: number): number => (t / total) * w;
 
-  // Subtle baseline.
+  // Mixed ERG/SIM workouts use two lanes: a teal grade lane on top (centred on
+  // a dashed 0 % line, supporting positive and negative grades) and an effort
+  // coloured power lane below. Power-only workouts keep the original layout;
+  // SIM-only workouts use the full height for the grade lane.
+  const showModeBands = hasSim;
+  const laneGap = hasErg && hasSim ? 5 : 0;
+  const gradeLaneH = hasSim ? (hasErg ? Math.max(8, usable * 0.42) : usable) : 0;
+  const gradeTop = padTop;
+  const gradeBottom = padTop + gradeLaneH;
+  const gradeZeroY = (gradeTop + gradeBottom) / 2;
+  const gradeScale = Math.max(100, maxAbsGrade);
+  const powerBaseline = baseline;
+  const powerLaneH = hasErg
+    ? hasSim
+      ? Math.max(4, usable - gradeLaneH - laneGap)
+      : usable
+    : 0;
+
+  const yForPower = (p: number): number => {
+    const v = Math.max(0, Math.min(p, maxPower));
+    const y = powerBaseline - (v / maxPower) * powerLaneH;
+    return Math.min(y, powerBaseline - 2);
+  };
+  const yForGrade = (g: number): number => {
+    const v = Math.max(-gradeScale, Math.min(gradeScale, g));
+    const half = Math.max(1, gradeLaneH / 2 - 1);
+    return gradeZeroY - (v / gradeScale) * half;
+  };
+
+  // Subtle baseline (power lane bottom) and grade zero line.
   ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
-  ctx.fillRect(0, baseline, w, 1);
+  ctx.fillRect(0, powerBaseline, w, 1);
+  if (hasSim) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.13)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(gradeZeroY) + 0.5);
+    ctx.lineTo(w, Math.round(gradeZeroY) + 0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const stepAlpha = (i: number): number => {
+    if (!progress) return 0.85;
+    if (i < progress.stepIndex) return 0.22;
+    if (i === progress.stepIndex) return 1;
+    if (i === progress.stepIndex + 1) return 0.68;
+    return 0.38;
+  };
+
+  // Compact HUD profiles highlight the live step with a faint column behind
+  // its bars so the current interval reads at a glance even when bars are slim.
+  if (progress && !showLabels) {
+    const idx = Math.max(0, Math.min(progress.stepIndex, steps.length - 1));
+    let before = 0;
+    for (let i = 0; i < idx; i++) before += Math.max(0, steps[i].durationS);
+    const curDur = Math.max(0, steps[idx].durationS);
+    ctx.fillStyle = "rgba(232, 236, 244, 0.065)";
+    ctx.fillRect(
+      xFor(before),
+      padTop - 4,
+      Math.max(1, xFor(before + curDur) - xFor(before)),
+      baseline - padTop + 4,
+    );
+  }
 
   let elapsed = 0;
   for (let i = 0; i < steps.length; i++) {
@@ -138,39 +227,74 @@ export function drawPowerProfile(
     const x0 = xFor(elapsed);
     const x1 = xFor(elapsed + dur);
     elapsed += dur;
+    const alpha = stepAlpha(i);
+    const sim = isSimStep(s);
 
-    const startColor = effortColor(powerRatio(s.startPowerW, maxPower));
-    const endColor = effortColor(powerRatio(s.endPowerW, maxPower));
+    if (sim) {
+      // Teal grade ramp above/below the 0 % line, plus a faint band in the
+      // power lane so SIM intervals stay visible there too.
+      const g0 = s.startGradeCentiPct ?? 0;
+      const g1 = s.endGradeCentiPct ?? g0;
+      const y0 = yForGrade(g0);
+      const y1 = yForGrade(g1);
 
-    let alpha = 0.85;
-    if (progress) {
-      if (i < progress.stepIndex) alpha = 0.22;
-      else if (i === progress.stepIndex) alpha = 1;
-      else if (i === progress.stepIndex + 1) alpha = 0.68;
-      else alpha = 0.38;
-    }
+      if (hasErg && powerLaneH > 0) {
+        ctx.globalAlpha = alpha * 0.5;
+        ctx.fillStyle = "rgba(79, 209, 197, 0.12)";
+        ctx.fillRect(x0, powerBaseline - powerLaneH, Math.max(0.5, x1 - x0), powerLaneH);
+      }
 
-    // Tiny minimum height so 0 W rests still read as a low bar.
-    const y0 = Math.min(yFor(s.startPowerW), baseline - 2);
-    const y1 = Math.min(yFor(s.endPowerW), baseline - 2);
-    ctx.beginPath();
-    ctx.moveTo(x0, baseline);
-    ctx.lineTo(x0, y0);
-    ctx.lineTo(x1, y1);
-    ctx.lineTo(x1, baseline);
-    ctx.closePath();
+      ctx.beginPath();
+      ctx.moveTo(x0, gradeZeroY);
+      ctx.lineTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x1, gradeZeroY);
+      ctx.closePath();
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.fillStyle = SIM_GRADE_COLOR;
+      ctx.fill();
 
-    if (startColor === endColor) {
-      ctx.fillStyle = startColor;
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = SIM_GRADE_COLOR;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     } else {
-      const grad = ctx.createLinearGradient(x0, 0, x1, 0);
-      grad.addColorStop(0, startColor);
-      grad.addColorStop(1, endColor);
-      ctx.fillStyle = grad;
+      const startColor = effortColor(powerRatio(s.startPowerW, maxPower));
+      const endColor = effortColor(powerRatio(s.endPowerW, maxPower));
+
+      const y0 = yForPower(s.startPowerW);
+      const y1 = yForPower(s.endPowerW);
+      ctx.beginPath();
+      ctx.moveTo(x0, powerBaseline);
+      ctx.lineTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x1, powerBaseline);
+      ctx.closePath();
+
+      if (startColor === endColor) {
+        ctx.fillStyle = startColor;
+      } else {
+        const grad = ctx.createLinearGradient(x0, 0, x1, 0);
+        grad.addColorStop(0, startColor);
+        grad.addColorStop(1, endColor);
+        ctx.fillStyle = grad;
+      }
+      ctx.globalAlpha = alpha;
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = alpha;
-    ctx.fill();
-    ctx.globalAlpha = 1;
+
+    if (showModeBands) {
+      // Top mode band: amber = ERG power, teal = SIM grade.
+      ctx.globalAlpha = progress ? Math.max(0.25, alpha) : 0.9;
+      ctx.fillStyle = sim ? SIM_GRADE_COLOR : "#f6c85f";
+      ctx.fillRect(x0, 0, Math.max(0.5, x1 - x0), 2);
+      ctx.globalAlpha = 1;
+    }
 
     if (progress && i > 0) {
       ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
@@ -199,10 +323,11 @@ export function drawPowerProfile(
     ctx.beginPath();
     ctx.arc(xp, padTop - 7, 3, 0, Math.PI * 2);
     ctx.fill();
-
-    // Per-set labels above each bar, two lines: set name, then power · cadence
-    // · time. Upcoming sets are readable, the next accent-coloured, the current
-    // bright, completed ones dim. Narrow bars truncate with an ellipsis.
+  }
+  // Per-set labels above each bar, two lines: set name, then target ·
+  // cadence · time. Upcoming sets are readable, the next accent-coloured,
+  // the current bright, completed ones dim. Narrow bars truncate.
+  if (progress && showLabels) {
     const titleFont =
       "600 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
     const subFont =
@@ -220,7 +345,11 @@ export function drawPowerProfile(
       if (maxWidth < 16) continue;
       const cx = (x0 + x1) / 2;
 
-      const detailParts = [formatPowerRange(s.startPowerW, s.endPowerW)];
+      const sim = isSimStep(s);
+      const targetText = sim
+        ? `SIM ${formatGradeRange(s.startGradeCentiPct ?? 0, s.endGradeCentiPct ?? 0)}`
+        : formatPowerRange(s.startPowerW, s.endPowerW);
+      const detailParts = [targetText];
       if (s.targetCadenceRpm > 0) detailParts.push(`${s.targetCadenceRpm} rpm`);
       detailParts.push(formatClock(dur));
       const detail = detailParts.join(" · ");

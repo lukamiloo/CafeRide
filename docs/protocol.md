@@ -1,9 +1,15 @@
-# CafeRide wire protocol (v1)
+# CafeRide wire protocol (v2)
+
+> **v2 note:** workout steps now encode a target mode plus SIM grade fields
+> (`SAVE_WORKOUT`, `WORKOUT_LIST`) and `WORKOUT_STATE` appends the active target
+> mode and grade. Both ends live in this repository and ship together; saved
+> workout files retain backward compatibility with v1 ERG-only rows.
 
 This is the canonical human-readable payload reference for the binary
 WebSocket protocol. Wire constants (message types, error codes, trainer modes
-and control states, device kinds, metric codes/metadata, workout statuses and
-pause reasons) live in the single machine-readable source:
+and control states, device kinds, metric codes/metadata, workout statuses,
+pause reasons and workout step modes) live in the single machine-readable
+source:
 
 - `protocol/spec.json` — canonical wire constants (edit this, not the mirrors)
 
@@ -147,7 +153,7 @@ Rejections:
 
 - While a workout is active (running or paused), the request is rejected with
   `ERROR` code `8` (`workout active; stop the workout to control trainer
-  resistance`); the workout owns the ERG target.
+  resistance`); the workout owns the trainer target (ERG or SIM).
 - Missing control point / unavailable trainer control returns `ERROR` code `5`
   with the same wording as manual ERG control.
 
@@ -207,24 +213,39 @@ the other companion stay untouched. Selections are persisted server-side
 
 ## Workouts
 
-A workout is an ordered list of steps; each step has a duration, a target power
-range (`start_power_w` → `end_power_w`, equal for a flat step; the runner
-interpolates linearly for a ramp) and an optional advisory cadence cue. The
-workout library is owned by the server (`~/.caferide/workouts`, seeded once with
-starter presets) and broadcast to every client.
+A workout is an ordered list of steps. Each step has a duration, an optional
+advisory cadence cue, and a target mode:
 
-Step encoding (used by `SAVE_WORKOUT` and `WORKOUT_LIST`):
+- **ERG power** (`WORKOUT_STEP_MODE_ERG = 0`, the default for v1 records):
+  `start_power_w` → `end_power_w` in watts (0–2000; equal for a flat step, the
+  runner interpolates linearly for a ramp).
+- **SIM grade** (`WORKOUT_STEP_MODE_SIM = 1`):
+  `start_grade_centi_pct` → `end_grade_centi_pct` in 0.01 % units (±2000 =
+  ±20.00 %; equal for a flat grade, linearly interpolated for a ramp). For
+  example `425` = +4.25 %. SIM steps drive the trainer through the same FTMS
+  simulation path as `SET_TRAINER_SIM` (0x11); ERG steps drive ERG target power
+  (0x05). Interval transitions switch modes as needed.
+
+The workout library is owned by the server (`~/.caferide/workouts`, seeded once
+with starter presets) and broadcast to every client. Presets and legacy `S`
+rows load unchanged as pure ERG steps.
+
+Step encoding (used by `SAVE_WORKOUT` and `WORKOUT_LIST`, v2):
 
 ```
-duration_s        : u16
-start_power_w     : u16
-end_power_w       : u16
-target_cadence    : u8   (0 = no cue)
-label_len         : u8
-label             : bytes (UTF-8)
+duration_s              : u16
+start_power_w           : u16         (ERG target)
+end_power_w             : u16         (ERG ramp end; equal = steady)
+target_cadence          : u8          (0 = no cue)
+mode                    : u8          (0 = ERG power, 1 = SIM grade)
+start_grade_centi_pct   : i16         (SIM target, 0.01 % units)
+end_grade_centi_pct     : i16         (SIM ramp end; equal = steady)
+label_len               : u8
+label                   : bytes (UTF-8)
 ```
 
 Strings in workout frames are length-prefixed UTF-8 (`len:u8, bytes`).
+Unused target fields for a mode are encoded as `0`.
 
 ### `SAVE_WORKOUT` payload (client → server)
 
@@ -237,8 +258,10 @@ step_count: u8
 steps     : step_count × step encoding
 ```
 
-Invalid definitions → `ERROR` code 6; unknown id → code 7. On success the server
-persists and broadcasts `WORKOUT_LIST`.
+Invalid definitions → `ERROR` code 6; unknown id → code 7. Validation rejects
+unknown modes, ERG power outside 0–2000 W, SIM grade outside −20.00 %..+20.00 %
+(±2000 centi-percent) and the existing duration/cadence/label bounds. On
+success the server persists and broadcasts `WORKOUT_LIST`.
 
 ### `DELETE_WORKOUT` payload (client → server)
 
@@ -256,9 +279,9 @@ id_len : u8
 id     : bytes
 ```
 
-Starts the saved workout (replacing any active one). Requires an ERG-capable
-trainer control point; otherwise `ERROR` code 5. Starting releases the manual
-ERG lock until the workout stops or finishes.
+Starts the saved workout (replacing any active one). Requires a trainer with a
+writable control point (ERG and/or simulation path); otherwise `ERROR` code 5.
+Starting releases the manual ERG lock until the workout stops or finishes.
 
 ### `STOP_WORKOUT` payload (client → server)
 
@@ -271,13 +294,13 @@ paused : u8  (0 = resume, 1 = pause)
 ```
 
 Manual pause/resume. The workout also auto-pauses while the trainer is
-disconnected or ERG control is unavailable, and resumes when ready.
+disconnected or trainer control is unavailable, and resumes when ready.
 
 While a workout is active (running or paused), `SET_TARGET_POWER` and
-`SET_TRAINER_SIM` are rejected with `ERROR` code 8 — the workout owns the ERG
-target and sim requests are ignored until it stops or finishes. Manual ERG is
-rejected with `workout active; stop the workout to control ERG manually`; sim
-is rejected with `workout active; stop the workout to control trainer
+`SET_TRAINER_SIM` are rejected with `ERROR` code 8 — the workout owns the
+trainer target (ERG or SIM) until it stops or finishes. Manual ERG is rejected
+with `workout active; stop the workout to control ERG manually`; sim is
+rejected with `workout active; stop the workout to control trainer
 resistance`.
 
 ### `WORKOUT_LIST` payload (server → client)
@@ -308,14 +331,21 @@ step_index         : u8  (0-based)
 step_count         : u8
 step_label_len     : u8
 step_label         : bytes
-step_duration_s    : u16
-step_remaining_s   : u16
-target_power_w     : u16 (current interpolated target)
-target_cadence_rpm : u8
-total_elapsed_s    : u32
-workout_remaining_s: u32
+step_duration_s       : u16
+step_remaining_s      : u16
+target_power_w        : u16  (ERG interpolated target; 0 during SIM steps)
+target_cadence_rpm    : u8
+total_elapsed_s       : u32
+workout_remaining_s   : u32
+target_mode           : u8   (0 = ERG power, 1 = SIM grade; v2 trailing)
+target_grade_centi_pct: i16  (SIM interpolated grade, 0.01 % units; 0 for ERG)
 ```
 
 Sent on every state change, once per second while running, and to each client on
-connect. On natural completion the status becomes `3` (finished) and ERG is
-released; the next start or stop resets to `0` (idle).
+connect. `target_mode` selects which target field is authoritative: ERG steps
+expose `target_power_w` (grade 0); SIM steps expose `target_grade_centi_pct`
+(power 0). The final three bytes are additive trailing fields: older decoders
+ignore them, and older `WORKOUT_STATE` payloads without them decode with
+`target_mode = 0` and grade `0`. On natural completion the status becomes `3`
+(finished), the interval targets reset to 0 and trainer resistance is released
+(ERG off / SIM cleared); the next start or stop resets to `0` (idle).

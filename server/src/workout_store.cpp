@@ -114,12 +114,28 @@ void WorkoutStore::load() {
             current.name = f[2];
             has_current = true;
         } else if (f[0] == "S" && f.size() >= 6 && has_current) {
+            // Legacy line: ERG-only step. Loads unchanged with default mode.
             WorkoutStep st;
             st.duration_s = to_int(f[1]);
             st.start_power_w = to_int(f[2]);
             st.end_power_w = to_int(f[3]);
             st.target_cadence_rpm = to_int(f[4]);
             st.label = f[5];
+            st.mode = WorkoutStepMode::Erg;
+            st.start_grade_centi_pct = 0;
+            st.end_grade_centi_pct = 0;
+            current.steps.push_back(std::move(st));
+        } else if (f[0] == "S2" && f.size() >= 9 && has_current) {
+            WorkoutStep st;
+            st.duration_s = to_int(f[1]);
+            st.start_power_w = to_int(f[2]);
+            st.end_power_w = to_int(f[3]);
+            st.target_cadence_rpm = to_int(f[4]);
+            st.mode = to_int(f[5]) == WORKOUT_STEP_MODE_SIM ? WorkoutStepMode::Sim
+                                                             : WorkoutStepMode::Erg;
+            st.start_grade_centi_pct = to_int(f[6]);
+            st.end_grade_centi_pct = to_int(f[7]);
+            st.label = f[8];
             current.steps.push_back(std::move(st));
         }
     }
@@ -145,8 +161,10 @@ void WorkoutStore::save() const {
     for (const auto& w : workouts_) {
         out << "W|" << w.id << "|" << w.name << "\n";
         for (const auto& st : w.steps) {
-            out << "S|" << st.duration_s << "|" << st.start_power_w << "|"
-                << st.end_power_w << "|" << st.target_cadence_rpm << "|" << st.label << "\n";
+            out << "S2|" << st.duration_s << "|" << st.start_power_w << "|"
+                << st.end_power_w << "|" << st.target_cadence_rpm << "|"
+                << static_cast<int>(st.mode) << "|" << st.start_grade_centi_pct
+                << "|" << st.end_grade_centi_pct << "|" << st.label << "\n";
         }
     }
 }

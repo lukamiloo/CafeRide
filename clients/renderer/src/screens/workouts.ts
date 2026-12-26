@@ -1,15 +1,46 @@
-// Workouts screen: library list + inline editor. Pure presentation — all
-// persistence/validation authority lives in the backend; this mirrors the
-// checks for instant feedback and sends SAVE_WORKOUT / DELETE_WORKOUT.
+// Workouts screen: library list + universal inline creator. Pure presentation
+// and DOM wiring — all draft logic lives in ./workouts/workout-draft.ts, while
+// persistence/validation authority stays in the backend. The creator supports
+// both data-entry and drag & drop map modes over the exact same draft.
 import {
   WORKOUT_STATUS_PAUSED,
   WORKOUT_STATUS_RUNNING,
+  WORKOUT_STEP_MODE_ERG,
+  WORKOUT_STEP_MODE_SIM,
   type Workout,
-  type WorkoutStep,
 } from "@caferide/core";
-import { formatClock } from "../app/format";
+import {
+  formatClock,
+  formatGradePct,
+  formatPowerRange,
+  formatStepTarget,
+  formatStepTargetWithMode,
+} from "../app/format";
 import type { AppState, AppStore } from "../app/store";
 import { drawPowerProfile } from "../components/power-profile";
+import {
+  STEP_TEMPLATES,
+  addStep,
+  createDraft,
+  draftFromWorkout,
+  duplicateStep,
+  insertTemplate,
+  moveStep,
+  removeStep,
+  reorderStepToGap,
+  setDraftName,
+  setStepMode,
+  summarizeDraft,
+  summarizeSteps,
+  toWorkout,
+  updateStep,
+  validateDraft,
+  validateDraftIssues,
+  type DraftStep,
+  type DraftStepInput,
+  type StepTemplate,
+  type WorkoutDraft,
+} from "./workouts/workout-draft";
 
 export interface WorkoutCallbacks {
   onSave(workout: Workout): void;
@@ -17,14 +48,21 @@ export interface WorkoutCallbacks {
   onStart(id: string): void;
 }
 
-interface DraftStep extends WorkoutStep {
-  ramp: boolean;
-}
+type EditorMode = "data" | "drag";
+type DragState =
+  | { kind: "step"; from: number }
+  | { kind: "template"; templateId: string }
+  | null;
 
-interface Draft {
-  id: string;
-  name: string;
-  steps: DraftStep[];
+interface EditorEls {
+  nameField: HTMLElement;
+  nameInput: HTMLInputElement;
+  summaryEl: HTMLElement;
+  chartCanvas: HTMLCanvasElement;
+  viewEl: HTMLElement;
+  saveBtn: HTMLButtonElement;
+  errorEl: HTMLElement;
+  tabs: Record<EditorMode, HTMLButtonElement>;
 }
 
 function div(className: string): HTMLDivElement {
@@ -33,10 +71,40 @@ function div(className: string): HTMLDivElement {
   return el;
 }
 
-function totalDuration(steps: WorkoutStep[]): number {
+function span(className: string, text?: string): HTMLSpanElement {
+  const el = document.createElement("span");
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function makeButton(
+  text: string,
+  opts: { className?: string; title?: string; ariaLabel?: string } = {},
+): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  if (opts.className) btn.className = opts.className;
+  if (opts.title) btn.title = opts.title;
+  if (opts.ariaLabel) btn.setAttribute("aria-label", opts.ariaLabel);
+  btn.textContent = text;
+  return btn;
+}
+
+function totalDuration(steps: { durationS: number }[]): number {
   let total = 0;
   for (const s of steps) total += Math.max(0, s.durationS);
   return total;
+}
+
+function centiToGradeInput(centiPct: number): string {
+  return String(Math.round(centiPct) / 100);
+}
+
+function modeBadge(mode: number, text?: string): HTMLSpanElement {
+  const sim = mode === WORKOUT_STEP_MODE_SIM;
+  const badge = span(`mode-badge ${sim ? "sim" : "erg"}`, text ?? (sim ? "SIM" : "ERG"));
+  return badge;
 }
 
 export class WorkoutsScreen {
@@ -51,12 +119,17 @@ export class WorkoutsScreen {
   private workouts: Workout[] = [];
   private activeId: string | null = null;
   private connected = false;
-  private draft: Draft | null = null;
+  private draft: WorkoutDraft | null = null;
   private saving = false;
 
-  private editorErrorEl: HTMLElement | null = null;
-  private saveBtn: HTMLButtonElement | null = null;
-  private stepsContainer: HTMLElement | null = null;
+  private editor: EditorEls | null = null;
+  private editorMode: EditorMode = "data";
+  private selectedIndex = 0;
+  private dragState: DragState = null;
+  private dragAnnouncement = "";
+  private showValidation = false;
+  private serverErrorActive = false;
+
   private readonly disposers: Array<() => void> = [];
   private disposed = false;
 
@@ -78,7 +151,7 @@ export class WorkoutsScreen {
       <div class="workout-library"></div>
       <div class="placeholder" hidden>
         <h2>No workouts yet</h2>
-        <p>Create a structured ERG workout to get started.</p>
+        <p>Create a structured ERG and/or grade workout to get started.</p>
         <button class="primary" type="button" data-new-workout>New workout</button>
       </div>
       <div class="workout-editor" hidden></div>
@@ -115,7 +188,7 @@ export class WorkoutsScreen {
   private sync(state: AppState, prev?: AppState): void {
     const connectedChanged = this.connected !== state.connected;
     this.connected = state.connected;
-    if (this.saveBtn) this.saveBtn.disabled = !state.connected || this.saving;
+    if (this.editor) this.editor.saveBtn.disabled = !state.connected || this.saving;
 
     const libraryChanged = state.workoutLibrary !== prev?.workoutLibrary;
     if (libraryChanged) {
@@ -142,11 +215,12 @@ export class WorkoutsScreen {
 
   showError(message: string): void {
     this.saving = false;
-    if (this.saveBtn) {
-      this.saveBtn.disabled = !this.connected;
-      this.saveBtn.textContent = "Save";
+    if (this.editor) {
+      this.editor.saveBtn.disabled = !this.connected;
+      this.editor.saveBtn.textContent = "Save";
     }
     if (this.draft) {
+      this.serverErrorActive = true;
       this.setEditorError(message);
     } else {
       this.errorEl.textContent = message;
@@ -171,6 +245,7 @@ export class WorkoutsScreen {
 
   private buildItem(w: Workout): HTMLElement {
     const item = div("workout-item");
+    const summary = summarizeSteps(w.steps);
 
     const info = div("workout-info");
     const nameRow = div("workout-name");
@@ -181,10 +256,23 @@ export class WorkoutsScreen {
       badge.textContent = "preset";
       nameRow.append(badge);
     }
+    if (summary.simCount > 0) {
+      nameRow.append(
+        modeBadge(WORKOUT_STEP_MODE_SIM, summary.ergCount > 0 ? "ERG + SIM" : "SIM"),
+      );
+    }
     const meta = div("workout-meta");
-    meta.textContent = `${formatClock(totalDuration(w.steps))} · ${w.steps.length} step${
-      w.steps.length === 1 ? "" : "s"
-    }`;
+    const metaParts = [
+      formatClock(totalDuration(w.steps)),
+      `${w.steps.length} step${w.steps.length === 1 ? "" : "s"}`,
+      summary.modeLabel,
+    ];
+    if (summary.simCount > 0 && summary.gradeMinCentiPct !== null && summary.gradeMaxCentiPct !== null) {
+      metaParts.push(
+        `${formatGradePct(summary.gradeMinCentiPct)} → ${formatGradePct(summary.gradeMaxCentiPct)}`,
+      );
+    }
+    meta.textContent = metaParts.join(" · ");
     info.append(nameRow, meta);
 
     const canvas = document.createElement("canvas");
@@ -222,24 +310,19 @@ export class WorkoutsScreen {
     return item;
   }
 
-  // ---- Editor --------------------------------------------------------------
-
-  private defaultStep(): DraftStep {
-    return {
-      label: "",
-      durationS: 300,
-      startPowerW: 100,
-      endPowerW: 100,
-      targetCadenceRpm: 0,
-      ramp: false,
-    };
-  }
+  // ---- Editor shell --------------------------------------------------------
 
   private openNew(): void {
     if (!this.connected) return;
     this.clearBanner();
     this.saving = false;
-    this.draft = { id: "", name: "", steps: [this.defaultStep()] };
+    this.draft = createDraft();
+    this.editorMode = "data";
+    this.selectedIndex = 0;
+    this.showValidation = false;
+    this.serverErrorActive = false;
+    this.dragState = null;
+    this.dragAnnouncement = "";
     this.renderEditor();
   }
 
@@ -247,23 +330,35 @@ export class WorkoutsScreen {
     if (!this.connected) return;
     this.clearBanner();
     this.saving = false;
-    this.draft = {
-      id: w.id,
-      name: w.name,
-      steps: w.steps.map((s) => ({ ...s, ramp: s.startPowerW !== s.endPowerW })),
-    };
+    this.draft = draftFromWorkout(w);
+    this.editorMode = "data";
+    this.selectedIndex = 0;
+    this.showValidation = false;
+    this.serverErrorActive = false;
+    this.dragState = null;
+    this.dragAnnouncement = "";
     this.renderEditor();
   }
 
   private closeEditor(): void {
     this.draft = null;
     this.saving = false;
-    this.editorErrorEl = null;
-    this.saveBtn = null;
-    this.stepsContainer = null;
+    this.editor = null;
+    this.dragState = null;
+    this.dragAnnouncement = "";
     this.editorEl.hidden = true;
     this.editorEl.innerHTML = "";
     this.renderLibrary();
+  }
+
+  private setEditorError(message: string): void {
+    if (!this.editor) return;
+    this.editor.errorEl.textContent = message;
+  }
+
+  private clearBanner(): void {
+    this.errorEl.hidden = true;
+    this.errorEl.textContent = "";
   }
 
   private renderEditor(): void {
@@ -276,279 +371,881 @@ export class WorkoutsScreen {
     this.editorEl.hidden = false;
     this.editorEl.innerHTML = "";
 
-    const card = div("editor-card");
-    const h2 = document.createElement("h2");
-    h2.textContent = draft.id ? "Edit workout" : "New workout";
+    const card = div("editor-card workout-creator");
 
-    const nameLabel = document.createElement("label");
-    nameLabel.className = "field";
-    nameLabel.textContent = "Name";
+    // Header + data-entry / drag & drop mode switch.
+    const head = div("editor-head");
+    const titleWrap = div("editor-title");
+    const eyebrow = span("editor-eyebrow", draft.id ? "Edit workout" : "New workout");
+    const h2 = document.createElement("h2");
+    h2.textContent = draft.id ? "Workout creator" : "Build a workout";
+    titleWrap.append(eyebrow, h2);
+
+    const tabs = div("editor-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Workout editing mode");
+    const makeTab = (mode: EditorMode, label: string, id: string): HTMLButtonElement => {
+      const btn = makeButton(label, { className: "editor-tab" });
+      btn.id = id;
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-controls", "wk-view");
+      btn.addEventListener("click", () => {
+        if (this.editorMode === mode) return;
+        this.editorMode = mode;
+        this.dragAnnouncement = "";
+        this.renderActiveView();
+      });
+      return btn;
+    };
+    const dataTab = makeTab("data", "Data entry", "wk-tab-data");
+    const dragTab = makeTab("drag", "Drag & drop map", "wk-tab-drag");
+    tabs.append(dataTab, dragTab);
+    tabs.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault();
+      const next: EditorMode = this.editorMode === "data" ? "drag" : "data";
+      this.editorMode = next;
+      this.dragAnnouncement = "";
+      this.renderActiveView();
+      this.editor?.tabs[next].focus();
+    });
+    head.append(titleWrap, tabs);
+
+    // Name + live summary.
+    const top = div("editor-top");
+    const nameField = document.createElement("label");
+    nameField.className = "field name-field";
+    const nameLabel = span("field-label", "Workout name");
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.id = "wk-name";
-    nameInput.placeholder = "Workout name";
+    nameInput.placeholder = "e.g. Rolling Tempo";
     nameInput.maxLength = 48;
-    nameInput.style.width = "17.5rem";
+    nameInput.autocomplete = "off";
     nameInput.value = draft.name;
     nameInput.addEventListener("input", () => {
-      if (this.draft) this.draft.name = nameInput.value;
-    });
-
-    const stepsLabel = document.createElement("label");
-    stepsLabel.className = "field";
-    stepsLabel.style.marginTop = "0.9rem";
-    stepsLabel.textContent = "Steps";
-
-    const stepsContainer = div("step-rows");
-    this.stepsContainer = stepsContainer;
-    this.renderStepRows();
-
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.textContent = "+ Add step";
-    addBtn.addEventListener("click", () => {
       if (!this.draft) return;
-      this.draft.steps.push(this.defaultStep());
-      this.renderStepRows();
+      this.draft = setDraftName(this.draft, nameInput.value);
+      this.onDraftEdited();
     });
+    nameField.append(nameLabel, nameInput);
+
+    const summaryEl = div("draft-summary");
+    summaryEl.id = "wk-summary";
+    summaryEl.setAttribute("aria-live", "polite");
+    top.append(nameField, summaryEl);
+
+    // Live mixed-mode profile preview.
+    const chartWrap = div("editor-profile-wrap");
+    const chartCanvas = document.createElement("canvas");
+    chartCanvas.className = "workout-profile editor-profile";
+    chartCanvas.width = 900;
+    chartCanvas.height = 112;
+    chartCanvas.setAttribute("role", "img");
+    chartCanvas.setAttribute("aria-label", "Workout profile preview");
+    const legend = div("editor-legend");
+    legend.append(
+      span("legend-item erg", "ERG power"),
+      span("legend-item sim", "SIM grade"),
+    );
+    chartWrap.append(chartCanvas, legend);
+
+    const viewEl = div("editor-view");
+    viewEl.id = "wk-view";
+    viewEl.setAttribute("role", "tabpanel");
 
     const actions = div("editor-actions");
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "primary";
-    saveBtn.textContent = "Save";
+    const saveBtn = makeButton("Save", { className: "primary" });
     saveBtn.disabled = !this.connected || this.saving;
-    this.saveBtn = saveBtn;
     saveBtn.addEventListener("click", () => this.handleSave());
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.textContent = "Cancel";
+    const cancelBtn = makeButton("Cancel");
     cancelBtn.addEventListener("click", () => this.closeEditor());
-
     actions.append(saveBtn, cancelBtn);
 
     const errEl = div("editor-error");
-    this.editorErrorEl = errEl;
+    errEl.setAttribute("role", "alert");
 
-    card.append(h2, nameLabel, nameInput, stepsLabel, stepsContainer, addBtn, actions, errEl);
+    card.append(head, top, chartWrap, viewEl, actions, errEl);
     this.editorEl.append(card);
+
+    this.editor = {
+      nameField,
+      nameInput,
+      summaryEl,
+      chartCanvas,
+      viewEl,
+      saveBtn,
+      errorEl: errEl,
+      tabs: { data: dataTab, drag: dragTab },
+    };
+    this.renderActiveView();
   }
 
-  private renderStepRows(): void {
-    const container = this.stepsContainer;
-    const draft = this.draft;
-    if (!container || !draft) return;
-    container.innerHTML = "";
+  private onDraftEdited(): void {
+    this.serverErrorActive = false;
+    this.refreshChrome();
+  }
 
-    const makeNum = (
-      value: number | string,
-      opts: { min?: number; max?: number; placeholder?: string; cls?: string },
-    ): HTMLInputElement => {
+  private refreshChrome(): void {
+    const draft = this.draft;
+    const ed = this.editor;
+    if (!draft || !ed) return;
+
+    // Live totals and mixed-mode summary.
+    const summary = summarizeDraft(draft);
+    ed.summaryEl.innerHTML = "";
+    const addSummary = (text: string, className = "summary-chip"): void => {
+      ed.summaryEl.append(span(className, text));
+    };
+    addSummary(`${formatClock(summary.totalDurationS)} total`, "summary-chip strong");
+    addSummary(`${summary.stepCount} interval${summary.stepCount === 1 ? "" : "s"}`);
+    addSummary(summary.modeLabel, `summary-chip mode ${summary.simCount > 0 ? "mixed" : "erg"}`);
+    if (summary.powerMinW !== null && summary.powerMaxW !== null) {
+      addSummary(`ERG ${formatPowerRange(summary.powerMinW, summary.powerMaxW)}`);
+    }
+    if (summary.gradeMinCentiPct !== null && summary.gradeMaxCentiPct !== null) {
+      const gradeText =
+        summary.gradeMinCentiPct === summary.gradeMaxCentiPct
+          ? formatGradePct(summary.gradeMinCentiPct)
+          : `${formatGradePct(summary.gradeMinCentiPct)} → ${formatGradePct(summary.gradeMaxCentiPct)}`;
+      addSummary(`SIM ${gradeText}`);
+    }
+
+    drawPowerProfile(ed.chartCanvas, draft.steps);
+
+    const issues = validateDraftIssues(draft);
+    const showIssues = this.showValidation;
+    const invalidStep = (index: number): boolean =>
+      showIssues && issues.some((i) => (i.path === "step" && i.index === index) || i.path === "steps");
+    ed.nameInput.setAttribute(
+      "aria-invalid",
+      showIssues && issues.some((i) => i.path === "name") ? "true" : "false",
+    );
+    ed.nameField.classList.toggle(
+      "invalid",
+      showIssues && issues.some((i) => i.path === "name"),
+    );
+    ed.viewEl.querySelectorAll<HTMLElement>("tr.step-row").forEach((row) => {
+      row.classList.toggle("invalid", invalidStep(Number(row.dataset.stepIndex)));
+    });
+    ed.viewEl.querySelectorAll<HTMLElement>(".tl-block").forEach((block) => {
+      block.classList.toggle("invalid", invalidStep(Number(block.dataset.stepIndex)));
+    });
+
+    if (this.serverErrorActive) return;
+    if (showIssues) {
+      this.setEditorError(validateDraft(draft) ?? "");
+    } else {
+      this.setEditorError("");
+    }
+  }
+
+  private renderActiveView(): void {
+    const draft = this.draft;
+    const ed = this.editor;
+    if (!draft || !ed) return;
+
+    for (const mode of ["data", "drag"] as const) {
+      const tab = ed.tabs[mode];
+      const on = this.editorMode === mode;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+    }
+    ed.viewEl.dataset.mode = this.editorMode;
+    ed.viewEl.setAttribute(
+      "aria-labelledby",
+      this.editorMode === "data" ? "wk-tab-data" : "wk-tab-drag",
+    );
+    this.dragState = null;
+    ed.viewEl.innerHTML = "";
+    if (this.editorMode === "data") {
+      this.renderDataView(ed.viewEl);
+    } else {
+      this.renderDragView(ed.viewEl);
+    }
+    this.refreshChrome();
+  }
+
+  private applyDraft(next: WorkoutDraft, selected?: number, announcement?: string): void {
+    if (!this.draft) return;
+    this.draft = next;
+    this.serverErrorActive = false;
+    const maxIndex = Math.max(0, next.steps.length - 1);
+    const wanted = selected !== undefined ? selected : this.selectedIndex;
+    this.selectedIndex = Math.max(0, Math.min(wanted, maxIndex));
+    if (announcement !== undefined) this.dragAnnouncement = announcement;
+    this.renderActiveView();
+  }
+
+  private patchStep(index: number, patch: DraftStepInput): void {
+    if (!this.draft) return;
+    this.draft = updateStep(this.draft, index, patch);
+    this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, this.draft.steps.length - 1)));
+    this.onDraftEdited();
+  }
+
+  private moveStepBy(index: number, delta: number): void {
+    if (!this.draft) return;
+    const to = index + delta;
+    if (to < 0 || to >= this.draft.steps.length) return;
+    const next = moveStep(this.draft, index, to);
+    if (next === this.draft) return;
+    this.applyDraft(next, to, `Moved interval ${index + 1} to position ${to + 1}.`);
+  }
+
+  private duplicateStepAt(index: number): void {
+    if (!this.draft) return;
+    const next = duplicateStep(this.draft, index);
+    if (next === this.draft) return;
+    this.applyDraft(next, index + 1, `Duplicated interval ${index + 1}.`);
+  }
+
+  private deleteStepAt(index: number): void {
+    if (!this.draft) return;
+    const next = removeStep(this.draft, index);
+    if (next === this.draft) return;
+    this.applyDraft(
+      next,
+      Math.min(index, next.steps.length - 1),
+      `Removed interval ${index + 1}.`,
+    );
+  }
+
+  // ---- Data-entry mode -----------------------------------------------------
+
+  private renderDataView(container: HTMLElement): void {
+    const draft = this.draft;
+    if (!draft) return;
+
+    const hint = div("view-hint");
+    hint.textContent =
+      "Edit each interval as a row. Set both start and end targets for a ramp; keep them equal for a steady block. Durations use minutes : seconds.";
+
+    if (draft.steps.length === 0) {
+      const empty = div("view-empty");
+      empty.textContent = "No intervals yet — add one below to get started.";
+      container.append(hint, empty);
+    } else {
+      const wrap = div("step-table-wrap");
+      const table = document.createElement("table");
+      table.className = "step-table";
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      const headings: Array<[string, string]> = [
+        ["#", "col-num"],
+        ["Label", "col-label"],
+        ["Duration (mm:ss)", "col-duration"],
+        ["Mode", "col-mode"],
+        ["Start → end target", "col-target"],
+        ["Cadence", "col-cadence"],
+        ["", "col-actions"],
+      ];
+      for (const [label, cls] of headings) {
+        const th = document.createElement("th");
+        th.scope = "col";
+        th.className = cls;
+        th.textContent = label;
+        headRow.append(th);
+      }
+      thead.append(headRow);
+      const tbody = document.createElement("tbody");
+      draft.steps.forEach((step, index) => {
+        tbody.append(this.buildDataRow(step, index));
+      });
+      table.append(thead, tbody);
+      wrap.append(table);
+      container.append(hint, wrap);
+    }
+
+    const footer = div("step-table-footer");
+    const addBtn = makeButton("+ Add interval", { className: "add-step-btn" });
+    addBtn.addEventListener("click", () => {
+      if (!this.draft) return;
+      const next = addStep(this.draft);
+      this.applyDraft(
+        next,
+        next.steps.length - 1,
+        `Added interval ${next.steps.length}.`,
+      );
+      const rows = this.editor?.viewEl.querySelectorAll<HTMLTableRowElement>("tr.step-row");
+      rows?.[rows.length - 1]?.querySelector<HTMLInputElement>(".step-label")?.focus();
+    });
+    const tip = span(
+      "view-footnote",
+      "Tip: switch to Drag & drop map to reorder blocks and insert interval templates.",
+    );
+    footer.append(addBtn, tip);
+    container.append(footer);
+  }
+
+  private buildDataRow(step: DraftStep, index: number): HTMLTableRowElement {
+    const row = document.createElement("tr");
+    row.className = "step-row";
+    row.dataset.stepIndex = String(index);
+    const n = index + 1;
+    const isSim = step.mode === WORKOUT_STEP_MODE_SIM;
+
+    const numCell = document.createElement("td");
+    numCell.className = "col-num";
+    numCell.append(span("step-index", String(n)));
+
+    const labelCell = document.createElement("td");
+    labelCell.className = "col-label";
+    const labelInput = document.createElement("input");
+    labelInput.type = "text";
+    labelInput.className = "step-label";
+    labelInput.placeholder = "Label";
+    labelInput.maxLength = 32;
+    labelInput.value = step.label;
+    labelInput.setAttribute("aria-label", `Interval ${n} label`);
+    labelInput.addEventListener("input", () => this.patchStep(index, { label: labelInput.value }));
+    labelCell.append(labelInput);
+
+    const durationCell = document.createElement("td");
+    durationCell.className = "col-duration";
+    const durationWrap = div("duration-inputs");
+    const mins = document.createElement("input");
+    mins.type = "number";
+    mins.className = "num dur-min";
+    mins.min = "0";
+    mins.max = "60";
+    mins.step = "1";
+    mins.value = String(Math.floor(Math.max(0, step.durationS) / 60));
+    mins.title = "Minutes";
+    mins.setAttribute("aria-label", `Interval ${n} minutes`);
+    const sep = span("duration-sep", ":");
+    const secs = document.createElement("input");
+    secs.type = "number";
+    secs.className = "num dur-sec";
+    secs.min = "0";
+    secs.max = "59";
+    secs.step = "1";
+    secs.value = String(Math.max(0, step.durationS) % 60);
+    secs.title = "Seconds";
+    secs.setAttribute("aria-label", `Interval ${n} seconds`);
+    const updateDuration = (): void => {
+      const mRaw = mins.value.trim();
+      const sRaw = secs.value.trim();
+      const m = mRaw === "" ? 0 : Number(mRaw);
+      const s = sRaw === "" ? 0 : Number(sRaw);
+      const mm = Number.isFinite(m) ? Math.trunc(m) : 0;
+      const ss = Number.isFinite(s) ? Math.trunc(s) : 0;
+      this.patchStep(index, { durationS: mm * 60 + ss });
+    };
+    mins.addEventListener("input", updateDuration);
+    secs.addEventListener("input", updateDuration);
+    durationWrap.append(mins, sep, secs);
+    durationCell.append(durationWrap);
+
+    const modeCell = document.createElement("td");
+    modeCell.className = "col-mode";
+    const modeSelect = document.createElement("select");
+    modeSelect.className = "mode-select";
+    modeSelect.setAttribute("aria-label", `Interval ${n} target mode`);
+    const ergOpt = document.createElement("option");
+    ergOpt.value = String(WORKOUT_STEP_MODE_ERG);
+    ergOpt.textContent = "ERG power";
+    const simOpt = document.createElement("option");
+    simOpt.value = String(WORKOUT_STEP_MODE_SIM);
+    simOpt.textContent = "SIM grade";
+    modeSelect.append(ergOpt, simOpt);
+    modeSelect.value = isSim ? String(WORKOUT_STEP_MODE_SIM) : String(WORKOUT_STEP_MODE_ERG);
+    modeSelect.addEventListener("change", () => {
+      if (!this.draft) return;
+      this.draft = setStepMode(this.draft, index, Number(modeSelect.value));
+      this.serverErrorActive = false;
+      this.renderActiveView();
+    });
+    modeCell.append(modeSelect);
+
+    const targetCell = document.createElement("td");
+    targetCell.className = "col-target";
+    const targetWrap = div(`target-ramp ${isSim ? "sim" : "erg"}`);
+    const makeTargetInput = (which: "start" | "end"): HTMLInputElement => {
       const inp = document.createElement("input");
       inp.type = "number";
-      if (opts.min !== undefined) inp.min = String(opts.min);
-      if (opts.max !== undefined) inp.max = String(opts.max);
-      inp.step = "1";
-      inp.className = opts.cls ?? "";
-      if (opts.placeholder) inp.placeholder = opts.placeholder;
-      inp.value = String(value);
-      return inp;
-    };
-
-    const unit = (text: string): HTMLElement => {
-      const el = document.createElement("span");
-      el.className = "unit";
-      el.textContent = text;
-      return el;
-    };
-
-    draft.steps.forEach((step, index) => {
-      const row = div("step-row");
-
-      const labelInput = document.createElement("input");
-      labelInput.type = "text";
-      labelInput.className = "step-label";
-      labelInput.placeholder = "Label";
-      labelInput.maxLength = 32;
-      labelInput.value = step.label;
-      labelInput.addEventListener("input", () => {
-        step.label = labelInput.value;
-      });
-
-      const mins = makeNum(Math.floor(step.durationS / 60), {
-        min: 0,
-        max: 60,
-        cls: "num",
-      });
-      mins.title = "Minutes";
-      const secs = makeNum(step.durationS % 60, { min: 0, max: 59, cls: "num" });
-      secs.title = "Seconds";
-      const updateDuration = (): void => {
-        const m = Number(mins.value);
-        const s = Number(secs.value);
-        step.durationS =
-          (Number.isFinite(m) ? Math.trunc(m) : 0) * 60 +
-          (Number.isFinite(s) ? Math.trunc(s) : 0);
-      };
-      mins.addEventListener("input", updateDuration);
-      secs.addEventListener("input", updateDuration);
-
-      const rampLabel = document.createElement("label");
-      rampLabel.className = "ramp-toggle";
-      const rampCb = document.createElement("input");
-      rampCb.type = "checkbox";
-      rampCb.checked = step.ramp;
-      rampCb.addEventListener("change", () => {
-        step.ramp = rampCb.checked;
-        if (!step.ramp) step.endPowerW = step.startPowerW;
-        this.renderStepRows();
-      });
-      rampLabel.append(rampCb, document.createTextNode("Ramp"));
-
-      const powerInput = (value: number, onChange: (v: number) => void): HTMLInputElement => {
-        const inp = makeNum(value, { min: 0, max: 2000, cls: "step-power" });
-        inp.title = "Power (W)";
-        inp.addEventListener("input", () => {
-          const v = Number(inp.value);
-          onChange(Number.isFinite(v) ? Math.trunc(v) : 0);
-        });
-        return inp;
-      };
-
-      const powerEls: HTMLElement[] = [];
-      if (step.ramp) {
-        const startInp = powerInput(step.startPowerW, (v) => {
-          step.startPowerW = v;
-        });
-        const arrow = document.createElement("span");
-        arrow.className = "arrow";
-        arrow.textContent = "→";
-        const endInp = powerInput(step.endPowerW, (v) => {
-          step.endPowerW = v;
-        });
-        powerEls.push(startInp, arrow, endInp, unit("W"));
+      inp.className = `step-target-input ${which}`;
+      const side = which === "start" ? "Start" : "End";
+      if (isSim) {
+        inp.min = "-20";
+        inp.max = "20";
+        inp.step = "0.1";
+        inp.value = centiToGradeInput(
+          which === "start" ? step.startGradeCentiPct : step.endGradeCentiPct,
+        );
+        inp.title = `${side} grade (%)`;
+        inp.setAttribute("aria-label", `Interval ${n} ${which} grade percent`);
       } else {
-        const flatInp = powerInput(step.startPowerW, (v) => {
-          step.startPowerW = v;
-          step.endPowerW = v;
-        });
-        powerEls.push(flatInp, unit("W"));
+        inp.min = "0";
+        inp.max = "2000";
+        inp.step = "1";
+        inp.value = String(which === "start" ? step.startPowerW : step.endPowerW);
+        inp.title = `${side} power (W)`;
+        inp.setAttribute("aria-label", `Interval ${n} ${which} power watts`);
       }
-
-      const cadence = makeNum(step.targetCadenceRpm > 0 ? step.targetCadenceRpm : "", {
-        min: 30,
-        max: 200,
-        placeholder: "cue",
-        cls: "num",
-      });
-      cadence.title = "Cadence cue (rpm, optional)";
-      cadence.addEventListener("input", () => {
-        const raw = cadence.value.trim();
-        if (raw === "") {
-          step.targetCadenceRpm = 0;
+      inp.addEventListener("input", () => {
+        const raw = inp.value.trim();
+        const parsed = raw === "" ? 0 : Number(raw);
+        const num = Number.isFinite(parsed) ? parsed : 0;
+        if (isSim) {
+          const centi = Math.round(num * 100);
+          this.patchStep(
+            index,
+            which === "start"
+              ? { startGradeCentiPct: centi }
+              : { endGradeCentiPct: centi },
+          );
         } else {
-          const v = Number(raw);
-          step.targetCadenceRpm = Number.isFinite(v) ? Math.trunc(v) : 0;
+          const watts = Math.trunc(num);
+          this.patchStep(
+            index,
+            which === "start" ? { startPowerW: watts } : { endPowerW: watts },
+          );
         }
       });
+      return inp;
+    };
+    targetWrap.append(
+      makeTargetInput("start"),
+      span("arrow", "→"),
+      makeTargetInput("end"),
+      span("unit", isSim ? "%" : "W"),
+    );
+    targetCell.append(targetWrap);
 
-      const spacer = document.createElement("span");
-      spacer.className = "spacer";
+    const cadenceCell = document.createElement("td");
+    cadenceCell.className = "col-cadence";
+    const cadenceWrap = div("cadence-inputs");
+    const cadenceInput = document.createElement("input");
+    cadenceInput.type = "number";
+    cadenceInput.className = "num cadence-input";
+    cadenceInput.min = "30";
+    cadenceInput.max = "200";
+    cadenceInput.step = "1";
+    cadenceInput.placeholder = "—";
+    cadenceInput.value = step.targetCadenceRpm > 0 ? String(step.targetCadenceRpm) : "";
+    cadenceInput.title = "Cadence cue (rpm, optional)";
+    cadenceInput.setAttribute("aria-label", `Interval ${n} cadence cue rpm, optional`);
+    cadenceInput.addEventListener("input", () => {
+      const raw = cadenceInput.value.trim();
+      if (raw === "") {
+        this.patchStep(index, { targetCadenceRpm: 0 });
+        return;
+      }
+      const v = Number(raw);
+      this.patchStep(index, { targetCadenceRpm: Number.isFinite(v) ? Math.trunc(v) : 0 });
+    });
+    cadenceWrap.append(cadenceInput, span("unit", "rpm"));
+    cadenceCell.append(cadenceWrap);
 
-      const upBtn = document.createElement("button");
-      upBtn.type = "button";
-      upBtn.textContent = "↑";
-      upBtn.title = "Move up";
-      upBtn.disabled = index === 0;
-      upBtn.addEventListener("click", () => {
-        if (!this.draft || index === 0) return;
-        const arr = this.draft.steps;
-        [arr[index - 1], arr[index]] = [arr[index], arr[index - 1]];
-        this.renderStepRows();
-      });
+    const actionsCell = document.createElement("td");
+    actionsCell.className = "col-actions";
+    const actionsWrap = div("row-actions");
+    const upBtn = makeButton("↑", {
+      className: "icon-btn",
+      title: "Move up",
+      ariaLabel: `Move interval ${n} up`,
+    });
+    upBtn.disabled = index === 0;
+    upBtn.addEventListener("click", () => this.moveStepBy(index, -1));
+    const downBtn = makeButton("↓", {
+      className: "icon-btn",
+      title: "Move down",
+      ariaLabel: `Move interval ${n} down`,
+    });
+    downBtn.disabled = index >= (this.draft?.steps.length ?? 1) - 1;
+    downBtn.addEventListener("click", () => this.moveStepBy(index, 1));
+    const dupBtn = makeButton("⧉", {
+      className: "icon-btn",
+      title: "Duplicate",
+      ariaLabel: `Duplicate interval ${n}`,
+    });
+    dupBtn.addEventListener("click", () => this.duplicateStepAt(index));
+    const delBtn = makeButton("✕", {
+      className: "icon-btn danger",
+      title: "Remove",
+      ariaLabel: `Remove interval ${n}`,
+    });
+    delBtn.disabled = (this.draft?.steps.length ?? 1) <= 1;
+    delBtn.addEventListener("click", () => this.deleteStepAt(index));
+    actionsWrap.append(upBtn, downBtn, dupBtn, delBtn);
+    actionsCell.append(actionsWrap);
 
-      const downBtn = document.createElement("button");
-      downBtn.type = "button";
-      downBtn.textContent = "↓";
-      downBtn.title = "Move down";
-      downBtn.disabled = index === draft.steps.length - 1;
-      downBtn.addEventListener("click", () => {
-        if (!this.draft) return;
-        const arr = this.draft.steps;
-        if (index >= arr.length - 1) return;
-        [arr[index], arr[index + 1]] = [arr[index + 1], arr[index]];
-        this.renderStepRows();
-      });
+    row.append(numCell, labelCell, durationCell, modeCell, targetCell, cadenceCell, actionsCell);
+    return row;
+  }
 
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.textContent = "✕";
-      removeBtn.title = "Remove step";
-      removeBtn.disabled = draft.steps.length <= 1;
-      removeBtn.addEventListener("click", () => {
-        if (!this.draft || this.draft.steps.length <= 1) return;
-        this.draft.steps.splice(index, 1);
-        this.renderStepRows();
-      });
+  // ---- Drag & drop map mode ------------------------------------------------
 
-      row.append(
-        labelInput,
-        mins,
-        unit("m"),
-        secs,
-        unit("s"),
-        rampLabel,
-        ...powerEls,
-        cadence,
-        unit("rpm"),
-        spacer,
-        upBtn,
-        downBtn,
-        removeBtn,
+  private renderDragView(container: HTMLElement): void {
+    const draft = this.draft;
+    if (!draft) return;
+    const layout = div("drag-layout");
+
+    // Palette.
+    const palette = document.createElement("aside");
+    palette.className = "template-palette";
+    palette.setAttribute("aria-label", "Interval templates");
+    const paletteHead = div("palette-head");
+    paletteHead.append(
+      span("section-label", "Interval palette"),
+      span("palette-hint", "Drag onto a gap, or Add after the selected block"),
+    );
+    const paletteGrid = div("palette-grid");
+    for (const tpl of STEP_TEMPLATES) {
+      paletteGrid.append(this.buildPaletteCard(tpl));
+    }
+    palette.append(paletteHead, paletteGrid);
+
+    // Timeline map.
+    const panel = document.createElement("section");
+    panel.className = "timeline-panel";
+    panel.setAttribute("aria-label", "Workout map");
+    const timelineHead = div("timeline-head");
+    timelineHead.append(
+      span("section-label", "Workout map"),
+      span("timeline-hint", "Drag blocks to reorder · drop on a gap line to insert"),
+    );
+    const scroller = div("timeline-scroll");
+    const track = div("timeline-track");
+    track.setAttribute("role", "list");
+    track.setAttribute("aria-label", "Workout intervals");
+
+    if (draft.steps.length === 0) {
+      const empty = div("timeline-empty");
+      empty.textContent = "Drop an interval template here to start your workout map.";
+      track.append(this.buildTimelineGap(0), empty);
+    } else {
+      for (let i = 0; i <= draft.steps.length; i++) {
+        track.append(this.buildTimelineGap(i));
+        if (i < draft.steps.length) track.append(this.buildTimelineBlock(draft.steps[i], i));
+      }
+    }
+    scroller.append(track);
+    panel.append(timelineHead, scroller, this.buildSelectedBar(draft));
+    const live = div("drag-live");
+    live.setAttribute("role", "status");
+    live.setAttribute("aria-live", "polite");
+    live.textContent = this.dragAnnouncement;
+    panel.append(live);
+
+    layout.append(palette, panel);
+    container.append(layout);
+  }
+
+  private buildPaletteCard(tpl: StepTemplate): HTMLElement {
+    const card = div(`palette-item ${tpl.mode === WORKOUT_STEP_MODE_SIM ? "sim" : "erg"}`);
+    card.draggable = true;
+    card.dataset.templateId = tpl.id;
+    card.title = `Drag onto the map to insert ${tpl.name}, or use Add after the selected block`;
+
+    const top = div("palette-top");
+    top.append(modeBadge(tpl.mode), span("palette-name", tpl.name));
+    const meta = div("palette-meta");
+    meta.textContent = `${formatStepTargetWithMode(tpl)} · ${formatClock(tpl.durationS)}`;
+    const hint = span("palette-kind", tpl.hint);
+
+    const addBtn = makeButton("Add", {
+      className: "palette-add",
+      ariaLabel: `Add ${tpl.name} after the selected block`,
+    });
+    addBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.addTemplateAtSelection(tpl.id);
+    });
+
+    card.append(top, meta, hint, addBtn);
+
+    card.addEventListener("click", (ev) => {
+      if (ev.target instanceof HTMLElement && ev.target.closest("button")) return;
+      this.addTemplateAtSelection(tpl.id);
+    });
+
+    card.addEventListener("dragstart", (ev) => {
+      this.dragState = { kind: "template", templateId: tpl.id };
+      card.classList.add("dragging");
+      this.editor?.viewEl.querySelector(".timeline-track")?.classList.add("is-dragging");
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "copy";
+        try {
+          ev.dataTransfer.setData("text/plain", `template:${tpl.id}`);
+        } catch {
+          // Some environments disallow setData in synthetic events.
+        }
+      }
+    });
+    card.addEventListener("dragend", () => this.clearDragUi());
+    return card;
+  }
+
+  private buildTimelineGap(gapIndex: number): HTMLElement {
+    const gap = div("timeline-gap");
+    gap.dataset.gapIndex = String(gapIndex);
+    gap.setAttribute("aria-hidden", "true");
+    gap.append(span("gap-line"));
+    gap.addEventListener("dragover", (ev) => {
+      if (!this.dragState) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) {
+        ev.dataTransfer.dropEffect = this.dragState.kind === "step" ? "move" : "copy";
+      }
+      this.setDropIndicator(gapIndex);
+    });
+    gap.addEventListener("drop", (ev) => {
+      if (!this.dragState) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.handleDrop(gapIndex);
+    });
+    return gap;
+  }
+
+  private buildTimelineBlock(step: DraftStep, index: number): HTMLElement {
+    const sim = step.mode === WORKOUT_STEP_MODE_SIM;
+    const block = div(
+      `tl-block ${sim ? "sim" : "erg"}${index === this.selectedIndex ? " selected" : ""}`,
+    );
+    block.draggable = true;
+    block.tabIndex = 0;
+    block.dataset.stepIndex = String(index);
+    block.setAttribute("role", "listitem");
+    block.setAttribute(
+      "aria-label",
+      `Interval ${index + 1}: ${step.label || "Untitled"}, ${sim ? "SIM grade" : "ERG power"} ${formatStepTarget(step)}, ${formatClock(step.durationS)}`,
+    );
+    block.style.flexGrow = String(Math.max(1, step.durationS));
+    block.style.flexBasis = "0";
+
+    const top = div("tl-top");
+    top.append(
+      span("tl-index", `#${index + 1}`),
+      modeBadge(step.mode, sim ? "SIM" : "ERG"),
+    );
+    const label = div("tl-label");
+    label.textContent = step.label || `Step ${index + 1}`;
+    label.title = label.textContent;
+    const target = div("tl-target");
+    target.textContent = formatStepTarget(step);
+    const duration = div("tl-duration");
+    duration.textContent = `${formatClock(step.durationS)}${
+      step.targetCadenceRpm > 0 ? ` · ${step.targetCadenceRpm} rpm` : ""
+    }`;
+
+    const actions = div("tl-actions");
+    const n = index + 1;
+    const upBtn = makeButton("↑", {
+      className: "icon-btn",
+      title: "Move up",
+      ariaLabel: `Move interval ${n} up`,
+    });
+    upBtn.disabled = index === 0;
+    upBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.moveStepBy(index, -1);
+    });
+    const downBtn = makeButton("↓", {
+      className: "icon-btn",
+      title: "Move down",
+      ariaLabel: `Move interval ${n} down`,
+    });
+    const lastIndex = (this.draft?.steps.length ?? 1) - 1;
+    downBtn.disabled = index === lastIndex;
+    downBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.moveStepBy(index, 1);
+    });
+    const dupBtn = makeButton("⧉", {
+      className: "icon-btn",
+      title: "Duplicate",
+      ariaLabel: `Duplicate interval ${n}`,
+    });
+    dupBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.duplicateStepAt(index);
+    });
+    const delBtn = makeButton("✕", {
+      className: "icon-btn danger",
+      title: "Remove",
+      ariaLabel: `Remove interval ${n}`,
+    });
+    delBtn.disabled = (this.draft?.steps.length ?? 1) <= 1;
+    delBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.deleteStepAt(index);
+    });
+    actions.append(upBtn, downBtn, dupBtn, delBtn);
+
+    block.append(top, label, target, duration, actions);
+
+    block.addEventListener("click", (ev) => {
+      if (ev.target instanceof HTMLElement && ev.target.closest("button")) return;
+      if (this.selectedIndex === index) return;
+      this.selectedIndex = index;
+      this.renderActiveView();
+    });
+    block.addEventListener("keydown", (ev) => {
+      if (ev.target !== block) return;
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      if (this.selectedIndex === index) return;
+      this.selectedIndex = index;
+      this.renderActiveView();
+    });
+
+    block.addEventListener("dragover", (ev) => {
+      if (!this.dragState) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) {
+        ev.dataTransfer.dropEffect = this.dragState.kind === "step" ? "move" : "copy";
+      }
+      const rect = block.getBoundingClientRect();
+      const before = ev.clientX < rect.left + rect.width / 2;
+      this.setDropIndicator(before ? index : index + 1);
+    });
+    block.addEventListener("drop", (ev) => {
+      if (!this.dragState) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const rect = block.getBoundingClientRect();
+      const before = ev.clientX < rect.left + rect.width / 2;
+      this.handleDrop(before ? index : index + 1);
+    });
+    block.addEventListener("dragstart", (ev) => {
+      if (ev.target instanceof HTMLElement && ev.target.closest("button")) {
+        ev.preventDefault();
+        return;
+      }
+      this.dragState = { kind: "step", from: index };
+      block.classList.add("dragging");
+      this.editor?.viewEl.querySelector(".timeline-track")?.classList.add("is-dragging");
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "move";
+        try {
+          ev.dataTransfer.setData("text/plain", `step:${index}`);
+        } catch {
+          // ignore synthetic dataTransfer restrictions
+        }
+      }
+    });
+    block.addEventListener("dragend", () => this.clearDragUi());
+    return block;
+  }
+
+  private buildSelectedBar(draft: WorkoutDraft): HTMLElement {
+    const bar = div("selected-bar");
+    const info = div("selected-info");
+    const selected = draft.steps[this.selectedIndex];
+    if (selected) {
+      const n = this.selectedIndex + 1;
+      info.append(
+        span("selected-tag", `Selected #${n}`),
+        span("selected-label", selected.label || `Step ${n}`),
+        modeBadge(selected.mode),
+        span(
+          "selected-target",
+          `${formatStepTarget(selected)} · ${formatClock(selected.durationS)}`,
+        ),
       );
-      container.append(row);
+      const actions = div("selected-actions");
+      const upBtn = makeButton("↑", {
+        className: "icon-btn",
+        title: "Move up",
+        ariaLabel: `Move interval ${n} up`,
+      });
+      upBtn.disabled = this.selectedIndex === 0;
+      upBtn.addEventListener("click", () => this.moveStepBy(this.selectedIndex, -1));
+      const downBtn = makeButton("↓", {
+        className: "icon-btn",
+        title: "Move down",
+        ariaLabel: `Move interval ${n} down`,
+      });
+      downBtn.disabled = this.selectedIndex >= draft.steps.length - 1;
+      downBtn.addEventListener("click", () => this.moveStepBy(this.selectedIndex, 1));
+      const dupBtn = makeButton("⧉", {
+        className: "icon-btn",
+        title: "Duplicate",
+        ariaLabel: `Duplicate interval ${n}`,
+      });
+      dupBtn.addEventListener("click", () => this.duplicateStepAt(this.selectedIndex));
+      const delBtn = makeButton("✕", {
+        className: "icon-btn danger",
+        title: "Remove",
+        ariaLabel: `Remove interval ${n}`,
+      });
+      delBtn.disabled = draft.steps.length <= 1;
+      delBtn.addEventListener("click", () => this.deleteStepAt(this.selectedIndex));
+      actions.append(upBtn, downBtn, dupBtn, delBtn);
+      bar.append(info, actions);
+    } else {
+      info.append(span("selected-tag", "No intervals"));
+      bar.append(info);
+    }
+    return bar;
+  }
+
+  private addTemplateAtSelection(templateId: string): void {
+    if (!this.draft) return;
+    const before = this.draft.steps.length;
+    const insertAt =
+      before === 0
+        ? 0
+        : Math.min(before, Math.max(0, this.selectedIndex) + 1);
+    const next = insertTemplate(this.draft, templateId, insertAt);
+    if (next === this.draft) return;
+    const tpl = STEP_TEMPLATES.find((t) => t.id === templateId);
+    this.applyDraft(
+      next,
+      insertAt,
+      `Added ${tpl?.name ?? "interval"} at position ${insertAt + 1}.`,
+    );
+  }
+
+  private setDropIndicator(gapIndex: number): void {
+    const root = this.editor?.viewEl;
+    if (!root) return;
+    root.querySelectorAll<HTMLElement>(".timeline-gap").forEach((gap) => {
+      gap.classList.toggle("active", Number(gap.dataset.gapIndex) === gapIndex);
     });
   }
 
-  private validate(): string | null {
-    const draft = this.draft;
-    if (!draft) return "No workout";
-    const name = draft.name.trim();
-    if (!name) return "Workout name is required.";
-    if (name.length > 48) return "Name is too long (max 48).";
-    if (/[|\r\n]/.test(name)) return "Name cannot contain | or newlines.";
-    if (draft.steps.length < 1) return "Add at least one step.";
-    if (draft.steps.length > 100) return "Too many steps (max 100).";
-    for (let i = 0; i < draft.steps.length; ++i) {
-      const s = draft.steps[i];
-      const p = `Step ${i + 1}: `;
-      if (!Number.isInteger(s.durationS) || s.durationS < 1 || s.durationS > 3600) {
-        return p + "duration must be 1-3600 s.";
-      }
-      if (
-        !Number.isInteger(s.startPowerW) ||
-        !Number.isInteger(s.endPowerW) ||
-        s.startPowerW < 0 ||
-        s.startPowerW > 2000 ||
-        s.endPowerW < 0 ||
-        s.endPowerW > 2000
-      ) {
-        return p + "power must be 0-2000 W.";
-      }
-      if (
-        s.targetCadenceRpm !== 0 &&
-        (!Number.isInteger(s.targetCadenceRpm) ||
-          s.targetCadenceRpm < 30 ||
-          s.targetCadenceRpm > 200)
-      ) {
-        return p + "cadence cue must be blank or 30-200 rpm.";
-      }
-      if (s.label.length > 32) return p + "label is too long (max 32).";
-      if (/[|\r\n]/.test(s.label)) return p + "label cannot contain | or newlines.";
-    }
-    return null;
+  private clearDragUi(): void {
+    this.dragState = null;
+    const root = this.editor?.viewEl;
+    if (!root) return;
+    root.querySelectorAll(".dragging").forEach((el) => el.classList.remove("dragging"));
+    root.querySelectorAll(".timeline-gap.active").forEach((el) => el.classList.remove("active"));
+    root.querySelector(".timeline-track")?.classList.remove("is-dragging");
   }
+
+  private handleDrop(gapIndex: number): void {
+    const drag = this.dragState;
+    const draft = this.draft;
+    this.clearDragUi();
+    if (!drag || !draft) return;
+
+    if (drag.kind === "template") {
+      const tpl = STEP_TEMPLATES.find((t) => t.id === drag.templateId);
+      const before = draft.steps.length;
+      const at = Math.max(0, Math.min(before, gapIndex));
+      const next = insertTemplate(draft, drag.templateId, at);
+      if (next === draft) return;
+      this.applyDraft(next, at, `Inserted ${tpl?.name ?? "interval"} at position ${at + 1}.`);
+      return;
+    }
+
+    const len = draft.steps.length;
+    const next = reorderStepToGap(draft, drag.from, gapIndex);
+    const to = Math.max(0, Math.min(len - 1, drag.from < gapIndex ? gapIndex - 1 : gapIndex));
+    const moved = next !== draft;
+    this.applyDraft(
+      next,
+      to,
+      moved ? `Moved interval ${drag.from + 1} to position ${to + 1}.` : "",
+    );
+  }
+
+  // ---- Save ----------------------------------------------------------------
 
   private handleSave(): void {
     const draft = this.draft;
@@ -557,38 +1254,20 @@ export class WorkoutsScreen {
       this.setEditorError("Not connected to the server.");
       return;
     }
-    const err = this.validate();
+    this.showValidation = true;
+    const err = validateDraft(draft);
     if (err) {
+      this.refreshChrome();
       this.setEditorError(err);
       return;
     }
+    this.serverErrorActive = false;
     this.setEditorError("");
     this.saving = true;
-    if (this.saveBtn) {
-      this.saveBtn.disabled = true;
-      this.saveBtn.textContent = "Saving…";
+    if (this.editor) {
+      this.editor.saveBtn.disabled = true;
+      this.editor.saveBtn.textContent = "Saving…";
     }
-    const workout: Workout = {
-      id: draft.id,
-      name: draft.name.trim(),
-      steps: draft.steps.map((s) => ({
-        label: s.label,
-        durationS: s.durationS,
-        startPowerW: s.startPowerW,
-        endPowerW: s.endPowerW,
-        targetCadenceRpm: s.targetCadenceRpm,
-      })),
-    };
-    this.callbacks.onSave(workout);
-  }
-
-  private setEditorError(message: string): void {
-    if (!this.editorErrorEl) return;
-    this.editorErrorEl.textContent = message;
-  }
-
-  private clearBanner(): void {
-    this.errorEl.hidden = true;
-    this.errorEl.textContent = "";
+    this.callbacks.onSave(toWorkout(draft));
   }
 }

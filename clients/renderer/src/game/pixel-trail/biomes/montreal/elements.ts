@@ -1,4 +1,8 @@
-import { drawPixelWord } from "../kit";
+// Montreal roadside catalog. Street life (jazz saxophonist with drifting
+// notes, pigeon flock, horse-drawn calèche, park squirrel, river ferry)
+// receives `t` via `animTime(anim)`; t = 0 is the static rest pose for
+// previews and reduced-motion riders.
+import { animTime, drawPixelWord } from "../kit";
 import { px, line, pixelCircle, wrapMod } from "../../pixel";
 import type { Ctx, BiomeElement } from "../../types";
 
@@ -547,6 +551,419 @@ function drawMontrealSign(ctx: Ctx, x: number, base: number): void {
   px(ctx, x - 1, base - 32, 3, 1, "#f6c85f");
 }
 
+// ---- street life -----------------------------------------------------------
+
+const JAZZ_PALETTES = [
+  { coat: "#2f3a5c", lit: "#4a5a86", beret: "#b83a52", scarf: "#f6c85f" },
+  { coat: "#7a3a52", lit: "#a25573", beret: "#22344d", scarf: "#f1e4cf" },
+  { coat: "#3f6d5f", lit: "#5f9484", beret: "#d98a3d", scarf: "#ffe7a3" },
+  { coat: "#5b3f7a", lit: "#7c5ca0", beret: "#f6c85f", scarf: "#e0705a" },
+];
+
+// Old Port jazz saxophonist (dynamic: sways and nods on the beat, fingers
+// flutter on the keys and golden notes drift up from the bell and fade).
+function drawJazzMusician(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = JAZZ_PALETTES[wrapMod(variant, JAZZ_PALETTES.length)];
+  const gold = "#f6c85f";
+  const goldLo = "#c9922f";
+  const goldHi = "#ffe7a3";
+  const skin = variant % 2 === 0 ? "#8a5a3c" : "#e0aa80";
+  const sway = t > 0 ? Math.round(Math.sin(t * 3.2 + variant) * 1) : 0;
+  const nod = t > 0 && Math.sin(t * 6.4 + variant) > 0.4 ? 1 : 0;
+  const finger = t > 0 ? Math.round(Math.sin(t * 10.5) * 0.8) : 0;
+  px(ctx, x - 13, base - 1, 28, 2, "rgba(22, 18, 30, 0.26)");
+  // Open hat for coins on the pavement.
+  px(ctx, x + 6, base - 3, 11, 3, "#3a2b2a");
+  px(ctx, x + 8, base - 4, 7, 1, "#6b4a2f");
+  px(ctx, x + 9, base - 4, 2, 1, "#f6c85f");
+  px(ctx, x + 12, base - 4, 1, 1, "#ffe7a3");
+  px(ctx, x + 15, base - 3, 1, 1, "#f6c85f");
+  // Trousers + polished shoes.
+  px(ctx, x - 5, base - 12, 4, 10, "#22344d");
+  px(ctx, x, base - 12, 4, 10, "#2b405c");
+  px(ctx, x - 6, base - 3, 6, 2, "#141a26");
+  px(ctx, x, base - 3, 6, 2, "#141a26");
+  // Long coat with lapel highlight and a bright scarf.
+  px(ctx, x - 6, base - 25, 12, 14, pal.coat);
+  px(ctx, x - 6, base - 25, 3, 14, pal.lit);
+  px(ctx, x + 4, base - 25, 2, 14, "rgba(0,0,0,0.2)");
+  px(ctx, x - 1, base - 24, 1, 12, "rgba(0,0,0,0.25)");
+  px(ctx, x - 6, base - 25, 12, 2, pal.scarf);
+  px(ctx, x - 3, base - 23, 2, 5, pal.scarf);
+  // Head under a beret; cheeks puff on the long note.
+  const puff = t > 0 && Math.sin(t * 1.6 + variant) > 0.55 ? 1 : 0;
+  px(ctx, x - 4 + sway, base - 32 + nod, 8, 7, skin);
+  px(ctx, x - 4 + sway, base - 32 + nod, 8, 1, "#c99a6a");
+  px(ctx, x - 2 + sway, base - 30 + nod, 1, 1, "#141a26");
+  px(ctx, x - 5 + sway, base - 35 + nod, 10, 3, pal.beret);
+  px(ctx, x - 4 + sway, base - 36 + nod, 7, 1, pal.beret);
+  px(ctx, x + 4 + sway, base - 36 + nod, 2, 1, pal.beret);
+  px(ctx, x - 3 + sway, base - 35 + nod, 2, 1, pal.lit);
+  if (puff) px(ctx, x + 4 + sway, base - 29 + nod, 2, 2, skin);
+  // Saxophone: mouthpiece, neck, gold body, keys, bow and flared bell.
+  px(ctx, x + 4 + sway, base - 29 + nod, 2, 2, "#22344d");
+  line(ctx, x + 6 + sway, base - 28 + nod, x + 9, base - 26, gold, 2);
+  px(ctx, x + 9, base - 26, 3, 11, gold);
+  px(ctx, x + 9, base - 26, 1, 11, goldHi);
+  px(ctx, x + 8, base - 17, 8, 4, gold);
+  px(ctx, x + 8, base - 14, 8, 1, goldLo);
+  px(ctx, x + 13, base - 27, 3, 12, gold);
+  px(ctx, x + 13, base - 27, 1, 12, goldHi);
+  px(ctx, x + 15, base - 27, 1, 12, goldLo);
+  px(ctx, x + 11, base - 29, 7, 3, gold);
+  px(ctx, x + 10, base - 31, 9, 2, gold);
+  px(ctx, x + 10, base - 31, 9, 1, goldHi);
+  px(ctx, x + 12, base - 30, 5, 1, "#3a2b22");
+  // Key pearls flutter as the fingers play.
+  for (let i = 0; i < 3; i++) {
+    px(ctx, x + 10 + (i % 2 === 0 ? finger : -finger), base - 23 + i * 3, 1, 2, i === 1 ? "#fff7d6" : goldLo);
+  }
+  // Hands on the sax, left arm from the shoulder.
+  px(ctx, x + 5, base - 25, 4, 3, pal.lit);
+  px(ctx, x + 6, base - 24, 3, 3, skin);
+  px(ctx, x + 8, base - 19, 3, 3, skin);
+  // Notes rise from the bell, drift and fade in a steady loop.
+  for (let i = 0; i < 3; i++) {
+    const p = wrapMod(t * 0.32 + i / 3, 1);
+    const nx = x + 19 + (t > 0 ? Math.round(Math.sin(t * 2 + i * 2.1) * 3) : 0) - i * 2;
+    const ny = base - 32 - Math.round(p * 24);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 0.95 - p * 0.75);
+    const col = i % 2 === 0 ? gold : "#f1e4cf";
+    px(ctx, nx, ny, 4, 2, col);
+    px(ctx, nx + 3, ny - 5, 1, 6, col);
+    px(ctx, nx + 4, ny - 5, 2, 1, col);
+    if (i === 1) {
+      px(ctx, nx + 8, ny - 9, 4, 2, col);
+      px(ctx, nx + 11, ny - 14, 1, 6, col);
+      px(ctx, nx + 12, ny - 14, 2, 1, col);
+    }
+    ctx.restore();
+  }
+}
+
+// Square pigeon pecking at bagel crumbs (dynamic: pecking heads and an
+// occasional fluttering take-off hop). t = 0 is a quiet feeding pose.
+function drawMontrealPigeon(
+  ctx: Ctx,
+  px0: number,
+  base: number,
+  seed: number,
+  t: number,
+  faceRight: boolean,
+): void {
+  const dir = faceRight ? -1 : 1;
+  const peck = t > 0 ? Math.max(0, Math.sin(t * 4.1 + seed * 1.9)) : 0;
+  const hop = t > 0 && Math.sin(t * 2.3 + seed * 2.4) > 0.86 ? -1 : 0;
+  const flutter = t > 0 && Math.sin(t * 5.8 + seed * 1.4) > 0.72;
+  const y = base + hop;
+  px(ctx, px0 - 1, y - 3, 1, 3, "#b0554a");
+  px(ctx, px0 + 2, y - 3, 1, 3, "#b0554a");
+  px(ctx, px0 - 2, y - 1, 2, 1, "#b0554a");
+  px(ctx, px0 + 2, y - 1, 2, 1, "#b0554a");
+  px(ctx, px0 - 4, y - 8, 9, 5, "#7a8aa0");
+  px(ctx, px0 - 4, y - 8, 9, 1, "#a9b6c8");
+  px(ctx, px0 - 3, y - 4, 7, 1, "#55647a");
+  const tailX = dir > 0 ? px0 + 3 : px0 - 8;
+  px(ctx, tailX, y - 7, 5, 2, "#55647a");
+  px(ctx, dir > 0 ? tailX + 4 : tailX, y - 8, 2, 1, "#3a4658");
+  if (flutter) {
+    px(ctx, px0 + 1 * dir, y - 12, 6, 4, "#a9b6c8");
+    px(ctx, px0 + 1 * dir, y - 13, 4, 2, "#e2e9f0");
+  }
+  const hx = px0 - 5 * dir - (dir > 0 ? 0 : 3);
+  const hy = y - 9 + Math.round(peck * 5);
+  px(ctx, hx, hy, 4, 4, "#4f5f74");
+  px(ctx, hx + (dir > 0 ? 1 : 2), hy + 1, 2, 2, "#6b4a9a");
+  px(ctx, hx - 2 * dir + (dir > 0 ? 0 : 1), hy + 1, 2, 1, "#e0a458");
+  px(ctx, hx + (dir > 0 ? 1 : 2), hy + 1, 1, 1, "#f6c85f");
+}
+
+function drawPigeonFlock(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  px(ctx, x - 25, base - 1, 51, 2, "rgba(22, 18, 30, 0.2)");
+  // Sesame bagel chunks scattered on the cobbles.
+  for (const [cx, cy] of [
+    [-14, -1],
+    [-7, -2],
+    [-1, -1],
+    [7, -2],
+    [14, -1],
+    [18, -2],
+  ] as const) {
+    px(ctx, x + cx, base + cy, 2, 1, "#d9a05a");
+    if ((cx + cy) % 3 === 0) px(ctx, x + cx, base + cy, 1, 1, "#f6e2b0");
+  }
+  const spots: readonly [number, number, boolean][] =
+    variant === 2
+      ? [
+          [-18, 0.4, false],
+          [-8, 1.5, true],
+          [1, 2.6, false],
+          [10, 3.4, true],
+          [19, 4.8, false],
+        ]
+      : variant === 1
+        ? [
+            [-16, 0.6, false],
+            [-3, 2.0, true],
+            [9, 3.1, false],
+            [18, 4.3, true],
+          ]
+        : [
+            [-15, 0.3, false],
+            [-4, 1.6, true],
+            [7, 2.7, false],
+            [16, 4.0, true],
+          ];
+  for (const [ox, seed, faceRight] of spots) {
+    drawMontrealPigeon(ctx, x + ox, base - 1, seed + variant * 0.6, t, faceRight);
+  }
+}
+
+const HORSE_PALETTES = [
+  { coat: "#6b4226", dark: "#4a2c1a", hi: "#8f5c36", mane: "#2a1c14" },
+  { coat: "#2a2630", dark: "#18151c", hi: "#4a4454", mane: "#0f0d12" },
+  { coat: "#c2bcb2", dark: "#8f8a82", hi: "#e8e2d8", mane: "#6f6a64" },
+  { coat: "#8a4a2a", dark: "#5e2f1a", hi: "#b56a42", mane: "#3a1f12" },
+];
+
+// Open spoked carriage wheel (crisp ring, rotating spokes, brass hub).
+function drawCarriageWheel(
+  ctx: Ctx,
+  cx: number,
+  cy: number,
+  r: number,
+  angle: number,
+): void {
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= r * r && d2 > (r - 1.2) * (r - 1.2)) px(ctx, cx + dx, cy + dy, 1, 1, "#1d2128");
+    }
+  }
+  for (let s = 0; s < 4; s++) {
+    const a = angle + (s * Math.PI) / 4;
+    for (let rr = 1; rr < r; rr++) {
+      const sx = cx + Math.round(Math.cos(a) * rr);
+      const sy = cy + Math.round(Math.sin(a) * rr);
+      if (s % 2 === 0 || rr % 2 === 0) px(ctx, sx, sy, 1, 1, "#6b4a2f");
+    }
+  }
+  px(ctx, cx - 1, cy - 1, 3, 3, "#f6c85f");
+  px(ctx, cx, cy, 1, 1, "#8a5a1f");
+}
+
+// Horse-drawn calèche rolling through Old Montreal (dynamic: wheels turn,
+// horse trots with alternating hooves, head nods and tail swishes; the driver
+// sits up front; t = 0 holds a still, posed carriage).
+function drawCaleche(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = HORSE_PALETTES[wrapMod(variant, HORSE_PALETTES.length)];
+  const trot = t > 0 ? Math.sin(t * 5.4 + variant) : 0;
+  const nod = t > 0 ? Math.round(Math.sin(t * 5.4 + 1.2 + variant) * 1.2) : 0;
+  const swish = t > 0 ? Math.round(Math.sin(t * 3.2 + variant) * 2) : 0;
+  px(ctx, x - 28, base - 1, 58, 2, "rgba(22, 18, 30, 0.26)");
+  // Carriage shafts + reins linking horse and cab.
+  px(ctx, x - 24, base - 19, 22, 2, "#2a1c14");
+  line(ctx, x - 7, base - 24, x - 34, base - 31 + nod, "rgba(58, 43, 34, 0.8)", 1);
+  // Far wheels first (shaded), then near wheels with rotating spokes.
+  const spin = t * 5.4 + variant;
+  drawCarriageWheel(ctx, x + 16, base - 11, 10, spin);
+  drawCarriageWheel(ctx, x + 1, base - 9, 8, spin + 0.5);
+  // Cab body, red cushion, folded cream hood and a brass rail.
+  px(ctx, x - 8, base - 23, 27, 10, "#1d2128");
+  px(ctx, x - 8, base - 23, 27, 2, "#3a4658");
+  px(ctx, x - 6, base - 20, 17, 4, "#b83a52");
+  px(ctx, x - 4, base - 20, 12, 1, "#d9576f");
+  px(ctx, x + 17, base - 29, 9, 16, "#f1e4cf");
+  px(ctx, x + 17, base - 29, 3, 16, "#fffaf0");
+  px(ctx, x + 23, base - 29, 3, 16, "#cbb89d");
+  px(ctx, x + 16, base - 30, 11, 2, "#d6c4a6");
+  px(ctx, x + 17, base - 21, 9, 1, "#c7362f");
+  px(ctx, x - 8, base - 14, 27, 1, "#c9922f");
+  // Lantern on the cab corner (glows warmly on even variants).
+  px(ctx, x + 25, base - 25, 3, 5, "#22344d");
+  px(ctx, x + 26, base - 24, 1, 3, variant % 2 === 0 ? "#ffe7a3" : "#8a6a3a");
+  // Driver in a dark coat + top hat on the front box.
+  px(ctx, x - 11, base - 32, 8, 10, "#22344d");
+  px(ctx, x - 11, base - 32, 2, 10, "#3a4f66");
+  px(ctx, x - 8, base - 37, 5, 5, "#e8b58b");
+  px(ctx, x - 9, base - 41, 7, 4, "#141a26");
+  px(ctx, x - 11, base - 38, 11, 1, "#141a26");
+  px(ctx, x - 4, base - 28, 3, 2, "#e8b58b");
+  // Horse: barrel body with a bright back and shaded belly.
+  const hx = x - 17;
+  px(ctx, hx - 15, base - 23, 21, 9, pal.coat);
+  px(ctx, hx - 14, base - 25, 19, 11, pal.coat);
+  px(ctx, hx - 14, base - 25, 19, 2, pal.hi);
+  px(ctx, hx - 12, base - 16, 16, 2, pal.dark);
+  // Tail swishing at the rump.
+  px(ctx, hx + 4, base - 24, 3, 5, pal.mane);
+  px(ctx, hx + 5 + swish, base - 19, 2, 6, pal.mane);
+  px(ctx, hx + 6 + swish, base - 14, 2, 3, pal.dark);
+  // Four legs in a trot: diagonal pairs swing opposite ways.
+  const swingA = Math.round(trot * 2);
+  const swingB = -swingA;
+  line(ctx, hx - 10, base - 16, hx - 11 + swingA, base - 1, pal.dark, 2);
+  px(ctx, hx - 12 + swingA, base - 2, 4, 2, "#1d2128");
+  line(ctx, hx - 6, base - 16, hx - 7 + swingB, base - 1, pal.coat, 2);
+  px(ctx, hx - 8 + swingB, base - 2, 4, 2, "#1d2128");
+  line(ctx, hx + 1, base - 16, hx + 2 + swingB, base - 1, pal.coat, 2);
+  px(ctx, hx + 1 + swingB, base - 2, 4, 2, "#1d2128");
+  line(ctx, hx + 4, base - 16, hx + 5 + swingA, base - 1, pal.dark, 2);
+  px(ctx, hx + 4 + swingA, base - 2, 4, 2, "#1d2128");
+  // Harness collar + saddle blanket.
+  px(ctx, hx - 9, base - 25, 2, 10, "#c7362f");
+  px(ctx, hx - 8, base - 24, 5, 2, "#f6c85f");
+  // Neck and head with nodding motion, ear, eye, muzzle and bridle.
+  line(ctx, hx - 12, base - 23, hx - 16, base - 33 + nod, pal.coat, 5);
+  px(ctx, hx - 19, base - 36 + nod, 10, 7, pal.coat);
+  px(ctx, hx - 19, base - 36 + nod, 10, 1, pal.hi);
+  px(ctx, hx - 23, base - 32 + nod, 5, 4, pal.hi);
+  px(ctx, hx - 23, base - 31 + nod, 2, 2, "#1d2128");
+  px(ctx, hx - 14, base - 33 + nod, 1, 1, "#141a26");
+  px(ctx, hx - 15, base - 32 + nod, 1, 1, "#ffffff");
+  px(ctx, hx - 16, base - 40 + nod, 2, 4, pal.dark);
+  px(ctx, hx - 19, base - 35 + nod, 2, 8, pal.mane);
+  px(ctx, hx - 13, base - 37 + nod, 4, 3, pal.mane);
+  px(ctx, hx - 22, base - 31 + nod, 4, 1, "#c7362f");
+  // Little ribbon tuft on the bridle.
+  px(ctx, hx - 16, base - 38 + nod, 2, 2, variant % 2 === 0 ? "#f6c85f" : "#d6493f");
+}
+
+const SQUIRREL_PALETTES = [
+  { fur: "#8a8f99", dark: "#5f6570", hi: "#b8bec8", belly: "#e8e2d6" },
+  { fur: "#a85a36", dark: "#7a3e24", hi: "#cc7a52", belly: "#f1dfc8" },
+  { fur: "#26262c", dark: "#131318", hi: "#45454f", belly: "#3a3a42" },
+  { fur: "#6f6a64", dark: "#4a4642", hi: "#969089", belly: "#d6cfc4" },
+];
+
+// Mount Royal park squirrel nibbling a bagel crumb (dynamic: bushy tail
+// swishes, cheeks nibble, ear twitches; variant 2 is one of the famous black
+// squirrels). t = 0 is a calm nibbling pose.
+function drawMontrealSquirrel(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = SQUIRREL_PALETTES[wrapMod(variant, SQUIRREL_PALETTES.length)];
+  const sway = t > 0 ? Math.round(Math.sin(t * 3.4 + variant) * 1.6) : 0;
+  const flick = t > 0 && Math.sin(t * 2.1 + variant) > 0.7 ? -1 : 0;
+  const nib = t > 0 && Math.sin(t * 9 + variant) > 0 ? 1 : 0;
+  px(ctx, x - 9, base - 1, 21, 2, "rgba(22, 18, 30, 0.24)");
+  // Bushy tail curling up behind the back (two-tone fur + pale tip).
+  pixelCircle(ctx, x + 5, base - 6, 4, pal.fur);
+  px(ctx, x + 5, base - 12, 5, 8, pal.fur);
+  pixelCircle(ctx, x + 6 + Math.round(sway * 0.5), base - 14 + flick, 4, pal.fur);
+  px(ctx, x + 5 + sway, base - 19 + flick, 4, 5, pal.fur);
+  px(ctx, x + 6 + sway, base - 22 + flick, 3, 4, pal.fur);
+  px(ctx, x + 7 + sway, base - 24 + flick, 2, 2, pal.hi);
+  px(ctx, x + 4, base - 14, 2, 6, pal.hi);
+  px(ctx, x + 8 + sway, base - 18 + flick, 1, 5, pal.dark);
+  // Upright body with pale belly.
+  px(ctx, x - 4, base - 12, 8, 11, pal.fur);
+  px(ctx, x - 3, base - 10, 5, 8, pal.belly);
+  px(ctx, x - 4, base - 12, 2, 10, pal.hi);
+  // Haunches + feet planted on the ground.
+  px(ctx, x - 5, base - 4, 5, 3, pal.fur);
+  px(ctx, x - 5, base - 2, 7, 2, pal.dark);
+  px(ctx, x + 2, base - 2, 4, 2, pal.dark);
+  // Cheeks nibble a bagel crumb held in both paws.
+  const hy = base - 18 + nib;
+  px(ctx, x - 6, hy, 8, 6, pal.fur);
+  px(ctx, x - 6, hy, 8, 1, pal.hi);
+  px(ctx, x - 8, hy + 3, 3, 3, pal.belly);
+  px(ctx, x - 8, hy + 3, 1, 1, "#2a1c14");
+  px(ctx, x - 4, hy + 2, 2, 2, "#141a26");
+  px(ctx, x - 4, hy + 2, 1, 1, "#ffffff");
+  // Ears: one twitches on the beat.
+  px(ctx, x - 5, hy - 3, 2, 4, pal.fur);
+  px(ctx, x - 2, hy - 4 - (flick ? 1 : 0), 2, 5, pal.fur);
+  px(ctx, x - 2, hy - 3, 1, 3, pal.belly);
+  // Paws + crumb.
+  px(ctx, x - 4, base - 10 + nib, 5, 3, pal.fur);
+  px(ctx, x - 4, base - 9 + nib, 3, 3, "#d9a05a");
+  px(ctx, x - 4, base - 9 + nib, 3, 1, "#f6e2b0");
+  px(ctx, x - 3, base - 8 + nib, 1, 1, "#8a5a2f");
+  // A second crumb at its feet.
+  px(ctx, x + 5, base - 2, 2, 1, "#e0b06a");
+}
+
+// River shuttle ferry crossing the canal (dynamic: hull bobs, funnel puff
+// rises, flag and wake slide; t = 0 rests at the quay).
+function drawRiverFerry(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  px(ctx, x - 32, base - 4, 64, 4, "#2f5f86");
+  px(ctx, x - 32, base - 4, 64, 1, "#6fa3c4");
+  px(ctx, x - 32, base - 1, 64, 1, "#234a6a");
+  const bob = t > 0 ? Math.round(Math.sin(t * 1.9 + variant * 1.2)) : 0;
+  const y = base - 5 + bob;
+  // Funnel smoke puffs loop upward and fade.
+  for (let i = 0; i < 3; i++) {
+    const p = wrapMod(t * 0.36 + i / 3 + variant * 0.09, 1);
+    ctx.save();
+    ctx.globalAlpha = 0.4 * (1 - p);
+    px(ctx, x + 11 + Math.round(Math.sin(t * 1.7 + i * 2) * 2) + Math.round(p * 4), y - 22 - Math.round(p * 16), 3, 3, "#e8eef4");
+    ctx.restore();
+  }
+  // Hull with navy belt and a red boot stripe.
+  px(ctx, x - 25, y - 3, 50, 3, "#c7362f");
+  px(ctx, x - 23, y - 9, 46, 6, "#f4f7fa");
+  px(ctx, x - 25, y - 6, 50, 2, "#2d5f9a");
+  px(ctx, x - 23, y - 9, 46, 1, "#ffffff");
+  px(ctx, x - 26, y - 9, 4, 3, "#f4f7fa");
+  px(ctx, x + 22, y - 9, 4, 3, "#d6dee6");
+  // Cabin with lit windows and a blue roof.
+  px(ctx, x - 13, y - 17, 28, 8, "#f4f7fa");
+  px(ctx, x - 13, y - 17, 28, 1, "#d6dee6");
+  for (let i = 0; i < 5; i++) {
+    const wx = x - 11 + i * 5;
+    px(ctx, wx, y - 15, 4, 4, "#2b405c");
+    px(ctx, wx, y - 14, 4, 2, wrapMod(i + variant, 3) === 0 ? "#f6d38c" : "#4f7fa8");
+  }
+  px(ctx, x - 15, y - 19, 32, 2, "#2d5f9a");
+  px(ctx, x - 15, y - 19, 32, 1, "#4a7fc0");
+  // Funnel with a dark cap + mast with a fluttering flag.
+  px(ctx, x + 8, y - 24, 5, 5, "#d6493f");
+  px(ctx, x + 8, y - 25, 5, 2, "#1d2128");
+  px(ctx, x - 10, y - 27, 1, 8, "#5b6a78");
+  const flut = t > 0 ? Math.round(Math.sin(t * 5.4 + variant)) : 0;
+  px(ctx, x - 9, y - 27, 5, 2, "#d6493f");
+  px(ctx, x - 11, y - 26 + flut, 2, 2, "#d6493f");
+  // Life ring on the cabin side.
+  px(ctx, x - 18, y - 8, 4, 4, "#f6c85f");
+  px(ctx, x - 17, y - 7, 2, 2, "#f4f7fa");
+  // Wake dashes sliding out behind the ferry.
+  for (let i = 0; i < 4; i++) {
+    const gx = x - 29 + i * 16 + (t > 0 ? Math.round(Math.sin(t * 2.2 + i * 1.3) * 2) : 0);
+    px(ctx, gx, base - 3, 6, 1, i % 2 === 0 ? "#a9d4e8" : "#7fb8d4");
+  }
+}
+
 export const MONTREAL_ELEMENTS: readonly BiomeElement[] = [
   {
     id: "montreal-sign",
@@ -613,5 +1030,31 @@ export const MONTREAL_ELEMENTS: readonly BiomeElement[] = [
     id: "iron-bench",
     weights: [7, 10, 9, 8, 8],
     draw: (ctx, x, base) => drawIronBench(ctx, x, base),
+  },
+  // ---- street life (dynamic) ----
+  {
+    id: "jazz_musician",
+    weights: [6, 5, 9, 8, 7],
+    draw: (ctx, x, base, variant, anim) => drawJazzMusician(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "pigeon_flock",
+    weights: [8, 7, 8, 9, 8],
+    draw: (ctx, x, base, variant, anim) => drawPigeonFlock(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "caleche",
+    weights: [4, 6, 5, 5, 6],
+    draw: (ctx, x, base, variant, anim) => drawCaleche(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "squirrel",
+    weights: [8, 9, 8, 10, 9],
+    draw: (ctx, x, base, variant, anim) => drawMontrealSquirrel(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "river_ferry",
+    weights: [6, 5, 4, 4, 3],
+    draw: (ctx, x, base, variant, anim) => drawRiverFerry(ctx, x, base, variant, animTime(anim)),
   },
 ];

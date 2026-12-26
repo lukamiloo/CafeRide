@@ -67,6 +67,7 @@ private:
     // Workout -> trainer target application.
     bool was_workout_active_ = false;
     int last_target_sent_ = std::numeric_limits<int>::min();
+    int last_target_mode_ = -1; // -1 = nothing applied yet (ERG=0, SIM=1)
     std::chrono::steady_clock::time_point last_target_apply_{};
     int last_step_applied_ = -1;
 };

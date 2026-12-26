@@ -1,4 +1,7 @@
-import { drawPixelWord } from "../kit";
+// Brew Bay roadside catalog. Dynamic beach life (crab, gulls, beach ball,
+// kite, beach dog) receives `t` via `animTime(anim)`; t = 0 is the static
+// rest pose (previews + reduced motion) and all motion loops cleanly.
+import { animTime, drawPixelWord } from "../kit";
 import { px, line, pixelCircle, wrapMod } from "../../pixel";
 import type { Ctx, BiomeElement } from "../../types";
 
@@ -384,6 +387,283 @@ function drawBeachSurfboard(ctx: Ctx, x: number, base: number, variant: number):
   px(ctx, x + 16, base - 2, 3, 2, pal.a);
 }
 
+// ---- dynamic beach life ----------------------------------------------------
+
+const CRAB_PALETTES = [
+  { body: "#e0564b", dark: "#a83a35", hi: "#f47a6b" },
+  { body: "#e07a3c", dark: "#a8552a", hi: "#f6a25f" },
+  { body: "#c94f6a", dark: "#8f3349", hi: "#e87a92" },
+  { body: "#d9673c", dark: "#9e4526", hi: "#f08c5f" },
+];
+
+// Little sand crab scuttling sideways (dynamic: legs scuttle, claws wave,
+// the whole crab shuffles ±3 px and loops through a full sideways run).
+function drawCrab(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = CRAB_PALETTES[wrapMod(variant, CRAB_PALETTES.length)];
+  const off = t > 0 ? Math.round(Math.sin(t * 2.4 + variant * 0.9) * 3) : 0;
+  const cx = x + off;
+  const legBeat = t > 0 ? Math.sin(t * 12 + variant) : 0;
+  px(ctx, cx - 10, base - 1, 21, 2, "rgba(30, 20, 20, 0.25)");
+  // Three jointed legs each side, alternating steps.
+  for (let i = 0; i < 3; i++) {
+    const liftL = i % 2 === 0 ? Math.max(0, Math.round(legBeat)) : Math.max(0, Math.round(-legBeat));
+    const liftR = i % 2 === 0 ? Math.max(0, Math.round(-legBeat)) : Math.max(0, Math.round(legBeat));
+    px(ctx, cx - 9 - i, base - 5 - liftL, 1, 4, pal.dark);
+    px(ctx, cx - 10 - i, base - 2 - liftL, 2, 1, pal.dark);
+    px(ctx, cx + 8 + i, base - 5 - liftR, 1, 4, pal.dark);
+    px(ctx, cx + 9 + i, base - 2 - liftR, 2, 1, pal.dark);
+  }
+  // Shell with sunlit crown and shaded belly.
+  px(ctx, cx - 7, base - 10, 15, 6, pal.body);
+  px(ctx, cx - 5, base - 11, 11, 2, pal.hi);
+  px(ctx, cx - 5, base - 5, 11, 1, pal.dark);
+  px(ctx, cx - 2, base - 9, 4, 1, pal.hi);
+  // Eye stalks + bright eyes.
+  px(ctx, cx - 4, base - 14, 2, 4, pal.body);
+  px(ctx, cx + 3, base - 14, 2, 4, pal.body);
+  px(ctx, cx - 5, base - 16, 3, 2, "#f7faf5");
+  px(ctx, cx + 3, base - 16, 3, 2, "#f7faf5");
+  px(ctx, cx - 4, base - 16, 1, 2, "#1d2430");
+  px(ctx, cx + 4, base - 16, 1, 2, "#1d2430");
+  // Raised claw waves (left) while the right claw rests on the sand.
+  const wave = t > 0 ? Math.round(Math.sin(t * 5 + 0.6) * 2) : 0;
+  px(ctx, cx - 10, base - 10, 4, 2, pal.body);
+  px(ctx, cx - 14, base - 14 + wave, 5, 5, pal.body);
+  px(ctx, cx - 15, base - 13 + wave, 5, 1, pal.hi);
+  px(ctx, cx - 13, base - 13 + wave, 2, 2, pal.dark);
+  px(ctx, cx + 7, base - 8, 4, 2, pal.body);
+  px(ctx, cx + 10, base - 9, 4, 4, pal.body);
+  px(ctx, cx + 11, base - 8, 2, 1, pal.hi);
+  px(ctx, cx + 11, base - 6, 2, 1, pal.dark);
+  // Variant 3 is half buried in a little sand mound.
+  if (variant === 3) {
+    px(ctx, cx - 8, base - 3, 17, 3, "#e8c684");
+    px(ctx, cx - 5, base - 4, 9, 1, "#f6dda6");
+  }
+}
+
+function drawSandGull(
+  ctx: Ctx,
+  gx: number,
+  base: number,
+  seed: number,
+  t: number,
+): void {
+  const peck = t > 0 ? Math.max(0, Math.sin(t * 3.3 + seed * 1.7)) : 0;
+  const flap = t > 0 && Math.sin(t * 4.4 + seed * 2.1) > 0.52;
+  // Legs + webbed feet planted on the sand.
+  px(ctx, gx - 2, base - 5, 1, 5, "#e0a458");
+  px(ctx, gx + 2, base - 5, 1, 5, "#e0a458");
+  px(ctx, gx - 3, base - 1, 2, 1, "#f6c85f");
+  px(ctx, gx + 2, base - 1, 2, 1, "#f6c85f");
+  // Plump white body, grey folded wing, pale tail.
+  px(ctx, gx - 6, base - 12, 12, 7, "#f7f7f2");
+  px(ctx, gx - 6, base - 12, 12, 1, "#ffffff");
+  px(ctx, gx - 4, base - 10, 8, 3, "#9fb0c2");
+  px(ctx, gx - 4, base - 10, 8, 1, "#c9d6e2");
+  px(ctx, gx + 5, base - 11, 4, 2, "#c9d3de");
+  px(ctx, gx - 5, base - 6, 10, 1, "#d6dde6");
+  if (flap) {
+    // Wings lift on the flap beat (both wings raised behind the back).
+    px(ctx, gx - 3, base - 17, 8, 5, "#c9d6e2");
+    px(ctx, gx - 2, base - 18, 6, 2, "#ffffff");
+    px(ctx, gx + 1, base - 15, 6, 3, "#9fb0c2");
+  }
+  // Head dips for crumbs; yellow bill with red spot.
+  const hx = gx - 9;
+  const hy = base - 16 + Math.round(peck * 5);
+  px(ctx, hx, hy, 6, 5, "#f7f7f2");
+  px(ctx, hx, hy, 6, 1, "#ffffff");
+  px(ctx, hx - 3, hy + 2, 4, 2, "#f6c85f");
+  px(ctx, hx - 3, hy + 3, 1, 1, "#e0564b");
+  px(ctx, hx + 2, hy + 1, 1, 1, "#22344d");
+  px(ctx, hx + 1, hy + 1, 1, 1, "#ffffff");
+}
+
+// Wheeling/pecking gull pair or trio on the sand (dynamic: pecking + flapping).
+function drawBeachGulls(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  px(ctx, x - 22, base - 1, 46, 2, "rgba(30, 20, 20, 0.22)");
+  // Crumbs / a dropped chip on the sand.
+  px(ctx, x - 12, base - 1, 2, 1, "#f6d98a");
+  px(ctx, x + 1, base - 2, 2, 1, "#f0d27a");
+  px(ctx, x + 12, base - 1, 2, 1, "#f6d98a");
+  const spots: readonly [number, number][] =
+    variant === 2
+      ? [
+          [-15, 0.4],
+          [-2, 1.6],
+          [12, 2.9],
+        ]
+      : variant === 3
+        ? [
+            [-12, 0.7],
+            [4, 2.2],
+          ]
+        : [
+            [-14, 0.3],
+            [3, 1.9],
+          ];
+  for (const [ox, seed] of spots) drawSandGull(ctx, x + ox, base, seed + variant * 0.5, t);
+  // Variant 1 adds a little starfish on the sand.
+  if (variant === 1) {
+    const sx = x + 15;
+    px(ctx, sx - 3, base - 2, 7, 1, "#e07a5f");
+    px(ctx, sx, base - 4, 1, 5, "#e07a5f");
+    px(ctx, sx - 2, base - 3, 2, 2, "#f09a7f");
+    px(ctx, sx + 1, base - 3, 2, 2, "#f09a7f");
+  }
+}
+
+const BALL_PALETTES = [
+  ["#fb7185", "#f1e4cf", "#4fd1c5"],
+  ["#4fd1c5", "#f6c85f", "#f1e4cf"],
+  ["#f6c85f", "#fb7185", "#f1e4cf"],
+  ["#c98bb0", "#4fd1c5", "#f1e4cf"],
+];
+
+// Inflatable beach ball bouncing in place (dynamic: squash-free parabolic
+// hop, shadow shrinks at the apex, panel stripes roll on the way up).
+function drawBeachBall(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = BALL_PALETTES[wrapMod(variant, BALL_PALETTES.length)];
+  const phase = t * 1.9 + variant * 0.8;
+  const h = t > 0 ? Math.abs(Math.sin(phase)) : 0;
+  const cy = base - 5 - Math.round(h * 17);
+  // Contact shadow tightens as the ball climbs.
+  const sw = Math.round(10 - h * 4);
+  px(ctx, x - sw, base - 1, sw * 2, 2, "rgba(30, 20, 20, 0.26)");
+  // Round ball with three colour panels and a glossy highlight.
+  pixelCircle(ctx, x, cy, 5, pal[0]);
+  px(ctx, x - 4, cy - 2, 9, 5, pal[0]);
+  px(ctx, x - 1 + (t > 0 ? Math.round(Math.sin(phase * 0.5) * 1) : 0), cy - 4, 3, 9, pal[1]);
+  px(ctx, x - 4, cy + 1, 9, 2, pal[2]);
+  px(ctx, x - 5, cy - 1, 1, 3, pal[0]);
+  px(ctx, x + 5, cy - 1, 1, 3, pal[0]);
+  px(ctx, x - 3, cy - 3, 2, 2, "#ffffff");
+  px(ctx, x - 2, cy + 3, 4, 1, "rgba(0,0,0,0.14)");
+  // Little sand splash pixels on the ground contact frame.
+  if (t > 0 && h < 0.16) {
+    px(ctx, x - 8, base - 2, 2, 1, "#f6dda6");
+    px(ctx, x + 7, base - 2, 2, 1, "#f6dda6");
+  }
+}
+
+const KITE_PALETTES = [
+  { main: "#fb7185", top: "#f6c85f", spine: "#8a2a3a", tailA: "#4fd1c5", tailB: "#f6c85f" },
+  { main: "#4fd1c5", top: "#f1e4cf", spine: "#1f6f74", tailA: "#fb7185", tailB: "#ffe7a3" },
+  { main: "#f6c85f", top: "#e0564b", spine: "#8a5a1f", tailA: "#4fd1c5", tailB: "#fb7185" },
+  { main: "#c98bb0", top: "#4fd1c5", spine: "#6b3f6b", tailA: "#f6c85f", tailB: "#f1e4cf" },
+];
+
+// Kite dancing on a line tied to a sand stake (dynamic: kite sways on its
+// line, tail streamers flutter; the stake keeps it anchored to the beach).
+function drawKite(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = KITE_PALETTES[wrapMod(variant, KITE_PALETTES.length)];
+  // Sand mound + wooden stake planted on the ground.
+  px(ctx, x - 6, base - 2, 13, 2, "#e0bd7f");
+  px(ctx, x - 4, base - 3, 8, 1, "#f2d79c");
+  px(ctx, x - 1, base - 16, 2, 14, "#6b4a2f");
+  px(ctx, x - 1, base - 16, 1, 14, "#9a7048");
+  px(ctx, x - 2, base - 17, 4, 2, "#4a3322");
+  // Kite body sways around its anchor line.
+  const kx = x + 2 + (t > 0 ? Math.round(Math.sin(t * 1.8 + variant * 0.7) * 3) : 0);
+  const ky = base - 45 + (t > 0 ? Math.round(Math.sin(t * 2.7 + variant * 1.3) * 2) : 0);
+  // Line from stake top to the kite's lower bridle point.
+  line(ctx, x, base - 16, kx, ky + 6, "rgba(241, 228, 207, 0.8)", 1);
+  // Diamond sail: 11 rows widening to the waist then tapering.
+  for (let r = 0; r < 11; r++) {
+    const half = r <= 5 ? Math.round(r * 0.9) : Math.round((10 - r) * 0.9);
+    px(ctx, kx - half, ky - 5 + r, half * 2 + 1, 1, r < 4 ? pal.top : pal.main);
+  }
+  px(ctx, kx, ky - 5, 1, 11, pal.spine);
+  px(ctx, kx - 4, ky, 9, 1, pal.spine);
+  px(ctx, kx - 3, ky - 3, 2, 2, "#ffffff");
+  px(ctx, kx + 2, ky + 2, 2, 1, "rgba(0,0,0,0.16)");
+  // Fluttering tail streamers.
+  for (let i = 0; i < 6; i++) {
+    const swing = t > 0 ? Math.round(Math.sin(t * 5.2 - i * 0.85 + variant) * 2) : 0;
+    px(ctx, kx + swing + Math.round(i * 0.6), ky + 6 + i * 2, 2, 2, i % 2 === 0 ? pal.tailA : pal.tailB);
+  }
+}
+
+const DOG_PALETTES = [
+  { body: "#d9a05a", dark: "#b57a3c", hi: "#f0c27a", chest: "#f6e2bb" },
+  { body: "#8a5a3c", dark: "#6b432c", hi: "#a9704c", chest: "#d9b48a" },
+  { body: "#e8dcc4", dark: "#c4b596", hi: "#f7f0e0", chest: "#ffffff" },
+  { body: "#b8895a", dark: "#8a6238", hi: "#d9aa7a", chest: "#f0d6ae" },
+];
+
+// Friendly beach dog sitting on the sand (dynamic: tail wags, ears flop,
+// tongue pants; at rest t = 0 it holds a calm sit).
+function drawBeachDog(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = DOG_PALETTES[wrapMod(variant, DOG_PALETTES.length)];
+  const wag = t > 0 ? Math.round(Math.sin(t * 9.5) * 2) : 0;
+  const ear = t > 0 ? Math.round(Math.sin(t * 3.3 + variant) * 1.4) : 0;
+  const pant = t > 0 && Math.sin(t * 6.4) > -0.1 ? 1 : 0;
+  px(ctx, x - 12, base - 1, 28, 2, "rgba(30, 20, 20, 0.25)");
+  // Wagging tail behind the haunch (thick base, darker tip).
+  line(ctx, x + 6, base - 9, x + 12 + wag, base - 17, pal.dark, 3);
+  line(ctx, x + 6, base - 9, x + 11 + wag, base - 16, pal.body, 1);
+  px(ctx, x + 11 + wag, base - 18, 2, 2, pal.hi);
+  // Seated body: haunch, chest, front legs and paws.
+  pixelCircle(ctx, x + 3, base - 7, 5, pal.body);
+  px(ctx, x - 6, base - 16, 11, 11, pal.body);
+  px(ctx, x - 6, base - 16, 4, 11, pal.hi);
+  px(ctx, x - 3, base - 12, 5, 8, pal.chest);
+  px(ctx, x - 6, base - 9, 3, 8, pal.body);
+  px(ctx, x - 2, base - 9, 3, 8, pal.hi);
+  px(ctx, x - 7, base - 2, 5, 2, pal.chest);
+  px(ctx, x - 3, base - 2, 5, 2, pal.chest);
+  px(ctx, x - 6, base - 9, 1, 7, pal.dark);
+  // Red collar with a brass tag.
+  px(ctx, x - 6, base - 18, 8, 2, "#c7362f");
+  px(ctx, x - 2, base - 16, 2, 2, "#f6c85f");
+  // Head, muzzle, nose and kind eye.
+  px(ctx, x - 10, base - 23, 11, 9, pal.body);
+  px(ctx, x - 10, base - 23, 11, 1, pal.hi);
+  px(ctx, x - 13, base - 19, 6, 5, pal.chest);
+  px(ctx, x - 13, base - 19, 3, 2, "#141a26");
+  px(ctx, x - 8, base - 20, 2, 2, "#141a26");
+  px(ctx, x - 8, base - 20, 1, 1, "#ffffff");
+  // Panting tongue drops out of the muzzle on the pant beat.
+  px(ctx, x - 12, base - 15, 2, 2 + pant, "#e87a8a");
+  // Floppy ears that lift a pixel with the breeze.
+  px(ctx, x - 11, base - 21, 3, 6, pal.dark);
+  px(ctx, x + 0 + ear, base - 22, 3, 7, pal.dark);
+  px(ctx, x + 0 + ear, base - 22, 1, 5, pal.hi);
+  // Collar tag glint.
+  if (t > 0 && Math.sin(t * 2.6) > 0.5) px(ctx, x + 6, base - 14, 1, 1, "#ffe7a3");
+}
+
 export const BREW_ELEMENTS: readonly BiomeElement[] = [
   {
     id: "palm",
@@ -434,5 +714,31 @@ export const BREW_ELEMENTS: readonly BiomeElement[] = [
     id: "beach_surfboard",
     weights: [8, 10, 10, 12, 10],
     draw: (ctx, x, base, variant) => drawBeachSurfboard(ctx, x, base, variant),
+  },
+  // ---- dynamic beach life ----
+  {
+    id: "crab",
+    weights: [8, 8, 10, 8, 10],
+    draw: (ctx, x, base, variant, anim) => drawCrab(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "gulls",
+    weights: [10, 10, 10, 10, 10],
+    draw: (ctx, x, base, variant, anim) => drawBeachGulls(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "beach_ball",
+    weights: [5, 6, 8, 8, 8],
+    draw: (ctx, x, base, variant, anim) => drawBeachBall(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "kite",
+    weights: [6, 8, 8, 10, 8],
+    draw: (ctx, x, base, variant, anim) => drawKite(ctx, x, base, variant, animTime(anim)),
+  },
+  {
+    id: "beach_dog",
+    weights: [5, 6, 8, 8, 6],
+    draw: (ctx, x, base, variant, anim) => drawBeachDog(ctx, x, base, variant, animTime(anim)),
   },
 ];

@@ -6,18 +6,27 @@ CafeRide is an indoor-cycling desktop app that turns your trainer into a pixel-a
 adventure. A C++ server talks to your smart trainer and heart-rate strap over
 Bluetooth and streams live telemetry to the desktop app, where structured workouts,
 real-time metrics and a pop-out HUD meet **Free Ride: Pixel Trail** — an
-elevation-aware, side-scrolling ride across real grades, real landmarks and 16
+elevation-aware, side-scrolling ride across real grades, real landmarks and 17
 handcrafted routes.
 
 ## Highlights
 
-- **Free Ride: Pixel Trail** — 16 routes across 9 biome themes, from flat lakefront
-  cruisers to rolling forests and the Extreme **Mount Neverest**.
-- **Real places, pixel-perfect** — ride past Toronto's CN Tower and TTC streetcar,
-  Vancouver's Lions Gate Bridge and Stanley Park, Montreal's Mount Royal and Old
-  Port, through towering redwood groves and up snow-capped alpine switchbacks.
-- **Every grade counts** — from 0.3% rail trails to 13.7% summit walls, including
-  the 100 km Lake Ontario Century and the 60 km Redwood Rail Trail.
+- **Free Ride: Pixel Trail** — 17 routes across 10 biome themes, from flat lakefront
+  cruisers and the dead-flat prairie of **The Flatlands of Bore** to rolling
+  forests and the Extreme **Mount Neverest**.
+- **Real places, pixel-perfect** — ride past London's Big Ben, St Paul's and the
+  turning London Eye, Toronto's CN Tower and TTC streetcar, Vancouver's Lions Gate
+  Bridge and Stanley Park, Montreal's Mount Royal and Old Port, through towering
+  redwood groves and up snow-capped alpine switchbacks.
+- **Living, breathing worlds** — every biome is animated: red double-decker buses,
+  black cabs and King's Guard sentries in London, raccoons and Canada geese in
+  Toronto, orcas and floatplanes in Vancouver, deer, owls and campfires in the
+  forests, mountain goats and skiers in the Alps, and tractors, pumpjacks and
+  crop-dusters on the Flatlands. Watch Big Ben's hands tick, the London Eye turn
+  and tumbleweeds roll.
+- **Every grade counts** — from the completely flat 0.0% prairie of The Flatlands
+  of Bore and 0.3% rail trails to 13.7% summit walls, including the 100 km Lake
+  Ontario Century and the 60 km Redwood Rail Trail.
 - **A trail that talks back** — real street-name blades, a city gateway sign at the
   start, `KM n` postcard markers and CLIMB / DOWN / ZONE AHEAD billboards before every
   named zone.
@@ -29,8 +38,12 @@ handcrafted routes.
 - **Trainer-true physics** — speed and progress are modelled from your power against
   rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
   route grade, while ERG workout targets keep priority.
-- **Everything else you need to train** — structured workouts, live metrics and a
-  pop-out HUD that mirrors the real trail grade and selected biome.
+- **Workouts your way** — build intervals in a precise **Data entry** table or a
+  **Drag & drop map** with ready-made blocks, mixing ERG watt targets with SIM gradient
+  ramps in the same workout.
+- **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
+  classic workout display or **Game mode** to ride the workout inside any map you choose,
+  with targets, timers, workout map and controls overlaid on the world.
 
 ## Quick start
 
@@ -72,9 +85,45 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-25
 
+- **Universal workout creator** — build sessions in a **Data entry** table or a
+  **Drag & drop map** with interval templates, reorderable blocks and a live workout
+  profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,
+  and the trainer switches between ERG and gradient simulation automatically.
+- **Workouts in the world** — every Start now asks **No-nonsense mode** (classic workout
+  panel) or **Game mode**: choose any of the 17 maps and ride your workout inside it
+  with the interval map, countdown, ERG/SIM target guidance, pause/stop and live metrics
+  overlaid on the game.
+- **A smarter pop-out HUD** — pause or resume the active workout right from the floating
+  HUD, read the current target and next set as bold hero cards (mixed ERG/SIM and ramps
+  included), follow your ride on a live **gradient map** (the workout's ERG/SIM interval
+  profile with a step marker, or the trail's elevation profile with your position), and
+  customize HUD size (Compact / Standard / Large) plus gradient map, Cade cam, next set
+  and live metrics live from **Settings → Ride**. The Cade cam now matches the biome
+  you're riding — Brew Bay, London, the pines, redwoods, snowy peaks, Toronto,
+  Vancouver, Montreal or the prairie — including game-mode workout maps.
+- **HUD that stops when the ride does** — closing or leaving a Free Ride clears the
+  pop-out HUD's ride state, incline and trail context, idle returns to a neutral
+  `0:00 ready` line, and Cade coasts to a stop in the live cam whenever the ride is
+  finished, paused or closed (then pedals again on resume, `Ride again` or
+  `Loop forever`).
+- **London, and a world that moves** — the golden-hour city routes are now
+  **London Trail** (8 km) and **London** (20 km) across the Thames, Tower Bridge,
+  Westminster, Hyde Park and Buckingham, with a LONDON gateway sign, red
+  double-decker buses, black cabs, Underground roundels, the King's Guard, Thames
+  swans and sailing barges — plus St Paul's, the London Eye, Big Ben and Tower
+  Bridge on the skyline.
+- **Livelier trails everywhere** — every biome now has animals, boats, vehicles
+  and playful props that animate: crabs, gulls and kites on Brew Bay; deer, owls
+  and campfires in the forests; raccoons, Canada geese and street hockey in
+  Toronto; orcas, sea kayakers and floatplanes in Vancouver; calèches, jazz
+  players and squirrels in Montreal; mountain goats, eagles and skiers in the
+  Alps; and tractors, pumpjacks, crop-dusters and laundry lines on the Flatlands.
 - **New worlds to ride** — Toronto, Vancouver and Montreal city routes, Redwood
   Forest and High Alpine, plus the Extreme **Mount Neverest** (20 km, +1,218 m,
   13.7% max).
+- **The Flatlands of Bore** — a 100 km, 0.0%-grade prairie route built for steady
+  ERG workouts: huge open sky, endless wheat fields, grain silos, wind turbines
+  and quiet farmsteads.
 - **Gradient variety** — flat lakefront and rail-trail cruisers, rolling routes with
   descending finishes, and steep summit climbs across the catalog.
 - **Signs of the ride** — real street-name blades at street-grid intervals, 1 km
@@ -84,5 +133,7 @@ See [`LICENSE`](LICENSE) for license details.
   keep rolling lap after lap with cumulative rewards.
 - **Coffee-bean XP** — brown roasted-bean pickups (+25 XP) are rare on flats and
   descents and dense on steep climbs.
-- **A smoother, richer world** — continuous sloped terrain, grounded props, calmer
-  scrolling and more scenery variety in every biome.
+- **A smoother, richer world** — hills and inclines now slide into view along the
+  route's real elevation profile while Cade leans to the road beneath him, static
+  props and sign art stay locked to the terrain and their lettering, and scrolling
+  stays calm across every biome.

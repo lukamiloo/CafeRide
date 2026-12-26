@@ -19,13 +19,13 @@ enum : uint8_t {
     MSG_DEVICE_LIST = 0x07, // server->client: Discovered BLE devices (count:u8, repeated device records).
     MSG_SCAN = 0x08, // client->server: Request a fresh one-shot BLE scan (no payload).
     MSG_SELECT_DEVICE = 0x09, // client->server: Connect a device slot to a discovered id (kind:u8, id_len:u8, id bytes).
-    MSG_SAVE_WORKOUT = 0x0A, // client->server: Create (empty id) or update a workout (id string, name string, step_count:u8, steps).
+    MSG_SAVE_WORKOUT = 0x0A, // client->server: Create (empty id) or update a workout (id string, name string, step_count:u8, steps with duration, ERG power or SIM grade targets, cadence, label).
     MSG_DELETE_WORKOUT = 0x0B, // client->server: Delete a saved workout by id (id string).
     MSG_START_WORKOUT = 0x0C, // client->server: Start a saved workout by id (id string), replacing any active workout.
     MSG_STOP_WORKOUT = 0x0D, // client->server: Stop the active workout and release resistance (no payload).
     MSG_SET_WORKOUT_PAUSED = 0x0E, // client->server: Manually pause or resume the active workout (paused:u8, 0=resume, 1=pause).
-    MSG_WORKOUT_LIST = 0x0F, // server->client: Full workout library snapshot (count:u8, repeated id/name/step records).
-    MSG_WORKOUT_STATE = 0x10, // server->client: Progress snapshot for the active workout (status, pause reason, step progress, targets, timers).
+    MSG_WORKOUT_LIST = 0x0F, // server->client: Full workout library snapshot (count:u8, repeated id/name/step records with mode and ERG power / SIM grade targets).
+    MSG_WORKOUT_STATE = 0x10, // server->client: Progress snapshot for the active workout (status, pause reason, step progress, target mode with ERG power or SIM grade, timers).
     MSG_SET_TRAINER_SIM = 0x11, // client->server: Virtual grade simulation (grade_centi_pct:i16, 0.01% units, clamped to +-2000). Rejected while a workout is active.
 };
 
@@ -85,6 +85,12 @@ enum : uint8_t {
     WORKOUT_PAUSE_NONE = 0, // Not paused.
     WORKOUT_PAUSE_USER = 1, // Paused by the user.
     WORKOUT_PAUSE_TRAINER = 2, // Auto-paused because the trainer is disconnected or ERG control is unavailable.
+};
+
+// ---- Workout step modes ------------------------------------------------
+enum : uint8_t {
+    WORKOUT_STEP_MODE_ERG = 0, // Interval targets ERG power in watts (start_power_w to end_power_w).
+    WORKOUT_STEP_MODE_SIM = 1, // Interval targets SIM gradient in 0.01 % units (start_grade_centi_pct to end_grade_centi_pct, -2000..+2000).
 };
 
 } // namespace caferide

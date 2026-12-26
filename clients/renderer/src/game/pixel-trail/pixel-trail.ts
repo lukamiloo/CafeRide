@@ -237,16 +237,29 @@ export class PixelTrail {
   setActive(active: boolean): void {
     this.hud.setVisible(active);
     if (this.session.finished && active) return; // keep finish summary, do not restart
-    if (this.sessionActive === active) return;
-    this.sessionActive = active;
     if (active) {
+      if (this.sessionActive) return;
+      this.sessionActive = true;
       this.resizeCanvas();
       this.resetSession();
       this.lastNow = performance.now();
       this.syncLoop();
-    } else {
-      this.stopLoop();
-      this.hud.hideToast();
+      return;
+    }
+    // Leaving/hiding the Free Ride ends the ride and its loop: stop the frame
+    // loop first, reset progress/loop/finish state and emit one idle signal so
+    // no later frame or HUD update can re-push a riding session.
+    const hadSession = this.sessionActive || this.rideState !== "idle";
+    this.sessionActive = false;
+    this.stopLoop();
+    this.hud.hideToast();
+    this.hud.hideFinish();
+    this.hud.resetRideState();
+    this.hud.setLoop(false);
+    this.lastHudIncline = null;
+    this.lastHudTrailId = null;
+    if (hadSession) {
+      this.session.reset();
       this.emitRideSignal("idle");
     }
   }
@@ -288,6 +301,10 @@ export class PixelTrail {
     this.animTimeS = 0;
     this.telemetry.resetForRide();
     this.lastHud = 0;
+    // Push the starting grade + trail id fresh: the HUD/cache may have been
+    // cleared when the previous ride closed, even on the same trail.
+    this.lastHudIncline = null;
+    this.lastHudTrailId = null;
     this.hud.hideFinish();
     this.hud.resetRideState();
     this.hud.setLoop(false);
@@ -313,6 +330,10 @@ export class PixelTrail {
   }
 
   private pushHudIncline(info: WorldInfo): void {
+    // Only an active ride owns the pop-out HUD's grade/trail context; the
+    // constructor/preference refresh must never seed Brew Bay into the shell
+    // cache while Free Ride is closed/idle.
+    if (!this.sessionActive) return;
     const trail = info.trail;
     const rounded = Math.round(info.gradePct * 10) / 10;
     if (
@@ -368,6 +389,9 @@ export class PixelTrail {
     );
     this.hud.announceMilestone(info);
     if (this.rideState === "riding" && this.sessionActive) {
+      // Refresh the HUD ride state at HUD cadence so the pop-out gradient map
+      // marker follows the rider in real time (distance/climb/elapsed).
+      this.pushHudRideState("riding");
       this.emitRideSignal("riding");
     }
   }
@@ -381,6 +405,12 @@ export class PixelTrail {
   }
 
   private frame = (now: number): void => {
+    // Defensive guard: a late/queued frame after close must never advance the
+    // session or re-push riding HUD state.
+    if (this.disposed || !this.sessionActive) {
+      this.rafId = 0;
+      return;
+    }
     const dt = Math.min(0.08, Math.max(0, (now - this.lastNow) / 1000));
     this.lastNow = now;
     const state = this.store.state;

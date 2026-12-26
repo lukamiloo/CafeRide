@@ -55,8 +55,8 @@
     },
     {
       "id": "city-trail",
-      "name": "City Trail",
-      "tagline": "A golden-hour loop through town",
+      "name": "London Trail",
+      "tagline": "A golden-hour loop along the Thames through London",
       "difficulty": "Moderate",
       "biome": "city",
       "distanceM": 8000,
@@ -84,27 +84,27 @@
       },
       "sections": [
         {
-          "name": "Riverside Warm-up",
+          "name": "Thames Embankment",
           "startPct": 0,
           "endPct": 0.2
         },
         {
-          "name": "Bridge Rise",
+          "name": "Tower Bridge Climb",
           "startPct": 0.2,
           "endPct": 0.42
         },
         {
-          "name": "Old Town",
+          "name": "Westminster",
           "startPct": 0.42,
           "endPct": 0.64
         },
         {
-          "name": "Park Loop",
+          "name": "St James's Park",
           "startPct": 0.64,
           "endPct": 0.84
         },
         {
-          "name": "Home Stretch",
+          "name": "Buckingham Finish",
           "startPct": 0.84,
           "endPct": 1
         }
@@ -113,35 +113,38 @@
         "intervalM": 200,
         "offsetM": 70,
         "names": [
-          "Riverside Dr",
-          "Mill St",
-          "Bridge St",
-          "Old Town Rd",
-          "Market Sq",
-          "Station Rd",
-          "Park Ave",
-          "Cedar St",
-          "Elm St",
-          "Maple Ave",
-          "King St",
-          "Queen St",
-          "Church St",
-          "Foundry Ln",
-          "Harbor Rd",
-          "Canal St",
-          "Clock Tower Way",
-          "Orchard St",
-          "Garden Row",
-          "School St",
-          "Hillcrest Rd",
-          "Oak St",
-          "Willow Ln",
-          "Meadow Rd",
-          "Grove St",
-          "Sunset Blvd",
-          "Ridge Rd",
-          "Cedar Park Rd",
-          "Home St"
+          "Victoria Embankment",
+          "Whitehall",
+          "The Mall",
+          "Birdcage Walk",
+          "Buckingham Gate",
+          "Strand",
+          "Fleet Street",
+          "Aldwych",
+          "Kingsway",
+          "Waterloo Bridge",
+          "Blackfriars Rd",
+          "Cannon Street",
+          "Queen Victoria St",
+          "Cheapside",
+          "Cornhill",
+          "Leadenhall St",
+          "Bishopsgate",
+          "Aldgate High St",
+          "Tower Hill",
+          "Byward St",
+          "Tooley St",
+          "Southwark St",
+          "Borough High St",
+          "Westminster Bridge Rd",
+          "York Rd",
+          "Lambeth Palace Rd",
+          "Kennington Rd",
+          "Millbank",
+          "Horseferry Rd",
+          "Grosvenor Rd",
+          "Eaton Square",
+          "Buckingham Palace Rd"
         ]
       }
     },
@@ -328,8 +331,8 @@
     },
     {
       "id": "city-grand-tour",
-      "name": "City Grand Tour",
-      "tagline": "Twenty kilometres across bridges, old town and park hills",
+      "name": "London",
+      "tagline": "Twenty kilometres across the Thames, old town and park hills",
       "difficulty": "Hard",
       "biome": "city",
       "distanceM": 20000,
@@ -362,27 +365,27 @@
       },
       "sections": [
         {
-          "name": "Dawn Quayside",
+          "name": "Thames Quayside",
           "startPct": 0,
           "endPct": 0.18
         },
         {
-          "name": "Iron Bridge Mile",
+          "name": "Tower Bridge Mile",
           "startPct": 0.18,
           "endPct": 0.38
         },
         {
-          "name": "Gaslamp Quarter",
+          "name": "Westminster",
           "startPct": 0.38,
           "endPct": 0.58
         },
         {
-          "name": "Cedar Park Loop",
+          "name": "Hyde Park Loop",
           "startPct": 0.58,
           "endPct": 0.8
         },
         {
-          "name": "Homecoming Hill",
+          "name": "Buckingham Finish",
           "startPct": 0.8,
           "endPct": 1
         }
@@ -391,35 +394,38 @@
         "intervalM": 250,
         "offsetM": 90,
         "names": [
-          "Riverside Dr",
-          "Mill St",
-          "Bridge St",
-          "Old Town Rd",
-          "Market Sq",
-          "Station Rd",
-          "Park Ave",
-          "Cedar St",
-          "Elm St",
-          "Maple Ave",
-          "King St",
-          "Queen St",
-          "Church St",
-          "Foundry Ln",
-          "Harbor Rd",
-          "Canal St",
-          "Clock Tower Way",
-          "Orchard St",
-          "Garden Row",
-          "School St",
-          "Hillcrest Rd",
-          "Oak St",
-          "Willow Ln",
-          "Meadow Rd",
-          "Grove St",
-          "Sunset Blvd",
-          "Ridge Rd",
-          "Cedar Park Rd",
-          "Home St"
+          "Thames Embankment",
+          "Parliament St",
+          "Westminster Bridge",
+          "Whitehall",
+          "Downing Street",
+          "The Mall",
+          "Pall Mall",
+          "St James's St",
+          "Piccadilly",
+          "Regent Street",
+          "Oxford Street",
+          "Park Lane",
+          "Knightsbridge",
+          "Kensington Rd",
+          "Bayswater Rd",
+          "Edgware Road",
+          "Baker Street",
+          "Marylebone Rd",
+          "Euston Road",
+          "King's Cross Rd",
+          "City Road",
+          "Old Street",
+          "Shoreditch High St",
+          "Commercial St",
+          "Whitechapel Rd",
+          "Minories",
+          "Tower Hill",
+          "Lower Thames St",
+          "Upper Thames St",
+          "Queen Victoria St",
+          "Fleet Street",
+          "Victoria Embankment"
         ]
       }
     },
@@ -1228,6 +1234,52 @@
         {
           "name": "Summit Wall",
           "startPct": 0.78,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "flatlands-of-bore",
+      "name": "The Flatlands of Bore",
+      "tagline": "One hundred dead-flat kilometres of open prairie \u2014 steady ERG mileage",
+      "difficulty": "Moderate",
+      "biome": "flatlands",
+      "distanceM": 100000,
+      "accent": "#e7c05c",
+      "estimatedMin": 250,
+      "profile": {
+        "climbM": 0,
+        "waves": []
+      },
+      "sections": [
+        {
+          "name": "Bore Flats",
+          "startPct": 0,
+          "endPct": 0.16
+        },
+        {
+          "name": "Silo Stretch",
+          "startPct": 0.16,
+          "endPct": 0.34
+        },
+        {
+          "name": "Telephone Mile",
+          "startPct": 0.34,
+          "endPct": 0.54
+        },
+        {
+          "name": "Wheatline",
+          "startPct": 0.54,
+          "endPct": 0.72
+        },
+        {
+          "name": "Tumbleweed Straight",
+          "startPct": 0.72,
+          "endPct": 0.88
+        },
+        {
+          "name": "The Longest Straight",
+          "startPct": 0.88,
           "endPct": 1
         }
       ]

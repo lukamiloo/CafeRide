@@ -10,31 +10,100 @@ body {
 }
 [hidden] { display: none !important; }
 
+/* ---- HUD shell + size presets (Settings → Ride → Pop-out HUD) ---- */
 .hud {
+  --hud-pad-y: 12px;
+  --hud-pad-x: 14px;
+  --hud-gap: 8px;
+  --hud-kicker: 0.5rem;
+  --hud-guide: 0.58rem;
+  --hud-target-size: 2.6rem;
+  --hud-target-range: 0.68rem;
+  --hud-live-size: 1.5rem;
+  --hud-next-title: 0.98rem;
+  --hud-next-target: 0.8rem;
+  --hud-metric-value: 1.02rem;
+  --hud-metric-label: 0.48rem;
+  --hud-metric-unit: 0.5rem;
+  --hud-cam-w: 192px;
+  --hud-cam-h: 88px;
+  --hud-timer: 1.2rem;
+  --hud-step-label: 0.82rem;
+  --hud-step-chip: 0.58rem;
+  --hud-gradient-h: 76px;
   position: relative;
   background: linear-gradient(165deg, #182238 0%, #0c1220 100%);
   border: 2px solid rgba(246, 200, 95, 0.35);
   border-radius: 12px;
-  padding: 12px 14px 11px;
-  -webkit-app-region: drag; /* read-only: the whole surface drags */
+  padding: var(--hud-pad-y) var(--hud-pad-x) calc(var(--hud-pad-y) - 1px);
+  -webkit-app-region: drag; /* drag anywhere outside interactive controls */
   box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45), 0 14px 34px rgba(0, 0, 0, 0.45);
+}
+.hud[data-size="compact"] {
+  --hud-pad-y: 8px;
+  --hud-pad-x: 10px;
+  --hud-gap: 6px;
+  --hud-kicker: 0.44rem;
+  --hud-guide: 0.52rem;
+  --hud-target-size: 1.9rem;
+  --hud-target-range: 0.6rem;
+  --hud-live-size: 1.2rem;
+  --hud-next-title: 0.8rem;
+  --hud-next-target: 0.66rem;
+  --hud-metric-value: 0.86rem;
+  --hud-metric-label: 0.42rem;
+  --hud-metric-unit: 0.44rem;
+  --hud-cam-w: 144px;
+  --hud-cam-h: 66px;
+  --hud-timer: 1.02rem;
+  --hud-step-label: 0.72rem;
+  --hud-step-chip: 0.52rem;
+  --hud-gradient-h: 58px;
+}
+.hud[data-size="large"] {
+  --hud-pad-y: 15px;
+  --hud-pad-x: 18px;
+  --hud-gap: 10px;
+  --hud-kicker: 0.56rem;
+  --hud-guide: 0.66rem;
+  --hud-target-size: 3.55rem;
+  --hud-target-range: 0.82rem;
+  --hud-live-size: 1.9rem;
+  --hud-next-title: 1.2rem;
+  --hud-next-target: 0.94rem;
+  --hud-metric-value: 1.22rem;
+  --hud-metric-label: 0.54rem;
+  --hud-metric-unit: 0.58rem;
+  --hud-cam-w: 232px;
+  --hud-cam-h: 106px;
+  --hud-timer: 1.5rem;
+  --hud-step-label: 0.95rem;
+  --hud-step-chip: 0.64rem;
+  --hud-gradient-h: 98px;
 }
 .hud::before {
   content: "";
   position: absolute;
   top: 0;
-  left: 14px;
-  right: 14px;
+  left: var(--hud-pad-x);
+  right: var(--hud-pad-x);
   height: 2px;
   background: repeating-linear-gradient(90deg, var(--amber) 0 10px, transparent 10px 16px);
   opacity: 0.75;
 }
+.hud button { -webkit-app-region: no-drag; }
 
 /* ---- Workout hero ---- */
-.hw-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.hw-head {
+  display: flex;
+  align-items: center;
+  gap: var(--hud-gap);
+  margin-bottom: var(--hud-gap);
+  min-width: 0;
+}
 .hw-step {
   font-family: var(--font-display);
-  font-size: 0.58rem;
+  font-size: var(--hud-step-chip);
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -44,24 +113,35 @@ body {
   padding: 0.16rem 0.45rem;
   border-radius: 0.22rem;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 #hud-step-label {
-  font-size: 0.8rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--hud-step-label);
   font-weight: 650;
   color: var(--cream);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hw-spacer { flex: 1; }
-#hud-total { font-family: var(--font-display); font-size: 0.58rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#hud-total {
+  font-family: var(--font-display);
+  font-size: 0.58rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 #hud-remaining {
   font-family: var(--font-display);
-  font-size: 1.1rem;
+  font-size: var(--hud-timer);
   font-weight: 900;
   letter-spacing: -0.01em;
   color: var(--cream);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .hw-paused {
   font-family: var(--font-display);
@@ -72,69 +152,280 @@ body {
   background: var(--amber);
   border-radius: 0.2rem;
   padding: 0.15rem 0.42rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.hw-targets { display: flex; gap: 8px; align-items: stretch; margin-bottom: 8px; }
-.hw-target {
+.hw-pause-btn {
+  appearance: none;
+  flex-shrink: 0;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: clamp(0.52rem, calc(var(--hud-step-chip) + 0.04rem), 0.68rem);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.1;
+  color: var(--amber);
+  background: rgba(246, 200, 95, 0.12);
+  border: 1.5px solid rgba(246, 200, 95, 0.48);
+  border-radius: 0.3rem;
+  padding: 0.28rem 0.56rem;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, opacity 0.12s;
+}
+.hw-pause-btn:hover:not(:disabled) { background: rgba(246, 200, 95, 0.24); }
+.hw-pause-btn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.hw-pause-btn[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--amber);
+  border-color: var(--amber);
+}
+.hw-pause-btn:disabled { opacity: 0.55; cursor: default; }
+
+/* Current target hero: the most prominent workout item after timer/label. */
+.hw-hero {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: var(--hud-gap);
+  margin-bottom: var(--hud-gap);
+  min-width: 0;
+}
+.hw-target-hero {
+  flex: 1 1 15rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 10px 7px 10px;
+  background: linear-gradient(160deg, rgba(7, 10, 18, 0.74), rgba(7, 10, 18, 0.5));
+  border: 2px solid var(--line);
+  border-left: 4px solid var(--effort, var(--accent));
+  border-radius: 8px;
+  transition: border-color 0.15s;
+}
+.hw-target-hero.sim { border-color: rgba(79, 209, 197, 0.38); border-left-color: var(--accent); }
+.hw-target-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.hw-target-kicker {
+  font-family: var(--font-display);
+  font-size: var(--hud-kicker);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hw-mode {
+  font-family: var(--font-display);
+  font-size: 0.5rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.2rem;
+  padding: 0.13rem 0.36rem;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.hw-mode.erg { color: var(--amber); border-color: rgba(246, 200, 95, 0.45); background: rgba(246, 200, 95, 0.1); }
+.hw-mode.sim { color: var(--accent); border-color: rgba(79, 209, 197, 0.45); background: rgba(79, 209, 197, 0.12); }
+.hw-target-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  min-width: 0;
+}
+.hw-target-value {
+  font-family: var(--font-display);
+  font-size: var(--hud-target-size);
+  font-weight: 900;
+  line-height: 1.02;
+  letter-spacing: -0.04em;
+  color: var(--cream);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hw-target-range {
+  font-family: var(--font-display);
+  font-size: var(--hud-target-range);
+  font-weight: 800;
+  color: var(--effort, var(--accent));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hw-target-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px 8px;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: var(--hud-guide);
+  font-variant-numeric: tabular-nums;
+}
+.hw-guide { font-family: var(--font-display); font-size: var(--hud-guide); font-weight: 700; min-height: 0.9em; color: var(--muted); }
+.hw-guide.on { color: var(--accent); }
+.hw-guide.off { color: var(--danger); }
+#hud-target-guide { font-weight: 800; }
+#hud-target-delta { font-weight: 800; color: var(--muted); }
+#hud-target-delta.on { color: var(--accent); }
+#hud-target-delta.off { color: var(--danger); }
+.hw-target-cadence { font-weight: 700; color: var(--muted); white-space: nowrap; }
+
+/* Live power/cadence cards sit beside the target hero on wide HUDs. */
+.hw-live-strip {
+  flex: 1 1 11rem;
+  min-width: 0;
+  display: flex;
+  gap: var(--hud-gap);
+  align-items: stretch;
+}
+.hw-live {
   flex: 1;
   min-width: 0;
   background: rgba(7, 10, 18, 0.58);
   border: 2px solid var(--line);
   border-radius: 8px;
-  padding: 6px 8px 5px;
+  padding: 5px 6px 5px;
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   transition: border-color 0.15s;
 }
-.hw-target.off { border-color: rgba(251, 113, 133, 0.55); }
-.hw-target-label {
+.hw-live.off { border-color: rgba(251, 113, 133, 0.55); }
+.hw-live.sim { border-color: rgba(79, 209, 197, 0.45); }
+.hw-live-label {
   font-family: var(--font-display);
-  font-size: 0.5rem;
+  font-size: 0.48rem;
   font-weight: 800;
   letter-spacing: 0.13em;
   text-transform: uppercase;
   color: var(--muted);
 }
-.hw-target-value {
+.hw-live-value {
   display: flex;
   align-items: baseline;
   justify-content: center;
-  gap: 0.2rem;
+  gap: 0.18rem;
   font-family: var(--font-display);
-  font-size: 2.45rem;
+  font-size: var(--hud-live-size);
   font-weight: 900;
-  line-height: 1.04;
-  letter-spacing: -0.04em;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
   color: var(--cream);
   font-variant-numeric: tabular-nums;
 }
-.hw-target.off .hw-target-value { color: var(--danger); }
-.hw-unit { font-size: 0.66rem; font-weight: 700; color: var(--muted); letter-spacing: 0; }
-.hw-target-sub { font-family: var(--font-display); font-size: 0.56rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hw-live.off .hw-live-value { color: var(--danger); }
+.hw-unit { font-size: 0.62rem; font-weight: 700; color: var(--muted); letter-spacing: 0; }
+.hw-target-sub {
+  font-family: var(--font-display);
+  font-size: 0.56rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .hw-target-sub b { color: var(--effort, var(--accent)); font-weight: 800; font-size: 0.62rem; }
-.hw-guide { font-family: var(--font-display); font-size: 0.56rem; font-weight: 700; min-height: 0.9em; color: var(--muted); }
-.hw-guide.on { color: var(--accent); }
-.hw-guide.off { color: var(--danger); }
+.hw-live.sim .hw-target-sub b { color: var(--accent); }
+
+/* Next set card — a distinct, larger card under the target hero. */
 #hud-next {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: var(--hud-gap);
+  padding: 6px 10px 7px;
+  background: linear-gradient(160deg, rgba(246, 200, 95, 0.11), rgba(7, 10, 18, 0.6));
+  border: 2px solid var(--line);
+  border-left: 4px solid var(--amber);
+  border-radius: 8px;
   font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.hud.hide-next #hud-next { display: none !important; }
+.next-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.next-kicker {
+  font-size: var(--hud-kicker);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--amber);
+  text-transform: uppercase;
+}
+.next-in {
   font-size: 0.6rem;
+  font-weight: 700;
   color: var(--muted);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
 }
-#hud-next .next-dot { width: 7px; height: 7px; flex-shrink: 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4); }
-#hud-next .next-label { color: var(--cream); font-weight: 700; }
+.next-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+.next-dot {
+  width: 9px;
+  height: 9px;
+  margin-top: 4px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+.next-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.next-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px 8px;
+  min-width: 0;
+}
+.next-label {
+  font-size: var(--hud-next-title);
+  font-weight: 900;
+  line-height: 1.16;
+  color: var(--cream);
+  overflow-wrap: anywhere;
+}
+.next-meta {
+  font-size: 0.6rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.next-target {
+  font-size: var(--hud-next-target);
+  font-weight: 800;
+  line-height: 1.24;
+  color: var(--cream);
+  overflow-wrap: anywhere;
+}
+.next-target.sim { color: var(--accent); }
+.next-final {
+  font-size: var(--hud-next-title);
+  font-weight: 900;
+  line-height: 1.2;
+  color: var(--cream);
+}
 
 /* ---- Cade live cam + metrics grid ---- */
-.hud-main { display: flex; gap: 8px; align-items: stretch; }
+.hud-main { display: flex; gap: var(--hud-gap); align-items: stretch; min-width: 0; }
 .hud-cade {
   position: relative;
-  flex: 0 0 196px;
-  height: 92px;
+  flex: 0 0 var(--hud-cam-w);
+  width: var(--hud-cam-w);
+  height: var(--hud-cam-h);
   border: 2px solid var(--line-strong);
   border-radius: 8px;
   overflow: hidden;
@@ -163,6 +454,25 @@ body {
   border-radius: 0.2rem;
   padding: 1px 4px;
   pointer-events: none;
+  max-width: calc(100% - 10px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud.hide-cade .hud-main { justify-content: center; }
+.hud.hide-metrics .metrics { display: none !important; }
+.hud.hide-metrics .hud-main { justify-content: center; }
+.hud.hide-metrics .hud-cade {
+  flex: 0 1 var(--hud-cam-w);
+  width: var(--hud-cam-w);
+  max-width: 100%;
+}
+.hud.hide-metrics.hide-cade .hud-main { display: none; }
+.hud.hide-metrics.hide-cade #hud-workout { margin-bottom: calc(var(--hud-gap) * -1); }
+.hud.hide-metrics.hide-cade .progress {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
 }
 .hud-main .metrics {
   flex: 1;
@@ -185,15 +495,16 @@ body {
 }
 .metric .label {
   font-family: var(--font-display);
-  font-size: 0.48rem;
+  font-size: var(--hud-metric-label);
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--muted);
+  white-space: nowrap;
 }
 .metric .value {
   font-family: var(--font-display);
-  font-size: 1.02rem;
+  font-size: var(--hud-metric-value);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
@@ -206,7 +517,69 @@ body {
 .metric:nth-child(4) .value { color: var(--blue); }
 .metric.incline.up .value { color: var(--amber); }
 .metric.incline.down .value { color: var(--blue); }
-.metric .unit { font-size: 0.5rem; color: var(--muted); margin-left: 1px; }
+.metric .unit { font-size: var(--hud-metric-unit); color: var(--muted); margin-left: 1px; }
+
+/* ---- Gradient map panel (workout interval map / trail elevation) ---- */
+.hud-gradient {
+  margin-top: var(--hud-gap);
+  padding: 6px 10px 7px;
+  background: linear-gradient(160deg, rgba(7, 10, 18, 0.74), rgba(7, 10, 18, 0.5));
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.hud[data-size="compact"] .hud-gradient { padding: 5px 8px 5px; }
+.hud[data-size="large"] .hud-gradient { padding: 8px 12px 9px; }
+.hud-gradient-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+  min-width: 0;
+}
+.hud-gradient-kicker {
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-size: var(--hud-kicker);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.hud-gradient-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud[data-size="compact"] .hud-gradient-title { font-size: 0.58rem; }
+.hud[data-size="large"] .hud-gradient-title { font-size: 0.76rem; }
+.hud-gradient-meta {
+  flex-shrink: 0;
+  font-family: var(--font-display);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hud[data-size="compact"] .hud-gradient-meta { font-size: 0.5rem; }
+.hud[data-size="large"] .hud-gradient-meta { font-size: 0.62rem; }
+.hud-gradient canvas {
+  display: block;
+  width: 100%;
+  height: var(--hud-gradient-h);
+  min-width: 0;
+}
+.hud.hide-gradient-map .hud-gradient { display: none !important; }
 
 /* ---- Finished workout / finished trail state ---- */
 .hud-ended {
@@ -248,8 +621,8 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: var(--hud-gap);
+  padding-top: var(--hud-gap);
   border-top: 1px dashed var(--line-strong);
   font-family: var(--font-display);
   font-size: 0.62rem;
@@ -261,3 +634,24 @@ body {
 #elapsed { font-weight: 700; color: var(--cream); }
 #erg-status { font-weight: 700; }
 #erg-status.on { color: var(--accent); }
+
+/* ---- Narrow widths (compact HUD resized slim) ---- */
+@media (max-width: 400px) {
+  #hud-total { display: none; }
+  .hud-main { flex-direction: column; align-items: stretch; }
+  .hud-cade,
+  .hud.hide-metrics .hud-cade {
+    align-self: center;
+    flex: 0 0 var(--hud-cam-w);
+    width: var(--hud-cam-w);
+    max-width: 100%;
+  }
+  .hud-main .metrics { width: 100%; }
+  .hw-target-value { letter-spacing: -0.03em; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud *,
+  .hud *::before,
+  .hud *::after { transition: none !important; animation: none !important; }
+}

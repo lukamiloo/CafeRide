@@ -10,9 +10,23 @@ export type BiomeId =
   | "montreal"
   | "forest"
   | "alpine"
-  | "aurora";
+  | "aurora"
+  | "flatlands";
 
 export type Difficulty = "Easy" | "Moderate" | "Hard" | "Extreme";
+
+// Animation context handed to scenery elements and backdrops. Everything an
+// element paints must be a pure function of this context + its stable slot
+// fields (no Math.random(), no wall-clock time), so frames are deterministic
+// and previews (which supply no animation context) stay still.
+export interface ElementAnim {
+  // Elapsed scene time in seconds.
+  t: number;
+  // Scaled world scroll offset in px (same value the backdrop receives).
+  scrollPx: number;
+  // True when the rider prefers reduced motion: freeze or minimise motion.
+  reducedMotion: boolean;
+}
 
 // One roadside scenery element. Biomes own their element catalogs so new
 // props can be added per biome without touching the scene planner/renderer.
@@ -25,8 +39,10 @@ export interface BiomeElement {
   // (city-name gateway signs) are placed once near the route start per lap.
   placement?: "scatter" | "start";
   // Paint the element relative to its terrain contact point (0, 0): negative
-  // y rises above the road, variant is a stable 0..3 style/pose seed.
-  draw(ctx: Ctx, x: number, base: number, variant: number): void;
+  // y rises above the road, variant is a stable 0..3 style/pose seed. `anim`
+  // is omitted for static/preview rendering and for reduced-motion scenes,
+  // so a four-argument painter stays valid and simply renders its rest pose.
+  draw(ctx: Ctx, x: number, base: number, variant: number, anim?: ElementAnim): void;
 }
 
 export interface StreetSignStyle {
@@ -68,8 +84,16 @@ export interface Biome {
   // Roadside element catalog picked deterministically per zone + slot.
   elements: readonly BiomeElement[];
   // Scenery hooks (world pixels -> screen pixels are handled by renderer).
-  // baseY is the local horizon/ground baseline inside the canvas.
-  drawFar(ctx: Ctx, offPx: number, baseY: number): void;
+  // baseY is the local horizon/ground baseline inside the canvas. Optional
+  // `t` (seconds) and `reducedMotion` let backdrops animate landmarks; without
+  // them (previews, home thumbnails) the backdrop paints its rest pose.
+  drawFar(
+    ctx: Ctx,
+    offPx: number,
+    baseY: number,
+    t?: number,
+    reducedMotion?: boolean,
+  ): void;
   drawVerge(ctx: Ctx, x: number, topY: number, variant: number): void;
 }
 

@@ -208,8 +208,13 @@ void Session::on_save_workout(ByteReader& in) {
         uint16_t start = 0;
         uint16_t end = 0;
         uint8_t cadence = 0;
+        uint8_t mode = 0;
+        int16_t start_grade = 0;
+        int16_t end_grade = 0;
         if (!in.read_u16(duration) || !in.read_u16(start) || !in.read_u16(end) ||
-            !in.read_u8(cadence) || !in.read_str8(st.label)) {
+            !in.read_u8(cadence) || !in.read_u8(mode) ||
+            !in.read_i16(start_grade) || !in.read_i16(end_grade) ||
+            !in.read_str8(st.label)) {
             broadcast_error(ERR_WORKOUT_INVALID, "malformed workout");
             return;
         }
@@ -217,6 +222,9 @@ void Session::on_save_workout(ByteReader& in) {
         st.start_power_w = start;
         st.end_power_w = end;
         st.target_cadence_rpm = cadence;
+        st.mode = static_cast<WorkoutStepMode>(mode);
+        st.start_grade_centi_pct = start_grade;
+        st.end_grade_centi_pct = end_grade;
         steps.push_back(std::move(st));
     }
 
@@ -275,6 +283,7 @@ void Session::on_start_workout(ByteReader& in) {
     }
     runner_.start(*workout, std::chrono::steady_clock::now());
     last_target_sent_ = std::numeric_limits<int>::min();
+    last_target_mode_ = -1;
     last_step_applied_ = -1;
     std::printf("[caferide] workout started: %s (%s)\n", workout->id.c_str(),
                 workout->name.c_str());
@@ -317,7 +326,7 @@ void Session::on_tick() {
     }
     was_connected_ = now_connected;
 
-    // ---- Workout runner: advance time, apply the current step's ERG target ----
+    // ---- Workout runner: advance time, apply the current step's ERG power or SIM grade ----
     auto* control = backend_.control();
     const auto now = std::chrono::steady_clock::now();
     const bool trainer_ready = now_connected && control && control->control_available();
@@ -325,23 +334,46 @@ void Session::on_tick() {
 
     if (runner_.active() && control && trainer_ready) {
         const WorkoutSnapshot snap = runner_.snapshot();
-        const int desired = runner_.target_power_w();
+        const bool sim_mode = snap.target_mode == WORKOUT_STEP_MODE_SIM;
+        const int desired_mode = sim_mode ? WORKOUT_STEP_MODE_SIM : WORKOUT_STEP_MODE_ERG;
+        const int desired =
+            sim_mode ? static_cast<int>(snap.target_grade_centi_pct)
+                     : static_cast<int>(snap.target_power_w);
         const bool step_changed = snap.step_index != last_step_applied_;
+        const bool mode_changed = desired_mode != last_target_mode_;
+        const bool target_changed = mode_changed || desired != last_target_sent_;
         const bool time_ok =
             std::chrono::duration_cast<std::chrono::milliseconds>(now - last_target_apply_)
                 .count() >= 500;
+        // Does the trainer already reflect this exact mode + target? ERG 0 W
+        // maps to released/off; SIM 0 % is a real simulation target.
+        const bool trainer_matches =
+            sim_mode
+                ? (control->sim_active() && !control->erg_active() &&
+                   control->sim_grade_centi_pct() == desired)
+                : (desired > 0
+                       ? (control->erg_active() && !control->sim_active() &&
+                          control->target_power() == desired)
+                       : (!control->erg_active() && !control->sim_active() &&
+                          control->target_power() == 0));
         bool want = false;
-        if (desired != last_target_sent_) {
-            // New target (ramp tick or step boundary): immediate on a step change,
-            // otherwise throttled so ramps don't flood the BLE control point.
+        if (target_changed) {
+            // New target or mode (ramp tick, step boundary, ERG<->SIM): apply
+            // immediately on a step change, otherwise throttle so ramps don't
+            // flood the BLE control point.
             want = step_changed || time_ok;
-        } else if (control->has_control() && control->target_power() != desired) {
+        } else if (!trainer_matches) {
             // Worker hasn't reflected the target yet (or a write failed): retry
             // at a bounded rate.
             want = time_ok;
         }
         if (want) {
-            control->set_target_power(desired);
+            if (sim_mode) {
+                control->set_simulation(desired);
+            } else {
+                control->set_target_power(desired);
+            }
+            last_target_mode_ = desired_mode;
             last_target_sent_ = desired;
             last_target_apply_ = now;
         }
@@ -349,6 +381,7 @@ void Session::on_tick() {
     } else if (!trainer_ready) {
         // Auto-paused (disconnected / no control): re-apply when ready again.
         last_target_sent_ = std::numeric_limits<int>::min();
+        last_target_mode_ = -1;
         last_step_applied_ = -1;
     }
 
@@ -356,6 +389,7 @@ void Session::on_tick() {
         // The workout ended or was stopped: release resistance once.
         control->release_control();
         last_target_sent_ = std::numeric_limits<int>::min();
+        last_target_mode_ = -1;
         last_step_applied_ = -1;
     }
     was_workout_active_ = runner_.active();
