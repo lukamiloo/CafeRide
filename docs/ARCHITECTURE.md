@@ -174,6 +174,24 @@ CafeRide/
   stay in sync through `onPreferencesChange`. Details and verification live in
   `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 (Step 3).
 
+### 3.3 Linux/Windows window chrome (2026-12-27)
+
+- **Framing:** `MainWindow` keeps the native frame (and macOS traffic lights) on
+  `darwin`, but is frameless on Linux and Windows so the renderer can draw a consistent
+  titlebar with the usual **Minimize**, **Maximize/Restore** and **Close** controls.
+- **IPC contract:** `clients/desktop/electron/window-contract.ts` owns
+  `WINDOW_CHANNELS` (`window:minimize`, `window:toggle-maximize`, `window:close`,
+  `window:get-state`, `window:state-changed`), `WindowControlState` and
+  `CaferideWindowControlsBridge`. `preload.ts` exposes `platform` and
+  `windowControls` on `window.caferide`; `main.ts` handles the three actions against
+  the sender window and returns maximize/fullscreen state. `Window` forwards
+  maximize/unmaximize and fullscreen events as `window:state-changed`.
+- **Renderer:** `clients/renderer/src/app/window-chrome.ts` mounts a sticky, draggable
+  `.window-titlebar` only when `platform` is `linux` or `win32` (macOS and plain
+  browser dev are unchanged). Double-clicking the bar toggles maximize, the maximize
+  icon/label switches to Restore, and fullscreen hides the bar. Styling lives in
+  `styles/window-titlebar.css`; tests in `tests/app/window-chrome.test.ts`.
+
 ---
 
 ## 4. Binary wire protocol (v2)

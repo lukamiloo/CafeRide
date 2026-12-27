@@ -47,6 +47,10 @@ Use explicit labels while this is still being designed:
   subtitle and arrow, plus a small connection status pill. At ≤760px the cards stack
   vertically in the same order. Animation pauses when Home is hidden and freezes under
   `prefers-reduced-motion`.
+- **Desktop window chrome** — on Linux and Windows the dashboard is frameless with a
+  slim sticky **CafeRide** titlebar carrying Minimize, Maximize/Restore and Close
+  controls (double-click the bar to maximize; fullscreen hides it). macOS keeps its
+  native traffic-light window frame. Plain browser dev has no titlebar.
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
@@ -1817,6 +1821,7 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-27 | **Linux/Windows custom Electron window controls:** `MainWindow` is frameless on non-macOS and the renderer mounts a sticky draggable titlebar with Minimize / Maximize-or-Restore / Close wired through `window:minimize`, `window:toggle-maximize`, `window:close`, `window:get-state` and `window:state-changed`; maximize/fullscreen state syncs the icon/label and hides the bar in fullscreen. macOS keeps its native traffic lights and plain browser dev stays unchanged | Implemented (`clients/desktop/electron/{window-contract,window,main-window,main,preload,hud-contract}.ts`, `clients/renderer/src/app/window-chrome.ts`, `styles/window-titlebar.css`, `main.ts`, tests, docs) |
 | 2026-12-18 | Document created to track user workout experience design | Living doc |
 | 2026-12-18 | Recommend local-first SQLite now → API + PostgreSQL for accounts/sync | Proposed |
 | 2026-12-21 | Free Ride first sample: "Pixel Trail" endless pixel-art side-scroll journey (4 looping biomes, 1 km postcard landmarks, golden bean pickups, endless Trail Pass) | Original static mockup since removed; implemented in the game module |

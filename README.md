@@ -102,6 +102,13 @@ See [`LICENSE`](LICENSE) for license details.
 
 ## Latest updates
 
+### 2026-12-27
+
+- **Linux and Windows window controls** — the desktop app now draws its own compact
+  **CafeRide** titlebar on Linux and Windows with Minimize, Maximize/Restore and Close
+  controls, a draggable bar and double-click-to-maximize, while macOS keeps its native
+  traffic-light window frame.
+
 ### 2026-12-26
 
 - **Cloud ride sync** — signed in? Finished rides now back up to your CafeRide account

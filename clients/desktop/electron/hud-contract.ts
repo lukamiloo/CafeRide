@@ -6,6 +6,7 @@
 import type { CaferideActivitiesBridge } from "./activity-contract";
 import type { CaferideAuthBridge } from "./auth-contract";
 import type { CaferideSyncBridge } from "./sync-contract";
+import type { CaferideWindowControlsBridge } from "./window-contract";
 
 export const HUD_CHANNELS = {
   show: "hud:show",
@@ -70,6 +71,9 @@ export type MainToHudChannel = keyof MainToHudPayloads;
 
 // Preload bridge surfaces consumed by the dashboard and HUD renderers.
 export interface CaferideBridge {
+  // Host platform (process.platform); Linux/Windows render their own titlebar.
+  platform: string;
+  windowControls: CaferideWindowControlsBridge;
   showHud(preferencesJson?: HudPreferencesJson): void;
   hideHud(): void;
   syncHudPreferences(preferencesJson: HudPreferencesJson): void;

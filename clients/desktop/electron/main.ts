@@ -1,6 +1,10 @@
 // Desktop app entry: creates the window set and manages the app lifecycle.
 import { app, BrowserWindow, ipcMain, Menu } from "electron";
-import type { IpcMainEvent, MenuItemConstructorOptions } from "electron";
+import type {
+  IpcMainEvent,
+  IpcMainInvokeEvent,
+  MenuItemConstructorOptions,
+} from "electron";
 import {
   HUD_CHANNELS,
   asHudHeight,
@@ -16,6 +20,10 @@ import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
 import { registerAuthIpc } from "./auth-runtime";
 import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
 import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
+import {
+  WINDOW_CHANNELS,
+  type WindowControlState,
+} from "./window-contract";
 
 let mainWindow: MainWindow | null = null;
 // Local SQLite ride history lives only in the main process; opened lazily so
@@ -64,6 +72,31 @@ function registerIpcHandlers(): () => void {
   const onExitFullscreen = (_event: IpcMainEvent): void => {
     mainWindow?.exitFullScreen();
   };
+  const onWindowMinimize = (event: IpcMainEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.minimize();
+  };
+  const onWindowToggleMaximize = (event: IpcMainEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  };
+  const onWindowClose = (event: IpcMainEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.close();
+  };
+  const onWindowGetState = (event: IpcMainInvokeEvent): WindowControlState => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return { maximized: false, fullscreen: false };
+    return { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+  };
+
+  ipcMain.removeHandler(WINDOW_CHANNELS.getState);
+  ipcMain.handle(WINDOW_CHANNELS.getState, onWindowGetState);
+  ipcMain.on(WINDOW_CHANNELS.minimize, onWindowMinimize);
+  ipcMain.on(WINDOW_CHANNELS.toggleMaximize, onWindowToggleMaximize);
+  ipcMain.on(WINDOW_CHANNELS.close, onWindowClose);
 
   ipcMain.on(HUD_CHANNELS.show, onHudShow);
   ipcMain.on(HUD_CHANNELS.hide, onHudHide);
@@ -75,6 +108,10 @@ function registerIpcHandlers(): () => void {
   ipcMain.on(HUD_CHANNELS.exitFullscreen, onExitFullscreen);
 
   return () => {
+    ipcMain.removeHandler(WINDOW_CHANNELS.getState);
+    ipcMain.removeListener(WINDOW_CHANNELS.minimize, onWindowMinimize);
+    ipcMain.removeListener(WINDOW_CHANNELS.toggleMaximize, onWindowToggleMaximize);
+    ipcMain.removeListener(WINDOW_CHANNELS.close, onWindowClose);
     ipcMain.removeListener(HUD_CHANNELS.show, onHudShow);
     ipcMain.removeListener(HUD_CHANNELS.hide, onHudHide);
     ipcMain.removeListener(HUD_CHANNELS.preferences, onHudPreferences);

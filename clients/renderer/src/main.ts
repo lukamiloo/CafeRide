@@ -1,5 +1,6 @@
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "./styles/window-titlebar.css";
 import "./styles/home.css";
 import "./styles/ride.css";
 import "./styles/workouts.css";
@@ -18,6 +19,7 @@ import {
 } from "@caferide/core";
 import { Router, type ScreenName } from "./app/router";
 import { AppStore } from "./app/store";
+import { mountWindowTitlebar } from "./app/window-chrome";
 import { createTelemetryClient } from "./app/telemetry";
 import {
   summarizeWorkoutForLaunch,
@@ -32,6 +34,7 @@ import { SettingsScreen } from "./screens/settings";
 import { WorkoutsScreen } from "./screens/workouts";
 
 const root = document.getElementById("app") as HTMLElement;
+const windowTitlebar = mountWindowTitlebar(window.caferide);
 const store = new AppStore();
 let client: TelemetryClient;
 let router: Router;
@@ -290,6 +293,7 @@ router = new Router(
 
 const mainDisposers: Array<() => void> = [];
 mainDisposers.push(
+  () => windowTitlebar?.dispose(),
   store.watch(["workoutState", "sourceConnected"], (state, prev) => {
     if (state.workoutState !== prev.workoutState) rideScreen.clearError();
     updateSensorPopup();

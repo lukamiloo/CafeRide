@@ -1,0 +1,77 @@
+/* Custom Linux/Windows Electron titlebar. Only mounted when the preload
+   bridge reports linux/win32; macOS keeps its native traffic-light frame. */
+body.has-window-titlebar {
+  padding-top: 0;
+}
+body.has-window-titlebar.window-is-fullscreen {
+  padding-top: 1.6rem;
+}
+.window-titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  height: 2.1rem;
+  margin: 0 -1.5rem 1.1rem;
+  padding: 0 0.35rem 0 0.9rem;
+  background: rgba(9, 12, 20, 0.92);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  -webkit-app-region: drag;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.window-titlebar-title {
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.window-titlebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.16rem;
+  -webkit-app-region: no-drag;
+}
+.window-control {
+  display: grid;
+  place-items: center;
+  width: 1.8rem;
+  height: 1.55rem;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.window-control:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--cream);
+  border-color: var(--line);
+}
+.window-control:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 1px;
+}
+.window-control[data-window-action="close"]:hover {
+  background: rgba(251, 113, 133, 0.22);
+  border-color: rgba(251, 113, 133, 0.55);
+  color: var(--danger-soft);
+}
+.window-control svg {
+  display: block;
+  width: 0.8rem;
+  height: 0.8rem;
+}
+body.window-is-fullscreen .window-titlebar {
+  display: none;
+}

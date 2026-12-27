@@ -23,6 +23,11 @@ import type {
   SyncChannel,
   SyncStatus,
 } from "./sync-contract";
+import type {
+  CaferideWindowControlsBridge,
+  WindowChannel,
+  WindowControlState,
+} from "./window-contract";
 
 // Sandboxed preloads cannot require local modules at runtime, so channel names
 // stay literal here; the type-only contract import keeps them checked.
@@ -48,6 +53,11 @@ const CH_AUTH_STATE_CHANGED: AuthChannel = "auth:state-changed";
 const CH_SYNC_GET_STATUS: SyncChannel = "sync:get-status";
 const CH_SYNC_NOW: SyncChannel = "sync:sync-now";
 const CH_SYNC_STATUS_CHANGED: SyncChannel = "sync:status-changed";
+const CH_WINDOW_MINIMIZE: WindowChannel = "window:minimize";
+const CH_WINDOW_TOGGLE_MAXIMIZE: WindowChannel = "window:toggle-maximize";
+const CH_WINDOW_CLOSE: WindowChannel = "window:close";
+const CH_WINDOW_GET_STATE: WindowChannel = "window:get-state";
+const CH_WINDOW_STATE_CHANGED: WindowChannel = "window:state-changed";
 
 const activities: CaferideActivitiesBridge = {
   record: (summary) => ipcRenderer.invoke(CH_ACTIVITY_RECORD, summary),
@@ -95,7 +105,25 @@ const sync: CaferideSyncBridge = {
   },
 };
 
+const windowControls: CaferideWindowControlsBridge = {
+  minimize: (): void => ipcRenderer.send(CH_WINDOW_MINIMIZE),
+  toggleMaximize: (): void => ipcRenderer.send(CH_WINDOW_TOGGLE_MAXIMIZE),
+  close: (): void => ipcRenderer.send(CH_WINDOW_CLOSE),
+  getState: () => ipcRenderer.invoke(CH_WINDOW_GET_STATE) as Promise<WindowControlState>,
+  onStateChange: (callback: (state: WindowControlState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, state: WindowControlState): void => {
+      if (state && typeof state === "object") callback(state);
+    };
+    ipcRenderer.on(CH_WINDOW_STATE_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_WINDOW_STATE_CHANGED, listener);
+    };
+  },
+};
+
 const bridge: CaferideBridge = {
+  platform: process.platform,
+  windowControls,
   showHud: (preferencesJson?: HudPreferencesJson): void =>
     ipcRenderer.send(CH_SHOW, preferencesJson),
   hideHud: (): void => ipcRenderer.send(CH_HIDE),
