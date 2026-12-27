@@ -217,6 +217,9 @@ State that clearly and never claim physical-hardware validation.
 - Use subagents to parallelize feature work when the user asks for another agent or
   parallel work, or when work splits cleanly into disjoint scopes. Assign disjoint
   file ownership and never let concurrent agents overwrite each other's work.
+- Run multi-step plans one step at a time; if rate limits or token exhaustion
+  threaten, stop cleanly between completed/committed steps rather than leaving a
+  step half-finished.
 - The orchestrator owns integration, final verification, the commits table and the
   PR summary, and integrates shared files only after owning agents commit.
 - At the end of a multi-agent task, compile a row-per-commit table (hash, title,
