@@ -28,6 +28,11 @@ import type {
   ProfileSnapshot,
 } from "./profile-contract";
 import type {
+  CaferideSocialBridge,
+  SocialChangeEvent,
+  SocialChannel,
+} from "./social-contract";
+import type {
   CaferideSyncBridge,
   SyncChannel,
   SyncStatus,
@@ -69,6 +74,16 @@ const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";
 const CH_PROFILE_GET_STATE: ProfileChannel = "profile:get-state";
 const CH_PROFILE_SAVE: ProfileChannel = "profile:save";
 const CH_PROFILE_CHANGED: ProfileChannel = "profile:changed";
+const CH_SOCIAL_GET_STATE: SocialChannel = "social:get-state";
+const CH_SOCIAL_REFRESH: SocialChannel = "social:refresh";
+const CH_SOCIAL_GET_LEADERBOARD: SocialChannel = "social:get-leaderboard";
+const CH_SOCIAL_REFRESH_LEADERBOARD: SocialChannel = "social:refresh-leaderboard";
+const CH_SOCIAL_SEND_REQUEST: SocialChannel = "social:send-request";
+const CH_SOCIAL_RESPOND_REQUEST: SocialChannel = "social:respond-request";
+const CH_SOCIAL_REMOVE_FRIEND: SocialChannel = "social:remove-friend";
+const CH_SOCIAL_BLOCK_USER: SocialChannel = "social:block-user";
+const CH_SOCIAL_UNBLOCK_USER: SocialChannel = "social:unblock-user";
+const CH_SOCIAL_CHANGED: SocialChannel = "social:changed";
 const CH_WINDOW_MINIMIZE: WindowChannel = "window:minimize";
 const CH_WINDOW_TOGGLE_MAXIMIZE: WindowChannel = "window:toggle-maximize";
 const CH_WINDOW_CLOSE: WindowChannel = "window:close";
@@ -104,6 +119,29 @@ const profile: CaferideProfileBridge = {
     ipcRenderer.on(CH_PROFILE_CHANGED, listener);
     return () => {
       ipcRenderer.removeListener(CH_PROFILE_CHANGED, listener);
+    };
+  },
+};
+
+// Friends + leaderboards: narrow typed bridge over main-process RPCs. The
+// renderer only receives projected cached/refreshed snapshots (no tokens).
+const social: CaferideSocialBridge = {
+  getState: () => ipcRenderer.invoke(CH_SOCIAL_GET_STATE),
+  refresh: () => ipcRenderer.invoke(CH_SOCIAL_REFRESH),
+  getLeaderboard: (input) => ipcRenderer.invoke(CH_SOCIAL_GET_LEADERBOARD, input),
+  refreshLeaderboard: (input) => ipcRenderer.invoke(CH_SOCIAL_REFRESH_LEADERBOARD, input),
+  sendRequest: (input) => ipcRenderer.invoke(CH_SOCIAL_SEND_REQUEST, input),
+  respondRequest: (input) => ipcRenderer.invoke(CH_SOCIAL_RESPOND_REQUEST, input),
+  removeFriend: (input) => ipcRenderer.invoke(CH_SOCIAL_REMOVE_FRIEND, input),
+  blockUser: (input) => ipcRenderer.invoke(CH_SOCIAL_BLOCK_USER, input),
+  unblockUser: (input) => ipcRenderer.invoke(CH_SOCIAL_UNBLOCK_USER, input),
+  onChange: (callback: (event: SocialChangeEvent) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, payload: SocialChangeEvent): void => {
+      if (payload && typeof payload === "object") callback(payload);
+    };
+    ipcRenderer.on(CH_SOCIAL_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_SOCIAL_CHANGED, listener);
     };
   },
 };
@@ -182,6 +220,7 @@ const bridge: CaferideBridge = {
   sync,
   gear,
   profile,
+  social,
 };
 
 contextBridge.exposeInMainWorld("caferide", bridge);

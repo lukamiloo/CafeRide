@@ -165,6 +165,9 @@ export interface SyncServiceOptions {
   // Called after a profile claim/download changes the active profile row so
   // main can broadcast the hydrated profile to the renderer.
   onProfileChanged?: () => void;
+  // Called after a local profile edit uploads cleanly so main can invalidate
+  // privacy-dependent caches (e.g. friends leaderboards) immediately.
+  onProfileUploaded?: () => void;
   pageSize?: number;
   maxCloudActivities?: number;
   maxCloudGear?: number;
@@ -244,6 +247,7 @@ export class SyncService {
   private readonly log: (message: string) => void;
   private readonly onStatusChange?: (status: SyncStatus) => void;
   private readonly onProfileChanged?: () => void;
+  private readonly onProfileUploaded?: () => void;
   private readonly pageSize: number;
   private readonly maxCloudActivities: number;
   private readonly maxCloudGear: number;
@@ -280,6 +284,7 @@ export class SyncService {
     this.log = options.log ?? (() => {});
     this.onStatusChange = options.onStatusChange;
     this.onProfileChanged = options.onProfileChanged;
+    this.onProfileUploaded = options.onProfileUploaded;
     this.pageSize = safePositiveInt(options.pageSize, SYNC_PAGE_SIZE);
     this.maxCloudActivities = safePositiveInt(options.maxCloudActivities, SYNC_MAX_CLOUD_ACTIVITIES);
     this.maxCloudGear = safePositiveInt(options.maxCloudGear, SYNC_MAX_CLOUD_GEAR);
@@ -853,6 +858,13 @@ export class SyncService {
             cloudUpdatedAt,
           );
           if (!applied) this.rerunRequested = true;
+          else {
+            try {
+              this.onProfileUploaded?.();
+            } catch {
+              // Cache invalidation listener failures must never break sync.
+            }
+          }
         }
       } else {
         const outcome = this.handleProfileUploadFailure({

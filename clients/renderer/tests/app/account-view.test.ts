@@ -626,7 +626,8 @@ describe("Account view: signed-in profile and sign-out", () => {
     const signOut = q<HTMLButtonElement>(view, '[data-account-action="sign-out"]');
     expect(signOut.disabled).toBe(false);
     expect(signOut.textContent).toBe("Sign out");
-    expect(view.el.textContent).toContain("Ride history, gear, rider profile and appearance sync to your account while you're signed in.");
+    expect(view.el.textContent).toContain("Ride history, gear, rider profile, appearance and privacy sync to your account while you're signed in. Manage friends, leaderboards and blocked riders in Friends.");
+    expect(q(view, "[data-account-visibility]").textContent).toBe("Friends · accepted friends");
     // Without the sync bridge (auth-only fake preload) the row reports that
     // sync is unavailable and hides the action; no dead button.
     expect(q(view, "[data-account-sync-status]").textContent).toBe("Unavailable in this build");

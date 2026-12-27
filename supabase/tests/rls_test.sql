@@ -296,6 +296,7 @@ select pg_temp.expect_error($sql$ select * from public.get_profile(pg_temp.alice
 select pg_temp.expect_error($sql$ select * from public.friend_leaderboard() $sql$, '42501', 'anon cannot execute friend_leaderboard');
 select pg_temp.expect_error($sql$ select * from public.list_external_connections() $sql$, '42501', 'anon cannot execute list_external_connections');
 select pg_temp.expect_error($sql$ select * from public.send_friend_request('alice') $sql$, '42501', 'anon cannot execute send_friend_request');
+select pg_temp.expect_error($sql$ select * from public.list_blocked_users() $sql$, '42501', 'anon cannot execute list_blocked_users');
 select pg_temp.expect_error($sql$ select public.are_friends(pg_temp.alice(), pg_temp.bob()) $sql$, '42501', 'anon cannot execute visibility helpers');
 
 select pg_temp.logout();
@@ -538,6 +539,7 @@ select pg_temp.expect_error($sql$ select * from public.send_friend_request('alic
 select pg_temp.expect_count((select count(*) from public.list_friends()), 1, 'bob now lists alice as a friend');
 select pg_temp.expect_text((select handle from public.list_friends()), 'alice', 'friend list returns alice');
 select pg_temp.expect_count((select count(*) from public.list_friend_requests()), 0, 'accepted requests disappear from list_friend_requests');
+select pg_temp.expect_count((select count(*) from public.list_blocked_users()), 0, 'rider with no blocks lists no blocked users');
 
 -- Friend visibility: bob now sees alice's public + friends-default rides, never the private one.
 select pg_temp.expect_count((select count(*) from public.activities where user_id = pg_temp.alice()), 3, 'friend bob sees alice''s public, friends-inherited and old friends rides, not the private one');
@@ -705,6 +707,8 @@ select pg_temp.logout();
 select pg_temp.login(pg_temp.bob());
 select public.block_user(pg_temp.alice());
 select pg_temp.expect_count((select count(*) from public.blocks), 1, 'blocker sees her own block row');
+select pg_temp.expect_count((select count(*) from public.list_blocked_users()), 1, 'blocker lists her own blocked rider');
+select pg_temp.expect_text((select handle from public.list_blocked_users() where user_id = pg_temp.alice()), 'alice', 'blocked-user list exposes the safe handle projection');
 select pg_temp.expect_count((select count(*) from public.friendships), 0, 'blocking removes the friendship in both directions');
 select pg_temp.expect_count((select count(*) from public.list_friends()), 0, 'blocked friend disappears from list_friends');
 select pg_temp.expect_count((select count(*) from public.get_profile(pg_temp.alice())), 0, 'block hides alice''s profile from bob');
@@ -720,11 +724,14 @@ select pg_temp.logout();
 
 select pg_temp.login(pg_temp.alice());
 select pg_temp.expect_count((select count(*) from public.blocks), 0, 'blocked rider cannot see who blocked her');
+select pg_temp.expect_count((select count(*) from public.list_blocked_users()), 0, 'blocked rider does not see bob''s block in her blocked list');
 select pg_temp.expect_count((select count(*) from public.get_profile(pg_temp.bob())), 0, 'block hides bob''s profile from alice too');
 select pg_temp.expect_count((select count(*) from public.activities where user_id = pg_temp.bob()), 0, 'block hides bob''s public ride from alice too');
 select pg_temp.expect_error($sql$ select * from public.send_friend_request('bob') $sql$, '42501', 'request across a block is rejected in either direction');
 select public.block_user(pg_temp.bob());
 select pg_temp.expect_count((select count(*) from public.blocks), 1, 'alice can also block bob and sees only her own block row');
+select pg_temp.expect_count((select count(*) from public.list_blocked_users()), 1, 'alice lists only bob (her own block)');
+select pg_temp.expect_text((select handle from public.list_blocked_users()), 'bob', 'alice blocked-user list shows bob');
 select pg_temp.logout();
 
 select pg_temp.login(pg_temp.carol());

@@ -23,6 +23,8 @@ import { registerGearIpc } from "./gear-runtime";
 import { PROFILE_CHANNELS, type ProfileSnapshot } from "./profile-contract";
 import { ProfileService } from "./profile-service";
 import { registerProfileIpc } from "./profile-runtime";
+import { SOCIAL_CHANNELS, type SocialChangeEvent } from "./social-contract";
+import { registerSocialIpc, type SocialRuntime } from "./social-runtime";
 import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
 import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
 import {
@@ -172,6 +174,7 @@ function registerActivityIpc(
 
 const unregisterIpcHandlers = registerIpcHandlers();
 let syncRuntime: SyncRuntime | null = null;
+let socialRuntime: SocialRuntime | null = null;
 const unregisterActivityIpc = registerActivityIpc(activityService, {
   onRecorded: () => syncRuntime?.notifyActivityRecorded(),
 });
@@ -188,6 +191,7 @@ const unregisterProfileIpc = registerProfileIpc(profileService, {
     syncRuntime?.notifyProfileChanged();
     syncAuthProfileProjection();
     broadcastProfileSnapshot();
+    socialRuntime?.notifyProfileChanged();
   },
 });
 
@@ -210,6 +214,11 @@ function broadcastProfileSnapshot(): void {
     if (!win.isDestroyed()) win.webContents.send(PROFILE_CHANNELS.changed, snapshot);
   }
 }
+function broadcastSocialChange(event: SocialChangeEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(SOCIAL_CHANNELS.changed, event);
+  }
+}
 // Keep the auth/Account projection aligned with the synced profile row without
 // changing auth session state or triggering another profile sync pass.
 function syncAuthProfileProjection(): void {
@@ -228,6 +237,7 @@ const authRuntime = registerAuthIpc({
     // Sync reacts synchronously (claim guest rides, update the History viewer
     // scope, start/stop timers) before the window hears about the new state.
     syncRuntime?.handleAuthState(state);
+    socialRuntime?.handleAuthState(state);
     broadcastAuthState(state);
   },
 });
@@ -239,6 +249,10 @@ syncRuntime = registerSyncIpc({
   onProfileChanged: () => {
     syncAuthProfileProjection();
     broadcastProfileSnapshot();
+    socialRuntime?.notifyProfileChanged();
+  },
+  onProfileUploaded: () => {
+    socialRuntime?.notifyProfileChanged();
   },
   onViewerChange: (userId) => {
     activityService.setViewer(userId);
@@ -246,6 +260,12 @@ syncRuntime = registerSyncIpc({
     profileService.setViewer(userId);
     broadcastProfileSnapshot();
   },
+});
+// Friends, requests, blocks and friends leaderboards: RPC-backed in main with
+// an account-scoped local cache; renderer gets projected snapshots only.
+socialRuntime = registerSocialIpc({
+  authService: authRuntime.service,
+  onChange: broadcastSocialChange,
 });
 
 function buildApplicationMenu(): void {
@@ -349,6 +369,8 @@ app.on("before-quit", () => {
   unregisterProfileIpc();
   syncRuntime?.dispose();
   syncRuntime = null;
+  socialRuntime?.dispose();
+  socialRuntime = null;
   authRuntime.dispose();
   hudSession.dispose();
 });

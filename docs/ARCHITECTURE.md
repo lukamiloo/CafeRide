@@ -142,22 +142,24 @@ CafeRide/
   `ActivityService`, which lazily opens the store and converts validation/storage/open
   failures into typed `{ ok: false, error }` results (it never rejects or throws into the
   ride flow). Plain browser dev has no bridge and capture saves are silent no-ops.
-- **Schema & sync readiness:** versioned SQLite migrations now reach v4 — v2 adds
+- **Schema & sync readiness:** versioned SQLite migrations now reach v5 — v2 adds
   activity `origin`/`cloud_updated_at`/`synced_at`/`claimed_at` for cloud merge and
   account claiming, v3 adds gear `brand`/`model`/`color`/owner/provenance/`deleted_at`
-  plus per-owner single-default and gear-link indexes, and v4 adds owner-scoped
+  plus per-owner single-default and gear-link indexes, v4 adds owner-scoped
   `rider_profiles` (rider details, visibility/leaderboard opt-out, versioned appearance
-  JSON, provenance/claim metadata). `sync_queue` carries activity, gear and profile
-  work with attempts/backoff/tags; `gear` reads derive mileage/ride count from linked
-  same-owner rides. Local persistence stays complete and offline-first even when cloud
-  auth/sync are unavailable. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision
-  log, verification and open questions.
+  JSON, provenance/claim metadata), and v5 adds account-scoped social caches
+  (`friends_cache`, `friend_requests_cache`, `blocked_users_cache`, `leaderboard_cache`,
+  `social_cache_meta`). `sync_queue` carries activity, gear and profile work with
+  attempts/backoff/tags; `gear` reads derive mileage/ride count from linked same-owner
+  rides. Local persistence stays complete and offline-first even when cloud auth/sync
+  are unavailable. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision log,
+  verification and open questions.
 
 ### 3.2 Bike Locker / History UI (2026-12-26 → Gear 2026-12-27)
 
 - **Shell:** `screens/bike-locker.ts` is registered in `main.ts` as the `bike-locker`
-  route (Home card, third in row 1; Settings starts row 2 of the same 3-column grid so a
-  future Friends card can fill column 2). Sections come from `LOCKER_SECTIONS`
+  route (Home card, third in row 1; Settings starts row 2 column 1 with the Friends
+  card beside it in column 2). Sections come from `LOCKER_SECTIONS`
   (`screens/bike-locker/sections.ts`) — **History** (default), **Rider**, **Gear**,
   **Appearance** and **Account** are registry entries (no dead tabs). The header pill
   reflects auth state; selection is preserved across visits.
@@ -224,10 +226,21 @@ CafeRide/
   ownership-checked locally (explicit input sanitization, merge/mileage owner filter) and
   by cloud `activities_guard_gear_owner` + RLS. New rides inherit the viewer-scope default
   gear in `ActivityService`.
+- **Friends, leaderboards & privacy (Step 8):** `social-service.ts`/`social-client.ts`/
+  `social-runtime.ts` (Electron main) call `list_friends`, `list_friend_requests`,
+  `list_blocked_users`, `send_friend_request`, `respond_friend_request`, `remove_friend`,
+  `block_user`, `unblock_user` and `friend_leaderboard` through the authenticated
+  Supabase client, map errors to fixed messages, and cache projected lists/leaderboards
+  in SQLite v5 per account (stale-while-revalidate). `preload.ts` exposes narrow typed
+  `window.caferide.social` channels; `screens/friends.ts` + `screens/friends/*` render
+  the top-level Friends / Leaderboards / Privacy tabs, and privacy edits flow through
+  the Step 7 preferences/profile sync path; profile saves/uploads/merges invalidate
+  leaderboard caches immediately. Additive cloud migration `0004_social_blocks.sql`
+  adds `list_blocked_users()` and `friendship_id` on `list_friends()`.
 - **Docs & limits:** full rules, backoff/limits, account isolation and verification live
-  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–7 and `docs/SUPABASE_SELF_HOSTING.md`
-  §11. Real BLE hardware is not involved; friends/leaderboards, Strava and raw streams
-  remain future steps.
+  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–8 and `docs/SUPABASE_SELF_HOSTING.md`
+  §11. Real BLE hardware is not involved; Strava upload (Step 9) and raw streams remain
+  future steps, and cross-device social updates arrive on refresh/focus (no realtime push).
 
 ### 3.4 Linux/Windows window chrome (2026-12-27)
 
@@ -246,6 +259,30 @@ CafeRide/
   browser dev are unchanged). Double-clicking the bar toggles maximize, the maximize
   icon/label switches to Restore, and fullscreen hides the bar. Styling lives in
   `styles/window-titlebar.css`; tests in `tests/app/window-chrome.test.ts`.
+
+### 3.5 Friends, leaderboards & privacy screen (2026-12-27)
+
+- **Navigation:** Home's fifth card (`#screen-friends`) joins the 3-column menu in row 2
+  column 2 and opens a top-level Friends screen with registry-driven **Friends**,
+  **Leaderboards** and **Privacy** tabs (keyboard tabs, preserved selection, auth pill,
+  refresh on entry/tab switch/throttled focus). `router.ts` registers `"friends"` beside
+  `"bike-locker"`; Bike Locker remains the personal hub.
+- **Main-only data path:** `social-contract.ts` (pure projected types + validators +
+  typed bridge), `social-service.ts` (Electron-free RPC calls, fixed error mapping,
+  generation guards, account-scoped cache), `social-client.ts` (Supabase `rpc()` adapter),
+  `social-runtime.ts` (IPC handlers + auth forwarding) and SQLite migration v5
+  (`friends_cache`, `friend_requests_cache`, `blocked_users_cache`, `leaderboard_cache`,
+  `social_cache_meta`) keep all social data/tokens in Electron main. Renderer only uses
+  `window.caferide.social` (`social:get-state|refresh|get-leaderboard|refresh-leaderboard|
+  send-request|respond-request|remove-friend|block-user|unblock-user|changed`).
+- **Privacy & consistency:** default visibility (Friends/Private/Public) and leaderboard
+  opt-out edit the shared preferences store, save through `window.caferide.profile` and
+  run a main sync pass so cloud `profiles` and leaderboard rules update immediately
+  (server-enforced `leaderboard_opt_out`, profile/activity visibility and block
+  exclusions); Settings/Rider/Account/header stay live and Account shows profile
+  visibility. Sign-out/DOM clearing/account-scoped cache prevent cross-account leakage;
+  signed-out/unavailable states never fake social actions. Explicit Step 8 details/tests
+  live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
 
 ---
 

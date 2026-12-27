@@ -6,6 +6,7 @@ import "./styles/ride.css";
 import "./styles/workouts.css";
 import "./styles/settings.css";
 import "./styles/bike-locker.css";
+import "./styles/friends.css";
 import "./styles/trail-picker.css";
 
 import {
@@ -28,6 +29,7 @@ import {
 } from "./app/workout-launch";
 import { Modal } from "./components/modal";
 import { BikeLockerScreen } from "./screens/bike-locker";
+import { FriendsScreen } from "./screens/friends";
 import { HomeScreen } from "./screens/home";
 import { RideScreen } from "./screens/ride";
 import { WorkoutLaunchDialog } from "./screens/ride/workout-launch-dialog";
@@ -275,6 +277,7 @@ workoutsScreen = new WorkoutsScreen(store, {
   onStart: (id) => requestWorkoutStart(id),
 });
 const bikeLockerScreen = new BikeLockerScreen();
+const friendsScreen = new FriendsScreen();
 
 root.append(
   homeScreen.el,
@@ -282,6 +285,7 @@ root.append(
   workoutsScreen.el,
   settingsScreen.el,
   bikeLockerScreen.el,
+  friendsScreen.el,
 );
 
 router = new Router(
@@ -291,6 +295,7 @@ router = new Router(
     workouts: workoutsScreen,
     settings: settingsScreen,
     "bike-locker": bikeLockerScreen,
+    friends: friendsScreen,
   },
   beforeNavigate,
 );

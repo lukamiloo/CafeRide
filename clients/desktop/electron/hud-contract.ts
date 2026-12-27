@@ -7,6 +7,7 @@ import type { CaferideActivitiesBridge } from "./activity-contract";
 import type { CaferideAuthBridge } from "./auth-contract";
 import type { CaferideGearBridge } from "./gear-contract";
 import type { CaferideProfileBridge } from "./profile-contract";
+import type { CaferideSocialBridge } from "./social-contract";
 import type { CaferideSyncBridge } from "./sync-contract";
 import type { CaferideWindowControlsBridge } from "./window-contract";
 
@@ -93,6 +94,8 @@ export interface CaferideBridge {
   gear: CaferideGearBridge;
   // Local rider profile + appearance (owner-scoped, validated in main).
   profile: CaferideProfileBridge;
+  // Friends, friend requests, blocks and friends leaderboards (RPC-backed in main).
+  social: CaferideSocialBridge;
 }
 
 export interface CaferideHudBridge {

@@ -29,6 +29,7 @@ export interface RegisterSyncIpcOptions {
   onStatusChange?: (status: SyncStatus) => void;
   onViewerChange?: (userId: string | null) => void;
   onProfileChanged?: () => void;
+  onProfileUploaded?: () => void;
   log?: (message: string) => void;
 }
 
@@ -82,6 +83,7 @@ export function registerSyncIpc(options: RegisterSyncIpcOptions): SyncRuntime {
       log,
       onStatusChange: (status) => options.onStatusChange?.(status),
       onProfileChanged: () => options.onProfileChanged?.(),
+      onProfileUploaded: () => options.onProfileUploaded?.(),
     });
   }
 

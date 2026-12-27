@@ -141,12 +141,12 @@
     background 0.16s ease;
 }
 /* Three-column game menu. Row 1: Free Ride, Workouts, Bike Locker.
-   Row 2 starts with Settings in column 1; a future Friends card fills column 2
-   as the fifth card without stretching or spanning. */
+   Row 2: Settings in column 1, Friends in column 2 (five cards total). */
 .home-card:nth-child(1) { --card-tint: var(--amber); }
 .home-card:nth-child(2) { --card-tint: var(--accent); }
 .home-card:nth-child(3) { --card-tint: var(--danger); }
 .home-card:nth-child(4) { --card-tint: #8fb6ff; }
+.home-card:nth-child(5) { --card-tint: #c4a3ff; }
 .home-card:hover {
   transform: translate(-3px, -3px);
   border-color: color-mix(in srgb, var(--card-tint) 62%, transparent);

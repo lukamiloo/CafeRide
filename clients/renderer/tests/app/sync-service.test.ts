@@ -426,6 +426,7 @@ interface HarnessOptions {
   maxCloudActivities?: number;
   cloud?: FakeCloud;
   startMs?: number;
+  onProfileUploaded?: () => void;
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -440,6 +441,7 @@ function createHarness(options: HarnessOptions = {}) {
   const cloud = options.cloud ?? createFakeCloud({ clock });
   const logs: string[] = [];
   const statuses: SyncStatus[] = [];
+  const profileUploadedCalls: number[] = [];
   let clientAvailable = true;
   const service = new SyncService({
     store,
@@ -447,6 +449,10 @@ function createHarness(options: HarnessOptions = {}) {
     now: clock,
     log: (message) => logs.push(message),
     onStatusChange: (status) => statuses.push({ ...status }),
+    onProfileUploaded: () => {
+      profileUploadedCalls.push(1);
+      options.onProfileUploaded?.();
+    },
     pageSize: options.pageSize ?? 200,
     maxCloudActivities: options.maxCloudActivities ?? 5000,
     maxUploadsPerRun: options.maxUploadsPerRun ?? 100,
@@ -475,6 +481,7 @@ function createHarness(options: HarnessOptions = {}) {
     service,
     logs,
     statuses,
+    profileUploadedCalls,
     clock,
     advance,
     signIn,
@@ -2203,6 +2210,9 @@ describe("sync service: rider profile upload and download", () => {
       pendingProfileCount: 0,
       failedProfileCount: 0,
     });
+    // Successful upload notifies main so privacy-dependent caches (friends
+    // leaderboards) are invalidated immediately.
+    expect(h.profileUploadedCalls).toHaveLength(1);
     // Ordering: profile upload + profile download run before gear and rides.
     expect(h.cloud.callOrder.indexOf("profile.update")).toBeGreaterThanOrEqual(0);
     expect(h.cloud.callOrder.indexOf("profile.update")).toBeLessThan(

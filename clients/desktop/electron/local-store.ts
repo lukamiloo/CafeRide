@@ -41,6 +41,16 @@ import {
   type MappedCloudGear,
   type MappedCloudProfile,
 } from "./sync-mapping";
+import {
+  isLeaderboardMetric,
+  isLeaderboardPeriod,
+  type BlockedUser,
+  type LeaderboardMetric,
+  type LeaderboardPeriod,
+  type LeaderboardRow,
+  type SocialFriend,
+  type SocialRequest,
+} from "./social-contract";
 
 type SqliteValue = string | number | bigint | null | Uint8Array;
 
@@ -331,6 +341,65 @@ export const LOCAL_MIGRATIONS: readonly LocalMigration[] = [
 
       CREATE INDEX idx_rider_profiles_user_upload
         ON rider_profiles (user_id, upload_state);
+    `,
+  },
+  {
+    version: 5,
+    name: "social_cache",
+    sql: `
+      CREATE TABLE friends_cache (
+        scope TEXT NOT NULL CHECK (length(scope) > 0),
+        friendship_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        avatar_key TEXT NULL,
+        friends_since TEXT NULL,
+        PRIMARY KEY (scope, user_id)
+      );
+
+      CREATE TABLE friend_requests_cache (
+        scope TEXT NOT NULL CHECK (length(scope) > 0),
+        friendship_id TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('incoming', 'outgoing')),
+        user_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        avatar_key TEXT NULL,
+        created_at TEXT NULL,
+        PRIMARY KEY (scope, friendship_id)
+      );
+
+      CREATE TABLE blocked_users_cache (
+        scope TEXT NOT NULL CHECK (length(scope) > 0),
+        user_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        avatar_key TEXT NULL,
+        blocked_at TEXT NULL,
+        PRIMARY KEY (scope, user_id)
+      );
+
+      CREATE TABLE leaderboard_cache (
+        scope TEXT NOT NULL CHECK (length(scope) > 0),
+        metric TEXT NOT NULL,
+        period TEXT NOT NULL,
+        rank INTEGER NOT NULL CHECK (rank >= 0),
+        user_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        avatar_key TEXT NULL,
+        value REAL NOT NULL,
+        is_self INTEGER NOT NULL CHECK (is_self IN (0, 1)),
+        PRIMARY KEY (scope, metric, period, user_id)
+      );
+
+      CREATE TABLE social_cache_meta (
+        scope TEXT NOT NULL CHECK (length(scope) > 0),
+        cache_key TEXT NOT NULL CHECK (length(cache_key) > 0),
+        fetched_at TEXT NOT NULL,
+        PRIMARY KEY (scope, cache_key)
+      );
     `,
   },
 ];
@@ -753,6 +822,137 @@ function profileFieldsOf(profile: LocalProfile): NormalizedProfileFields {
   };
 }
 
+function cleanSocialText(value: unknown, max: number, field: string): string {
+  if (typeof value !== "string") throw new LocalStoreValidationError(`${field} must be text.`);
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (cleaned.length === 0 || cleaned.length > max) {
+    throw new LocalStoreValidationError(`${field} is invalid.`);
+  }
+  return cleaned;
+}
+
+function optionalSocialText(value: unknown, max: number): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, max) : null;
+}
+
+function optionalIsoText(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim().length === 0) return null;
+  return value.trim();
+}
+
+function normalizeCacheFriend(value: SocialFriend): SocialFriend {
+  return {
+    friendshipId: requireUuid(String(value.friendshipId ?? ""), "friend.friendshipId"),
+    userId: requireUuid(String(value.userId ?? ""), "friend.userId"),
+    handle: cleanSocialText(value.handle, 24, "friend.handle"),
+    displayName: cleanSocialText(value.displayName, 80, "friend.displayName"),
+    avatarKey: optionalSocialText(value.avatarKey, 512),
+    friendsSince: optionalIsoText(value.friendsSince),
+  };
+}
+
+function normalizeCacheRequest(value: SocialRequest): SocialRequest {
+  if (value.direction !== "incoming" && value.direction !== "outgoing") {
+    throw new LocalStoreValidationError("request.direction is invalid.");
+  }
+  return {
+    friendshipId: requireUuid(String(value.friendshipId ?? ""), "request.friendshipId"),
+    direction: value.direction,
+    userId: requireUuid(String(value.userId ?? ""), "request.userId"),
+    handle: cleanSocialText(value.handle, 24, "request.handle"),
+    displayName: cleanSocialText(value.displayName, 80, "request.displayName"),
+    avatarKey: optionalSocialText(value.avatarKey, 512),
+    createdAt: optionalIsoText(value.createdAt),
+  };
+}
+
+function normalizeCacheBlockedUser(value: BlockedUser): BlockedUser {
+  return {
+    userId: requireUuid(String(value.userId ?? ""), "blocked.userId"),
+    handle: cleanSocialText(value.handle, 24, "blocked.handle"),
+    displayName: cleanSocialText(value.displayName, 80, "blocked.displayName"),
+    avatarKey: optionalSocialText(value.avatarKey, 512),
+    blockedAt: optionalIsoText(value.blockedAt),
+  };
+}
+
+function normalizeCacheLeaderboardRow(value: LeaderboardRow): LeaderboardRow {
+  const rank = typeof value.rank === "number" && Number.isFinite(value.rank)
+    ? Math.max(0, Math.floor(value.rank))
+    : NaN;
+  if (!Number.isFinite(rank)) {
+    throw new LocalStoreValidationError("leaderboard.rank must be a number.");
+  }
+  const metricValue =
+    typeof value.value === "number" && Number.isFinite(value.value)
+      ? value.value
+      : NaN;
+  if (!Number.isFinite(metricValue) || metricValue < 0) {
+    throw new LocalStoreValidationError("leaderboard.value must be non-negative.");
+  }
+  return {
+    rank,
+    userId: requireUuid(String(value.userId ?? ""), "leaderboard.userId"),
+    handle: cleanSocialText(value.handle, 24, "leaderboard.handle"),
+    displayName: cleanSocialText(value.displayName, 80, "leaderboard.displayName"),
+    avatarKey: optionalSocialText(value.avatarKey, 512),
+    value: metricValue,
+    isSelf: value.isSelf === true,
+  };
+}
+
+function mapCachedFriendRow(row: Record<string, unknown>): SocialFriend {
+  return {
+    friendshipId: asString(row.friendship_id),
+    userId: asString(row.user_id),
+    handle: asString(row.handle),
+    displayName: asString(row.display_name),
+    avatarKey: asOptionalString(row.avatar_key),
+    friendsSince: asOptionalString(row.friends_since),
+  };
+}
+
+function mapCachedRequestRow(row: Record<string, unknown>): SocialRequest {
+  return {
+    friendshipId: asString(row.friendship_id),
+    direction: row.direction === "outgoing" ? "outgoing" : "incoming",
+    userId: asString(row.user_id),
+    handle: asString(row.handle),
+    displayName: asString(row.display_name),
+    avatarKey: asOptionalString(row.avatar_key),
+    createdAt: asOptionalString(row.created_at),
+  };
+}
+
+function mapCachedBlockedRow(row: Record<string, unknown>): BlockedUser {
+  return {
+    userId: asString(row.user_id),
+    handle: asString(row.handle),
+    displayName: asString(row.display_name),
+    avatarKey: asOptionalString(row.avatar_key),
+    blockedAt: asOptionalString(row.blocked_at),
+  };
+}
+
+function mapCachedLeaderboardRow(row: Record<string, unknown>): LeaderboardRow {
+  return {
+    rank: Math.max(0, Math.round(asNumber(row.rank))),
+    userId: asString(row.user_id),
+    handle: asString(row.handle),
+    displayName: asString(row.display_name),
+    avatarKey: asOptionalString(row.avatar_key),
+    value: Math.max(0, asNumber(row.value)),
+    isSelf: asNumber(row.is_self) === 1,
+  };
+}
+
+function leaderboardCacheKey(metric: LeaderboardMetric, period: LeaderboardPeriod): string {
+  return `leaderboard:${metric}:${period}`;
+}
+
 // Owner scoping for gear mirrors account privacy: signed out only the guest
 // scope (unclaimed, local-origin) is visible; signed in only that account's
 // gear. undefined = unscoped (sync worker / repository tests).
@@ -926,6 +1126,24 @@ export interface ReconcileGearDeletesResult {
 export interface DueProfileUpload {
   profile: LocalProfile;
   attempts: number;
+}
+
+export interface SocialListCacheData {
+  friends: SocialFriend[];
+  incomingRequests: SocialRequest[];
+  outgoingRequests: SocialRequest[];
+  blocked: BlockedUser[];
+}
+
+export interface SocialStateCache extends SocialListCacheData {
+  friendsUpdatedAt: string | null;
+  requestsUpdatedAt: string | null;
+  blockedUpdatedAt: string | null;
+}
+
+export interface LeaderboardCacheData {
+  rows: LeaderboardRow[];
+  fetchedAt: string | null;
 }
 
 export interface RecordProfileUploadFailureInput {
@@ -3156,6 +3374,236 @@ export class LocalActivityStore {
       throw error;
     }
     return result;
+  }
+
+  // ---- Social cache (Step 8: friends, requests, blocks, leaderboards) ------
+
+  private readSocialCacheMeta(scope: string, key: string): string | null {
+    const row = this.db
+      .prepare("SELECT fetched_at FROM social_cache_meta WHERE scope = ? AND cache_key = ?")
+      .get(scope, key);
+    return row ? asOptionalString(row.fetched_at) : null;
+  }
+
+  private writeSocialCacheMeta(scope: string, key: string, fetchedAt: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO social_cache_meta (scope, cache_key, fetched_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(scope, cache_key) DO UPDATE SET fetched_at = excluded.fetched_at`,
+      )
+      .run(scope, key, fetchedAt);
+  }
+
+  getSocialCache(userId: string): SocialStateCache {
+    const scope = requireUuid(userId, "userId");
+    const friends = this.db
+      .prepare(
+        `SELECT friendship_id, user_id, handle, display_name, avatar_key, friends_since
+         FROM friends_cache WHERE scope = ?
+         ORDER BY display_name COLLATE NOCASE ASC, handle COLLATE NOCASE ASC, user_id ASC`,
+      )
+      .all(scope)
+      .map(mapCachedFriendRow);
+    const requests = this.db
+      .prepare(
+        `SELECT friendship_id, direction, user_id, handle, display_name, avatar_key, created_at
+         FROM friend_requests_cache WHERE scope = ?
+         ORDER BY created_at DESC, friendship_id ASC`,
+      )
+      .all(scope)
+      .map(mapCachedRequestRow);
+    const blocked = this.db
+      .prepare(
+        `SELECT user_id, handle, display_name, avatar_key, blocked_at
+         FROM blocked_users_cache WHERE scope = ?
+         ORDER BY blocked_at DESC, handle COLLATE NOCASE ASC, user_id ASC`,
+      )
+      .all(scope)
+      .map(mapCachedBlockedRow);
+    return {
+      friends,
+      incomingRequests: requests.filter((request) => request.direction === "incoming"),
+      outgoingRequests: requests.filter((request) => request.direction === "outgoing"),
+      blocked,
+      friendsUpdatedAt: this.readSocialCacheMeta(scope, "friends"),
+      requestsUpdatedAt: this.readSocialCacheMeta(scope, "requests"),
+      blockedUpdatedAt: this.readSocialCacheMeta(scope, "blocked"),
+    };
+  }
+
+  replaceSocialLists(
+    userId: string,
+    data: SocialListCacheData,
+    fetchedAt: string = this.nowIso(),
+  ): SocialStateCache {
+    const scope = requireUuid(userId, "userId");
+    const friends = data.friends.map(normalizeCacheFriend);
+    const requests = [...data.incomingRequests, ...data.outgoingRequests].map(
+      normalizeCacheRequest,
+    );
+    const blocked = data.blocked.map(normalizeCacheBlockedUser);
+    const uniqueFriends = new Map<string, SocialFriend>();
+    for (const friend of friends) uniqueFriends.set(friend.userId, friend);
+    const uniqueRequests = new Map<string, SocialRequest>();
+    for (const request of requests) uniqueRequests.set(request.friendshipId, request);
+    const uniqueBlocked = new Map<string, BlockedUser>();
+    for (const user of blocked) uniqueBlocked.set(user.userId, user);
+
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM friends_cache WHERE scope = ?").run(scope);
+      this.db.prepare("DELETE FROM friend_requests_cache WHERE scope = ?").run(scope);
+      this.db.prepare("DELETE FROM blocked_users_cache WHERE scope = ?").run(scope);
+      const insertFriend = this.db.prepare(
+        `INSERT INTO friends_cache
+           (scope, friendship_id, user_id, handle, display_name, avatar_key, friends_since)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const friend of uniqueFriends.values()) {
+        insertFriend.run(
+          scope,
+          friend.friendshipId,
+          friend.userId,
+          friend.handle,
+          friend.displayName,
+          friend.avatarKey,
+          friend.friendsSince,
+        );
+      }
+      const insertRequest = this.db.prepare(
+        `INSERT INTO friend_requests_cache
+           (scope, friendship_id, direction, user_id, handle, display_name, avatar_key, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const request of uniqueRequests.values()) {
+        insertRequest.run(
+          scope,
+          request.friendshipId,
+          request.direction,
+          request.userId,
+          request.handle,
+          request.displayName,
+          request.avatarKey,
+          request.createdAt,
+        );
+      }
+      const insertBlocked = this.db.prepare(
+        `INSERT INTO blocked_users_cache
+           (scope, user_id, handle, display_name, avatar_key, blocked_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      );
+      for (const user of uniqueBlocked.values()) {
+        insertBlocked.run(
+          scope,
+          user.userId,
+          user.handle,
+          user.displayName,
+          user.avatarKey,
+          user.blockedAt,
+        );
+      }
+      this.writeSocialCacheMeta(scope, "friends", fetchedAt);
+      this.writeSocialCacheMeta(scope, "requests", fetchedAt);
+      this.writeSocialCacheMeta(scope, "blocked", fetchedAt);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+    return this.getSocialCache(scope);
+  }
+
+  getLeaderboardCache(
+    userId: string,
+    metric: LeaderboardMetric,
+    period: LeaderboardPeriod,
+  ): LeaderboardCacheData {
+    const scope = requireUuid(userId, "userId");
+    if (!isLeaderboardMetric(metric) || !isLeaderboardPeriod(period)) {
+      throw new LocalStoreValidationError("Unsupported leaderboard metric or period.");
+    }
+    const fetchedAt = this.readSocialCacheMeta(scope, leaderboardCacheKey(metric, period));
+    if (fetchedAt === null) return { rows: [], fetchedAt: null };
+    const rows = this.db
+      .prepare(
+        `SELECT rank, user_id, handle, display_name, avatar_key, value, is_self
+         FROM leaderboard_cache
+         WHERE scope = ? AND metric = ? AND period = ?
+         ORDER BY rank ASC, handle COLLATE NOCASE ASC, user_id ASC`,
+      )
+      .all(scope, metric, period)
+      .map(mapCachedLeaderboardRow);
+    return { rows, fetchedAt };
+  }
+
+  replaceLeaderboardCache(
+    userId: string,
+    metric: LeaderboardMetric,
+    period: LeaderboardPeriod,
+    rows: LeaderboardRow[],
+    fetchedAt: string = this.nowIso(),
+  ): LeaderboardCacheData {
+    const scope = requireUuid(userId, "userId");
+    if (!isLeaderboardMetric(metric) || !isLeaderboardPeriod(period)) {
+      throw new LocalStoreValidationError("Unsupported leaderboard metric or period.");
+    }
+    const normalized = new Map<string, LeaderboardRow>();
+    for (const row of rows) {
+      const clean = normalizeCacheLeaderboardRow(row);
+      normalized.set(clean.userId, clean);
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare("DELETE FROM leaderboard_cache WHERE scope = ? AND metric = ? AND period = ?")
+        .run(scope, metric, period);
+      const insert = this.db.prepare(
+        `INSERT INTO leaderboard_cache
+           (scope, metric, period, rank, user_id, handle, display_name, avatar_key, value, is_self)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const row of normalized.values()) {
+        insert.run(
+          scope,
+          metric,
+          period,
+          row.rank,
+          row.userId,
+          row.handle,
+          row.displayName,
+          row.avatarKey,
+          row.value,
+          row.isSelf ? 1 : 0,
+        );
+      }
+      this.writeSocialCacheMeta(scope, leaderboardCacheKey(metric, period), fetchedAt);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+    return this.getLeaderboardCache(scope, metric, period);
+  }
+
+  invalidateLeaderboards(userId: string): number {
+    const scope = requireUuid(userId, "userId");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const rows = this.db
+        .prepare("DELETE FROM leaderboard_cache WHERE scope = ?")
+        .run(scope);
+      const meta = this.db
+        .prepare(
+          "DELETE FROM social_cache_meta WHERE scope = ? AND cache_key LIKE 'leaderboard:%'",
+        )
+        .run(scope);
+      this.db.exec("COMMIT");
+      return rows.changes + meta.changes;
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
   }
 
   private rollbackQuietly(): void {

@@ -69,8 +69,11 @@ handcrafted routes.
   automatically and show up on your other computers, with sync status lines and **Sync
   now** in History, Gear, Appearance, Rider and Account; anything that couldn't upload
   retries on its own, and guest rides, gear and rider edits are claimed the next time
-  you sign in. Everything works fully offline without an account, and friends are
-  coming in a later update.
+  you sign in. Everything works fully offline without an account. The fifth Home card
+  opens **Friends**: send and answer friend requests, manage friends and blocked riders,
+  follow a **friends-only leaderboard** for distance, time, climbing, training load or
+  rides across weekly, monthly and all-time periods, and control your **privacy**
+  (default visibility, leaderboard participation and block/unblock).
 
 ## Quick start
 
@@ -112,6 +115,19 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-27
 
+- **Friends, leaderboards & privacy** — Home's fifth card opens a dedicated **Friends**
+  screen with **Friends**, **Leaderboards** and **Privacy** tabs. Add friends by their
+  `@handle` (case-insensitive; clear inline and server-side errors), accept or decline
+  incoming requests, cancel sent ones, remove friends, block with a confirmation step
+  and unblock from the blocked list. **Leaderboards** are friends-only and unit-aware —
+  compare **Distance**, **Time**, **Elevation**, **Training load** or **Rides** for
+  **Weekly**, **Monthly** or **All-time**, with your own row highlighted; private
+  profiles, private rides and riders who opted out are excluded server-side. **Privacy**
+  sets your default profile/ride visibility (Friends, Private or Public) and leaderboard
+  opt-out, saves through your synced profile, and shows what is shared; changes apply
+  immediately to your leaderboards. Everything is account-scoped: signing out or
+  switching accounts on a shared computer hides the previous rider's friends and
+  leaderboards, and signed-out mode explains what needs an account.
 - **Rider profile sync + Appearance** — your **Rider** details (name, weight, FTP, units,
   default visibility and leaderboard participation) and a new **Appearance** tab now
   save locally for guests and sync to your account when signed in. Appearance lets you
@@ -121,7 +137,7 @@ See [`LICENSE`](LICENSE) for license details.
   and trail cards. Guest rider edits are claimed on your next sign-in, cross-device
   changes hydrate automatically with last-write-wins merge and retry/backoff, and
   signing out restores your device's guest profile without exposing another account's
-  data. Friends/leaderboards UI is next.
+  data. Strava upload is next.
 - **Bike Locker Gear** — your locker now has a **Gear** tab for bikes, shoes, trainers
   and other gear: add or edit with kind, brand/model, colour swatches and a hex colour,
   mark one **Default** gear, retire/reactivate items, delete with inline confirmation
@@ -131,8 +147,7 @@ See [`LICENSE`](LICENSE) for license details.
   with your guest rides on your next sign-in; while signed in, gear syncs with your
   account alongside rides — uploads, cross-device download/merge, default switches,
   deletes, guest claim and mileage snapshots — with a sync strip and **Sync now** in
-  Gear, account isolation, and automatic retry on connection blips. Friends are still
-  to come.
+  Gear, account isolation, and automatic retry on connection blips.
 - **Linux and Windows window controls** — the desktop app now draws its own compact
   **CafeRide** titlebar on Linux and Windows with Minimize, Maximize/Restore and Close
   controls, a draggable bar and double-click-to-maximize, while macOS keeps its native

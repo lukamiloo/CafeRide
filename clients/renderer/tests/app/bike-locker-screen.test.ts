@@ -154,30 +154,31 @@ describe("Bike Locker shell screen", () => {
   });
 });
 
-describe("Home entry + five-card-ready grid", () => {
-  it("orders Home cards as Free Ride, Workouts, Bike Locker then Settings", () => {
+describe("Home entry + five-card grid", () => {
+  it("orders Home cards as Free Ride, Workouts, Bike Locker, Settings then Friends", () => {
     const screens = [...homeTs.matchAll(/class="home-card[^"]*"[^>]*data-screen="([^"]+)"/g)].map(
       (match) => match[1],
     );
-    expect(screens).toEqual(["ride", "workouts", "bike-locker", "settings"]);
+    expect(screens).toEqual(["ride", "workouts", "bike-locker", "settings", "friends"]);
     expect(homeTs).toContain("<span class=\"card-title\">Bike Locker</span>");
     expect(homeTs).toContain("Rider, gear &amp; ride history");
     expect(homeTs).toContain("BIKE_LOCKER_ICON");
-    // Settings stays a normal card in row 2 column 1; no placeholder Friends card.
-    expect(homeTs).not.toContain("Friends");
+    expect(homeTs).toContain("<span class=\"card-title\">Friends</span>");
+    expect(homeTs).toContain("Friends &amp; leaderboards");
     expect(homeTs).not.toContain("home-card--wide");
   });
 
-  it("keeps a 3-column grid where Settings sits cleanly in column 1 and Friends can fill column 2", () => {
+  it("keeps a 3-column grid where Settings sits in column 1 and Friends fills column 2", () => {
     const cards = ruleBody(homeCss, ".home-cards {");
     expect(cards).toMatch(/grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
     expect(homeCss).not.toMatch(/grid-column:\s*(span|1\s*\/)/);
     expect(homeCss).not.toMatch(/home-card--wide/);
-    // Four distinct card tints so the second-row Settings card keeps its blue identity.
+    // Five distinct card tints so Settings keeps blue and Friends is lavender.
     expect(homeCss).toContain(".home-card:nth-child(1) { --card-tint: var(--amber); }");
     expect(homeCss).toContain(".home-card:nth-child(2) { --card-tint: var(--accent); }");
     expect(homeCss).toContain(".home-card:nth-child(3) { --card-tint: var(--danger); }");
     expect(homeCss).toContain(".home-card:nth-child(4) { --card-tint: #8fb6ff; }");
+    expect(homeCss).toContain(".home-card:nth-child(5) { --card-tint: #c4a3ff; }");
     // Existing mobile stacking still collapses to a single column.
     const mobile = atRuleBody(homeCss, "@media (max-width: 760px)");
     expect(mobile).toContain(".home-cards { grid-template-columns: 1fr;");
@@ -474,8 +475,9 @@ describe("Account tab + auth bridge contract", () => {
     expect(accountViewTs).toContain("Your account");
     expect(accountViewTs).toContain("Signed in");
     expect(accountViewTs).toContain("Sign out");
-    expect(accountViewTs).toContain("Ride history, gear, rider profile and appearance sync to your account while you're signed in.");
-    expect(accountViewTs).toContain("Sign in to back up your rides, gear, rider profile and appearance to your account.");
+    expect(accountViewTs).toContain("Ride history, gear, rider profile, appearance and privacy sync to your account while you're signed in. Manage friends, leaderboards and blocked riders in Friends.");
+    expect(accountViewTs).toContain("Sign in to back up your rides, gear, rider profile, appearance and privacy to your account and join friends leaderboards.");
+    expect(accountViewTs).toContain("data-account-visibility");
     expect(accountViewTs).toContain('data-account-sync-status');
     expect(accountViewTs).toContain('data-account-sync-detail');
     expect(accountViewTs).toContain('data-account-action="sync-now"');
@@ -603,7 +605,7 @@ describe("Gear tab + local gear bridge contract", () => {
     expect(preloadTs).toContain('const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";');
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SAVE, input)");
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SET_DEFAULT, id)");
-    expect(preloadTs).toContain("gear,\n  profile,\n};");
+    expect(preloadTs).toContain("gear,\n  profile,\n  social,\n};");
     expect(hudContractTs).toContain("gear: CaferideGearBridge;");
     expect(gearBridgeTs).toContain("window.caferide?.gear ?? null");
     expect(gearViewTs).not.toMatch(/@supabase|safeStorage|ipcRenderer|refresh_token|access_token|service_role/i);

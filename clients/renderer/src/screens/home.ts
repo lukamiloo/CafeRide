@@ -101,6 +101,15 @@ const ICON_GEAR = `
     <rect x="6" y="6" width="4" height="4" fill="#101624"/>
     <rect x="7" y="7" width="2" height="2" fill="currentColor"/>
   </svg>`;
+const ICON_FRIENDS = `
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <rect x="1" y="4" width="5" height="4" fill="currentColor"/>
+    <rect x="2" y="8" width="3" height="4" fill="currentColor" opacity=".7"/>
+    <rect x="10" y="4" width="5" height="4" fill="currentColor"/>
+    <rect x="11" y="8" width="3" height="4" fill="currentColor" opacity=".7"/>
+    <rect x="2" y="3" width="3" height="1" fill="#f6c85f"/>
+    <rect x="11" y="3" width="3" height="1" fill="#4fd1c5"/>
+  </svg>`;
 
 export class HomeScreen {
   readonly el: HTMLElement;
@@ -164,6 +173,14 @@ export class HomeScreen {
           <span class="card-copy">
             <span class="card-title">Settings</span>
             <span class="card-sub">Rider, ride &amp; sensors</span>
+          </span>
+          <span class="card-arrow" aria-hidden="true">→</span>
+        </button>
+        <button class="home-card" type="button" data-screen="friends">
+          <span class="card-icon">${ICON_FRIENDS}</span>
+          <span class="card-copy">
+            <span class="card-title">Friends</span>
+            <span class="card-sub">Friends &amp; leaderboards</span>
           </span>
           <span class="card-arrow" aria-hidden="true">→</span>
         </button>
