@@ -240,7 +240,11 @@ describe("Strava core: encryption, mapper and provider abstraction", () => {
       decryptProviderToken(ciphertext, "another-encryption-key-at-least-16"),
     ).resolves.toBeNull();
     await expect(decryptProviderToken("v1.a.b", CONFIG.encryptionKey)).resolves.toBeNull();
-    await expect(decryptProviderToken(ciphertext.replace(/.$/, "x"), CONFIG.encryptionKey)).resolves.toBeNull();
+    const [version, iv, body] = ciphertext.split(".");
+    const tamperedBody = `${body!.startsWith("A") ? "B" : "A"}${body!.slice(1)}`;
+    await expect(
+      decryptProviderToken(`${version}.${iv}.${tamperedBody}`, CONFIG.encryptionKey),
+    ).resolves.toBeNull();
     await expect(encryptProviderToken("token", "short")).rejects.toThrow();
   });
 
