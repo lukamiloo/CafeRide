@@ -33,6 +33,11 @@ import type {
   SocialChannel,
 } from "./social-contract";
 import type {
+  CaferideStravaBridge,
+  StravaChannel,
+  StravaState,
+} from "./strava-contract";
+import type {
   CaferideSyncBridge,
   SyncChannel,
   SyncStatus,
@@ -84,6 +89,14 @@ const CH_SOCIAL_REMOVE_FRIEND: SocialChannel = "social:remove-friend";
 const CH_SOCIAL_BLOCK_USER: SocialChannel = "social:block-user";
 const CH_SOCIAL_UNBLOCK_USER: SocialChannel = "social:unblock-user";
 const CH_SOCIAL_CHANGED: SocialChannel = "social:changed";
+const CH_STRAVA_GET_STATE: StravaChannel = "strava:get-state";
+const CH_STRAVA_REFRESH: StravaChannel = "strava:refresh";
+const CH_STRAVA_CONNECT: StravaChannel = "strava:connect";
+const CH_STRAVA_CANCEL_CONNECT: StravaChannel = "strava:cancel-connect";
+const CH_STRAVA_DISCONNECT: StravaChannel = "strava:disconnect";
+const CH_STRAVA_UPLOAD: StravaChannel = "strava:upload";
+const CH_STRAVA_RETRY: StravaChannel = "strava:retry";
+const CH_STRAVA_CHANGED: StravaChannel = "strava:changed";
 const CH_WINDOW_MINIMIZE: WindowChannel = "window:minimize";
 const CH_WINDOW_TOGGLE_MAXIMIZE: WindowChannel = "window:toggle-maximize";
 const CH_WINDOW_CLOSE: WindowChannel = "window:close";
@@ -142,6 +155,28 @@ const social: CaferideSocialBridge = {
     ipcRenderer.on(CH_SOCIAL_CHANGED, listener);
     return () => {
       ipcRenderer.removeListener(CH_SOCIAL_CHANGED, listener);
+    };
+  },
+};
+
+// Strava upload: projected connection/upload state and narrow actions only.
+// OAuth code exchange, tokens, encryption keys and the Strava client secret
+// stay in server-side Edge Functions; the renderer never sees them.
+const strava: CaferideStravaBridge = {
+  getState: () => ipcRenderer.invoke(CH_STRAVA_GET_STATE),
+  refresh: () => ipcRenderer.invoke(CH_STRAVA_REFRESH),
+  connect: () => ipcRenderer.invoke(CH_STRAVA_CONNECT),
+  cancelConnect: () => ipcRenderer.invoke(CH_STRAVA_CANCEL_CONNECT),
+  disconnect: () => ipcRenderer.invoke(CH_STRAVA_DISCONNECT),
+  upload: (activityId) => ipcRenderer.invoke(CH_STRAVA_UPLOAD, activityId),
+  retry: (activityId) => ipcRenderer.invoke(CH_STRAVA_RETRY, activityId),
+  onChange: (callback: (state: StravaState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, state: StravaState): void => {
+      if (state && typeof state === "object") callback(state);
+    };
+    ipcRenderer.on(CH_STRAVA_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_STRAVA_CHANGED, listener);
     };
   },
 };
@@ -221,6 +256,7 @@ const bridge: CaferideBridge = {
   gear,
   profile,
   social,
+  strava,
 };
 
 contextBridge.exposeInMainWorld("caferide", bridge);

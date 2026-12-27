@@ -25,6 +25,8 @@ import { ProfileService } from "./profile-service";
 import { registerProfileIpc } from "./profile-runtime";
 import { SOCIAL_CHANNELS, type SocialChangeEvent } from "./social-contract";
 import { registerSocialIpc, type SocialRuntime } from "./social-runtime";
+import { STRAVA_CHANNELS, type StravaState } from "./strava-contract";
+import { registerStravaIpc, type StravaRuntime } from "./strava-runtime";
 import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
 import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
 import {
@@ -175,6 +177,7 @@ function registerActivityIpc(
 const unregisterIpcHandlers = registerIpcHandlers();
 let syncRuntime: SyncRuntime | null = null;
 let socialRuntime: SocialRuntime | null = null;
+let stravaRuntime: StravaRuntime | null = null;
 const unregisterActivityIpc = registerActivityIpc(activityService, {
   onRecorded: () => syncRuntime?.notifyActivityRecorded(),
 });
@@ -219,6 +222,11 @@ function broadcastSocialChange(event: SocialChangeEvent): void {
     if (!win.isDestroyed()) win.webContents.send(SOCIAL_CHANNELS.changed, event);
   }
 }
+function broadcastStravaState(state: StravaState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(STRAVA_CHANNELS.changed, state);
+  }
+}
 // Keep the auth/Account projection aligned with the synced profile row without
 // changing auth session state or triggering another profile sync pass.
 function syncAuthProfileProjection(): void {
@@ -238,6 +246,7 @@ const authRuntime = registerAuthIpc({
     // scope, start/stop timers) before the window hears about the new state.
     syncRuntime?.handleAuthState(state);
     socialRuntime?.handleAuthState(state);
+    stravaRuntime?.handleAuthState(state);
     broadcastAuthState(state);
   },
 });
@@ -266,6 +275,14 @@ syncRuntime = registerSyncIpc({
 socialRuntime = registerSocialIpc({
   authService: authRuntime.service,
   onChange: broadcastSocialChange,
+});
+// Optional Strava upload: connection metadata + local upload states are
+// projected over IPC; OAuth token exchange, refresh and Strava calls stay in
+// server-side Edge Functions (no tokens/service keys in Electron).
+stravaRuntime = registerStravaIpc({
+  authService: authRuntime.service,
+  syncNow: () => syncRuntime?.syncNow() ?? Promise.resolve(),
+  onChange: broadcastStravaState,
 });
 
 function buildApplicationMenu(): void {
@@ -371,6 +388,8 @@ app.on("before-quit", () => {
   syncRuntime = null;
   socialRuntime?.dispose();
   socialRuntime = null;
+  stravaRuntime?.dispose();
+  stravaRuntime = null;
   authRuntime.dispose();
   hudSession.dispose();
 });

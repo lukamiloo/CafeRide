@@ -51,6 +51,7 @@ import {
   type SocialFriend,
   type SocialRequest,
 } from "./social-contract";
+import type { StravaUploadState } from "./strava-contract";
 
 type SqliteValue = string | number | bigint | null | Uint8Array;
 
@@ -400,6 +401,32 @@ export const LOCAL_MIGRATIONS: readonly LocalMigration[] = [
         fetched_at TEXT NOT NULL,
         PRIMARY KEY (scope, cache_key)
       );
+    `,
+  },
+  {
+    version: 6,
+    name: "external_uploads",
+    sql: `
+      CREATE TABLE external_uploads (
+        user_id TEXT NOT NULL CHECK (length(user_id) > 0),
+        activity_id TEXT NOT NULL REFERENCES activities (id) ON DELETE CASCADE,
+        provider TEXT NOT NULL DEFAULT 'strava' CHECK (length(trim(provider)) > 0),
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK (status IN ('pending', 'uploaded', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        next_attempt_at TEXT NULL,
+        last_error TEXT NULL,
+        external_activity_id TEXT NULL,
+        uploaded_at TEXT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, activity_id, provider)
+      );
+
+      CREATE INDEX idx_external_uploads_user_status
+        ON external_uploads (user_id, status);
+      CREATE INDEX idx_external_uploads_due
+        ON external_uploads (status, next_attempt_at);
     `,
   },
 ];
@@ -1154,6 +1181,99 @@ export interface RecordProfileUploadFailureInput {
   lastError: string;
   failed: boolean;
   nowIso?: string;
+}
+
+export type ExternalUploadProvider = "strava";
+
+export interface ExternalUploadRecord {
+  userId: string;
+  activityId: string;
+  provider: ExternalUploadProvider;
+  status: StravaUploadState;
+  attempts: number;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+  externalActivityId: string | null;
+  uploadedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExternalUploadResult {
+  record: ExternalUploadRecord;
+  created: boolean;
+  alreadyUploaded: boolean;
+}
+
+export interface ExternalUploadFailureInput {
+  provider?: ExternalUploadProvider;
+  activityId: string;
+  userId: string;
+  errorTag: string | null;
+  nextAttemptAt: string | null;
+  failed: boolean;
+  nowIso?: string;
+}
+
+export interface ExternalUploadCompleteInput {
+  provider?: ExternalUploadProvider;
+  activityId: string;
+  userId: string;
+  externalActivityId: string;
+  uploadedAt?: string;
+  nowIso?: string;
+}
+
+export interface CloudExternalUploadLink {
+  activityId: string;
+  status: StravaUploadState;
+  externalActivityId: string | null;
+  uploadedAt: string | null;
+  lastError: string | null;
+  updatedAt: string | null;
+}
+
+export interface NextPendingExternalUpload {
+  pending: number;
+  immediate: boolean;
+  earliest: string | null;
+}
+
+function normalizeUploadProvider(value: unknown): ExternalUploadProvider {
+  if (value === undefined || value === null || value === "strava") return "strava";
+  throw new LocalStoreValidationError("provider must be strava.");
+}
+
+function cleanUploadTag(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const tag = value.trim().toLowerCase().replace(/[^a-z_]+/g, "_").replace(/^_+|_+$/g, "");
+  return tag.length > 0 ? tag.slice(0, 40) : null;
+}
+
+function normalizeOptionalIso(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim().length === 0) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+function asUploadStatus(value: unknown): StravaUploadState {
+  return value === "uploaded" || value === "failed" ? value : "pending";
+}
+
+function mapExternalUploadRow(row: Record<string, unknown>): ExternalUploadRecord {
+  return {
+    userId: asString(row.user_id),
+    activityId: asString(row.activity_id),
+    provider: "strava",
+    status: asUploadStatus(row.status),
+    attempts: Math.max(0, Math.round(asNumber(row.attempts))),
+    nextAttemptAt: asOptionalString(row.next_attempt_at),
+    lastError: asOptionalString(row.last_error),
+    externalActivityId: asOptionalString(row.external_activity_id),
+    uploadedAt: asOptionalString(row.uploaded_at),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
 }
 
 export class LocalActivityStore {
@@ -3374,6 +3494,430 @@ export class LocalActivityStore {
       throw error;
     }
     return result;
+  }
+
+  // ---- External uploads (Step 9: Strava upload queue/status) ---------------
+
+  private selectExternalUpload(
+    provider: ExternalUploadProvider,
+    activityId: string,
+    userId: string,
+  ): ExternalUploadRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT user_id, activity_id, provider, status, attempts, next_attempt_at,
+                last_error, external_activity_id, uploaded_at, created_at, updated_at
+         FROM external_uploads
+         WHERE provider = ? AND activity_id = ? AND user_id = ?`,
+      )
+      .get(provider, activityId, userId);
+    return row ? mapExternalUploadRow(row) : null;
+  }
+
+  private requireOwnedLiveActivity(activityId: string, userId: string): void {
+    const activity = this.db
+      .prepare("SELECT user_id, deleted_at FROM activities WHERE id = ?")
+      .get(activityId);
+    const deletedAt = activity?.deleted_at;
+    if (
+      !activity ||
+      (deletedAt !== null && deletedAt !== undefined) ||
+      asOptionalString(activity.user_id) !== userId
+    ) {
+      throw new LocalStoreNotFoundError("Activity was not found for this account.");
+    }
+  }
+
+  getExternalUpload(
+    provider: ExternalUploadProvider,
+    activityId: string,
+    userId: string,
+  ): ExternalUploadRecord | null {
+    const normalizedProvider = normalizeUploadProvider(provider);
+    const id = requireUuid(activityId, "activityId");
+    const owner = requireUuid(userId, "userId");
+    return this.selectExternalUpload(normalizedProvider, id, owner);
+  }
+
+  listExternalUploads(
+    provider: ExternalUploadProvider,
+    userId: string,
+    limit = 500,
+  ): ExternalUploadRecord[] {
+    const normalizedProvider = normalizeUploadProvider(provider);
+    const owner = requireUuid(userId, "userId");
+    const bounded = Math.max(1, Math.min(1000, Math.floor(Number.isFinite(limit) ? limit : 500)));
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, activity_id, provider, status, attempts, next_attempt_at,
+                last_error, external_activity_id, uploaded_at, created_at, updated_at
+         FROM external_uploads
+         WHERE provider = ? AND user_id = ?
+         ORDER BY updated_at DESC, activity_id ASC
+         LIMIT ?`,
+      )
+      .all(normalizedProvider, owner, bounded);
+    return rows.map(mapExternalUploadRow);
+  }
+
+  // Records a user's explicit upload intent for one owned local activity.
+  // Idempotent per (provider, activity UUID): an already-uploaded row is
+  // returned untouched, a failed row is revived, and a pending row is made
+  // due immediately. Never creates a second row for the same activity.
+  upsertExternalUploadIntent(input: {
+    provider?: ExternalUploadProvider;
+    activityId: string;
+    userId: string;
+    nowIso?: string;
+  }): ExternalUploadResult {
+    const provider = normalizeUploadProvider(input.provider);
+    const activityId = requireUuid(input.activityId, "activityId");
+    const owner = requireUuid(input.userId, "userId");
+    const now = input.nowIso ?? this.nowIso();
+    this.requireOwnedLiveActivity(activityId, owner);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.selectExternalUpload(provider, activityId, owner);
+      if (!existing) {
+        this.db
+          .prepare(
+            `INSERT INTO external_uploads
+              (user_id, activity_id, provider, status, attempts, next_attempt_at,
+               last_error, external_activity_id, uploaded_at, created_at, updated_at)
+             VALUES (?, ?, ?, 'pending', 0, ?, NULL, NULL, NULL, ?, ?)`,
+          )
+          .run(owner, activityId, provider, now, now, now);
+        const record = this.selectExternalUpload(provider, activityId, owner);
+        this.db.exec("COMMIT");
+        if (!record) throw new Error("External upload intent could not be read back.");
+        return { record, created: true, alreadyUploaded: false };
+      }
+      if (existing.status === "uploaded") {
+        this.db.exec("COMMIT");
+        return { record: existing, created: false, alreadyUploaded: true };
+      }
+      if (existing.status === "failed") {
+        this.db
+          .prepare(
+            `UPDATE external_uploads
+             SET status = 'pending', attempts = 0, next_attempt_at = ?, last_error = NULL,
+                 updated_at = ?
+             WHERE provider = ? AND activity_id = ? AND user_id = ?`,
+          )
+          .run(now, now, provider, activityId, owner);
+      } else {
+        this.db
+          .prepare(
+            `UPDATE external_uploads
+             SET next_attempt_at = ?, last_error = NULL, updated_at = ?
+             WHERE provider = ? AND activity_id = ? AND user_id = ?`,
+          )
+          .run(now, now, provider, activityId, owner);
+      }
+      const record = this.selectExternalUpload(provider, activityId, owner);
+      this.db.exec("COMMIT");
+      if (!record) throw new Error("External upload intent could not be read back.");
+      return { record, created: false, alreadyUploaded: false };
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  listDueExternalUploads(
+    provider: ExternalUploadProvider,
+    userId: string,
+    nowIso: string,
+    limit: number,
+  ): ExternalUploadRecord[] {
+    const normalizedProvider = normalizeUploadProvider(provider);
+    const owner = requireUuid(userId, "userId");
+    const now = normalizeOptionalIso(nowIso);
+    if (!now) throw new LocalStoreValidationError("nowIso must be an ISO timestamp.");
+    const bounded = Math.max(1, Math.min(100, Math.floor(Number.isFinite(limit) ? limit : 20)));
+    const rows = this.db
+      .prepare(
+        `SELECT user_id, activity_id, provider, status, attempts, next_attempt_at,
+                last_error, external_activity_id, uploaded_at, created_at, updated_at
+         FROM external_uploads
+         WHERE provider = ? AND user_id = ? AND status = 'pending'
+           AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+         ORDER BY (next_attempt_at IS NULL) DESC, next_attempt_at ASC,
+                  updated_at ASC, activity_id ASC
+         LIMIT ?`,
+      )
+      .all(normalizedProvider, owner, now, bounded);
+    return rows.map(mapExternalUploadRow);
+  }
+
+  nextPendingExternalUpload(
+    provider: ExternalUploadProvider,
+    userId: string,
+  ): NextPendingExternalUpload {
+    const normalizedProvider = normalizeUploadProvider(provider);
+    const owner = requireUuid(userId, "userId");
+    const rows = this.db
+      .prepare(
+        `SELECT next_attempt_at FROM external_uploads
+         WHERE provider = ? AND user_id = ? AND status = 'pending'`,
+      )
+      .all(normalizedProvider, owner);
+    const pending = rows.length;
+    let immediate = false;
+    const times: string[] = [];
+    for (const row of rows) {
+      const value = asOptionalString(row.next_attempt_at);
+      if (value === null) {
+        immediate = true;
+      } else {
+        const iso = normalizeOptionalIso(value);
+        if (iso) times.push(iso);
+        else immediate = true;
+      }
+    }
+    times.sort();
+    return { pending, immediate, earliest: immediate ? null : (times[0] ?? null) };
+  }
+
+  recordExternalUploadFailure(input: ExternalUploadFailureInput): ExternalUploadRecord | null {
+    const provider = normalizeUploadProvider(input.provider);
+    const activityId = requireUuid(input.activityId, "activityId");
+    const owner = requireUuid(input.userId, "userId");
+    const now = input.nowIso ?? this.nowIso();
+    const nextAttemptAt = input.failed ? null : normalizeOptionalIso(input.nextAttemptAt);
+    const tag = cleanUploadTag(input.errorTag);
+    this.db
+      .prepare(
+        `UPDATE external_uploads
+         SET attempts = attempts + 1, status = ?, next_attempt_at = ?, last_error = ?,
+             updated_at = ?
+         WHERE provider = ? AND activity_id = ? AND user_id = ? AND status <> 'uploaded'`,
+      )
+      .run(
+        input.failed ? "failed" : "pending",
+        nextAttemptAt,
+        tag,
+        now,
+        provider,
+        activityId,
+        owner,
+      );
+    return this.selectExternalUpload(provider, activityId, owner);
+  }
+
+  completeExternalUpload(input: ExternalUploadCompleteInput): ExternalUploadRecord {
+    const provider = normalizeUploadProvider(input.provider);
+    const activityId = requireUuid(input.activityId, "activityId");
+    const owner = requireUuid(input.userId, "userId");
+    const externalId = input.externalActivityId.trim();
+    if (externalId.length === 0 || externalId.length > 128) {
+      throw new LocalStoreValidationError("externalActivityId must be 1–128 characters.");
+    }
+    const now = input.nowIso ?? this.nowIso();
+    const uploadedAt = normalizeOptionalIso(input.uploadedAt) ?? now;
+    const result = this.db
+      .prepare(
+        `UPDATE external_uploads
+         SET status = 'uploaded', attempts = attempts + 1, next_attempt_at = NULL,
+             last_error = NULL, external_activity_id = ?, uploaded_at = ?, updated_at = ?
+         WHERE provider = ? AND activity_id = ? AND user_id = ?`,
+      )
+      .run(externalId, uploadedAt, now, provider, activityId, owner);
+    const record = this.selectExternalUpload(provider, activityId, owner);
+    if (result.changes === 0 || !record) {
+      throw new LocalStoreNotFoundError("External upload record was not found.");
+    }
+    return record;
+  }
+
+  // Manual retry: revives failed rows (reset attempts/backoff) and makes all
+  // pending rows due immediately for the signed-in owner.
+  reviveExternalUploads(
+    provider: ExternalUploadProvider,
+    userId: string,
+    nowIso?: string,
+  ): number {
+    const normalizedProvider = normalizeUploadProvider(provider);
+    const owner = requireUuid(userId, "userId");
+    const now = nowIso ?? this.nowIso();
+    let changed = 0;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const cleared = this.db
+        .prepare(
+          `UPDATE external_uploads
+           SET next_attempt_at = ?, updated_at = ?
+           WHERE provider = ? AND user_id = ? AND status = 'pending'`,
+        )
+        .run(now, now, normalizedProvider, owner);
+      const revived = this.db
+        .prepare(
+          `UPDATE external_uploads
+           SET status = 'pending', attempts = 0, next_attempt_at = ?, last_error = NULL,
+               updated_at = ?
+           WHERE provider = ? AND user_id = ? AND status = 'failed'`,
+        )
+        .run(now, now, normalizedProvider, owner);
+      changed = revived.changes + cleared.changes;
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+    return changed;
+  }
+
+  // Disconnect stops uploads: pending rows become failed with a short
+  // "disconnected" tag rather than pretending they uploaded.
+  cancelPendingExternalUploads(
+    provider: ExternalUploadProvider,
+    userId: string,
+    nowIso?: string,
+    reason = "disconnected",
+  ): number {
+    const normalizedProvider = normalizeUploadProvider(provider);
+    const owner = requireUuid(userId, "userId");
+    const now = nowIso ?? this.nowIso();
+    const tag = cleanUploadTag(reason) ?? "disconnected";
+    const result = this.db
+      .prepare(
+        `UPDATE external_uploads
+         SET status = 'failed', next_attempt_at = NULL, last_error = ?, updated_at = ?
+         WHERE provider = ? AND user_id = ? AND status = 'pending'`,
+      )
+      .run(tag, now, normalizedProvider, owner);
+    return result.changes;
+  }
+
+  // Reconciles owner-readable cloud external_activity_links into local status.
+  // Only links for locally known, owned, live activities are applied; updated
+  // or uploaded cloud records win over stale pending/failed local rows.
+  reconcileExternalUploads(
+    provider: ExternalUploadProvider,
+    userId: string,
+    links: readonly CloudExternalUploadLink[],
+    nowIso?: string,
+  ): number {
+    const normalizedProvider = normalizeUploadProvider(provider);
+    const owner = requireUuid(userId, "userId");
+    const now = nowIso ?? this.nowIso();
+    if (links.length === 0) return 0;
+    let applied = 0;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const link of links) {
+        const activityId = normalizeUuid(link.activityId);
+        if (!activityId) continue;
+        const activity = this.db
+          .prepare("SELECT user_id, deleted_at FROM activities WHERE id = ?")
+          .get(activityId);
+        const deletedAt = activity?.deleted_at;
+        if (
+          !activity ||
+          (deletedAt !== null && deletedAt !== undefined) ||
+          asOptionalString(activity.user_id) !== owner
+        ) {
+          continue;
+        }
+        const existing = this.selectExternalUpload(normalizedProvider, activityId, owner);
+        const timestamp = normalizeOptionalIso(link.updatedAt) ?? now;
+        const status = link.status;
+        if (status === "uploaded") {
+          const externalId =
+            typeof link.externalActivityId === "string"
+              ? link.externalActivityId.trim().slice(0, 128)
+              : "";
+          if (externalId.length === 0) continue;
+          const uploadedAt = normalizeOptionalIso(link.uploadedAt) ?? timestamp;
+          if (existing) {
+            if (
+              existing.status === "uploaded" &&
+              existing.externalActivityId === externalId &&
+              existing.uploadedAt === uploadedAt
+            ) {
+              continue;
+            }
+            this.db
+              .prepare(
+                `UPDATE external_uploads
+                 SET status = 'uploaded', next_attempt_at = NULL, last_error = NULL,
+                     external_activity_id = ?, uploaded_at = ?, updated_at = ?
+                 WHERE provider = ? AND activity_id = ? AND user_id = ?`,
+              )
+              .run(externalId, uploadedAt, timestamp, normalizedProvider, activityId, owner);
+          } else {
+            this.db
+              .prepare(
+                `INSERT INTO external_uploads
+                  (user_id, activity_id, provider, status, attempts, next_attempt_at,
+                   last_error, external_activity_id, uploaded_at, created_at, updated_at)
+                 VALUES (?, ?, ?, 'uploaded', 1, NULL, NULL, ?, ?, ?, ?)`,
+              )
+              .run(owner, activityId, normalizedProvider, externalId, uploadedAt, timestamp, timestamp);
+          }
+          applied += 1;
+          continue;
+        }
+        if (existing?.status === "uploaded") continue;
+        const tag = cleanUploadTag(link.lastError);
+        if (status === "failed") {
+          if (existing) {
+            this.db
+              .prepare(
+                `UPDATE external_uploads
+                 SET status = 'failed', next_attempt_at = NULL, last_error = ?,
+                     external_activity_id = COALESCE(?, external_activity_id), updated_at = ?
+                 WHERE provider = ? AND activity_id = ? AND user_id = ?`,
+              )
+              .run(tag ?? existing.lastError ?? "unknown", link.externalActivityId, timestamp, normalizedProvider, activityId, owner);
+          } else {
+            this.db
+              .prepare(
+                `INSERT INTO external_uploads
+                  (user_id, activity_id, provider, status, attempts, next_attempt_at,
+                   last_error, external_activity_id, uploaded_at, created_at, updated_at)
+                 VALUES (?, ?, ?, 'failed', 0, NULL, ?, ?, NULL, ?, ?)`,
+              )
+              .run(owner, activityId, normalizedProvider, tag ?? "unknown", link.externalActivityId, timestamp, timestamp);
+          }
+          applied += 1;
+          continue;
+        }
+        // Pending cloud link: preserve local retry schedule/attempts when the
+        // row already exists locally; otherwise create a due pending record.
+        if (existing) {
+          const next = existing.nextAttemptAt ?? now;
+          if (
+            existing.status === "pending" &&
+            existing.lastError === (tag ?? existing.lastError ?? null)
+          ) {
+            continue;
+          }
+          this.db
+            .prepare(
+              `UPDATE external_uploads
+               SET status = 'pending', next_attempt_at = ?, last_error = ?, updated_at = ?
+               WHERE provider = ? AND activity_id = ? AND user_id = ?`,
+            )
+            .run(next, tag ?? existing.lastError ?? null, timestamp, normalizedProvider, activityId, owner);
+        } else {
+          this.db
+            .prepare(
+              `INSERT INTO external_uploads
+                (user_id, activity_id, provider, status, attempts, next_attempt_at,
+                 last_error, external_activity_id, uploaded_at, created_at, updated_at)
+               VALUES (?, ?, ?, 'pending', 0, ?, ?, NULL, NULL, ?, ?)`,
+            )
+            .run(owner, activityId, normalizedProvider, now, tag ?? null, timestamp, timestamp);
+        }
+        applied += 1;
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+    return applied;
   }
 
   // ---- Social cache (Step 8: friends, requests, blocks, leaderboards) ------

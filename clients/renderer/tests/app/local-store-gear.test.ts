@@ -179,7 +179,7 @@ describe("local store v2 -> v3 migration", () => {
     rawDbs.length = 0;
 
     const store = openStore(dbPath);
-    expect(store.schemaVersion).toBe(5);
+    expect(store.schemaVersion).toBe(6);
     expect(migrateLocalDatabase(openRaw(dbPath)).applied).toEqual([]);
 
     // Legacy gear row keeps its data, gains v3 columns with safe defaults and
@@ -215,13 +215,14 @@ describe("local store v2 -> v3 migration", () => {
     store.saveGear(gearInput({ id: randomUUID(), name: "New Shoes", kind: "shoes" }), GUEST);
     expect(store.listGear({ viewer: GUEST })).toHaveLength(2);
     const rawAfter = openRaw(dbPath);
-    expect(readUserVersion(rawAfter)).toBe(5);
+    expect(readUserVersion(rawAfter)).toBe(6);
     expect(rawAfter.prepare("SELECT version FROM schema_migrations ORDER BY version").all()).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
       { version: 4 },
       { version: 5 },
+      { version: 6 },
     ]);
   });
 

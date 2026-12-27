@@ -137,9 +137,9 @@ describe("local store v4 -> v5 social cache migration", () => {
     raws.length = 0;
 
     const store = openStore(dbPath);
-    expect(store.schemaVersion).toBe(5);
+    expect(store.schemaVersion).toBe(6);
     expect(migrateLocalDatabase(openRaw(dbPath)).applied).toEqual([]);
-    expect(readUserVersion(openRaw(dbPath))).toBe(5);
+    expect(readUserVersion(openRaw(dbPath))).toBe(6);
     expect(store.listGear()).toHaveLength(1);
     expect(store.getSocialCache(USER_A)).toEqual({
       friends: [],
@@ -156,10 +156,10 @@ describe("local store v4 -> v5 social cache migration", () => {
     });
   });
 
-  it("creates schema v5 on a fresh store", () => {
+  it("creates schema v6 on a fresh store", () => {
     const freshDbPath = tempDbPath("check.db");
     const fresh = openStore(freshDbPath);
-    expect(fresh.schemaVersion).toBe(5);
+    expect(fresh.schemaVersion).toBe(6);
     const db = openRaw(freshDbPath);
     const names = db
       .prepare("SELECT name FROM schema_migrations ORDER BY version")
@@ -171,6 +171,7 @@ describe("local store v4 -> v5 social cache migration", () => {
       "gear_sync_metadata",
       "rider_profile_sync",
       "social_cache",
+      "external_uploads",
     ]);
   });
 });

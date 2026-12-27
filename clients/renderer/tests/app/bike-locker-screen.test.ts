@@ -605,7 +605,7 @@ describe("Gear tab + local gear bridge contract", () => {
     expect(preloadTs).toContain('const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";');
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SAVE, input)");
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SET_DEFAULT, id)");
-    expect(preloadTs).toContain("gear,\n  profile,\n  social,\n};");
+    expect(preloadTs).toContain("gear,\n  profile,\n  social,\n  strava,\n};");
     expect(hudContractTs).toContain("gear: CaferideGearBridge;");
     expect(gearBridgeTs).toContain("window.caferide?.gear ?? null");
     expect(gearViewTs).not.toMatch(/@supabase|safeStorage|ipcRenderer|refresh_token|access_token|service_role/i);

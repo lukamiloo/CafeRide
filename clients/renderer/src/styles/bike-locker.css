@@ -1254,6 +1254,80 @@
 }
 .account-signout { padding: 0.46rem 0.85rem; font-size: 0.64rem; }
 
+/* ---- Strava upload card + History status ---------------------------------- */
+
+.strava-card { margin-top: 0.85rem; }
+.strava-chip {
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--line-strong);
+}
+.strava-chip .account-chip-dot {
+  background: var(--muted);
+  box-shadow: none;
+}
+.strava-chip[data-strava-tone="ok"] {
+  color: var(--accent);
+  background: rgba(79, 209, 197, 0.1);
+  border-color: rgba(79, 209, 197, 0.42);
+}
+.strava-chip[data-strava-tone="ok"] .account-chip-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px rgba(79, 209, 197, 0.24);
+}
+.strava-chip[data-strava-tone="busy"],
+.strava-chip[data-strava-tone="warn"] {
+  color: #ffe7a3;
+  background: rgba(246, 200, 95, 0.08);
+  border-color: rgba(246, 200, 95, 0.34);
+}
+.strava-chip[data-strava-tone="busy"] .account-chip-dot,
+.strava-chip[data-strava-tone="warn"] .account-chip-dot { background: var(--amber); }
+.strava-chip[data-strava-tone="error"] {
+  color: var(--danger-soft);
+  background: rgba(251, 113, 133, 0.1);
+  border-color: rgba(251, 113, 133, 0.42);
+}
+.strava-chip[data-strava-tone="error"] .account-chip-dot { background: var(--danger); }
+.strava-status-note { margin-top: 0.55rem; color: #ffe7a3; }
+.strava-details { margin-top: 0.55rem; }
+.strava-actions { justify-content: flex-start; }
+.strava-actions[hidden] { display: none; }
+.strava-actions .locker-btn { padding: 0.4rem 0.8rem; font-size: 0.62rem; }
+.strava-disconnect { color: var(--danger-soft); border-color: rgba(251, 113, 133, 0.4); }
+.strava-disconnect:hover { border-color: var(--danger); background: rgba(251, 113, 133, 0.1); }
+.strava-note { margin-top: 0.65rem; }
+
+.ride-strava { margin-top: 0.6rem; }
+.ride-strava-row {
+  grid-template-columns: 1fr;
+  padding-top: 0.55rem;
+}
+.ride-strava-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  text-align: left;
+}
+.ride-strava-status {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.ride-strava-status[data-strava-tone="ok"] { color: var(--accent); }
+.ride-strava-status[data-strava-tone="busy"],
+.ride-strava-status[data-strava-tone="warn"] { color: var(--amber); }
+.ride-strava-status[data-strava-tone="error"] { color: var(--danger-soft); }
+.ride-strava-btn { padding: 0.28rem 0.58rem; font-size: 0.56rem; }
+.ride-strava-error { margin: 0.35rem 0 0; text-align: left; }
+
+.strava-upload-overlay { z-index: 120; }
+.strava-upload-overlay .modal-actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
 /* ---- Responsive ------------------------------------------------------------ */
 
 @media (max-width: 820px) {
@@ -1299,6 +1373,10 @@
   .account-signout { width: 100%; }
   .account-sync { align-items: stretch; }
   .account-sync-btn { width: 100%; }
+  .strava-actions { flex-direction: column; align-items: stretch; }
+  .strava-actions .locker-btn { width: 100%; }
+  .ride-strava-value { align-items: flex-start; flex-direction: column; }
+  .ride-strava-btn { width: 100%; }
   .gear-form-grid { grid-template-columns: 1fr; }
   .gear-toggles { grid-template-columns: 1fr; }
   .gear-toolbar { align-items: stretch; }
@@ -1337,6 +1415,7 @@
   .ride-chevron,
   .chart-bar-fill { transition: none; }
   .gear-swatch-btn { transition: none; }
+  .strava-upload-overlay .modal-actions button { transition: none; }
 }
 
 /* ---- Gear ------------------------------------------------------------------ */

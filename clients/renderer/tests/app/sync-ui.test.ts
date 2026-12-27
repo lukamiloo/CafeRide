@@ -559,7 +559,7 @@ describe("Account tab sync row (jsdom)", () => {
     expect(q('[data-account-panel="signed_in"]').hidden).toBe(true);
     expect(q('[data-account-panel="signed_out"]').hidden).toBe(false);
     expect(view.el.textContent).toContain(
-      "Sign in to back up your rides, gear, rider profile, appearance and privacy to your account and join friends leaderboards. Without an account, everything stays on this device and CafeRide keeps working offline.",
+      "Sign in to back up your rides, gear, rider profile, appearance and privacy to your account and join friends leaderboards. Strava upload is optional after you sign in. Without an account, everything stays on this device and CafeRide keeps working offline.",
     );
     // Sync status is only rendered in the signed-in panel.
     sync.emit(

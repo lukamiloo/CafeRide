@@ -46,7 +46,7 @@ describe("social IPC boundary and main-process ownership", () => {
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_SOCIAL_RESPOND_REQUEST, input)");
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_SOCIAL_UNBLOCK_USER, input)");
     expect(preloadTs).toContain("ipcRenderer.removeListener(CH_SOCIAL_CHANGED, listener)");
-    expect(preloadTs).toContain("social,\n};");
+    expect(preloadTs).toContain("social,\n  strava,\n};");
     expect(preloadTs).not.toMatch(/service_role|SERVICE_ROLE|safeStorage|refresh_token/);
     expect(hudContractTs).toContain("social: CaferideSocialBridge;");
     expect(socialContractTs).toContain("export const SOCIAL_CHANNELS");

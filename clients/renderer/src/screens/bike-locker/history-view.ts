@@ -6,9 +6,14 @@
 import { loadPreferences, onPreferencesChange, type Units } from "../../app/preferences";
 import { localAuthBridge } from "../../app/auth-bridge";
 import { localGearBridge } from "../../app/gear-bridge";
+import { localStravaBridge } from "../../app/strava-bridge";
 import { localSyncBridge } from "../../app/sync-bridge";
 import type { ActivityStats, LocalActivity } from "../../../../desktop/electron/activity-contract";
 import type { AuthState, CaferideAuthBridge } from "../../../../desktop/electron/auth-contract";
+import type {
+  CaferideStravaBridge,
+  StravaState,
+} from "../../../../desktop/electron/strava-contract";
 import type { CaferideSyncBridge, SyncStatus } from "../../../../desktop/electron/sync-contract";
 import {
   DEFAULT_HISTORY_PERIOD,
@@ -36,6 +41,10 @@ import {
 } from "./history-model";
 import { renderHistoryChart } from "./history-chart";
 import { loadHistoryData, localHistoryBridge } from "./history-data";
+import {
+  stravaUploadStatusLabel,
+  stravaUploadTone,
+} from "./strava-model";
 import { syncStripModel } from "./sync-model";
 
 const RIDES_PAGE_SIZE = 50;
@@ -113,6 +122,7 @@ export class HistoryView {
   private readonly syncBtn: HTMLButtonElement;
   private readonly syncBridge: CaferideSyncBridge | null;
   private readonly authBridge: CaferideAuthBridge | null;
+  private readonly stravaBridge: CaferideStravaBridge | null;
   private readonly emptyEl: HTMLElement;
   private readonly filledEl: HTMLElement;
   private readonly periodCaptionEl: HTMLElement;
@@ -151,6 +161,9 @@ export class HistoryView {
   private authKnown = false;
   private syncRequestBusy = false;
   private syncRequestError: string | null = null;
+  private stravaState: StravaState | null = null;
+  private stravaActionId: string | null = null;
+  private stravaActionError: { activityId: string; message: string } | null = null;
   // Gear id -> name for the expanded ride detail's Gear row (from the local
   // gear bridge, scoped to the same viewer as History).
   private gearNames = new Map<string, string>();
@@ -332,7 +345,11 @@ export class HistoryView {
     });
 
     this.rideListEl.addEventListener("click", this.onRideListClick);
-    this.disposers.push(() => this.rideListEl.removeEventListener("click", this.onRideListClick));
+    this.rideListEl.addEventListener("click", this.onStravaActionClick);
+    this.disposers.push(() => {
+      this.rideListEl.removeEventListener("click", this.onRideListClick);
+      this.rideListEl.removeEventListener("click", this.onStravaActionClick);
+    });
 
     this.disposers.push(
       onPreferencesChange((prefs) => {
@@ -357,10 +374,51 @@ export class HistoryView {
     // when a background or manual sync pass finishes (or the account changes).
     this.syncBridge = localSyncBridge();
     this.authBridge = localAuthBridge();
+    this.stravaBridge = localStravaBridge();
     this.subscribeSync();
     this.subscribeAuth();
+    this.subscribeStrava();
 
     this.renderState();
+  }
+
+  private subscribeStrava(): void {
+    const bridge = this.stravaBridge;
+    if (!bridge) return;
+    try {
+      const unsubscribe = bridge.onChange((state) => this.handleStravaState(state));
+      if (typeof unsubscribe === "function") this.disposers.push(unsubscribe);
+    } catch {
+      // Fall back to the one-shot getState read below.
+    }
+    try {
+      void Promise.resolve(bridge.getState())
+        .then((state) => {
+          if (!this.disposed) this.handleStravaState(state);
+        })
+        .catch(() => {
+          // Strava status is non-fatal for History.
+        });
+    } catch {
+      // Strava status is non-fatal for History.
+    }
+  }
+
+  private handleStravaState(state: StravaState): void {
+    if (this.disposed || !state || typeof state !== "object") return;
+    this.stravaState = state;
+    if (this.state === "ready" && this.activities.length > 0) this.renderRides();
+  }
+
+  private async refreshStravaState(): Promise<void> {
+    const bridge = this.stravaBridge;
+    if (!bridge) return;
+    try {
+      const state = await Promise.resolve(bridge.refresh());
+      if (!this.disposed) this.handleStravaState(state);
+    } catch {
+      // Keep the last broadcast state.
+    }
   }
 
   private subscribeSync(): void {
@@ -430,6 +488,9 @@ export class HistoryView {
     this.renderSyncStrip();
     if (this.authKnown && (wasSignedIn !== signedIn || wasUserId !== userId)) {
       // Account switch / sign-out / sign-in changes the visible ride scope.
+      this.stravaActionError = null;
+      this.stravaActionId = null;
+      if (!signedIn) this.stravaState = null;
       void this.refresh();
     }
     this.authKnown = true;
@@ -501,6 +562,7 @@ export class HistoryView {
     if (this.state === "ready" && this.activities.length > 0) {
       if (this.chartSlotEl.clientWidth > 0) this.renderChart();
     }
+    if (this.stravaBridge) void this.refreshStravaState();
     // Gear could have been renamed/added/deleted on the Gear tab while History
     // was hidden: refresh the id->name map and repaint ride details if it moved.
     void this.refreshGearNames().then((changed) => {
@@ -871,8 +933,122 @@ export class HistoryView {
     }
 
     // Future edit / delete / visibility actions belong in this expanded panel.
+    const stravaBlock = this.buildStravaDetail(activity);
     detail.append(stats, provenance);
+    if (stravaBlock) detail.append(stravaBlock);
     return detail;
+  }
+
+  private buildStravaDetail(activity: LocalActivity): HTMLElement | null {
+    if (!this.stravaBridge) return null;
+    const state = this.stravaState;
+    if (!state || state.status !== "signed_in" || !state.configured) return null;
+    const upload = state.uploads.find((entry) => entry.activityId === activity.id) ?? null;
+    const wrap = document.createElement("div");
+    wrap.className = "ride-strava";
+    wrap.dataset.stravaFor = activity.id;
+    const row = document.createElement("dl");
+    row.className = "ride-provenance ride-strava-row";
+    const line = document.createElement("div");
+    line.className = "prov-row";
+    const label = document.createElement("dt");
+    label.className = "prov-label";
+    label.textContent = "Strava";
+    const valueWrap = document.createElement("dd");
+    valueWrap.className = "prov-value ride-strava-value";
+    const status = document.createElement("span");
+    status.className = "ride-strava-status";
+    status.dataset.stravaTone = state.connected
+      ? stravaUploadTone(upload)
+      : upload
+        ? stravaUploadTone(upload)
+        : "local";
+    status.textContent = state.connected
+      ? stravaUploadStatusLabel(upload, Date.now())
+      : upload
+        ? stravaUploadStatusLabel(upload, Date.now())
+        : "Not connected · connect in Account";
+    valueWrap.append(status);
+
+    const busy = this.stravaActionId === activity.id;
+    const canUpload = state.connected && upload?.status !== "uploaded" && upload?.status !== "pending";
+    if (canUpload) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "locker-btn ride-strava-btn";
+      button.dataset.stravaAction = upload?.status === "failed" ? "retry" : "upload";
+      button.dataset.activityId = activity.id;
+      button.disabled = busy;
+      button.setAttribute("aria-busy", String(busy));
+      button.textContent = busy
+        ? "Uploading…"
+        : upload?.status === "failed"
+          ? "Retry upload"
+          : "Upload to Strava";
+      valueWrap.append(button);
+    }
+    line.append(label, valueWrap);
+    row.append(line);
+    wrap.append(row);
+    if (this.stravaActionError?.activityId === activity.id) {
+      const error = document.createElement("p");
+      error.className = "locker-error ride-strava-error";
+      error.setAttribute("role", "alert");
+      error.textContent = this.stravaActionError.message;
+      wrap.append(error);
+    }
+    return wrap;
+  }
+
+  private onStravaActionClick = (ev: MouseEvent): void => {
+    const target = ev.target as HTMLElement | null;
+    const button = target?.closest<HTMLButtonElement>("[data-strava-action]");
+    if (!button) return;
+    ev.stopPropagation();
+    const activityId = button.dataset.activityId;
+    const action = button.dataset.stravaAction;
+    if (!activityId || (action !== "upload" && action !== "retry")) return;
+    void this.runStravaAction(activityId, action === "retry");
+  };
+
+  private async runStravaAction(activityId: string, retry: boolean): Promise<void> {
+    const bridge = this.stravaBridge;
+    if (!bridge || this.stravaActionId !== null) return;
+    this.stravaActionId = activityId;
+    this.stravaActionError = null;
+    this.renderRides();
+    try {
+      const result = retry ? await bridge.retry(activityId) : await bridge.upload(activityId);
+      if (this.disposed) return;
+      if (result && typeof result === "object" && "ok" in result) {
+        if (result.state) this.stravaState = result.state;
+        if (!result.ok) {
+          this.stravaActionError = { activityId, message: result.error.message };
+        } else if (result.upload?.status === "failed") {
+          this.stravaActionError = {
+            activityId,
+            message: result.message ?? "Couldn't upload to Strava right now. Try again.",
+          };
+        }
+      } else {
+        this.stravaActionError = {
+          activityId,
+          message: "Couldn't upload to Strava right now. Try again.",
+        };
+      }
+    } catch {
+      if (!this.disposed) {
+        this.stravaActionError = {
+          activityId,
+          message: "Couldn't upload to Strava right now. Try again.",
+        };
+      }
+    } finally {
+      if (!this.disposed) {
+        this.stravaActionId = null;
+        if (this.state === "ready" && this.activities.length > 0) this.renderRides();
+      }
+    }
   }
 
   private onRideListClick = (ev: MouseEvent): void => {
