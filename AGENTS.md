@@ -16,6 +16,9 @@ Electron shell). Read before editing; complements `docs/ARCHITECTURE.md`,
 
 ## 1. Commit rules (strict)
 
+- Every commit and PR must follow the branching, commit-message, PR-message and
+  promotion rules in `docs/BRANCHING_AND_RELEASES.md` and
+  `docs/GITHUB_BRANCH_SETUP_STEPS.md` (plus `.github/pull_request_template.md`).
 - Each agent commits its own completed changes in a separate commit with a clear
   title and a **3-sentence description body**:
 
