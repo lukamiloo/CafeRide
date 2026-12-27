@@ -275,11 +275,14 @@ CafeRide/
   `windowControls` on `window.caferide`; `main.ts` handles the three actions against
   the sender window and returns maximize/fullscreen state. `Window` forwards
   maximize/unmaximize and fullscreen events as `window:state-changed`.
-- **Renderer:** `clients/renderer/src/app/window-chrome.ts` mounts a sticky, draggable
+- **Renderer:** `clients/renderer/src/app/window-chrome.ts` mounts a fixed, draggable
   `.window-titlebar` only when `platform` is `linux` or `win32` (macOS and plain
-  browser dev are unchanged). Double-clicking the bar toggles maximize, the maximize
-  icon/label switches to Restore, and fullscreen hides the bar. Styling lives in
-  `styles/window-titlebar.css`; tests in `tests/app/window-chrome.test.ts`.
+  browser dev are unchanged). The bar reserves `--window-titlebar-height` for page
+  content, full-viewport Free Ride/game-mode stages, dialogs and sticky navigation so
+  controls are never covered; fullscreen collapses the reserved band and hides the
+  bar. Double-clicking the bar toggles maximize, and the maximize icon/label switches
+  to Restore. Styling lives in `styles/window-titlebar.css`; tests in
+  `tests/app/window-chrome.test.ts`.
 
 ### 3.5 Friends, leaderboards & privacy screen (2026-12-27)
 
