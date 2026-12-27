@@ -2,6 +2,9 @@
 // Custom Linux/Windows Electron titlebar: mounted only for linux/win32 bridge
 // platforms, exposes three accessible window controls and follows maximize /
 // fullscreen state without touching the native macOS frame path.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   asWindowControlState,
@@ -129,5 +132,34 @@ describe("asWindowControlState", () => {
     for (const bad of [null, undefined, "x", 42, {}, { maximized: 1, fullscreen: false }]) {
       expect(asWindowControlState(bad)).toBeNull();
     }
+  });
+});
+
+describe("Linux titlebar layout reservation", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const css = readFileSync(path.resolve(here, "../../src/styles/window-titlebar.css"), "utf8");
+
+  it("reserves the titlebar height for the fixed bar and full-viewport ride/game surfaces", () => {
+    expect(css).toContain("--window-titlebar-height: 2.1rem;");
+    expect(css).toContain("position: fixed;");
+    expect(css).toContain("height: var(--window-titlebar-height);");
+    expect(css).toContain("padding-top: calc(var(--window-titlebar-height) + 1.1rem);");
+    expect(css).toContain("body.has-window-titlebar #screen-ride.free-ride {");
+    expect(css).toContain("top: var(--window-titlebar-height);");
+    expect(css).toContain("height: auto;");
+    // Overlays start below the titlebar rather than covering its buttons.
+    expect(css).toContain("body.has-window-titlebar .modal-overlay,");
+    expect(css).toContain("body.has-window-titlebar .wl-overlay {");
+    // Sticky navigation stays clear of the fixed bar.
+    expect(css).toContain("body.has-window-titlebar .settings-nav,");
+    expect(css).toContain("body.has-window-titlebar .locker-nav {");
+    expect(css).toContain("top: calc(var(--window-titlebar-height) + 1rem);");
+  });
+
+  it("collapses the reserved band in fullscreen", () => {
+    expect(css).toContain("body.has-window-titlebar.window-is-fullscreen {");
+    expect(css).toContain("--window-titlebar-height: 0px;");
+    expect(css).toContain("body.window-is-fullscreen .window-titlebar {");
+    expect(css).toContain("display: none;");
   });
 });

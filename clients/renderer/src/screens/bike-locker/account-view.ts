@@ -9,11 +9,17 @@ import type {
   CaferideAuthBridge,
 } from "../../../../desktop/electron/auth-contract";
 import type {
+  CaferideStravaBridge,
+  StravaState,
+} from "../../../../desktop/electron/strava-contract";
+import type {
   CaferideSyncBridge,
   SyncStatus,
 } from "../../../../desktop/electron/sync-contract";
 import { localAuthBridge } from "../../app/auth-bridge";
+import { localStravaBridge } from "../../app/strava-bridge";
 import { localSyncBridge } from "../../app/sync-bridge";
+import { stravaAccountModel, type StravaRequestBusy } from "./strava-model";
 import { accountSyncModel } from "./sync-model";
 import {
   EMPTY_ACCOUNT_ERRORS,
@@ -46,11 +52,11 @@ const ACCOUNT_ICON = `
 
 const UNAVAILABLE_TITLE = "Cloud accounts aren't configured in this build";
 const UNAVAILABLE_NOT_CONFIGURED =
-  "This build isn't connected to a CafeRide account server, so signing in is turned off. Everything in Bike Locker still works locally — rides, gear, rider details and appearance are saved on this device; friends and leaderboards are unavailable.";
+  "This build isn't connected to a CafeRide account server, so signing in is turned off. Everything in Bike Locker still works locally — rides, gear, rider details and appearance are saved on this device; friends, leaderboards and Strava upload are unavailable.";
 const UNAVAILABLE_NO_BRIDGE =
-  "Signing in is available in the desktop app when it's connected to an account server. Local rides, gear, rider details and appearance keep working on this device.";
+  "Signing in is available in the desktop app when it's connected to an account server. Local rides, gear, rider details and appearance keep working on this device; Strava upload is unavailable here.";
 const UNAVAILABLE_BRIDGE_FAILED =
-  "Cloud accounts aren't reachable right now. Local rides, gear, rider details and appearance keep working on this device.";
+  "Cloud accounts aren't reachable right now. Local rides, gear, rider details and appearance keep working on this device; Strava upload is unavailable until the account server is back.";
 
 export class AccountView {
   readonly el: HTMLElement;
@@ -95,10 +101,28 @@ export class AccountView {
   private readonly syncDetailEl: HTMLElement;
   private readonly syncBtn: HTMLButtonElement;
   private readonly syncErrorEl: HTMLElement;
+  private readonly stravaBridge: CaferideStravaBridge | null;
+  private readonly stravaChipEl: HTMLElement;
+  private readonly stravaHeadlineEl: HTMLElement;
+  private readonly stravaDetailEl: HTMLElement;
+  private readonly stravaErrorEl: HTMLElement;
+  private readonly stravaInfoEl: HTMLElement;
+  private readonly stravaStatusNoteEl: HTMLElement;
+  private readonly stravaDetailsEl: HTMLElement;
+  private readonly stravaUploadsEl: HTMLElement;
+  private readonly stravaActionsEl: HTMLElement;
+  private readonly stravaConnectBtn: HTMLButtonElement;
+  private readonly stravaCancelBtn: HTMLButtonElement;
+  private readonly stravaRetryBtn: HTMLButtonElement;
+  private readonly stravaDisconnectBtn: HTMLButtonElement;
 
   private syncStatus: SyncStatus | null = null;
   private syncBusy = false;
   private syncError: string | null = null;
+  private stravaState: StravaState | null = null;
+  private stravaBusy: StravaRequestBusy = null;
+  private stravaRequestError: string | null = null;
+  private stravaInfo: string | null = null;
   private state: AuthState | null = null;
   private mode: AccountMode = "sign_in";
   private busy: BusyKind | null = null;
@@ -193,7 +217,7 @@ export class AccountView {
             <button class="locker-btn" type="button" data-account-action="cancel">Cancel</button>
           </div>
 
-          <p class="account-footnote">Sign in to back up your rides, gear, rider profile, appearance and privacy to your account and join friends leaderboards. Without an account, everything stays on this device and CafeRide keeps working offline.</p>
+          <p class="account-footnote">Sign in to back up your rides, gear, rider profile, appearance and privacy to your account and join friends leaderboards. Strava upload is optional after you sign in. Without an account, everything stays on this device and CafeRide keeps working offline.</p>
         </form>
       </div>
 
@@ -251,6 +275,38 @@ export class AccountView {
           </div>
           <p class="account-banner is-error" data-account-signout-error role="alert" hidden></p>
         </div>
+
+        <div class="locker-card account-card strava-card" data-strava-card>
+          <header class="locker-card-head account-head">
+            <div class="account-head-text">
+              <h2>Strava upload</h2>
+              <p data-strava-detail></p>
+            </div>
+            <span class="account-chip strava-chip" data-strava-chip data-strava-tone="local">
+              <span class="account-chip-dot" aria-hidden="true"></span>
+              <span data-strava-headline>Not connected</span>
+            </span>
+          </header>
+
+          <p class="account-banner is-error" data-strava-error role="alert" hidden></p>
+          <p class="account-banner is-info" data-strava-info role="status" aria-live="polite" hidden></p>
+          <p class="account-hint strava-status-note" data-strava-status-note hidden></p>
+
+          <dl class="account-details strava-details" data-strava-details hidden>
+            <div class="account-detail-row">
+              <dt>Uploads</dt>
+              <dd data-strava-uploads>—</dd>
+            </div>
+          </dl>
+
+          <div class="account-sync strava-actions" data-strava-actions>
+            <button class="locker-btn" type="button" data-strava-action="connect">Connect Strava</button>
+            <button class="locker-btn" type="button" data-strava-action="cancel" hidden>Cancel</button>
+            <button class="locker-btn" type="button" data-strava-action="retry" hidden>Retry uploads</button>
+            <button class="locker-btn strava-disconnect" type="button" data-strava-action="disconnect" hidden>Disconnect</button>
+          </div>
+          <p class="account-hint strava-note">Uploads are opt-in: after each saved ride you choose Upload or Skip. Only your own rides are sent; Strava tokens stay encrypted on the CafeRide server, never in this app.</p>
+        </div>
       </div>
     `;
 
@@ -299,6 +355,19 @@ export class AccountView {
     this.syncDetailEl = q("[data-account-sync-detail]");
     this.syncBtn = q<HTMLButtonElement>('[data-account-action="sync-now"]');
     this.syncErrorEl = q("[data-account-sync-error]");
+    this.stravaChipEl = q("[data-strava-chip]");
+    this.stravaHeadlineEl = q("[data-strava-headline]");
+    this.stravaDetailEl = q("[data-strava-detail]");
+    this.stravaErrorEl = q("[data-strava-error]");
+    this.stravaInfoEl = q("[data-strava-info]");
+    this.stravaStatusNoteEl = q("[data-strava-status-note]");
+    this.stravaDetailsEl = q("[data-strava-details]");
+    this.stravaUploadsEl = q("[data-strava-uploads]");
+    this.stravaActionsEl = q("[data-strava-actions]");
+    this.stravaConnectBtn = q<HTMLButtonElement>('[data-strava-action="connect"]');
+    this.stravaCancelBtn = q<HTMLButtonElement>('[data-strava-action="cancel"]');
+    this.stravaRetryBtn = q<HTMLButtonElement>('[data-strava-action="retry"]');
+    this.stravaDisconnectBtn = q<HTMLButtonElement>('[data-strava-action="disconnect"]');
 
     const onSubmit = (ev: SubmitEvent): void => {
       ev.preventDefault();
@@ -322,6 +391,18 @@ export class AccountView {
     const onSyncNowClick = (): void => {
       void this.runSyncNow();
     };
+    const onStravaConnect = (): void => {
+      void this.runStravaConnect();
+    };
+    const onStravaCancel = (): void => {
+      void this.runStravaCancel();
+    };
+    const onStravaRetry = (): void => {
+      void this.runStravaRetry();
+    };
+    const onStravaDisconnect = (): void => {
+      void this.runStravaDisconnect();
+    };
     this.form.addEventListener("submit", onSubmit);
     this.emailInput.addEventListener("input", onEmailInput);
     this.passwordInput.addEventListener("input", onPasswordInput);
@@ -331,6 +412,10 @@ export class AccountView {
     this.cancelBtn.addEventListener("click", onCancelClick);
     this.signOutBtn.addEventListener("click", onSignOutClick);
     this.syncBtn.addEventListener("click", onSyncNowClick);
+    this.stravaConnectBtn.addEventListener("click", onStravaConnect);
+    this.stravaCancelBtn.addEventListener("click", onStravaCancel);
+    this.stravaRetryBtn.addEventListener("click", onStravaRetry);
+    this.stravaDisconnectBtn.addEventListener("click", onStravaDisconnect);
     this.disposers.push(() => {
       this.form.removeEventListener("submit", onSubmit);
       this.emailInput.removeEventListener("input", onEmailInput);
@@ -341,6 +426,10 @@ export class AccountView {
       this.cancelBtn.removeEventListener("click", onCancelClick);
       this.signOutBtn.removeEventListener("click", onSignOutClick);
       this.syncBtn.removeEventListener("click", onSyncNowClick);
+      this.stravaConnectBtn.removeEventListener("click", onStravaConnect);
+      this.stravaCancelBtn.removeEventListener("click", onStravaCancel);
+      this.stravaRetryBtn.removeEventListener("click", onStravaRetry);
+      this.stravaDisconnectBtn.removeEventListener("click", onStravaDisconnect);
     });
 
     for (const btn of this.modeButtons) {
@@ -372,6 +461,16 @@ export class AccountView {
       }
       this.refreshSyncStatus();
     }
+    this.stravaBridge = localStravaBridge();
+    if (this.stravaBridge) {
+      try {
+        const unsubscribe = this.stravaBridge.onChange((state) => this.handleStravaState(state));
+        if (typeof unsubscribe === "function") this.disposers.push(unsubscribe);
+      } catch {
+        // A broken subscription leaves the one-shot getState refresh below.
+      }
+      this.refreshStravaState();
+    }
     this.render();
   }
 
@@ -388,6 +487,7 @@ export class AccountView {
     if (this.disposed || this.busy !== null) return;
     if (this.bridge && this.state?.status !== "signed_in") this.refreshState();
     if (this.syncBridge && this.state?.status === "signed_in") this.refreshSyncStatus();
+    if (this.stravaBridge && this.state?.status === "signed_in") this.refreshStravaState(true);
   }
 
   // ---- Sync status -----------------------------------------------------------
@@ -414,6 +514,150 @@ export class AccountView {
     // Only the signed-in panel shows sync; avoid re-rendering the auth form
     // unnecessarily while signed out/unavailable.
     if (this.state?.status === "signed_in") this.render();
+  }
+
+  // ---- Strava status/actions ------------------------------------------------
+
+  private refreshStravaState(refreshCloud = false): void {
+    const bridge = this.stravaBridge;
+    if (!bridge || this.disposed) return;
+    try {
+      const pending = refreshCloud ? bridge.refresh() : bridge.getState();
+      void Promise.resolve(pending)
+        .then((state) => {
+          if (!this.disposed) this.handleStravaState(state);
+        })
+        .catch(() => {
+          // Status refresh is non-fatal; keep the last broadcast state.
+        });
+    } catch {
+      // Ignore a throwing bridge; the card shows the last known state.
+    }
+  }
+
+  private handleStravaState(state: StravaState): void {
+    if (this.disposed || !state || typeof state !== "object") return;
+    const wasConnected = this.stravaState?.connected === true;
+    this.stravaState = state;
+    if (this.state?.status === "signed_in") {
+      if (!wasConnected && state.connected) {
+        this.stravaInfo = "Strava connected.";
+        this.stravaRequestError = null;
+      }
+      if (state.flowError) this.stravaInfo = null;
+      this.render();
+    }
+  }
+
+  private async runStravaConnect(): Promise<void> {
+    const bridge = this.stravaBridge;
+    if (!bridge || this.stravaBusy !== null || this.state?.status !== "signed_in") return;
+    this.stravaBusy = "connect";
+    this.stravaRequestError = null;
+    this.stravaInfo = null;
+    this.render();
+    try {
+      const result = await Promise.resolve(bridge.connect());
+      if (this.disposed) return;
+      if (result && typeof result === "object" && "ok" in result) {
+        if (result.ok) {
+          this.handleStravaState(result.state);
+          this.stravaInfo = result.message ?? "Finish connecting Strava in your browser.";
+        } else {
+          if (result.state) this.stravaState = result.state;
+          this.stravaRequestError = result.error.message;
+        }
+      } else {
+        this.stravaRequestError = "Couldn't connect Strava right now. Try again.";
+      }
+    } catch {
+      if (this.disposed) return;
+      this.stravaRequestError = "Couldn't connect Strava right now. Try again.";
+    } finally {
+      if (!this.disposed) {
+        this.stravaBusy = null;
+        this.render();
+      }
+    }
+  }
+
+  private async runStravaCancel(): Promise<void> {
+    const bridge = this.stravaBridge;
+    if (!bridge || this.stravaBusy !== null || this.state?.status !== "signed_in") return;
+    this.stravaRequestError = null;
+    try {
+      const state = await Promise.resolve(bridge.cancelConnect());
+      if (this.disposed) return;
+      if (state && typeof state === "object" && "status" in state) {
+        this.handleStravaState(state);
+      }
+    } catch {
+      // Cancelling is best-effort; the listener also times out on its own.
+    }
+  }
+
+  private async runStravaDisconnect(): Promise<void> {
+    const bridge = this.stravaBridge;
+    if (!bridge || this.stravaBusy !== null || this.state?.status !== "signed_in") return;
+    this.stravaBusy = "disconnect";
+    this.stravaRequestError = null;
+    this.stravaInfo = null;
+    this.render();
+    try {
+      const result = await Promise.resolve(bridge.disconnect());
+      if (this.disposed) return;
+      if (result && typeof result === "object" && "ok" in result) {
+        if (result.ok) {
+          this.handleStravaState(result.state);
+          this.stravaInfo = result.message ?? "Strava disconnected.";
+        } else {
+          if (result.state) this.stravaState = result.state;
+          this.stravaRequestError = result.error.message;
+        }
+      } else {
+        this.stravaRequestError = "Couldn't disconnect Strava right now. Try again.";
+      }
+    } catch {
+      if (this.disposed) return;
+      this.stravaRequestError = "Couldn't disconnect Strava right now. Try again.";
+    } finally {
+      if (!this.disposed) {
+        this.stravaBusy = null;
+        this.render();
+      }
+    }
+  }
+
+  private async runStravaRetry(): Promise<void> {
+    const bridge = this.stravaBridge;
+    if (!bridge || this.stravaBusy !== null || this.state?.status !== "signed_in") return;
+    this.stravaBusy = "retry";
+    this.stravaRequestError = null;
+    this.stravaInfo = null;
+    this.render();
+    try {
+      const result = await Promise.resolve(bridge.retry());
+      if (this.disposed) return;
+      if (result && typeof result === "object" && "ok" in result) {
+        if (result.ok) {
+          this.handleStravaState(result.state);
+          this.stravaInfo = result.message ?? "Retrying Strava uploads.";
+        } else {
+          if (result.state) this.stravaState = result.state;
+          this.stravaRequestError = result.error.message;
+        }
+      } else {
+        this.stravaRequestError = "Couldn't retry Strava uploads right now. Try again.";
+      }
+    } catch {
+      if (this.disposed) return;
+      this.stravaRequestError = "Couldn't retry Strava uploads right now. Try again.";
+    } finally {
+      if (!this.disposed) {
+        this.stravaBusy = null;
+        this.render();
+      }
+    }
   }
 
   // Manual "Sync now" from the signed-in Account panel. Never throws.
@@ -474,12 +718,23 @@ export class AccountView {
       this.fieldErrors = { ...EMPTY_ACCOUNT_ERRORS };
       this.passwordInput.value = "";
       this.busy = null;
+      if (previousStatus !== "signed_in") {
+        this.stravaState = null;
+        this.stravaRequestError = null;
+        this.stravaInfo = null;
+        this.stravaBusy = null;
+        this.refreshStravaState();
+      }
     } else if (state.status === "signed_out" && previousStatus === "signed_in") {
       this.formError = null;
     }
     if (state.status !== "signed_in") {
       this.syncError = null;
       this.syncBusy = false;
+      this.stravaState = null;
+      this.stravaRequestError = null;
+      this.stravaInfo = null;
+      this.stravaBusy = null;
     }
     this.render();
   }
@@ -631,6 +886,52 @@ export class AccountView {
     this.signOutErrorEl.hidden = this.formError === null;
     this.signOutErrorEl.textContent = this.formError ?? "";
     this.renderSignedInSync();
+    this.renderSignedInStrava(state);
+  }
+
+  private renderSignedInStrava(state: AuthState): void {
+    const model = stravaAccountModel({
+      state: this.stravaState,
+      hasBridge: this.stravaBridge !== null,
+      authStatus: state.status,
+      requestBusy: this.stravaBusy,
+      nowMs: Date.now(),
+    });
+    this.stravaChipEl.dataset.stravaTone = model.tone;
+    this.stravaHeadlineEl.textContent = model.headline;
+    this.stravaDetailEl.textContent = model.detail;
+    this.stravaStatusNoteEl.hidden = model.statusNote === null;
+    this.stravaStatusNoteEl.textContent = model.statusNote ?? "";
+    this.stravaDetailsEl.hidden = model.uploadSummary.length === 0;
+    this.stravaUploadsEl.textContent = model.uploadSummary || "—";
+    this.stravaActionsEl.hidden =
+      !model.showConnect &&
+      !model.showCancel &&
+      !model.showRetryUploads &&
+      !model.showDisconnect;
+    this.stravaConnectBtn.hidden = !model.showConnect;
+    this.stravaConnectBtn.disabled = model.connectDisabled;
+    this.stravaConnectBtn.textContent = model.connectBusy ? "Opening browser…" : model.connectLabel;
+    this.stravaConnectBtn.setAttribute("aria-busy", String(model.connectBusy));
+    this.stravaCancelBtn.hidden = !model.showCancel;
+    this.stravaCancelBtn.disabled = model.cancelDisabled;
+    this.stravaRetryBtn.hidden = !model.showRetryUploads;
+    this.stravaRetryBtn.disabled = model.retryDisabled;
+    this.stravaRetryBtn.textContent = model.retryBusy ? "Retrying…" : "Retry uploads";
+    this.stravaRetryBtn.setAttribute("aria-busy", String(model.retryBusy));
+    this.stravaDisconnectBtn.hidden = !model.showDisconnect;
+    this.stravaDisconnectBtn.disabled = model.disconnectDisabled;
+    this.stravaDisconnectBtn.textContent = model.disconnectBusy
+      ? "Disconnecting…"
+      : "Disconnect";
+    this.stravaDisconnectBtn.setAttribute("aria-busy", String(model.disconnectBusy));
+
+    const errorMessage =
+      this.stravaRequestError ?? this.stravaState?.flowError?.message ?? "";
+    this.stravaErrorEl.hidden = errorMessage.length === 0;
+    this.stravaErrorEl.textContent = errorMessage;
+    this.stravaInfoEl.hidden = this.stravaInfo === null;
+    this.stravaInfoEl.textContent = this.stravaInfo ?? "";
   }
 
   private renderSignedInSync(): void {

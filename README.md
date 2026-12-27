@@ -69,7 +69,11 @@ handcrafted routes.
   automatically and show up on your other computers, with sync status lines and **Sync
   now** in History, Gear, Appearance, Rider and Account; anything that couldn't upload
   retries on its own, and guest rides, gear and rider edits are claimed the next time
-  you sign in. Everything works fully offline without an account. The fifth Home card
+  you sign in. Everything works fully offline without an account. **Strava upload** is
+  optional in Account: connect your own Strava account and after every saved ride choose
+  **Upload to Strava** or **Skip** (only when connected; nothing uploads or prompts
+  otherwise); uploaded/queued/failed status appears in History and Account, and
+  encrypted Strava tokens stay on the CafeRide server, never in the app. The fifth Home card
   opens **Friends**: send and answer friend requests, manage friends and blocked riders,
   follow a **friends-only leaderboard** for distance, time, climbing, training load or
   rides across weekly, monthly and all-time periods, and control your **privacy**
@@ -115,6 +119,17 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-27
 
+- **Strava upload** — connect your own Strava account in **Bike Locker → Account** and
+  choose **Upload to Strava** or **Skip** after each saved ride (natural workout or
+  Free Ride finish, or **End & Save**). You're only prompted when signed in with an
+  active Strava connection — never while signed out, disconnected, or when discarding a
+  ride — and each saved ride is prompted once. Bike Locker shows connection status,
+  Connect/Reconnect, Disconnect, upload summary and **Retry uploads**, while expanded
+  History rows show per-ride Strava status with manual Upload/Retry. Uploads are
+  summary-only for your own rides (no GPX/streams/import), idempotent per ride,
+  retry automatically on connection blips, and Strava tokens are encrypted and refreshed
+  on the CafeRide server rather than stored in the app. (Real Strava uploads require
+  Strava API credentials configured on the CafeRide server.)
 - **Friends, leaderboards & privacy** — Home's fifth card opens a dedicated **Friends**
   screen with **Friends**, **Leaderboards** and **Privacy** tabs. Add friends by their
   `@handle` (case-insensitive; clear inline and server-side errors), accept or decline
@@ -137,7 +152,7 @@ See [`LICENSE`](LICENSE) for license details.
   and trail cards. Guest rider edits are claimed on your next sign-in, cross-device
   changes hydrate automatically with last-write-wins merge and retry/backoff, and
   signing out restores your device's guest profile without exposing another account's
-  data. Strava upload is next.
+  data.
 - **Bike Locker Gear** — your locker now has a **Gear** tab for bikes, shoes, trainers
   and other gear: add or edit with kind, brand/model, colour swatches and a hex colour,
   mark one **Default** gear, retire/reactivate items, delete with inline confirmation

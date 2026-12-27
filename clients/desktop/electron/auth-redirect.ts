@@ -14,6 +14,9 @@ export interface CallbackQuery {
   error: string | null;
   errorDescription: string | null;
   flowId: string | null;
+  // OAuth state echoed back by providers (Strava connections validate this
+  // against the flow's random state; Supabase PKCE flows ignore it).
+  state: string | null;
 }
 
 export interface CallbackPage {
@@ -263,6 +266,7 @@ export class LoopbackCallbackServer {
       error: url.searchParams.get("error"),
       errorDescription: url.searchParams.get("error_description"),
       flowId: url.searchParams.get("sb_flow_id"),
+      state: url.searchParams.get("state"),
     };
     void (async () => {
       let page: CallbackPage;

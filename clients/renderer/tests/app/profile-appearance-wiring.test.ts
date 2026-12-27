@@ -33,7 +33,7 @@ describe("profile/appearance IPC boundary and main-process ownership", () => {
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_PROFILE_GET_STATE)");
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_PROFILE_SAVE, input)");
     expect(preloadTs).toContain("ipcRenderer.removeListener(CH_PROFILE_CHANGED, listener)");
-    expect(preloadTs).toContain("profile,\n  social,\n};");
+    expect(preloadTs).toContain("profile,\n  social,\n  strava,\n};");
     expect(preloadTs).not.toMatch(/service_role|SERVICE_ROLE|safeStorage|refresh_token/);
     expect(hudContractTs).toContain("profile: CaferideProfileBridge;");
     expect(profileContractTs).toContain("export const PROFILE_CHANNELS");

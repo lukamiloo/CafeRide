@@ -237,10 +237,31 @@ CafeRide/
   the Step 7 preferences/profile sync path; profile saves/uploads/merges invalidate
   leaderboard caches immediately. Additive cloud migration `0004_social_blocks.sql`
   adds `list_blocked_users()` and `friendship_id` on `list_friends()`.
+- **Strava upload-only (Step 9):** main-process `strava-service.ts` (Electron-free,
+  injectable clock/client/loopback/store) + `strava-runtime.ts`/`strava-client.ts`/
+  `strava-contract.ts`/`strava-config.ts` project connection metadata via
+  `list_external_connections()`, own link rows via RLS and upload state over
+  `window.caferide.strava` (`strava:get-state|refresh|connect|cancel-connect|disconnect|
+  upload|retry|changed`); only the public `CAFERIDE_STRAVA_CLIENT_ID` + optional loopback
+  redirect live in desktop config. OAuth opens the system browser with a random state
+  to the loopback callback, and main passes the one-time code to the server-side
+  `strava-connect` Edge Function; tokens are AES-256-GCM encrypted/refreshed and used
+  only in the Edge Function scaffold (`supabase/functions/strava-*`, service role +
+  server env; not provisioned locally/in compose). Local SQLite migration v6 adds
+  account-scoped `external_uploads` for idempotent retry/backoff/status; `RideScreen`
+  calls the post-ride Upload/Skip prompt only after `activities:record` succeeds and
+  only while a Strava connection is active (no prompt on discard, sign-out,
+  unconfigured or disconnected; once per saved activity UUID). Account manages
+  Connect/Reconnect/Disconnect/Retry and History shows per-ride upload status/actions;
+  uploads are summary-only `POST /activities` with explicit visibility mapping and
+  unique `(activity_id, provider)` link/job idempotency (no cloud migration, no
+  GPX/streams/import/TrainingPeaks implementation).
 - **Docs & limits:** full rules, backoff/limits, account isolation and verification live
-  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–8 and `docs/SUPABASE_SELF_HOSTING.md`
-  §11. Real BLE hardware is not involved; Strava upload (Step 9) and raw streams remain
-  future steps, and cross-device social updates arrive on refresh/focus (no realtime push).
+  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–9, `docs/SUPABASE_SELF_HOSTING.md`
+  §11 and `supabase/functions/README.md`. Real BLE hardware is not involved; raw streams
+  remain future steps, cross-device social updates arrive on refresh/focus (no realtime
+  push), and Step 9 Edge Functions are a tested scaffold without live Strava/network
+  verification.
 
 ### 3.4 Linux/Windows window chrome (2026-12-27)
 
@@ -254,11 +275,14 @@ CafeRide/
   `windowControls` on `window.caferide`; `main.ts` handles the three actions against
   the sender window and returns maximize/fullscreen state. `Window` forwards
   maximize/unmaximize and fullscreen events as `window:state-changed`.
-- **Renderer:** `clients/renderer/src/app/window-chrome.ts` mounts a sticky, draggable
+- **Renderer:** `clients/renderer/src/app/window-chrome.ts` mounts a fixed, draggable
   `.window-titlebar` only when `platform` is `linux` or `win32` (macOS and plain
-  browser dev are unchanged). Double-clicking the bar toggles maximize, the maximize
-  icon/label switches to Restore, and fullscreen hides the bar. Styling lives in
-  `styles/window-titlebar.css`; tests in `tests/app/window-chrome.test.ts`.
+  browser dev are unchanged). The bar reserves `--window-titlebar-height` for page
+  content, full-viewport Free Ride/game-mode stages, dialogs and sticky navigation so
+  controls are never covered; fullscreen collapses the reserved band and hides the
+  bar. Double-clicking the bar toggles maximize, and the maximize icon/label switches
+  to Restore. Styling lives in `styles/window-titlebar.css`; tests in
+  `tests/app/window-chrome.test.ts`.
 
 ### 3.5 Friends, leaderboards & privacy screen (2026-12-27)
 

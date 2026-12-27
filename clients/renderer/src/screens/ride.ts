@@ -15,7 +15,10 @@ import {
   type SensorSample,
   type TelemetryClient,
 } from "@caferide/core";
-import type { ActivitySummaryInput } from "../../../desktop/electron/activity-contract";
+import type {
+  ActivitySummaryInput,
+  LocalActivity,
+} from "../../../desktop/electron/activity-contract";
 import { RideCaptureController } from "../app/ride-capture";
 import { routeElevationGainM } from "../app/ride-summary";
 import {
@@ -44,6 +47,10 @@ import { WorkoutRideView } from "./ride/workout-ride-view";
 
 export interface RideCallbacks {
   onHome(): void;
+  // Called only after the local activity was saved successfully, so the
+  // Strava prompt can follow the same natural-finish / End & Save lifecycle
+  // and never fire for discarded rides or failed saves.
+  onRideSaved?(activity: LocalActivity): void;
 }
 
 // Fixed order for the classic-workout cockpit's hero sensor tiles. Power and
@@ -511,6 +518,12 @@ export class RideScreen {
         .then((result) => {
           if (!result.ok) {
             console.warn(`[caferide] ride summary was not saved: ${result.error.message}`);
+            return;
+          }
+          try {
+            this.callbacks.onRideSaved?.(result.activity);
+          } catch (error) {
+            console.warn("[caferide] ride saved callback failed:", error);
           }
         })
         .catch((error: unknown) => {

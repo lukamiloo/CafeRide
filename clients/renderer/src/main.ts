@@ -21,6 +21,7 @@ import {
 import { Router, type ScreenName } from "./app/router";
 import { AppStore } from "./app/store";
 import { startProfileSync } from "./app/profile-client";
+import { localStravaBridge } from "./app/strava-bridge";
 import { mountWindowTitlebar } from "./app/window-chrome";
 import { createTelemetryClient } from "./app/telemetry";
 import {
@@ -32,6 +33,7 @@ import { BikeLockerScreen } from "./screens/bike-locker";
 import { FriendsScreen } from "./screens/friends";
 import { HomeScreen } from "./screens/home";
 import { RideScreen } from "./screens/ride";
+import { StravaUploadPrompt } from "./screens/ride/strava-upload-prompt";
 import { WorkoutLaunchDialog } from "./screens/ride/workout-launch-dialog";
 import { SettingsScreen } from "./screens/settings";
 import { WorkoutsScreen } from "./screens/workouts";
@@ -42,6 +44,9 @@ const windowTitlebar = mountWindowTitlebar(window.caferide);
 // (owner-scoped SQLite + cloud sync); hydrates Settings/Home/HUD/game live.
 startProfileSync();
 const store = new AppStore();
+// Post-ride Strava prompt: only opens when main projects an active Strava
+// connection, and only after activities:record succeeds (never on discard).
+const stravaPrompt = new StravaUploadPrompt(localStravaBridge());
 let client: TelemetryClient;
 let router: Router;
 let rideScreen: RideScreen;
@@ -266,6 +271,9 @@ client = createTelemetryClient(store);
 const homeScreen = new HomeScreen(store);
 rideScreen = new RideScreen(store, client, {
   onHome: () => router.request("home"),
+  onRideSaved: (activity) => {
+    void stravaPrompt.onRideSaved(activity);
+  },
 });
 const settingsScreen = new SettingsScreen(store, {
   onScan: () => client.sendScan(),
@@ -320,6 +328,7 @@ updateSensorPopup();
 
 const onKeydown = (ev: KeyboardEvent): void => {
   if (ev.key !== "Escape") return;
+  if (stravaPrompt.handleEscape()) return;
   if (workoutLaunchDialog.isOpen) {
     // The dialog itself handles Escape first; this is the safety net if the
     // event reaches document (e.g. focus left the dialog).
@@ -344,6 +353,7 @@ export function disposeApp(): void {
   window.removeEventListener("beforeunload", disposeApp);
   for (const dispose of mainDisposers) dispose();
   mainDisposers.length = 0;
+  stravaPrompt.dispose();
   workoutLaunchDialog.dispose();
   client.stop();
   router.dispose();

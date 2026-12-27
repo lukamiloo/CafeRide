@@ -8,6 +8,7 @@ import type { CaferideAuthBridge } from "./auth-contract";
 import type { CaferideGearBridge } from "./gear-contract";
 import type { CaferideProfileBridge } from "./profile-contract";
 import type { CaferideSocialBridge } from "./social-contract";
+import type { CaferideStravaBridge } from "./strava-contract";
 import type { CaferideSyncBridge } from "./sync-contract";
 import type { CaferideWindowControlsBridge } from "./window-contract";
 
@@ -96,6 +97,8 @@ export interface CaferideBridge {
   profile: CaferideProfileBridge;
   // Friends, friend requests, blocks and friends leaderboards (RPC-backed in main).
   social: CaferideSocialBridge;
+  // Optional Strava upload connection/status/actions (main + Edge Functions only).
+  strava: CaferideStravaBridge;
 }
 
 export interface CaferideHudBridge {

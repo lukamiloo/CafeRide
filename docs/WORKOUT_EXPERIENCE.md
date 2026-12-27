@@ -83,8 +83,22 @@ Use explicit labels while this is still being designed:
   cross-device hydration, LWW merge and retry/backoff. Account signs in/creates an
   account (email/password, magic link, gated Google), shows the cloud profile, signs
   out cleanly, and shows ride-sync status/Sync now (plus the live profile-visibility
-  row); everything works local-only without an account. Details and decisions live in
+  row); everything works local-only without an account. **Strava upload** lives in the
+  same Account tab: connect/reconnect your own Strava account (system-browser loopback
+  OAuth), see connection status and upload summary, disconnect, or retry uploads;
+  unconfigured/unavailable/signed-out states show local-only copy and never fake a
+  connection. Expanded History ride rows show uploaded/queued/failed/not-uploaded Strava
+  status with Upload/Retry while connected. Details and decisions live in
   `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
+- **Post-ride Strava prompt** — after a saved ride (natural workout finish, natural Free
+  Ride finish, or **End & Save** for unfinished workouts/Free Rides), a signed-in rider
+  with an active Strava connection gets an in-app **Upload ride to Strava?** dialog
+  with **Skip** and **Upload to Strava**. Discarded rides (Exit without saving / Stop)
+  never prompt, signed-out/unconfigured/disconnected states never prompt, and one saved
+  activity UUID prompts at most once (Loop forever re-saving the same ride does not
+  prompt again). The dialog sits above the workout/Free Ride completion overlays and
+  reports uploading, uploaded, queued-for-retry or failed states honestly without
+  losing the finish screen.
 - **Friends** — top-level screen opened from the fifth Home card with **Friends**,
   **Leaderboards** and **Privacy** tabs. Friends sends requests by rider handle
   (trimmed, case-insensitive, inline validation and clean domain errors), lists
@@ -260,11 +274,13 @@ Use explicit labels while this is still being designed:
 
 - Builder extras beyond v1 (drag-edge duration resize, undo/redo, repeat groups,
   generators/import) are still planned.
-- Local ride summaries/gear/profile/appearance/social cache and cloud ride/gear/profile
-  sync are implemented (Steps 1–8: `activities`/`gear`/`rider_profiles`/social caches in
-  SQLite + typed IPC, Supabase auth, cloud upload/download, Bike Locker
-  History/Rider/Gear/Appearance/Account, Friends/Leaderboards/Privacy, in-game/HUD
-  colour rendering), but Strava upload (Step 9), cloud ride delete/visibility, the
+- Local ride summaries/gear/profile/appearance/social cache/external-upload queue and
+  cloud ride/gear/profile sync are implemented (Steps 1–9: `activities`/`gear`/
+  `rider_profiles`/social caches/`external_uploads` in SQLite + typed IPC, Supabase
+  auth, cloud upload/download, Bike Locker History/Rider/Gear/Appearance/Account,
+  Friends/Leaderboards/Privacy, in-game/HUD colour rendering and upload-only Strava
+  prompting/status with a server-side Edge Function scaffold), but live deployment of
+  the Strava functions/real Strava verification, cloud ride delete/visibility, the
   per-activity visibility override UI, per-ride gear selection, gear
   components/maintenance, postcard/progression persistence and raw
   streams/calories/TSS estimation remain pending.
@@ -375,19 +391,29 @@ Ride saving (Step 1 implementation, local summaries only — see
    **End & Save** on an in-progress Free Ride does the same. **Loop forever** resumes
    the naturally finished Free Ride under the same activity id so End & Save extends
    that row rather than duplicating it.
-3. The summary is written to local SQLite by Electron main and queued in `sync_queue`;
-   no step summaries, raw samples, calories/TSS or derived progression are persisted
-   yet, and there is no History screen/summary card or cloud upload yet.
+3. The summary is written to local SQLite by Electron main and queued in `sync_queue`
+   (synced to the signed-in rider's cloud history when online). No step summaries, raw
+   samples, calories/TSS or derived progression are persisted yet.
 4. Stop/Exit without saving discards the in-progress capture with no write.
+5. After the save IPC resolves successfully, a signed-in rider with an active Strava
+   connection is prompted **Upload ride to Strava?** (**Skip** / **Upload to Strava**).
+   The prompt is shown once per saved activity UUID and never for discarded rides or
+   when Strava is unconfigured, signed out or disconnected; the same hook covers natural
+   workout finishes, Free Ride finishes and End & Save (the prompt opens after leaving
+   the ride). Uploaded/queued/failed status is visible in History and Account.
 
 ### 3.4 Leave while a workout is active
 
 - Opening leave navigation (or Home while an unfinished Free Ride is riding) presents:
   **Cancel** / **Exit without saving** / **End & Save**. A finished workout is already
   saved automatically; its modal offers **Cancel** / **Leave** only.
+- End & Save writes the ride summary once and lets navigation continue cleanly; when
+  an active Strava connection exists, the post-ride Upload/Skip prompt opens over the
+  destination screen after the save resolves. The finished-ride Leave modal does not
+  re-save or re-prompt (the completed ride was already saved/prompted at finish).
 - Exit without saving ends the workout and discards the in-progress capture explicitly
-  (no write/switched-off session); late runner state frames for that stopping session
-  are suppressed and never auto-save.
+  (no write/switched-off session and no Strava prompt); late runner state frames for
+  that stopping session are suppressed and never auto-save.
 - Cancel returns to the active ride.
 - Choosing **Trails** from the Free Ride menubar mid-ride still opens the trail picker
   and discards the in-progress Free Ride (existing picker behavior; no save prompt yet).
@@ -1875,6 +1901,7 @@ sync_state (entity, last_pulled_at / cursor)
 | Date | Decision | Status / notes |
 |---|---|---|
 | 2026-12-27 | **Linux/Windows custom Electron window controls:** `MainWindow` is frameless on non-macOS and the renderer mounts a sticky draggable titlebar with Minimize / Maximize-or-Restore / Close wired through `window:minimize`, `window:toggle-maximize`, `window:close`, `window:get-state` and `window:state-changed`; maximize/fullscreen state syncs the icon/label and hides the bar in fullscreen. macOS keeps its native traffic lights and plain browser dev stays unchanged | Implemented (`clients/desktop/electron/{window-contract,window,main-window,main,preload,hud-contract}.ts`, `clients/renderer/src/app/window-chrome.ts`, `styles/window-titlebar.css`, `main.ts`, tests, docs) |
+| 2026-12-27 | **Post-ride Strava upload prompt (Step 9):** when signed in with an active Strava connection, saving a ride (natural workout/Free Ride finish or End & Save) opens an app-level **Upload ride to Strava?** dialog above completion overlays with Skip/Upload, once per saved activity UUID (Loop forever re-save does not re-prompt); discard/exit-without-saving and disconnected/unconfigured/signed-out states never prompt or fake uploads. Upload calls main-process `strava-upload` after cloud sync; tokens/secrets live only in server-side Edge Function scaffold (`strava-connect/upload/disconnect/worker`), Account manages Connect/Reconnect/Disconnect/Retry, History shows per-ride uploaded/queued/failed status; local SQLite v6 `external_uploads` drives retry/backoff/status and idempotency; no cloud migration needed; real Strava network/live Edge runtime not verified | Implemented (`clients/desktop/electron/{strava-contract,strava-config,strava-client,strava-service,strava-runtime,local-store,main,preload,hud-contract}.ts`, `supabase/functions/{_shared/*,strava-*}/`, `clients/renderer/src/app/strava-bridge.ts`, `screens/ride/strava-upload-prompt.ts`, `screens/{ride,main}.ts`, `screens/bike-locker/{strava-model,account-view,history-view}.ts`, `styles/bike-locker.css`, tests, docs/README) |
 | 2026-12-18 | Document created to track user workout experience design | Living doc |
 | 2026-12-18 | Recommend local-first SQLite now → API + PostgreSQL for accounts/sync | Proposed |
 | 2026-12-21 | Free Ride first sample: "Pixel Trail" endless pixel-art side-scroll journey (4 looping biomes, 1 km postcard landmarks, golden bean pickups, endless Trail Pass) | Original static mockup since removed; implemented in the game module |

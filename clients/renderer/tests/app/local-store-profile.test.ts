@@ -133,12 +133,12 @@ describe("local store v3 -> v4 migration", () => {
     rawDbs.length = 0;
 
     const store = openStore(dbPath);
-    expect(store.schemaVersion).toBe(5);
+    expect(store.schemaVersion).toBe(6);
     expect(migrateLocalDatabase(openRaw(dbPath)).applied).toEqual([]);
     expect(store.listGear()).toHaveLength(1);
     expect(store.getProfile(GUEST)).toBeNull();
     expect(store.profileSyncCountsForGuest()).toEqual({ pending: 0, failed: 0 });
-    expect(readUserVersion(openRaw(dbPath))).toBe(5);
+    expect(readUserVersion(openRaw(dbPath))).toBe(6);
   });
 });
 

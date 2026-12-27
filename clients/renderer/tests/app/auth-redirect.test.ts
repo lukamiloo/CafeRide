@@ -82,7 +82,7 @@ describe("loopback callback server", () => {
     const outcome = await server.wait();
     expect(outcome).toEqual({ kind: "code", code: "abc123", flowId: "flow-1" });
     expect(queries).toEqual([
-      { code: "abc123", error: null, errorDescription: null, flowId: "flow-1" },
+      { code: "abc123", error: null, errorDescription: null, flowId: "flow-1", state: "ignored" },
     ]);
 
     // The listener is closed after the first callback: nothing left on the port.
