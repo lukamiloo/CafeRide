@@ -158,8 +158,8 @@ CafeRide/
 ### 3.2 Bike Locker / History UI (2026-12-26 → Gear 2026-12-27)
 
 - **Shell:** `screens/bike-locker.ts` is registered in `main.ts` as the `bike-locker`
-  route (Home card, third in row 1; Settings starts row 2 column 1 with the Friends
-  card beside it in column 2). Sections come from `LOCKER_SECTIONS`
+  route (Home card, third in row 1; Settings and Friends are centered together on row 2
+  at the same card width). Sections come from `LOCKER_SECTIONS`
   (`screens/bike-locker/sections.ts`) — **History** (default), **Rider**, **Gear**,
   **Appearance** and **Account** are registry entries (no dead tabs). The header pill
   reflects auth state; selection is preserved across visits.
@@ -286,9 +286,10 @@ CafeRide/
 
 ### 3.5 Friends, leaderboards & privacy screen (2026-12-27)
 
-- **Navigation:** Home's fifth card (`#screen-friends`) joins the 3-column menu in row 2
-  column 2 and opens a top-level Friends screen with registry-driven **Friends**,
-  **Leaderboards** and **Privacy** tabs (keyboard tabs, preserved selection, auth pill,
+- **Navigation:** Home's fifth card (`#screen-friends`) sits centered beside Settings on
+  the second row of the Home arcade menu and opens a top-level Friends screen with
+  registry-driven **Friends**, **Leaderboards** and **Privacy** tabs (keyboard tabs,
+  preserved selection, auth pill,
   refresh on entry/tab switch/throttled focus). `router.ts` registers `"friends"` beside
   `"bike-locker"`; Bike Locker remains the personal hub.
 - **Main-only data path:** `social-contract.ts` (pure projected types + validators +

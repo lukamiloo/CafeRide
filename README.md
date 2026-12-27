@@ -117,6 +117,15 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ### 2026-12-27
 
+- **A Home screen worth staring at** — Cade now takes over the Home backdrop in a
+  looping **Trail Reel** that sprints across every trail and biome CafeRide offers,
+  crossfading between routes in your own rider colours. The title screen gets a sharper
+  arcade café look — a hand-built pixel-art **CafeRide** wordmark, pixel-mono kicker,
+  tagline and menu titles, a clean standalone Cade cup logo, numbered menu tiles — and
+  the bottom row (**Settings** and **Friends**) is centered under **Free Ride**,
+  **Workouts** and **Bike Locker**, stacking cleanly on narrow windows. Motion pauses
+  whenever Home or the window is hidden and freezes on a single frame with reduced
+  motion enabled.
 - **Strava upload** — connect your own Strava account in **Bike Locker → Account** and
   choose **Upload to Strava** or **Skip** after each saved ride (natural workout or
   Free Ride finish, or **End & Save**). You're only prompted when signed in with an

@@ -159,7 +159,7 @@ describe("renderer Friends screen, Home fifth card and boundaries", () => {
     expect(privacy).toContain("dataset.privacyUnblock");
   });
 
-  it("adds Friends as the fifth Home card in the existing 3-column grid and routes it", () => {
+  it("adds Friends as the fifth Home card in the centered second row and routes it", () => {
     const homeTs = rendererSrc("screens/home.ts");
     const homeCss = rendererSrc("styles/home.css");
     const routerTs = rendererSrc("app/router.ts");
@@ -172,7 +172,8 @@ describe("renderer Friends screen, Home fifth card and boundaries", () => {
     expect(homeTs).toContain("Friends &amp; leaderboards");
     expect(homeTs).toContain("ICON_FRIENDS");
     expect(homeCss).toContain(".home-card:nth-child(5) { --card-tint: #c4a3ff; }");
-    expect(homeCss).toContain("grid-template-columns: repeat(3, minmax(0, 1fr));");
+    expect(homeCss).toContain(".home-card:nth-child(5) { grid-column: 4 / span 2; }");
+    expect(homeCss).toContain("grid-template-columns: repeat(6, minmax(0, 1fr));");
     expect(routerTs).toContain('"home" | "ride" | "workouts" | "settings" | "bike-locker" | "friends"');
     expect(mainTs).toContain('import "./styles/friends.css";');
     expect(mainTs).toContain('import { FriendsScreen } from "./screens/friends";');
