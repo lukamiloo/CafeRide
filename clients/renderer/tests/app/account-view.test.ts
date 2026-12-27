@@ -626,7 +626,8 @@ describe("Account view: signed-in profile and sign-out", () => {
     const signOut = q<HTMLButtonElement>(view, '[data-account-action="sign-out"]');
     expect(signOut.disabled).toBe(false);
     expect(signOut.textContent).toBe("Sign out");
-    expect(view.el.textContent).toContain("Ride history syncs to your account while you're signed in.");
+    expect(view.el.textContent).toContain("Ride history, gear, rider profile, appearance and privacy sync to your account while you're signed in. Manage friends, leaderboards and blocked riders in Friends.");
+    expect(q(view, "[data-account-visibility]").textContent).toBe("Friends · accepted friends");
     // Without the sync bridge (auth-only fake preload) the row reports that
     // sync is unavailable and hides the action; no dead button.
     expect(q(view, "[data-account-sync-status]").textContent).toBe("Unavailable in this build");
@@ -702,7 +703,7 @@ describe("Account view: signed-in profile and sign-out", () => {
     resolveSignOut({
       ok: true,
       state: signedOutState(),
-      message: "Signed out. Your rides and rider details are still saved on this device.",
+      message: "Signed out. Your rides, gear and rider details are still saved on this device.",
     });
     await until(() => view.el.dataset.accountState === "signed_out");
     expect(q(view, '[data-account-panel="signed_out"]').hidden).toBe(false);
@@ -710,7 +711,7 @@ describe("Account view: signed-in profile and sign-out", () => {
     const info = q(view, "[data-account-info]");
     expect(info.hidden).toBe(false);
     expect(info.textContent).toBe(
-      "Signed out. Your rides and rider details are still saved on this device.",
+      "Signed out. Your rides, gear and rider details are still saved on this device.",
     );
     expect(q(view, "[data-account-form-title]").textContent).toBe("Sign in to CafeRide");
     expect(q<HTMLButtonElement>(view, '[data-account-mode="sign_in"]').getAttribute("aria-pressed")).toBe(

@@ -1,7 +1,7 @@
 // Single-page screen switcher for the dashboard window. Clicks on elements with
 // [data-screen] request navigation; `beforeNavigate` can intercept (e.g. to ask
 // about ending an active workout first).
-export type ScreenName = "home" | "ride" | "workouts" | "settings" | "bike-locker";
+export type ScreenName = "home" | "ride" | "workouts" | "settings" | "bike-locker" | "friends";
 
 export interface ScreenHandle {
   readonly el: HTMLElement;

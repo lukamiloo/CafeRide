@@ -1,10 +1,12 @@
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "./styles/window-titlebar.css";
 import "./styles/home.css";
 import "./styles/ride.css";
 import "./styles/workouts.css";
 import "./styles/settings.css";
 import "./styles/bike-locker.css";
+import "./styles/friends.css";
 import "./styles/trail-picker.css";
 
 import {
@@ -18,6 +20,8 @@ import {
 } from "@caferide/core";
 import { Router, type ScreenName } from "./app/router";
 import { AppStore } from "./app/store";
+import { startProfileSync } from "./app/profile-client";
+import { mountWindowTitlebar } from "./app/window-chrome";
 import { createTelemetryClient } from "./app/telemetry";
 import {
   summarizeWorkoutForLaunch,
@@ -25,6 +29,7 @@ import {
 } from "./app/workout-launch";
 import { Modal } from "./components/modal";
 import { BikeLockerScreen } from "./screens/bike-locker";
+import { FriendsScreen } from "./screens/friends";
 import { HomeScreen } from "./screens/home";
 import { RideScreen } from "./screens/ride";
 import { WorkoutLaunchDialog } from "./screens/ride/workout-launch-dialog";
@@ -32,6 +37,10 @@ import { SettingsScreen } from "./screens/settings";
 import { WorkoutsScreen } from "./screens/workouts";
 
 const root = document.getElementById("app") as HTMLElement;
+const windowTitlebar = mountWindowTitlebar(window.caferide);
+// Mirror rider profile + appearance between localStorage preferences and main
+// (owner-scoped SQLite + cloud sync); hydrates Settings/Home/HUD/game live.
+startProfileSync();
 const store = new AppStore();
 let client: TelemetryClient;
 let router: Router;
@@ -268,6 +277,7 @@ workoutsScreen = new WorkoutsScreen(store, {
   onStart: (id) => requestWorkoutStart(id),
 });
 const bikeLockerScreen = new BikeLockerScreen();
+const friendsScreen = new FriendsScreen();
 
 root.append(
   homeScreen.el,
@@ -275,6 +285,7 @@ root.append(
   workoutsScreen.el,
   settingsScreen.el,
   bikeLockerScreen.el,
+  friendsScreen.el,
 );
 
 router = new Router(
@@ -284,12 +295,14 @@ router = new Router(
     workouts: workoutsScreen,
     settings: settingsScreen,
     "bike-locker": bikeLockerScreen,
+    friends: friendsScreen,
   },
   beforeNavigate,
 );
 
 const mainDisposers: Array<() => void> = [];
 mainDisposers.push(
+  () => windowTitlebar?.dispose(),
   store.watch(["workoutState", "sourceConnected"], (state, prev) => {
     if (state.workoutState !== prev.workoutState) rideScreen.clearError();
     updateSensorPopup();

@@ -8,6 +8,7 @@ import {
   type Units,
   type UserPreferences,
 } from "../../app/preferences";
+import type { ProfileVisibility } from "../../../../desktop/electron/profile-contract";
 
 export const FTP_MIN_W = 50;
 export const FTP_MAX_W = 600;
@@ -20,6 +21,8 @@ export interface RiderDraft {
   units: Units;
   weightText: string;
   ftpText: string;
+  visibility: ProfileVisibility;
+  leaderboardOptOut: boolean;
 }
 
 export interface RiderFieldErrors {
@@ -39,6 +42,8 @@ export interface RiderPreferencesPatch {
   units: Units;
   weightKg: number;
   ftpW: number;
+  visibility: ProfileVisibility;
+  leaderboardOptOut: boolean;
 }
 
 export type RiderValidation =
@@ -84,6 +89,11 @@ export function riderDraftFromPreferences(prefs: UserPreferences): RiderDraft {
     units: prefs.units === "imperial" ? "imperial" : "metric",
     weightText: formatWeightInput(prefs.weightKg, prefs.units),
     ftpText: String(prefs.ftpW),
+    visibility:
+      prefs.visibility === "private" || prefs.visibility === "public"
+        ? prefs.visibility
+        : "friends",
+    leaderboardOptOut: prefs.leaderboardOptOut === true,
   };
 }
 
@@ -146,6 +156,11 @@ export function validateRiderDraft(draft: RiderDraft): RiderValidation {
       units,
       weightKg: weight.kg,
       ftpW: ftp.ftpW,
+      visibility:
+        draft.visibility === "private" || draft.visibility === "public"
+          ? draft.visibility
+          : "friends",
+      leaderboardOptOut: draft.leaderboardOptOut === true,
     },
   };
 }
@@ -180,6 +195,8 @@ export function riderDraftDirty(draft: RiderDraft, baseline: RiderDraft): boolea
     draft.riderName !== baseline.riderName ||
     draft.units !== baseline.units ||
     !sameNumericText(draft.weightText, baseline.weightText) ||
-    !sameNumericText(draft.ftpText, baseline.ftpText)
+    !sameNumericText(draft.ftpText, baseline.ftpText) ||
+    draft.visibility !== baseline.visibility ||
+    draft.leaderboardOptOut !== baseline.leaderboardOptOut
   );
 }

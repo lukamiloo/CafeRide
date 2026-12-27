@@ -524,6 +524,7 @@ export class HudScreen {
         inclinePct,
         distanceM * VISUAL_PX_PER_M,
         this.animTimeS,
+        this.prefs.appearance,
       );
     }
 

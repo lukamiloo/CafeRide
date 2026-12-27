@@ -10,6 +10,9 @@ export class MainWindow extends Window {
     super({
       width: 1280,
       height: 800,
+      // macOS keeps its native traffic lights; Linux/Windows are frameless so
+      // the renderer draws the minimize / maximize / close titlebar.
+      frameless: process.platform !== "darwin",
       preload: path.join(__dirname, "preload.js"),
     });
   }

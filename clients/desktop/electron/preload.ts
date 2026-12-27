@@ -19,10 +19,29 @@ import type {
   CaferideAuthBridge,
 } from "./auth-contract";
 import type {
+  CaferideGearBridge,
+  GearChannel,
+} from "./gear-contract";
+import type {
+  CaferideProfileBridge,
+  ProfileChannel,
+  ProfileSnapshot,
+} from "./profile-contract";
+import type {
+  CaferideSocialBridge,
+  SocialChangeEvent,
+  SocialChannel,
+} from "./social-contract";
+import type {
   CaferideSyncBridge,
   SyncChannel,
   SyncStatus,
 } from "./sync-contract";
+import type {
+  CaferideWindowControlsBridge,
+  WindowChannel,
+  WindowControlState,
+} from "./window-contract";
 
 // Sandboxed preloads cannot require local modules at runtime, so channel names
 // stay literal here; the type-only contract import keeps them checked.
@@ -48,12 +67,83 @@ const CH_AUTH_STATE_CHANGED: AuthChannel = "auth:state-changed";
 const CH_SYNC_GET_STATUS: SyncChannel = "sync:get-status";
 const CH_SYNC_NOW: SyncChannel = "sync:sync-now";
 const CH_SYNC_STATUS_CHANGED: SyncChannel = "sync:status-changed";
+const CH_GEAR_LIST: GearChannel = "gear:list";
+const CH_GEAR_SAVE: GearChannel = "gear:save";
+const CH_GEAR_REMOVE: GearChannel = "gear:remove";
+const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";
+const CH_PROFILE_GET_STATE: ProfileChannel = "profile:get-state";
+const CH_PROFILE_SAVE: ProfileChannel = "profile:save";
+const CH_PROFILE_CHANGED: ProfileChannel = "profile:changed";
+const CH_SOCIAL_GET_STATE: SocialChannel = "social:get-state";
+const CH_SOCIAL_REFRESH: SocialChannel = "social:refresh";
+const CH_SOCIAL_GET_LEADERBOARD: SocialChannel = "social:get-leaderboard";
+const CH_SOCIAL_REFRESH_LEADERBOARD: SocialChannel = "social:refresh-leaderboard";
+const CH_SOCIAL_SEND_REQUEST: SocialChannel = "social:send-request";
+const CH_SOCIAL_RESPOND_REQUEST: SocialChannel = "social:respond-request";
+const CH_SOCIAL_REMOVE_FRIEND: SocialChannel = "social:remove-friend";
+const CH_SOCIAL_BLOCK_USER: SocialChannel = "social:block-user";
+const CH_SOCIAL_UNBLOCK_USER: SocialChannel = "social:unblock-user";
+const CH_SOCIAL_CHANGED: SocialChannel = "social:changed";
+const CH_WINDOW_MINIMIZE: WindowChannel = "window:minimize";
+const CH_WINDOW_TOGGLE_MAXIMIZE: WindowChannel = "window:toggle-maximize";
+const CH_WINDOW_CLOSE: WindowChannel = "window:close";
+const CH_WINDOW_GET_STATE: WindowChannel = "window:get-state";
+const CH_WINDOW_STATE_CHANGED: WindowChannel = "window:state-changed";
 
 const activities: CaferideActivitiesBridge = {
   record: (summary) => ipcRenderer.invoke(CH_ACTIVITY_RECORD, summary),
   list: (query) => ipcRenderer.invoke(CH_ACTIVITY_LIST, query),
   get: (id) => ipcRenderer.invoke(CH_ACTIVITY_GET, id),
   stats: () => ipcRenderer.invoke(CH_ACTIVITY_STATS),
+};
+
+// Bike Locker gear: every call returns a typed result object ({ ok, ... }) from
+// main and never rejects for validation/business errors; owner scoping and
+// sanitization stay in the main process.
+const gear: CaferideGearBridge = {
+  list: () => ipcRenderer.invoke(CH_GEAR_LIST),
+  save: (input) => ipcRenderer.invoke(CH_GEAR_SAVE, input),
+  remove: (id) => ipcRenderer.invoke(CH_GEAR_REMOVE, id),
+  setDefault: (id) => ipcRenderer.invoke(CH_GEAR_SET_DEFAULT, id),
+};
+
+// Rider profile/appearance sync: local SQLite + main-owned cloud sync. The
+// renderer only sees the projected profile snapshot and never tokens/keys.
+const profile: CaferideProfileBridge = {
+  getState: () => ipcRenderer.invoke(CH_PROFILE_GET_STATE),
+  save: (input) => ipcRenderer.invoke(CH_PROFILE_SAVE, input),
+  onChange: (callback: (snapshot: ProfileSnapshot) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, snapshot: ProfileSnapshot): void => {
+      if (snapshot && typeof snapshot === "object") callback(snapshot);
+    };
+    ipcRenderer.on(CH_PROFILE_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_PROFILE_CHANGED, listener);
+    };
+  },
+};
+
+// Friends + leaderboards: narrow typed bridge over main-process RPCs. The
+// renderer only receives projected cached/refreshed snapshots (no tokens).
+const social: CaferideSocialBridge = {
+  getState: () => ipcRenderer.invoke(CH_SOCIAL_GET_STATE),
+  refresh: () => ipcRenderer.invoke(CH_SOCIAL_REFRESH),
+  getLeaderboard: (input) => ipcRenderer.invoke(CH_SOCIAL_GET_LEADERBOARD, input),
+  refreshLeaderboard: (input) => ipcRenderer.invoke(CH_SOCIAL_REFRESH_LEADERBOARD, input),
+  sendRequest: (input) => ipcRenderer.invoke(CH_SOCIAL_SEND_REQUEST, input),
+  respondRequest: (input) => ipcRenderer.invoke(CH_SOCIAL_RESPOND_REQUEST, input),
+  removeFriend: (input) => ipcRenderer.invoke(CH_SOCIAL_REMOVE_FRIEND, input),
+  blockUser: (input) => ipcRenderer.invoke(CH_SOCIAL_BLOCK_USER, input),
+  unblockUser: (input) => ipcRenderer.invoke(CH_SOCIAL_UNBLOCK_USER, input),
+  onChange: (callback: (event: SocialChangeEvent) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, payload: SocialChangeEvent): void => {
+      if (payload && typeof payload === "object") callback(payload);
+    };
+    ipcRenderer.on(CH_SOCIAL_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_SOCIAL_CHANGED, listener);
+    };
+  },
 };
 
 // Main-process auth state is the only thing sent over this channel; tokens
@@ -95,7 +185,25 @@ const sync: CaferideSyncBridge = {
   },
 };
 
+const windowControls: CaferideWindowControlsBridge = {
+  minimize: (): void => ipcRenderer.send(CH_WINDOW_MINIMIZE),
+  toggleMaximize: (): void => ipcRenderer.send(CH_WINDOW_TOGGLE_MAXIMIZE),
+  close: (): void => ipcRenderer.send(CH_WINDOW_CLOSE),
+  getState: () => ipcRenderer.invoke(CH_WINDOW_GET_STATE) as Promise<WindowControlState>,
+  onStateChange: (callback: (state: WindowControlState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, state: WindowControlState): void => {
+      if (state && typeof state === "object") callback(state);
+    };
+    ipcRenderer.on(CH_WINDOW_STATE_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_WINDOW_STATE_CHANGED, listener);
+    };
+  },
+};
+
 const bridge: CaferideBridge = {
+  platform: process.platform,
+  windowControls,
   showHud: (preferencesJson?: HudPreferencesJson): void =>
     ipcRenderer.send(CH_SHOW, preferencesJson),
   hideHud: (): void => ipcRenderer.send(CH_HIDE),
@@ -110,6 +218,9 @@ const bridge: CaferideBridge = {
   activities,
   auth,
   sync,
+  gear,
+  profile,
+  social,
 };
 
 contextBridge.exposeInMainWorld("caferide", bridge);

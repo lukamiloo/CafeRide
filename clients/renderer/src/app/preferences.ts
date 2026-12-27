@@ -6,6 +6,12 @@ import {
   asPreferencesJson,
   type HudPreferencesJson,
 } from "../../../desktop/electron/hud-contract";
+import {
+  DEFAULT_APPEARANCE,
+  normalizeAppearance,
+  type RiderAppearance,
+} from "../../../desktop/electron/appearance-contract";
+import type { ProfileVisibility } from "../../../desktop/electron/profile-contract";
 
 export type Units = "metric" | "imperial";
 export type HudSize = "compact" | "standard" | "large";
@@ -15,6 +21,11 @@ export interface UserPreferences {
   units: Units;
   weightKg: number;
   ftpW: number;
+  // Synced profile privacy defaults (editable in Bike Locker → Rider).
+  visibility: ProfileVisibility;
+  leaderboardOptOut: boolean;
+  // Versioned rider/bike colour document; rendered live in-game and in the HUD.
+  appearance: RiderAppearance;
   hudCadeCam: boolean;
   hudSize: HudSize;
   hudNextSet: boolean;
@@ -30,6 +41,9 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   units: "metric",
   weightKg: 75,
   ftpW: 200,
+  visibility: "friends",
+  leaderboardOptOut: false,
+  appearance: DEFAULT_APPEARANCE,
   hudCadeCam: true,
   hudSize: "standard",
   hudNextSet: true,
@@ -61,11 +75,18 @@ export function normalizePreferences(raw: unknown): UserPreferences {
       : DEFAULT_PREFERENCES.ftpW;
   const hudSize: HudSize =
     r.hudSize === "compact" || r.hudSize === "large" ? r.hudSize : "standard";
+  const visibility: ProfileVisibility =
+    r.visibility === "private" || r.visibility === "public"
+      ? r.visibility
+      : "friends";
   return {
     riderName: name,
     units: r.units === "imperial" ? "imperial" : "metric",
     weightKg: Math.round(weight * 10) / 10,
     ftpW: ftp,
+    visibility,
+    leaderboardOptOut: r.leaderboardOptOut === true,
+    appearance: normalizeAppearance(r.appearance),
     hudCadeCam: r.hudCadeCam !== false,
     hudSize,
     hudNextSet: r.hudNextSet !== false,

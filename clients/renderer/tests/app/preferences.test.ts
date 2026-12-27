@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_APPEARANCE } from "../../../desktop/electron/appearance-contract";
 import {
   DEFAULT_PREFERENCES,
   PREFERENCES_EVENT,
@@ -74,6 +75,9 @@ describe("preference defaults", () => {
       units: "metric",
       weightKg: 75,
       ftpW: 200,
+      visibility: "friends",
+      leaderboardOptOut: false,
+      appearance: DEFAULT_APPEARANCE,
       hudCadeCam: true,
       hudSize: "standard",
       hudNextSet: true,
@@ -172,6 +176,9 @@ describe("normalizePreferences", () => {
       units: "imperial",
       weightKg: 68,
       ftpW: 250,
+      visibility: "friends",
+      leaderboardOptOut: false,
+      appearance: DEFAULT_APPEARANCE,
       hudCadeCam: false,
       hudSize: "standard",
       hudNextSet: true,
@@ -183,14 +190,17 @@ describe("normalizePreferences", () => {
   it("keeps only known fields", () => {
     const normalized = normalizePreferences({ riderName: "Ada", extra: "drop me" });
     expect(Object.keys(normalized).sort()).toEqual([
+      "appearance",
       "ftpW",
       "hudCadeCam",
       "hudGradientMap",
       "hudMetrics",
       "hudNextSet",
       "hudSize",
+      "leaderboardOptOut",
       "riderName",
       "units",
+      "visibility",
       "weightKg",
     ]);
   });
@@ -224,6 +234,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     win.addEventListener(PREFERENCES_EVENT, eventListener as EventListener);
 
     const saved = savePreferences({
+      ...DEFAULT_PREFERENCES,
       riderName: "Ada\nL",
       units: "imperial",
       weightKg: 300,
@@ -236,6 +247,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     });
 
     expect(saved).toEqual({
+      ...DEFAULT_PREFERENCES,
       riderName: "Ada L",
       units: "imperial",
       weightKg: 250,
@@ -278,15 +290,11 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     const updated = updatePreferences({ ftpW: 5000, riderName: "Grace\nHopper" });
 
     expect(updated).toEqual({
+      ...DEFAULT_PREFERENCES,
       riderName: "Grace Hopper",
       units: "imperial",
       weightKg: 68,
       ftpW: 600,
-      hudCadeCam: true,
-      hudSize: "standard",
-      hudNextSet: true,
-      hudMetrics: true,
-      hudGradientMap: true,
     });
     expect(loadPreferences()).toEqual(updated);
     expect(syncHudPreferences).toHaveBeenCalledWith(JSON.stringify(updated));

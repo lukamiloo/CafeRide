@@ -50,19 +50,30 @@ handcrafted routes.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
   classic workout display or **Game mode** to ride the workout inside any map you choose,
   with targets, timers, workout map and controls overlaid on the world.
-- **Bike Locker** — your personal hub for ride history, rider details and your account.
-  Browse local rides newest first, filter progress by the last 7 days, 30 days or all
-  time, see total distance, time, climbing and average power, watch a distance chart
-  fill in, and expand any ride for full stats. The Rider tab edits your name, FTP,
-  weight and units in sync with Settings and the HUD. The **Account** tab creates an
-  account or signs you in with email and password, a one-time email link or Google
-  where configured, shows your rider handle and cloud profile, keeps you signed in
-  between launches and signs out cleanly. While you're signed in, finished rides back
-  up to your account automatically and show up on your other computers, with a sync
-  status line and **Sync now** in History and Account; rides that couldn't upload retry
-  on their own, and guest rides are claimed the next time you sign in. Everything works
-  fully offline without an account, and rider details stay on your computer for now.
-  Gear, appearance and friends are coming in later updates.
+- **Bike Locker** — your personal hub for ride history, rider details, gear, appearance
+  and your account. Browse local rides newest first, filter progress by the last 7 days,
+  30 days or all time, see total distance, time, climbing and average power, watch a
+  distance chart fill in, and expand any ride for full stats including the gear used.
+  The **Rider** tab edits your name, FTP, weight, units, default visibility and
+  leaderboard participation in sync with Settings and the HUD. The **Gear** tab tracks
+  bikes, shoes, trainers and other gear with brand/model, colour swatches,
+  Default/Retired badges, mileage and ride counts, plus add/edit, Set default,
+  Retire/Reactivate and confirmed delete; new rides link to your default gear
+  automatically. The **Appearance** tab customises Cade's jersey, helmet and shorts and
+  your bike's frame, accent and wheels with palette swatches or hex colours, live
+  preview, and colours applied live in Free Ride, game mode and the pop-out HUD. The
+  **Account** tab creates an account or signs you in with email and password, a one-time
+  email link or Google where configured, shows your rider handle and cloud profile,
+  keeps you signed in between launches and signs out cleanly. While you're signed in,
+  finished rides, gear, rider details and appearance back up to your account
+  automatically and show up on your other computers, with sync status lines and **Sync
+  now** in History, Gear, Appearance, Rider and Account; anything that couldn't upload
+  retries on its own, and guest rides, gear and rider edits are claimed the next time
+  you sign in. Everything works fully offline without an account. The fifth Home card
+  opens **Friends**: send and answer friend requests, manage friends and blocked riders,
+  follow a **friends-only leaderboard** for distance, time, climbing, training load or
+  rides across weekly, monthly and all-time periods, and control your **privacy**
+  (default visibility, leaderboard participation and block/unblock).
 
 ## Quick start
 
@@ -101,6 +112,46 @@ Copyright (C) 2026 Luka Milosevic.
 See [`LICENSE`](LICENSE) for license details.
 
 ## Latest updates
+
+### 2026-12-27
+
+- **Friends, leaderboards & privacy** — Home's fifth card opens a dedicated **Friends**
+  screen with **Friends**, **Leaderboards** and **Privacy** tabs. Add friends by their
+  `@handle` (case-insensitive; clear inline and server-side errors), accept or decline
+  incoming requests, cancel sent ones, remove friends, block with a confirmation step
+  and unblock from the blocked list. **Leaderboards** are friends-only and unit-aware —
+  compare **Distance**, **Time**, **Elevation**, **Training load** or **Rides** for
+  **Weekly**, **Monthly** or **All-time**, with your own row highlighted; private
+  profiles, private rides and riders who opted out are excluded server-side. **Privacy**
+  sets your default profile/ride visibility (Friends, Private or Public) and leaderboard
+  opt-out, saves through your synced profile, and shows what is shared; changes apply
+  immediately to your leaderboards. Everything is account-scoped: signing out or
+  switching accounts on a shared computer hides the previous rider's friends and
+  leaderboards, and signed-out mode explains what needs an account.
+- **Rider profile sync + Appearance** — your **Rider** details (name, weight, FTP, units,
+  default visibility and leaderboard participation) and a new **Appearance** tab now
+  save locally for guests and sync to your account when signed in. Appearance lets you
+  colour Cade's jersey, helmet and shorts plus your bike's frame, accent and wheels with
+  palette swatches or hex values, a live preview, Reset/Discard/Save and a sync strip;
+  saved colours show up immediately in Free Ride, game-mode workouts, the pop-out HUD
+  and trail cards. Guest rider edits are claimed on your next sign-in, cross-device
+  changes hydrate automatically with last-write-wins merge and retry/backoff, and
+  signing out restores your device's guest profile without exposing another account's
+  data. Strava upload is next.
+- **Bike Locker Gear** — your locker now has a **Gear** tab for bikes, shoes, trainers
+  and other gear: add or edit with kind, brand/model, colour swatches and a hex colour,
+  mark one **Default** gear, retire/reactivate items, delete with inline confirmation
+  (rides stay in History without the link), and see live unit-aware mileage plus ride
+  count for each item. New rides automatically link to your default gear, and expanded
+  ride details show the gear used. Gear saves locally without an account and is claimed
+  with your guest rides on your next sign-in; while signed in, gear syncs with your
+  account alongside rides — uploads, cross-device download/merge, default switches,
+  deletes, guest claim and mileage snapshots — with a sync strip and **Sync now** in
+  Gear, account isolation, and automatic retry on connection blips.
+- **Linux and Windows window controls** — the desktop app now draws its own compact
+  **CafeRide** titlebar on Linux and Windows with Minimize, Maximize/Restore and Close
+  controls, a draggable bar and double-click-to-maximize, while macOS keeps its native
+  traffic-light window frame.
 
 ### 2026-12-26
 

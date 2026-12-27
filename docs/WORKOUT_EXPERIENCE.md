@@ -1,6 +1,6 @@
 # CafeRide — User Workout Experience
 
-> **Status:** Living design document · **Updated:** 2026-12-26  
+> **Status:** Living design document · **Updated:** 2026-12-27  
 > Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`protocol.md`](protocol.md)
 
 This document tracks the design of the rider's workout journey: creating workouts,
@@ -40,13 +40,16 @@ Use explicit labels while this is still being designed:
   clouds, lighthouse headland, sailboat, boardwalk with palms and the striped beach
   café). Pixel-art **Cade head logo** (coffee-cup mascot with steam, face, bean sleeve,
   handle), `CafeRide` wordmark, short tagline, optional "Welcome back, <name>" greeting
-  from the rider profile, four game-menu tiles in a three-column grid — **Free Ride /
-  Workouts / Bike Locker** across the first row and **Settings** starting the second row
-  in column 1 at the same card size (column 2 is kept free for a future Friends card; no
-  spanning or stretching, no placeholder card) — each with icon, title, one-line
-  subtitle and arrow, plus a small connection status pill. At ≤760px the cards stack
-  vertically in the same order. Animation pauses when Home is hidden and freezes under
-  `prefers-reduced-motion`.
+  from the rider profile, five game-menu tiles in a three-column grid — **Free Ride /
+  Workouts / Bike Locker** across the first row, **Settings** in row 2 column 1 and
+  **Friends** in row 2 column 2 at the same card size (no spanning or stretching) —
+  each with icon, title, one-line subtitle and arrow, plus a small connection status
+  pill. At ≤760px the cards stack vertically in the same order. Animation pauses when
+  Home is hidden and freezes under `prefers-reduced-motion`.
+- **Desktop window chrome** — on Linux and Windows the dashboard is frameless with a
+  slim sticky **CafeRide** titlebar carrying Minimize, Maximize/Restore and Close
+  controls (double-click the bar to maximize; fullscreen hides it). macOS keeps its
+  native traffic-light window frame. Plain browser dev has no titlebar.
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
@@ -57,14 +60,48 @@ Use explicit labels while this is still being designed:
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
 - **Bike Locker** — personal hub opened from the third Home card. The sidebar renders
-  only implemented sections: **History** (default) and **Rider** (Gear, Appearance and
-  Account arrive in later steps). History reads local ride history through the Step 1
-  Electron bridge, shows 7-day / 30-day / All-time progress tiles and an SVG distance
-  chart, and lists rides newest first with expandable stats + provenance; loading,
-  empty, desktop-only unavailable (plain browser) and error/retry states are handled.
-  Rider edits name, units, weight and FTP through the existing shared preferences store,
-  keeping Settings, Home and the HUD in sync. Details and decisions live in
-  `docs/ACCOUNTS_AND_BIKE_LOCKER.md`.
+  implemented sections **History** (default), **Rider**, **Gear**, **Appearance** and
+  **Account** from one registry (no dead tabs). History reads local ride history through
+  the Electron bridge, shows 7-day / 30-day / All-time progress tiles and an SVG distance
+  chart, lists rides newest first with expandable stats + provenance (including the
+  linked gear name), and has a sync strip + **Sync now**; loading, empty, desktop-only
+  unavailable (plain browser) and error/retry states are handled. Rider edits name,
+  units, weight, FTP, default visibility and leaderboard opt-out through the existing
+  shared preferences store, shows the read-only `@handle` when signed in, and keeps
+  Settings, Home, HUD, History and profile sync in step. **Gear** lists
+  bikes/shoes/trainers/other with kind, brand/model, colour swatch, Default/Retired
+  badges, derived unit-aware mileage + ride count, and add/edit, Set default,
+  Retire/Reactivate and inline-confirm Delete actions; new rides inherit the default
+  gear, guest gear is claimed on the next sign-in, and while signed in gear syncs with
+  the account (Gear sync strip + Sync now) alongside rides — including cross-device
+  download/merge, cloud defaults, deletes and mileage snapshots. **Appearance** edits
+  Cade's jersey/helmet/shorts and the bike frame/accent/wheels with palette swatches or
+  hex inputs, live pixel preview, Reset/Discard/Save and a profile sync strip; saved
+  colours apply live in Free Ride, game-mode workouts, the pop-out HUD and trail
+  previews. Rider details and appearance save locally for guests, are claimed on the
+  next sign-in and sync to the signed-in account's cloud `profiles` row with
+  cross-device hydration, LWW merge and retry/backoff. Account signs in/creates an
+  account (email/password, magic link, gated Google), shows the cloud profile, signs
+  out cleanly, and shows ride-sync status/Sync now (plus the live profile-visibility
+  row); everything works local-only without an account. Details and decisions live in
+  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
+- **Friends** — top-level screen opened from the fifth Home card with **Friends**,
+  **Leaderboards** and **Privacy** tabs. Friends sends requests by rider handle
+  (trimmed, case-insensitive, inline validation and clean domain errors), lists
+  incoming requests with Accept/Decline, sent requests with Cancel, accepted friends
+  with Remove and two-step Block, and a Blocked riders list with Unblock; loading,
+  empty, signed-out, registered-unavailable, desktop-only and error/refresh states stay
+  honest (no fake local social actions). Leaderboards are friends-only for **Distance /
+  Time / Elevation / Training load / Rides** across **Weekly / Monthly / All-time**,
+  show unit-aware values, rank/`You` highlight, friends-only + UTC-boundary copy,
+  privacy/opt-out notice, Refresh and empty/loading/error states; server RPC rules
+  enforce profile visibility, per-activity visibility, opt-out and block exclusions.
+  Privacy edits default visibility (Friends/Private/Public) and leaderboard opt-out,
+  auto-saves through the Step 7 profile store + cloud `profiles` sync (live in
+  Settings/Rider/Account/header), and surfaces blocked riders with Unblock. Everything
+  stays account-scoped; signed out shows local privacy controls plus sign-in messaging
+  and hides cached social data on sign-out/account switch. Details live in
+  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Step 8.
 - **Workouts library** — seeded sample catalog of **38 presets** covering all ten
   training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
   VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
@@ -223,13 +260,20 @@ Use explicit labels while this is still being designed:
 
 - Builder extras beyond v1 (drag-edge duration resize, undo/redo, repeat groups,
   generators/import) are still planned.
-- Local ride summaries are recorded (Step 1: `activities` SQLite store + typed IPC),
-  but there is no History/Progress UI, cloud sync, or postcard/progression persistence
-  yet; calories/TSS and raw streams are not stored.
+- Local ride summaries/gear/profile/appearance/social cache and cloud ride/gear/profile
+  sync are implemented (Steps 1–8: `activities`/`gear`/`rider_profiles`/social caches in
+  SQLite + typed IPC, Supabase auth, cloud upload/download, Bike Locker
+  History/Rider/Gear/Appearance/Account, Friends/Leaderboards/Privacy, in-game/HUD
+  colour rendering), but Strava upload (Step 9), cloud ride delete/visibility, the
+  per-activity visibility override UI, per-ride gear selection, gear
+  components/maintenance, postcard/progression persistence and raw
+  streams/calories/TSS estimation remain pending.
 - Re-entering the Ride screen mid-workout restarts the game-mode map scenery from the
   start (backend workout progress is unaffected); map elevation is cosmetic in game
   mode while the workout runner owns the ERG/SIM targets.
-- Storage is local line-based files (`~/.caferide/workouts`, prefs) with no accounts/sync.
+- Workouts and preferences remain local line-based/shared-preference storage
+  (`~/.caferide/workouts`, `localStorage`); rides/gear live in the Electron-main SQLite
+  DB and sync to the self-hosted Supabase account when signed in.
 
 ---
 
@@ -1560,6 +1604,19 @@ BLE sensors → Session/RideRecorder → SQLite (WAL) ──outbox──► HTTP
     becomes a hosted service, the same Postgres schema is the server of record.
   - If the product stays single-user local, SQLite is already sufficient forever.
 
+**Implemented state (Steps 1–8, 2026-12-27):** Electron main owns the local SQLite store
+(`~/.caferide/caferide.db`, schema v5: `activities`, `gear`, `rider_profiles`,
+`friends_cache`, `friend_requests_cache`, `blocked_users_cache`, `leaderboard_cache`,
+`social_cache_meta`, `sync_queue`, WAL) and the Supabase client; `activities`/`gear`/
+profile+appearance sync through `sync_queue` with retry/backoff and deterministic merge
+rules while signed in (rides, gear and profile upload/download, guest claim, account
+isolation, LWW), and social lists/leaderboards are fetched via RPCs into the v5
+account-scoped stale-while-revalidate cache. The renderer only talks to main through
+typed IPC with no tokens or Supabase dependency. Saved appearance colours drive
+Cade/bike rendering in Free Ride, game-mode workouts and the pop-out HUD. Friends,
+friends-only leaderboards and privacy controls live in the top-level Friends screen. See
+`docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for Step 1–8 architecture, limits and verification.
+
 ### 6.3 Draft relational schema (Postgres target)
 
 > Draft for discussion; final DDL lives in versioned migrations. `JSONB` maps to `TEXT`
@@ -1817,6 +1874,7 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-27 | **Linux/Windows custom Electron window controls:** `MainWindow` is frameless on non-macOS and the renderer mounts a sticky draggable titlebar with Minimize / Maximize-or-Restore / Close wired through `window:minimize`, `window:toggle-maximize`, `window:close`, `window:get-state` and `window:state-changed`; maximize/fullscreen state syncs the icon/label and hides the bar in fullscreen. macOS keeps its native traffic lights and plain browser dev stays unchanged | Implemented (`clients/desktop/electron/{window-contract,window,main-window,main,preload,hud-contract}.ts`, `clients/renderer/src/app/window-chrome.ts`, `styles/window-titlebar.css`, `main.ts`, tests, docs) |
 | 2026-12-18 | Document created to track user workout experience design | Living doc |
 | 2026-12-18 | Recommend local-first SQLite now → API + PostgreSQL for accounts/sync | Proposed |
 | 2026-12-21 | Free Ride first sample: "Pixel Trail" endless pixel-art side-scroll journey (4 looping biomes, 1 km postcard landmarks, golden bean pickups, endless Trail Pass) | Original static mockup since removed; implemented in the game module |
@@ -1888,3 +1946,6 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-26 | **Gradient climb catalog + seed v4 migration**: seeded catalog grows 33 → 38 presets with five new Climb / Gradient sessions (SIM Twin Peaks, Tempo Climbs 3x6, Rolling Descents and Staircase Summit plus mixed ERG+SIM Power Climbs), mapped into the existing Hills & Repeats (4) and Summit & Mixed (6) sections so the library keeps 15 sections; store header is `V|4` with per-preset `introduced_version` 4 so v1/v2 files gain newer presets, v3 files gain only the five new gradient presets, v4 files never re-seed, and deletions/edits/custom workouts are preserved | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, `packages/core/src/workout-subcategories.ts`, renderer tests, docs/README) |
 | 2026-12-26 | **Local ride summary capture + End & Save leave guard (Step 1)**: pure `RideSummaryAccumulator`/`RideCaptureController` save one UUID-keyed activity per ride session through `window.caferide.activities` to an Electron-main SQLite store (`node:sqlite`, WAL, schema v1); workouts auto-save once on FINISHED, End & Save stores unfinished workouts (`completed: false`), Exit without saving/Stop discard and late runner frames are suppressed; Free Ride natural finish auto-saves, Home mid-ride prompts Cancel / Exit without saving / End & Save, Loop forever resumes and extends the same activity id, and Trails mid-ride still discards; no History UI, cloud/auth or raw streams yet | Implemented (`clients/desktop/electron/{activity-contract,local-store,activity-service,main,preload,hud-contract}.ts`, `clients/renderer/src/app/{ride-summary,ride-capture}.ts`, `screens/ride.ts`, `screens/ride/free-ride-flow.ts`, `game/pixel-trail/pixel-trail.ts`, `main.ts`, tests, docs) |
 | 2026-12-26 | **Bike Locker shell + local History / Progress + Rider (Step 3)**: Home's third card opens `#screen-bike-locker` with registry-driven **History** (default) and **Rider** tabs only (no dead Gear/Appearance/Account placeholders); History pages `activities.list` (200/page, max 1,000) with optional `stats()`, uses local calendar-day 7-day / 30-day windows (default All time) shared by the five summary tiles and a dependency-free SVG distance chart (7/30 daily bars, All time 12 seven-day bars ending today), lists rides newest first 50 at a time with expandable complete stats + provenance and `—` for missing metrics, and refreshes on entry, manual Refresh and throttled window focus; Rider saves a validated draft (name, units, weight, FTP) through the existing preferences store; Home remains a 3-column grid with Free Ride / Workouts / Bike Locker in row 1 and Settings in row 2 column 1, ready for a fifth Friends card | Implemented (`screens/bike-locker*`, `styles/bike-locker.css`, `screens/home.ts`, `styles/home.css`, `app/router.ts`, `main.ts`, tests, docs/README) |
+| 2026-12-27 | **Bike Locker Gear + cloud gear sync (Step 6)**: Gear tab (History/Rider/Gear/Account) adds bikes/shoes/trainers/other with add/edit validation, color swatches/hex, default/retired coupling, Set default, Retire/Reactivate, inline-confirm Delete (retry stays open on failure), unit-aware derived mileage + ride counts, sync strip + Sync now; main-process SQLite migration v3 + `GearService`/`window.caferide.gear` owner-scoped CRUD; new rides inherit the scoped default gear, explicit foreign/unknown gear ids dropped, History details show gear names; cloud sync uploads gear before rides (always non-default upsert + `set_default_gear` RPC), downloads/merges/deletes gear before rides, backfills first-upload ride gear links, pushes mileage snapshots, claims guest gear/rides on sign-in, retries via `sync_queue` with gear counts in `SyncStatus`; ownership checked locally and by RLS/trigger; 938 renderer tests + 79-check local-Supabase Electron E2E; appearance/rider-profile sync still pending | Implemented (`clients/desktop/electron/{activity-contract,activity-service,gear-contract,gear-service,gear-runtime,local-store,sync-*,main,preload,hud-contract}.ts`, `clients/renderer/src/app/gear-bridge.ts`, `screens/bike-locker/{sections,gear-model,gear-view,history-model,history-view,sync-model,account-view}.ts`, `styles/bike-locker.css`, tests, docs/README) |
+| 2026-12-27 | **Bike Locker profile + appearance sync and in-game colours (Step 7)**: Rider adds default visibility, leaderboard opt-out, read-only handle and profile sync strip; new Appearance tab edits versioned rider/bike colour JSON with palette/hex validation, live preview, Reset/Discard/Save and sync strip; main-process SQLite migration v4 `rider_profiles` + `ProfileService`/`window.caferide.profile` + `app/profile-client` mirrors existing preferences and hydrates Settings/Home/HUD/History/game live; cloud sync runs profile upload/download first (owner RLS UPDATE/own-row SELECT, dirty-local-wins, newer-cloud LWW, guest-edit claim, retry/backoff + profile status counts, auth projection kept aligned); `drawCadeRider`/`drawScene`/`drawHudCadeScene` apply jersey/helmet/shorts/frame/accent/wheels deterministically in Free Ride, game mode, HUD and previews while preserving biome art/reduced motion; 993 renderer tests + local-Supabase Electron E2E (guest claim/upload, cross-device hydration/LWW, sign-out isolation, user-C RLS, 390px/reduced-motion, console clean) | Implemented (`clients/desktop/electron/{appearance-contract,profile-contract,profile-service,profile-runtime,auth-service,local-store,sync-*,main,preload,hud-contract}.ts`, `clients/renderer/src/app/{preferences,profile-bridge,profile-client}.ts`, `screens/bike-locker/{sections,appearance-model,appearance-preview,appearance-view,profile-sync-strip,rider-model,rider-view,account-view,sync-model}.ts`, `game/pixel-trail/{renderer,hud-scene,pixel-trail,trail-preview}.ts`, `screens/{hud,bike-locker}.ts`, `screens/ride/workout-game-view.ts`, `styles/bike-locker.css`, tests, docs/README) |
+| 2026-12-27 | **Friends + leaderboards/privacy (Step 8)**: new top-level **Friends** screen (Home fifth card, row 2 column 2) with Friends / Leaderboards / Privacy tabs; main-process social service/client/runtime over reviewed RPCs with fixed error messages and account-scoped SQLite cache migration v5 (friends/requests/blocks/leaderboard + meta, stale-while-revalidate); requests by handle (trimmed/case-insensitive validation), accept/decline/cancel, remove, two-step block/unblock; friends-only unit-aware leaderboards for distance/time/elevation/TSS/rides × weekly/monthly/all-time with server-enforced opt-out/visibility/private-ride filtering and immediate cache invalidation on friend/profile changes; Privacy panel edits default visibility + leaderboard opt-out through preferences/profile sync (+ sync pass, live Account/Rider/header), blocked list Unblock; additive migration 0004 (`list_friends` +`friendship_id`, `list_blocked_users`), signed-out/unavailable messaging and DOM/cache isolation on sign-out; 1,043 renderer tests + 276 RLS assertions + 54-check local-Supabase Electron E2E across three accounts; Strava deferred to Step 9 | Implemented (`clients/desktop/electron/{social-contract,social-service,social-client,social-runtime,local-store,sync-service,sync-runtime,main,preload,hud-contract}.ts`, `supabase/migrations/0004_social_blocks.sql`, `supabase/tests/rls_test.sql`, `clients/renderer/src/app/social-bridge.ts`, `screens/friends.ts`, `screens/friends/{sections,model,friends-list-view,leaderboard-view,privacy-view}.ts`, `screens/{home,bike-locker/account-view}.ts`, `app/router.ts`, `main.ts`, `styles/{home,friends}.css`, tests, docs/README) |

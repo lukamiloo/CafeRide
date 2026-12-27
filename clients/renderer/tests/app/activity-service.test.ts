@@ -353,3 +353,118 @@ describe("ActivityService account viewer scope", () => {
     });
   });
 });
+
+describe("ActivityService default gear linking", () => {
+  it("fills the scoped default gear for new rides, keeps explicit links and never backfills old rides", () => {
+    const dbPath = path.join(tempDir(), "gear-default.db");
+    const service = makeService(dbPath);
+    const withStore = <T>(fn: (store: ReturnType<typeof openLocalActivityStore>) => T): T => {
+      const store = openLocalActivityStore(dbPath);
+      try {
+        return fn(store);
+      } finally {
+        store.close();
+      }
+    };
+
+    // No gear yet: a new ride stays unlinked.
+    const unlinkedId = randomUUID();
+    expect(service.record(input({ id: unlinkedId }))).toMatchObject({
+      ok: true,
+      activity: { gearId: null, userId: null },
+    });
+
+    // Guest default gear: new guest rides inherit it; an explicit gear id wins.
+    const guestBike = withStore((store) =>
+      store.saveGear({ id: randomUUID(), name: "Guest Bike", isDefault: true }, { userId: null }),
+    );
+    const otherGuestBike = withStore((store) =>
+      store.saveGear({ id: randomUUID(), name: "Other Guest Bike" }, { userId: null }),
+    );
+    const guestRideId = randomUUID();
+    expect(service.record(input({ id: guestRideId }))).toMatchObject({
+      ok: true,
+      activity: { gearId: guestBike.id, userId: null },
+    });
+    expect(service.record(input({ id: randomUUID(), gearId: otherGuestBike.id }))).toMatchObject({
+      ok: true,
+      activity: { gearId: otherGuestBike.id },
+    });
+    // Existing ride recorded before gear existed stays unlinked.
+    expect(service.get(unlinkedId)).toEqual({
+      ok: true,
+      activity: expect.objectContaining({ gearId: null }),
+    });
+
+    // Signed in as A with no gear yet: A's ride stays unlinked (guest gear is
+    // not visible to a signed-in account).
+    service.setViewer(USER_A);
+    expect(service.record(input({ id: randomUUID() }))).toMatchObject({
+      ok: true,
+      activity: { gearId: null, userId: USER_A },
+    });
+    const aFirst = withStore((store) =>
+      store.saveGear({ id: randomUUID(), name: "A First", isDefault: true }, { userId: USER_A }),
+    );
+    const aSecond = withStore((store) =>
+      store.saveGear({ id: randomUUID(), name: "A Second" }, { userId: USER_A }),
+    );
+    const firstRideId = randomUUID();
+    expect(service.record(input({ id: firstRideId }))).toMatchObject({
+      ok: true,
+      activity: { gearId: aFirst.id, userId: USER_A },
+    });
+
+    // Changing the default affects future rides only; the earlier ride keeps
+    // the gear it was recorded with.
+    withStore((store) => store.setDefaultGear(aSecond.id, { userId: USER_A }));
+    expect(service.record(input({ id: randomUUID() }))).toMatchObject({
+      ok: true,
+      activity: { gearId: aSecond.id, userId: USER_A },
+    });
+    expect(service.get(firstRideId)).toEqual({
+      ok: true,
+      activity: expect.objectContaining({ gearId: aFirst.id }),
+    });
+    // Explicit gear id is never overwritten by the default.
+    expect(service.record(input({ id: randomUUID(), gearId: aFirst.id }))).toMatchObject({
+      ok: true,
+      activity: { gearId: aFirst.id },
+    });
+
+    // Account B does not inherit A's default gear, and an explicit id from A's
+    // scope or an unknown/deleted gear is dropped at the boundary.
+    service.setViewer(USER_B);
+    expect(service.record(input({ id: randomUUID(), gearId: aFirst.id }))).toMatchObject({
+      ok: true,
+      activity: { gearId: null, userId: USER_B },
+    });
+    expect(service.record(input({ id: randomUUID(), gearId: randomUUID() }))).toMatchObject({
+      ok: true,
+      activity: { gearId: null, userId: USER_B },
+    });
+    expect(service.record(input({ id: randomUUID() }))).toMatchObject({
+      ok: true,
+      activity: { gearId: null, userId: USER_B },
+    });
+
+    // Retiring A's default promotes another A gear for future A rides.
+    service.setViewer(USER_A);
+    const promoted = withStore((store) => {
+      const current = store.getGear(aSecond.id, { userId: USER_A })!;
+      store.saveGear(
+        { ...current, isDefault: false, retiredAt: "2026-12-20T00:00:00.000Z" },
+        { userId: USER_A },
+      );
+      return store.getDefaultGear({ userId: USER_A });
+    });
+    expect(promoted?.id).toBe(aFirst.id);
+    expect(service.record(input({ id: randomUUID() }))).toMatchObject({
+      ok: true,
+      activity: { gearId: promoted!.id },
+    });
+
+    // Invalid payloads keep returning typed errors (nothing recorded).
+    expect(service.record({ id: "bad" })).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+  });
+});

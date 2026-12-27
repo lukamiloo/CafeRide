@@ -1,7 +1,7 @@
 // Bike Locker section registry. Only implemented sections are listed here so
-// the shell never renders dead or disabled tabs. Gear and Appearance slot in
-// later as new entries plus their own view classes/panels.
-export type LockerSectionId = "history" | "rider" | "account";
+// the shell never renders dead or disabled tabs. Appearance (and anything
+// later) slots in as a new entry plus its own view class/panel.
+export type LockerSectionId = "history" | "rider" | "gear" | "appearance" | "account";
 
 export interface LockerSection {
   id: LockerSectionId;
@@ -12,6 +12,8 @@ export interface LockerSection {
 export const LOCKER_SECTIONS: readonly LockerSection[] = [
   { id: "history", title: "History", hint: "Rides & progress" },
   { id: "rider", title: "Rider", hint: "Profile, FTP & units" },
+  { id: "gear", title: "Gear", hint: "Bikes, mileage & defaults" },
+  { id: "appearance", title: "Appearance", hint: "Rider & bike colours" },
   { id: "account", title: "Account", hint: "Sign in & cloud sync" },
 ];
 

@@ -126,7 +126,7 @@ CafeRide/
   rebuild/packaging. The DB defaults to `~/.caferide/caferide.db` and is overridable
   with `CAFERIDE_DB_FILE`. Each open enables WAL, foreign keys and a 5 s busy timeout;
   versioned migrations (`schema_migrations` + `PRAGMA user_version`) create
-  `activities`, `gear` and `sync_queue`.
+  `activities`, `gear`, `rider_profiles` and `sync_queue`.
 - **Capture path (renderer):** `RideScreen` feeds pure `RideSummaryAccumulator`
   (`app/ride-summary.ts`) and `RideCaptureController` (`app/ride-capture.ts`) from live
   samples, workout transitions and Free Ride route progress (`FreeRideFlow` /
@@ -142,25 +142,40 @@ CafeRide/
   `ActivityService`, which lazily opens the store and converts validation/storage/open
   failures into typed `{ ok: false, error }` results (it never rejects or throws into the
   ride flow). Plain browser dev has no bridge and capture saves are silent no-ops.
-- **Readiness for later phases:** `sync_queue` already receives an activity `upsert` row
-  for every pending record (one per entity/operation) and `activities.upload_state`
-  defaults to `pending`; no network/cloud/auth code exists yet. `gear` has minimal
-  repository CRUD only. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision log,
+- **Schema & sync readiness:** versioned SQLite migrations now reach v5 — v2 adds
+  activity `origin`/`cloud_updated_at`/`synced_at`/`claimed_at` for cloud merge and
+  account claiming, v3 adds gear `brand`/`model`/`color`/owner/provenance/`deleted_at`
+  plus per-owner single-default and gear-link indexes, v4 adds owner-scoped
+  `rider_profiles` (rider details, visibility/leaderboard opt-out, versioned appearance
+  JSON, provenance/claim metadata), and v5 adds account-scoped social caches
+  (`friends_cache`, `friend_requests_cache`, `blocked_users_cache`, `leaderboard_cache`,
+  `social_cache_meta`). `sync_queue` carries activity, gear and profile work with
+  attempts/backoff/tags; `gear` reads derive mileage/ride count from linked same-owner
+  rides. Local persistence stays complete and offline-first even when cloud auth/sync
+  are unavailable. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision log,
   verification and open questions.
 
-### 3.2 Bike Locker / History UI (2026-12-26)
+### 3.2 Bike Locker / History UI (2026-12-26 → Gear 2026-12-27)
 
 - **Shell:** `screens/bike-locker.ts` is registered in `main.ts` as the `bike-locker`
-  route (Home card, third in row 1; Settings starts row 2 of the same 3-column grid so a
-  future Friends card can fill column 2). Sections come from `LOCKER_SECTIONS`
-  (`screens/bike-locker/sections.ts`) — only **History** (default) and **Rider** exist
-  now; Gear, Appearance and Account are later entries, not placeholder tabs.
+  route (Home card, third in row 1; Settings starts row 2 column 1 with the Friends
+  card beside it in column 2). Sections come from `LOCKER_SECTIONS`
+  (`screens/bike-locker/sections.ts`) — **History** (default), **Rider**, **Gear**,
+  **Appearance** and **Account** are registry entries (no dead tabs). The header pill
+  reflects auth state; selection is preserved across visits.
 - **History data flow:** `bike-locker/history-data.ts` calls
   `window.caferide.activities.list({ limit, offset })` (200 per page, newest first, up
   to 1,000 rides) and `stats()` in parallel through the Step 1 preload bridge; missing
   bridge → unavailable card, `{ ok: false }`/thrown list failures → error card, stats
-  failure alone is non-fatal. No network or Supabase client is involved. Refresh runs on
-  screen entry, on the Refresh button and on window focus (3 s throttle).
+  failure alone is non-fatal. Refresh runs on screen entry, on the manual Refresh button,
+  on throttled window focus and when a background sync pass finishes; History also adds a
+  sync strip + Sync now and resolves linked gear names in expanded ride details via the
+  local gear bridge. No Supabase client or tokens are involved in the renderer.
+- **Gear:** `bike-locker/gear-model.ts` owns pure display/draft/validation/sync-strip
+  helpers; `gear-view.ts` renders the Gear tab (loading/unavailable/error/empty/list,
+  add/edit/validation, set default, retire/reactivate, inline-confirmed delete, unit-aware
+  mileage/ride counts, account-scope reload, sync strip + Sync now) through
+  `window.caferide.gear`. Details live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Step 6.
 - **Pure model & view:** `history-model.ts` owns calendar-day period windows (7 days =
   today + previous 6 local days; 30 days = today + previous 29; All time = every ride),
   duration-weighted summaries, unit-aware formatting, ride-card/detail view models and
@@ -168,11 +183,106 @@ CafeRide/
   `history-chart.ts` computes pure geometry and renders dependency-free SVG sized to the
   slot width; `history-view.ts` updates only the affected sections on period/unit
   changes, keeps expanded cards, and renders user data via `textContent`.
-- **Rider:** `rider-model.ts` + `rider-view.ts` buffer a validated draft (name, units,
-  weight 30–250 kg / 66.1–551.2 lb, FTP 50–600 W) and save it through the existing
-  `app/preferences.ts` store (`updatePreferences`), so Settings, Home, HUD and History
-  stay in sync through `onPreferencesChange`. Details and verification live in
-  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 (Step 3).
+- **Rider & Appearance:** `rider-model.ts` + `rider-view.ts` buffer a validated draft
+  (name, units, weight 30–250 kg / 66.1–551.2 lb, FTP 50–600 W, default visibility,
+  leaderboard opt-out) and save it through the existing `app/preferences.ts` store
+  (`updatePreferences`), so Settings, Home, HUD and History stay in sync through
+  `onPreferencesChange`; signed-in Rider shows the read-only `@handle` and a profile sync
+  strip. `appearance-model.ts`/`appearance-view.ts` edit the versioned rider/bike colour
+  document (palette swatches + hex inputs, inline validation, live pixel preview,
+  Reset/Discard/Save, profile sync strip) through the same preferences store; the game
+  renderer (`drawCadeRider`/`drawScene`/`drawHudCadeScene`) applies saved colours live in
+  Free Ride, game-mode workouts, the pop-out HUD and trail previews. Details live in
+  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 3 & 7.
+
+### 3.3 Cloud accounts, ride sync & Bike Locker gear sync (2026-12-26 → 2026-12-27)
+
+- **Auth (main only):** `auth-service.ts` wraps `@supabase/supabase-js` with PKCE,
+  encrypted `safeStorage` session storage (`~/.caferide/auth-session.enc`), loopback
+  callback flows (email/password, magic link, gated Google) and projects only an
+  `AuthState` to `window.caferide.auth`; tokens/keys never enter preload or renderer.
+- **Ride sync:** `sync-service.ts` (Electron-free, injected local store/cloud client/clock)
+  uploads pending rides through `sync_queue` with exponential backoff, downloads/merges
+  own cloud summaries into SQLite, claims guest rides on sign-in, and scopes reads/writes
+  per account; `sync-runtime.ts` wires status/Sync now IPC, auth changes, ride/gear
+  triggers, focus/poll/retry timers; `sync-client.ts`/`sync-mapping.ts` isolate Supabase
+  queries and pure mapping/merge/classification rules.
+- **Profile + appearance sync:** `profile-service.ts`/`profile-runtime.ts` expose
+  validated, owner-scoped local profile reads/saves over `window.caferide.profile`
+  (`profile:get-state|save|changed`); `app/profile-client.ts` mirrors preferences
+  (rider fields, visibility/opt-out, appearance) and hydrates Settings/Home/HUD/History/
+  game live. `sync-service.ts` runs profile upload/download before gear and rides:
+  owner-scoped `profiles` UPDATE / own-row SELECT via RLS, `decideProfileMerge` LWW with
+  dirty-local-wins, one-time guest-edit claim, retry/backoff through `sync_queue`, and
+  `pendingProfileCount`/`failedProfileCount` in `SyncStatus`; `auth-service.ts` keeps the
+  Account/header profile projection aligned.
+- **Gear sync:** `gear-service.ts`/`gear-runtime.ts` lazily open the same SQLite DB and
+  expose validated, owner-scoped local gear CRUD over `window.caferide.gear`
+  (`gear:list|save|remove|set-default`). Cloud sync rides the same pass: gear deletes/
+  upserts run first (upsert `is_default:false`, then `set_default_gear` RPC), then
+  paginated gear download/merge + cloud-delete reconciliation, then ride uploads whose
+  `gear_id` exists in cloud, best-effort gear `mileage_m` snapshots, then ride download/
+  merge; first gear upload backfills synced rides' gear links. Activity gear links are
+  ownership-checked locally (explicit input sanitization, merge/mileage owner filter) and
+  by cloud `activities_guard_gear_owner` + RLS. New rides inherit the viewer-scope default
+  gear in `ActivityService`.
+- **Friends, leaderboards & privacy (Step 8):** `social-service.ts`/`social-client.ts`/
+  `social-runtime.ts` (Electron main) call `list_friends`, `list_friend_requests`,
+  `list_blocked_users`, `send_friend_request`, `respond_friend_request`, `remove_friend`,
+  `block_user`, `unblock_user` and `friend_leaderboard` through the authenticated
+  Supabase client, map errors to fixed messages, and cache projected lists/leaderboards
+  in SQLite v5 per account (stale-while-revalidate). `preload.ts` exposes narrow typed
+  `window.caferide.social` channels; `screens/friends.ts` + `screens/friends/*` render
+  the top-level Friends / Leaderboards / Privacy tabs, and privacy edits flow through
+  the Step 7 preferences/profile sync path; profile saves/uploads/merges invalidate
+  leaderboard caches immediately. Additive cloud migration `0004_social_blocks.sql`
+  adds `list_blocked_users()` and `friendship_id` on `list_friends()`.
+- **Docs & limits:** full rules, backoff/limits, account isolation and verification live
+  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–8 and `docs/SUPABASE_SELF_HOSTING.md`
+  §11. Real BLE hardware is not involved; Strava upload (Step 9) and raw streams remain
+  future steps, and cross-device social updates arrive on refresh/focus (no realtime push).
+
+### 3.4 Linux/Windows window chrome (2026-12-27)
+
+- **Framing:** `MainWindow` keeps the native frame (and macOS traffic lights) on
+  `darwin`, but is frameless on Linux and Windows so the renderer can draw a consistent
+  titlebar with the usual **Minimize**, **Maximize/Restore** and **Close** controls.
+- **IPC contract:** `clients/desktop/electron/window-contract.ts` owns
+  `WINDOW_CHANNELS` (`window:minimize`, `window:toggle-maximize`, `window:close`,
+  `window:get-state`, `window:state-changed`), `WindowControlState` and
+  `CaferideWindowControlsBridge`. `preload.ts` exposes `platform` and
+  `windowControls` on `window.caferide`; `main.ts` handles the three actions against
+  the sender window and returns maximize/fullscreen state. `Window` forwards
+  maximize/unmaximize and fullscreen events as `window:state-changed`.
+- **Renderer:** `clients/renderer/src/app/window-chrome.ts` mounts a sticky, draggable
+  `.window-titlebar` only when `platform` is `linux` or `win32` (macOS and plain
+  browser dev are unchanged). Double-clicking the bar toggles maximize, the maximize
+  icon/label switches to Restore, and fullscreen hides the bar. Styling lives in
+  `styles/window-titlebar.css`; tests in `tests/app/window-chrome.test.ts`.
+
+### 3.5 Friends, leaderboards & privacy screen (2026-12-27)
+
+- **Navigation:** Home's fifth card (`#screen-friends`) joins the 3-column menu in row 2
+  column 2 and opens a top-level Friends screen with registry-driven **Friends**,
+  **Leaderboards** and **Privacy** tabs (keyboard tabs, preserved selection, auth pill,
+  refresh on entry/tab switch/throttled focus). `router.ts` registers `"friends"` beside
+  `"bike-locker"`; Bike Locker remains the personal hub.
+- **Main-only data path:** `social-contract.ts` (pure projected types + validators +
+  typed bridge), `social-service.ts` (Electron-free RPC calls, fixed error mapping,
+  generation guards, account-scoped cache), `social-client.ts` (Supabase `rpc()` adapter),
+  `social-runtime.ts` (IPC handlers + auth forwarding) and SQLite migration v5
+  (`friends_cache`, `friend_requests_cache`, `blocked_users_cache`, `leaderboard_cache`,
+  `social_cache_meta`) keep all social data/tokens in Electron main. Renderer only uses
+  `window.caferide.social` (`social:get-state|refresh|get-leaderboard|refresh-leaderboard|
+  send-request|respond-request|remove-friend|block-user|unblock-user|changed`).
+- **Privacy & consistency:** default visibility (Friends/Private/Public) and leaderboard
+  opt-out edit the shared preferences store, save through `window.caferide.profile` and
+  run a main sync pass so cloud `profiles` and leaderboard rules update immediately
+  (server-enforced `leaderboard_opt_out`, profile/activity visibility and block
+  exclusions); Settings/Rider/Account/header stay live and Account shows profile
+  visibility. Sign-out/DOM clearing/account-scoped cache prevent cross-account leakage;
+  signed-out/unavailable states never fake social actions. Explicit Step 8 details/tests
+  live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
 
 ---
 

@@ -5,7 +5,11 @@
 
 import type { CaferideActivitiesBridge } from "./activity-contract";
 import type { CaferideAuthBridge } from "./auth-contract";
+import type { CaferideGearBridge } from "./gear-contract";
+import type { CaferideProfileBridge } from "./profile-contract";
+import type { CaferideSocialBridge } from "./social-contract";
 import type { CaferideSyncBridge } from "./sync-contract";
+import type { CaferideWindowControlsBridge } from "./window-contract";
 
 export const HUD_CHANNELS = {
   show: "hud:show",
@@ -70,6 +74,9 @@ export type MainToHudChannel = keyof MainToHudPayloads;
 
 // Preload bridge surfaces consumed by the dashboard and HUD renderers.
 export interface CaferideBridge {
+  // Host platform (process.platform); Linux/Windows render their own titlebar.
+  platform: string;
+  windowControls: CaferideWindowControlsBridge;
   showHud(preferencesJson?: HudPreferencesJson): void;
   hideHud(): void;
   syncHudPreferences(preferencesJson: HudPreferencesJson): void;
@@ -83,6 +90,12 @@ export interface CaferideBridge {
   auth: CaferideAuthBridge;
   // Cloud ride-sync status/controls (status is counts + generic messages only).
   sync: CaferideSyncBridge;
+  // Local Bike Locker gear CRUD/default (validated + owner-scoped in main).
+  gear: CaferideGearBridge;
+  // Local rider profile + appearance (owner-scoped, validated in main).
+  profile: CaferideProfileBridge;
+  // Friends, friend requests, blocks and friends leaderboards (RPC-backed in main).
+  social: CaferideSocialBridge;
 }
 
 export interface CaferideHudBridge {

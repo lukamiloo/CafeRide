@@ -1,6 +1,10 @@
 // Desktop app entry: creates the window set and manages the app lifecycle.
 import { app, BrowserWindow, ipcMain, Menu } from "electron";
-import type { IpcMainEvent, MenuItemConstructorOptions } from "electron";
+import type {
+  IpcMainEvent,
+  IpcMainInvokeEvent,
+  MenuItemConstructorOptions,
+} from "electron";
 import {
   HUD_CHANNELS,
   asHudHeight,
@@ -14,13 +18,27 @@ import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
 import { ActivityService } from "./activity-service";
 import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
 import { registerAuthIpc } from "./auth-runtime";
+import { GearService } from "./gear-service";
+import { registerGearIpc } from "./gear-runtime";
+import { PROFILE_CHANNELS, type ProfileSnapshot } from "./profile-contract";
+import { ProfileService } from "./profile-service";
+import { registerProfileIpc } from "./profile-runtime";
+import { SOCIAL_CHANNELS, type SocialChangeEvent } from "./social-contract";
+import { registerSocialIpc, type SocialRuntime } from "./social-runtime";
 import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
 import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
+import {
+  WINDOW_CHANNELS,
+  type WindowControlState,
+} from "./window-contract";
 
 let mainWindow: MainWindow | null = null;
-// Local SQLite ride history lives only in the main process; opened lazily so
-// a storage failure never blocks window creation or ride recording.
+// Local SQLite ride history and Bike Locker gear live only in the main
+// process; opened lazily so a storage failure never blocks window creation or
+// ride recording.
 const activityService = new ActivityService();
+const gearService = new GearService();
+const profileService = new ProfileService();
 // HUD is created only while popped out and destroyed on hide so no hidden
 // always-on-top panel lingers on every Space/display.
 const hudSession = new HudSession({
@@ -64,6 +82,31 @@ function registerIpcHandlers(): () => void {
   const onExitFullscreen = (_event: IpcMainEvent): void => {
     mainWindow?.exitFullScreen();
   };
+  const onWindowMinimize = (event: IpcMainEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.minimize();
+  };
+  const onWindowToggleMaximize = (event: IpcMainEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  };
+  const onWindowClose = (event: IpcMainEvent): void => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.close();
+  };
+  const onWindowGetState = (event: IpcMainInvokeEvent): WindowControlState => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return { maximized: false, fullscreen: false };
+    return { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+  };
+
+  ipcMain.removeHandler(WINDOW_CHANNELS.getState);
+  ipcMain.handle(WINDOW_CHANNELS.getState, onWindowGetState);
+  ipcMain.on(WINDOW_CHANNELS.minimize, onWindowMinimize);
+  ipcMain.on(WINDOW_CHANNELS.toggleMaximize, onWindowToggleMaximize);
+  ipcMain.on(WINDOW_CHANNELS.close, onWindowClose);
 
   ipcMain.on(HUD_CHANNELS.show, onHudShow);
   ipcMain.on(HUD_CHANNELS.hide, onHudHide);
@@ -75,6 +118,10 @@ function registerIpcHandlers(): () => void {
   ipcMain.on(HUD_CHANNELS.exitFullscreen, onExitFullscreen);
 
   return () => {
+    ipcMain.removeHandler(WINDOW_CHANNELS.getState);
+    ipcMain.removeListener(WINDOW_CHANNELS.minimize, onWindowMinimize);
+    ipcMain.removeListener(WINDOW_CHANNELS.toggleMaximize, onWindowToggleMaximize);
+    ipcMain.removeListener(WINDOW_CHANNELS.close, onWindowClose);
     ipcMain.removeListener(HUD_CHANNELS.show, onHudShow);
     ipcMain.removeListener(HUD_CHANNELS.hide, onHudHide);
     ipcMain.removeListener(HUD_CHANNELS.preferences, onHudPreferences);
@@ -127,8 +174,25 @@ function registerActivityIpc(
 
 const unregisterIpcHandlers = registerIpcHandlers();
 let syncRuntime: SyncRuntime | null = null;
+let socialRuntime: SocialRuntime | null = null;
 const unregisterActivityIpc = registerActivityIpc(activityService, {
   onRecorded: () => syncRuntime?.notifyActivityRecorded(),
+});
+// Bike Locker gear: validated local CRUD over `window.caferide.gear`. A gear
+// change while signed in triggers a background sync pass so the item uploads
+// before any ride that links to it.
+const unregisterGearIpc = registerGearIpc(gearService, {
+  onChanged: () => syncRuntime?.notifyGearChanged(),
+});
+// Rider profile + appearance: validated local row scoped to guest/account,
+// with a background sync pass and snapshot broadcast on every change.
+const unregisterProfileIpc = registerProfileIpc(profileService, {
+  onChanged: () => {
+    syncRuntime?.notifyProfileChanged();
+    syncAuthProfileProjection();
+    broadcastProfileSnapshot();
+    socialRuntime?.notifyProfileChanged();
+  },
 });
 
 // Cloud accounts: the Supabase client, tokens and encrypted session file live
@@ -144,11 +208,36 @@ function broadcastSyncStatus(status: SyncStatus): void {
     if (!win.isDestroyed()) win.webContents.send(SYNC_CHANNELS.statusChanged, status);
   }
 }
+function broadcastProfileSnapshot(): void {
+  const snapshot: ProfileSnapshot = profileService.getSnapshot();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(PROFILE_CHANNELS.changed, snapshot);
+  }
+}
+function broadcastSocialChange(event: SocialChangeEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(SOCIAL_CHANNELS.changed, event);
+  }
+}
+// Keep the auth/Account projection aligned with the synced profile row without
+// changing auth session state or triggering another profile sync pass.
+function syncAuthProfileProjection(): void {
+  const profile = profileService.getSnapshot().profile;
+  if (!profile) return;
+  authRuntime.service.updateProfileProjection({
+    handle: profile.handle,
+    displayName: profile.displayName,
+    avatarKey: profile.avatarKey,
+    units: profile.units,
+    visibility: profile.visibility,
+  });
+}
 const authRuntime = registerAuthIpc({
   onStateChange: (state) => {
     // Sync reacts synchronously (claim guest rides, update the History viewer
     // scope, start/stop timers) before the window hears about the new state.
     syncRuntime?.handleAuthState(state);
+    socialRuntime?.handleAuthState(state);
     broadcastAuthState(state);
   },
 });
@@ -157,7 +246,26 @@ const authRuntime = registerAuthIpc({
 syncRuntime = registerSyncIpc({
   authService: authRuntime.service,
   onStatusChange: broadcastSyncStatus,
-  onViewerChange: (userId) => activityService.setViewer(userId),
+  onProfileChanged: () => {
+    syncAuthProfileProjection();
+    broadcastProfileSnapshot();
+    socialRuntime?.notifyProfileChanged();
+  },
+  onProfileUploaded: () => {
+    socialRuntime?.notifyProfileChanged();
+  },
+  onViewerChange: (userId) => {
+    activityService.setViewer(userId);
+    gearService.setViewer(userId);
+    profileService.setViewer(userId);
+    broadcastProfileSnapshot();
+  },
+});
+// Friends, requests, blocks and friends leaderboards: RPC-backed in main with
+// an account-scoped local cache; renderer gets projected snapshots only.
+socialRuntime = registerSocialIpc({
+  authService: authRuntime.service,
+  onChange: broadcastSocialChange,
 });
 
 function buildApplicationMenu(): void {
@@ -257,8 +365,12 @@ app.whenReady().then(() => {
 app.on("before-quit", () => {
   unregisterIpcHandlers();
   unregisterActivityIpc();
+  unregisterGearIpc();
+  unregisterProfileIpc();
   syncRuntime?.dispose();
   syncRuntime = null;
+  socialRuntime?.dispose();
+  socialRuntime = null;
   authRuntime.dispose();
   hudSession.dispose();
 });

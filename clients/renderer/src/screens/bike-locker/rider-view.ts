@@ -1,8 +1,11 @@
-// Bike Locker → Rider: local rider-details form on top of the existing
-// preferences store (riderName, units, weightKg, ftpW). Edits are buffered as a
-// draft with inline validation; Save writes through updatePreferences() so
-// Settings, Home and the pop-out HUD stay in sync via onPreferencesChange().
+// Bike Locker → Rider: rider-details form on top of the existing preferences
+// store (riderName, units, weightKg, ftpW, visibility, leaderboardOptOut).
+// Edits are buffered as a draft with inline validation; Save writes through
+// updatePreferences() so Settings, Home, HUD, History and profile sync stay in
+// sync via onPreferencesChange(). A profile sync strip mirrors cloud state.
 import type { AuthState } from "../../../../desktop/electron/auth-contract";
+import type { ProfileVisibility } from "../../../../desktop/electron/profile-contract";
+import { localAuthBridge } from "../../app/auth-bridge";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -10,11 +13,12 @@ import {
   type Units,
   type UserPreferences,
 } from "../../app/preferences";
+import { ProfileSyncStrip } from "./profile-sync-strip";
 
 const RIDER_NOTE_SIGNED_OUT =
-  "Signed out · saved on this device. Rider profile sync comes in a later step.";
+  "Signed out · saved on this device. Sign in to sync your rider profile and appearance.";
 const RIDER_NOTE_SIGNED_IN =
-  "Signed in · rider details saved on this device. Profile sync comes in a later step.";
+  "Signed in · rider details save here and sync with your account.";
 import {
   changeRiderDraftUnits,
   riderDraftDirty,
@@ -41,10 +45,15 @@ export class RiderView {
   private readonly weightErrorEl: HTMLElement;
   private readonly ftpInput: HTMLInputElement;
   private readonly ftpErrorEl: HTMLElement;
+  private readonly visibilityButtons: HTMLButtonElement[];
+  private readonly leaderboardInput: HTMLInputElement;
+  private readonly handleRowEl: HTMLElement;
+  private readonly handleValueEl: HTMLElement;
   private readonly saveBtn: HTMLButtonElement;
   private readonly discardBtn: HTMLButtonElement;
   private readonly statusEl: HTMLElement;
   private readonly noteEl: HTMLElement;
+  private readonly strip: ProfileSyncStrip;
 
   private prefs: UserPreferences = loadPreferences();
   private baseline: RiderDraft = riderDraftFromPreferences(this.prefs);
@@ -59,6 +68,7 @@ export class RiderView {
     this.el = document.createElement("div");
     this.el.className = "rider";
     this.el.innerHTML = `
+      <div class="profile-sync-slot" data-rider-sync-slot></div>
       <form class="locker-card rider-card" novalidate>
         <header class="locker-card-head">
           <h2>Rider details</h2>
@@ -117,6 +127,38 @@ export class RiderView {
           </div>
         </div>
 
+        <div class="locker-row" data-rider-handle-row hidden>
+          <div class="locker-row-label">
+            <span class="locker-row-title">Handle</span>
+            <span>Your public rider handle on this account</span>
+          </div>
+          <span class="rider-handle" data-rider-handle>—</span>
+        </div>
+
+        <div class="locker-row">
+          <div class="locker-row-label">
+            <span id="locker-rider-visibility-label" class="locker-row-title">Default visibility</span>
+            <span>Who can see your profile and new rides by default</span>
+          </div>
+          <div class="locker-seg" id="locker-rider-visibility" role="group"
+            aria-labelledby="locker-rider-visibility-label">
+            <button type="button" data-rider-visibility="friends" aria-pressed="true" class="active">Friends</button>
+            <button type="button" data-rider-visibility="private" aria-pressed="false">Private</button>
+            <button type="button" data-rider-visibility="public" aria-pressed="false">Public</button>
+          </div>
+        </div>
+
+        <div class="locker-row">
+          <div class="locker-row-label">
+            <label for="locker-rider-leaderboard">Appear on leaderboards</label>
+            <span>Turn off to opt out of friends leaderboards</span>
+          </div>
+          <label class="switch rider-switch">
+            <input id="locker-rider-leaderboard" type="checkbox" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+
         <div class="rider-foot">
           <p class="rider-note" data-rider-note>${RIDER_NOTE_SIGNED_OUT}</p>
           <div class="rider-actions">
@@ -139,6 +181,12 @@ export class RiderView {
     this.weightErrorEl = q("#locker-rider-weight-error");
     this.ftpInput = q<HTMLInputElement>("#locker-rider-ftp");
     this.ftpErrorEl = q("#locker-rider-ftp-error");
+    this.visibilityButtons = [
+      ...this.el.querySelectorAll<HTMLButtonElement>("[data-rider-visibility]"),
+    ];
+    this.leaderboardInput = q<HTMLInputElement>("#locker-rider-leaderboard");
+    this.handleRowEl = q("[data-rider-handle-row]");
+    this.handleValueEl = q("[data-rider-handle]");
     this.saveBtn = q<HTMLButtonElement>('[data-rider-action="save"]');
     this.discardBtn = q<HTMLButtonElement>('[data-rider-action="discard"]');
     this.statusEl = q("[data-rider-status]");
@@ -203,6 +251,33 @@ export class RiderView {
       this.disposers.push(() => btn.removeEventListener("click", onUnitsClick));
     }
 
+    for (const btn of this.visibilityButtons) {
+      const onVisibilityClick = (): void => {
+        const visibility = btn.dataset.riderVisibility;
+        if (visibility !== "friends" && visibility !== "private" && visibility !== "public") return;
+        this.changeVisibility(visibility);
+      };
+      btn.addEventListener("click", onVisibilityClick);
+      this.disposers.push(() => btn.removeEventListener("click", onVisibilityClick));
+    }
+
+    const onLeaderboardChange = (): void => {
+      this.draft = {
+        ...this.draft,
+        leaderboardOptOut: !this.leaderboardInput.checked,
+      };
+      this.afterEdit();
+    };
+    this.leaderboardInput.addEventListener("change", onLeaderboardChange);
+    this.disposers.push(() =>
+      this.leaderboardInput.removeEventListener("change", onLeaderboardChange),
+    );
+
+    this.strip = new ProfileSyncStrip(() => {
+      if (!this.disposed) this.onShow();
+    });
+    q("[data-rider-sync-slot]").appendChild(this.strip.el);
+
     this.disposers.push(
       onPreferencesChange((prefs) => {
         this.prefs = prefs;
@@ -222,20 +297,42 @@ export class RiderView {
     this.disposed = true;
     for (const dispose of this.disposers) dispose();
     this.disposers.length = 0;
+    this.strip.dispose();
   }
 
-  // The shell forwards auth state so the footer note reflects signed-in vs
-  // signed-out; rider details still live only on this device until sync ships.
+  // The shell forwards auth state so the footer note and read-only handle
+  // reflect signed-in vs signed-out. Rider details sync through the profile
+  // bridge/client; this view owns no sign-in controls.
   setAuthState(state: AuthState | null): void {
     if (this.disposed) return;
-    this.noteEl.textContent =
-      state?.status === "signed_in" ? RIDER_NOTE_SIGNED_IN : RIDER_NOTE_SIGNED_OUT;
+    const signedIn = state?.status === "signed_in";
+    this.noteEl.textContent = signedIn ? RIDER_NOTE_SIGNED_IN : RIDER_NOTE_SIGNED_OUT;
+    const rawHandle = state?.profile?.handle ?? state?.user?.handle ?? null;
+    const handle = typeof rawHandle === "string" ? rawHandle.replace(/^@+/, "").trim() : "";
+    this.handleRowEl.hidden = !signedIn || handle.length === 0;
+    this.handleValueEl.textContent = handle.length > 0 ? `@${handle}` : "—";
   }
 
   // Called when the Bike Locker screen is shown, so external preference edits
   // made while hidden appear even without an event (e.g. another window).
   onShow(): void {
     if (this.disposed) return;
+    this.strip.onShow();
+    // Keep the handle row accurate even if the shell missed a broadcast.
+    const bridge = localAuthBridge();
+    if (bridge) {
+      try {
+        void Promise.resolve(bridge.getState())
+          .then((state) => {
+            if (!this.disposed) this.setAuthState(state);
+          })
+          .catch(() => {
+            // Non-fatal; keep the shell-provided auth state.
+          });
+      } catch {
+        // Keep the shell-provided auth state.
+      }
+    }
     const prefs = loadPreferences();
     this.prefs = prefs;
     if (riderDraftDirty(this.draft, this.baseline)) return;
@@ -278,7 +375,17 @@ export class RiderView {
     this.nameInput.value = this.draft.riderName;
     this.weightInput.value = this.draft.weightText;
     this.ftpInput.value = this.draft.ftpText;
+    this.leaderboardInput.checked = !this.draft.leaderboardOptOut;
     this.applyUnitsUi();
+    this.applyVisibilityUi();
+  }
+
+  private applyVisibilityUi(): void {
+    for (const btn of this.visibilityButtons) {
+      const active = btn.dataset.riderVisibility === this.draft.visibility;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
   }
 
   private applyUnitsUi(): void {
@@ -321,6 +428,13 @@ export class RiderView {
     this.errors = riderDraftErrors(this.draft);
     this.applyDraftToInputs();
     this.renderErrors();
+    this.afterEdit();
+  }
+
+  private changeVisibility(visibility: ProfileVisibility): void {
+    if (visibility === this.draft.visibility) return;
+    this.draft = { ...this.draft, visibility };
+    this.applyVisibilityUi();
     this.afterEdit();
   }
 

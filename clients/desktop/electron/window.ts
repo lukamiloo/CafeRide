@@ -3,6 +3,7 @@
 // window types (MainWindow, HudWindow) declare only their differences.
 import { BrowserWindow } from "electron";
 import type { Rectangle } from "electron";
+import { WINDOW_CHANNELS, type WindowControlState } from "./window-contract";
 
 export interface WindowOptions {
   x?: number;
@@ -51,6 +52,12 @@ export abstract class Window {
         preload: options.preload,
       },
     });
+
+    // Keep the custom Linux/Windows titlebar in sync with maximize/fullscreen.
+    this.win.on("maximize", () => this.sendWindowState());
+    this.win.on("unmaximize", () => this.sendWindowState());
+    this.win.on("enter-full-screen", () => this.sendWindowState());
+    this.win.on("leave-full-screen", () => this.sendWindowState());
   }
 
   // Load whatever content this window type is meant to show.
@@ -104,6 +111,29 @@ export abstract class Window {
 
   close(): void {
     if (!this.win.isDestroyed()) this.win.close();
+  }
+
+  minimize(): void {
+    if (!this.win.isDestroyed()) this.win.minimize();
+  }
+
+  toggleMaximize(): void {
+    if (this.win.isDestroyed()) return;
+    if (this.win.isMaximized()) this.win.unmaximize();
+    else this.win.maximize();
+  }
+
+  getWindowControlState(): WindowControlState {
+    if (this.win.isDestroyed()) return { maximized: false, fullscreen: false };
+    return {
+      maximized: this.win.isMaximized(),
+      fullscreen: this.win.isFullScreen(),
+    };
+  }
+
+  sendWindowState(): void {
+    if (this.win.isDestroyed() || this.win.webContents.isDestroyed()) return;
+    this.win.webContents.send(WINDOW_CHANNELS.stateChanged, this.getWindowControlState());
   }
 
   // Invoked before the window closes, while it is still alive (bounds are

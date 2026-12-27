@@ -462,7 +462,7 @@ export class PixelTrail {
       0,
       0,
     );
-    drawScene(this.ctx, info, visual, this.animTimeS, scrollPx);
+    drawScene(this.ctx, info, visual, this.animTimeS, scrollPx, this.prefs.appearance);
 
     if (now - this.lastHud > 80 || this.lastHud === 0) {
       this.lastHud = now;
