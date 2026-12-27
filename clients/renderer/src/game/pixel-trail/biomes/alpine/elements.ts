@@ -1456,6 +1456,326 @@ function drawSnowBoardwalk(ctx: Ctx, x: number, base: number, variant: number): 
   blob(ctx, x + 29, base - 2, 8, 3.2, A.snowShade, A.snow, A.snowLit);
 }
 
+// ---- sunny welcome props (Sometimesest + base-camp warm-ups) -----------------
+
+// Small snow-melt wildflower patch: low green mound, grass blades and a few
+// bright alpine blossoms. Static and deterministic; grounded at the base.
+function drawWildflowerMeadow(ctx: Ctx, x: number, base: number, variant: number): void {
+  const v = wrapMod(variant, 4);
+  const flowerCols = [A.coral, A.gold, "#f4faff", A.iceLit, A.orangeLit];
+  px(ctx, x - 17, base - 1, 34, 2, "rgba(24,48,36,0.22)");
+  blob(
+    ctx,
+    x,
+    base - 2,
+    v === 2 ? 17 : 14,
+    2.6,
+    "#3c5a3a",
+    "#5d8a4d",
+    "#8cbc62",
+  );
+  // Grass blades rising out of the mound.
+  const bladeCount = v === 1 ? 5 : 7;
+  for (let i = 0; i < bladeCount; i++) {
+    const u = i / (bladeCount - 1);
+    const bx = x + Math.round(-11 + u * 22 + (hash(v * 5.3 + i * 2.1) - 0.5) * 3);
+    const bh = 3 + Math.floor(hash(v * 7.7 + i * 3.9) * 3);
+    const top = base - 4 - bh;
+    px(ctx, bx, top, 1, bh + 1, i % 2 === 0 ? "#6fa856" : "#4f7f45");
+    if (i % 2 === 1) px(ctx, bx + 1, top + 1, 1, 2, "#94c96a");
+  }
+  // Bright blossoms on slender stems.
+  const count = v === 1 ? 4 : v === 2 ? 7 : 5;
+  for (let i = 0; i < count; i++) {
+    const u = i / (count - 1);
+    const fx = x + Math.round(-13 + u * 26 + (hash(v * 9.1 + i * 4.7) - 0.5) * 4);
+    const stemH = 5 + Math.floor(hash(v * 6.1 + i * 5.3) * 3);
+    const topY = base - 4 - stemH;
+    px(ctx, fx, topY, 1, stemH + 1, "#4f7f45");
+    if (i % 2 === 0) px(ctx, fx + 1, topY + 2, 1, 1, "#8cbc62");
+    const petal = flowerCols[(i + v) % flowerCols.length]!;
+    px(ctx, fx - 1, topY - 1, 3, 1, petal);
+    px(ctx, fx, topY - 2, 1, 3, petal);
+    px(ctx, fx, topY - 1, 1, 1, "#fff3c2");
+  }
+  // A tiny snow-melt pebble tucks into the patch on one variant.
+  if (v === 3) {
+    px(ctx, x + 10, base - 5, 4, 3, A.rock);
+    px(ctx, x + 10, base - 5, 3, 1, A.rockLit);
+    px(ctx, x + 12, base - 4, 2, 2, A.rockDark);
+  }
+}
+
+// Wooden alpine picnic table with attached side benches; variants add a
+// gingham cloth, a dusting of snow, or a trailside lantern and basket.
+function drawPicnicTable(ctx: Ctx, x: number, base: number, variant: number): void {
+  const v = wrapMod(variant, 4);
+  px(ctx, x - 25, base - 1, 50, 2, "rgba(28,48,74,0.28)");
+  blob(ctx, x, base - 1, 22, 2.4, A.snowShade, A.snow, A.snowLit);
+  const wood = A.wood;
+  const woodLit = A.woodLit;
+  const woodDark = A.woodDark;
+  // A-frame legs planted in the snow.
+  line(ctx, x - 12, base - 1, x - 7, base - 17, woodDark, 2);
+  line(ctx, x - 11, base - 1, x - 6, base - 17, wood, 1);
+  line(ctx, x + 12, base - 1, x + 7, base - 17, woodDark, 2);
+  line(ctx, x + 11, base - 1, x + 6, base - 17, wood, 1);
+  px(ctx, x - 12, base - 10, 24, 2, woodDark);
+  px(ctx, x - 11, base - 10, 22, 1, wood);
+  // Side benches left and right of the table frame.
+  for (const dir of [-1, 1]) {
+    const bx = dir < 0 ? x - 23 : x + 4;
+    px(ctx, bx, base - 9, 19, 2, wood);
+    px(ctx, bx, base - 9, 19, 1, woodLit);
+    px(ctx, bx, base - 8, 19, 1, woodDark);
+    const legX = dir < 0 ? x - 18 : x + 16;
+    px(ctx, legX, base - 8, 2, 7, woodDark);
+    px(ctx, legX, base - 8, 1, 7, wood);
+  }
+  // Table top.
+  px(ctx, x - 17, base - 17, 34, 3, woodDark);
+  px(ctx, x - 16, base - 17, 32, 2, wood);
+  px(ctx, x - 16, base - 17, 32, 1, woodLit);
+  for (let i = -12; i <= 12; i += 8) px(ctx, x + i, base - 16, 1, 2, woodDark);
+  if (v === 1) {
+    // Red-and-cream gingham cloth draped over the middle of the table.
+    px(ctx, x - 9, base - 18, 18, 3, "#f4faff");
+    for (let i = 0; i < 18; i += 4) {
+      px(ctx, x - 9 + i, base - 18, 2, 1, A.coral);
+      px(ctx, x - 9 + i + 2, base - 17, 2, 1, A.coralDark);
+    }
+    px(ctx, x - 9, base - 16, 18, 1, "#e9dcc6");
+    px(ctx, x - 11, base - 15, 3, 7, A.coral);
+    px(ctx, x - 11, base - 15, 1, 7, A.coralLit);
+    px(ctx, x + 8, base - 15, 3, 7, A.coralDark);
+    // Two little enamel mugs on top.
+    for (const mx of [x - 5, x + 3]) {
+      px(ctx, mx, base - 21, 4, 3, A.icePale);
+      px(ctx, mx, base - 21, 4, 1, "#ffffff");
+      px(ctx, mx + 4, base - 20, 1, 2, A.steel);
+    }
+  } else if (v === 2) {
+    // Snow drifted across the tabletop and a warm trail lantern.
+    blob(ctx, x - 4, base - 18, 9, 1.8, A.snowShade, A.snow, A.snowLit);
+    blob(ctx, x + 8, base - 18, 5, 1.5, A.snowShade, A.snow, A.snowLit);
+    px(ctx, x + 1, base - 26, 5, 7, A.ink);
+    px(ctx, x + 2, base - 25, 3, 5, A.gold);
+    px(ctx, x + 2, base - 25, 2, 2, A.goldLit);
+    px(ctx, x, base - 27, 7, 2, A.steelDark);
+  } else if (v === 3) {
+    // Wicker basket with a folded blanket and an orange route pennant.
+    px(ctx, x - 7, base - 23, 10, 7, "#a9743f");
+    px(ctx, x - 7, base - 23, 10, 1, "#c99658");
+    for (let i = -5; i <= 0; i += 3) px(ctx, x + i, base - 22, 1, 5, "#7a5230");
+    px(ctx, x - 5, base - 20, 6, 3, A.coral);
+    px(ctx, x - 5, base - 20, 6, 1, A.coralLit);
+    px(ctx, x - 2, base - 27, 2, 4, "#c99658");
+    px(ctx, x + 8, base - 17, 2, 17, woodDark);
+    px(ctx, x + 9, base - 17, 1, 17, wood);
+    routeFlag(ctx, x + 8, base - 17, 11, 7, A.orange, A.orangeLit, A.orangeDark);
+  }
+  blob(ctx, x - 21, base - 1, 6, 2.2, A.snowShade, A.snow, A.snowLit);
+  blob(ctx, x + 21, base - 1, 6, 2.2, A.snowShade, A.snow, A.snowLit);
+}
+
+// Cozy timber chalet / cabin with warm windows, flower boxes and a gently
+// snow-dusted roof — a friendlier low-altitude neighbour to the stone refuge.
+function drawCozyChalet(ctx: Ctx, x: number, base: number, variant: number): void {
+  const v = wrapMod(variant, 4);
+  const roofs = [
+    { dark: "#8a2d31", mid: "#c2473f", lit: "#e3675a", trim: A.gold },
+    { dark: "#7a4a24", mid: "#a86a32", lit: "#c98a4e", trim: A.ice },
+    { dark: "#1f5d6b", mid: "#2f8494", lit: "#4fb0bd", trim: A.orange },
+    { dark: "#6b3b4d", mid: "#94526b", lit: "#b9748f", trim: A.gold },
+  ] as const;
+  const roof = roofs[v]!;
+  const wallW = 28;
+  const wallLeft = x - wallW / 2;
+  const wallTop = base - 20;
+  px(ctx, x - 21, base - 1, 42, 2, "rgba(24,42,68,0.34)");
+  blob(ctx, x, base - 1, 19, 2.8, A.snowShade, A.snow, A.snowLit);
+  // Stone footing + timber walls with plank seams.
+  px(ctx, wallLeft - 1, base - 4, wallW + 2, 3, "#566a84");
+  px(ctx, wallLeft - 1, base - 4, wallW + 2, 1, "#86a0ba");
+  for (let yy = base - 3; yy < base - 1; yy += 3) px(ctx, wallLeft - 1, yy, wallW + 2, 1, "#3c4f69");
+  px(ctx, wallLeft, wallTop, wallW, 17, A.woodDark);
+  px(ctx, wallLeft + 1, wallTop, wallW - 2, 17, A.wood);
+  px(ctx, wallLeft + 1, wallTop, 3, 17, A.woodLit);
+  for (let yy = wallTop + 4; yy < base - 5; yy += 4) {
+    px(ctx, wallLeft + 1, yy, wallW - 2, 1, A.woodDark);
+    px(ctx, wallLeft + 2, yy + 1, wallW - 4, 1, "#7a563e");
+  }
+  // Chimney behind the roof, snow-capped with static curling smoke.
+  const chX = x + 8;
+  px(ctx, chX, base - 42, 6, 14, "#566a84");
+  px(ctx, chX, base - 42, 2, 14, "#7890ab");
+  px(ctx, chX + 4, base - 42, 2, 14, "#3c4f69");
+  px(ctx, chX - 1, base - 43, 8, 2, "#3a4b63");
+  px(ctx, chX - 1, base - 45, 8, 2, A.snow);
+  px(ctx, chX, base - 46, 5, 1, "#ffffff");
+  blob(ctx, chX + 3, base - 50, 3, 2.2, "rgba(236,244,250,0.28)", "rgba(246,251,255,0.34)");
+  blob(ctx, chX + 7, base - 55, 4, 2.6, "rgba(236,244,250,0.18)", "rgba(246,251,255,0.24)");
+  // Gabled roof with shingle courses.
+  const ridgeHalf = 8;
+  const eaveHalf = 20;
+  const eaveY = wallTop - 1;
+  const ridgeY = base - 37;
+  fillPoly(
+    ctx,
+    [
+      [x - eaveHalf, eaveY],
+      [x - ridgeHalf, ridgeY],
+      [x + ridgeHalf, ridgeY],
+      [x + eaveHalf, eaveY],
+    ],
+    roof.dark,
+  );
+  fillPoly(
+    ctx,
+    [
+      [x - eaveHalf + 3, eaveY - 1],
+      [x - ridgeHalf + 1, ridgeY + 1],
+      [x + ridgeHalf - 2, ridgeY + 1],
+      [x + eaveHalf - 6, eaveY - 1],
+    ],
+    roof.mid,
+  );
+  fillPoly(
+    ctx,
+    [
+      [x + 2, ridgeY + 1],
+      [x + ridgeHalf - 2, ridgeY + 1],
+      [x + eaveHalf - 6, eaveY - 1],
+      [x + 6, eaveY - 1],
+    ],
+    roof.lit,
+  );
+  for (let i = 0; i < 4; i++) {
+    const t = (i + 1) / 5;
+    const yy = Math.round(ridgeY + (eaveY - ridgeY) * t);
+    const half = Math.round(ridgeHalf + (eaveHalf - ridgeHalf) * t) - 2;
+    for (let sx = -half + 1 + (i % 2) * 3; sx < half - 2; sx += 7) {
+      px(ctx, x + sx, yy, 4, 1, i % 2 === 0 ? roof.dark : "rgba(30,10,14,0.22)");
+    }
+  }
+  px(ctx, x - eaveHalf, eaveY, eaveHalf * 2, 2, roof.dark);
+  px(ctx, x - eaveHalf, eaveY, eaveHalf * 2, 1, roof.lit);
+  // Soft snow blanket along the ridge and left eave.
+  blob(ctx, x - 2, ridgeY - 1, 8, 2, A.snowShade, A.snow, A.snowLit);
+  blob(ctx, x - 13, ridgeY + 7, 6, 1.6, A.snowShade, A.snow, A.snowLit);
+  // Timber door with warm light and a little lamp.
+  px(ctx, x - 5, base - 15, 9, 12, A.woodDark);
+  px(ctx, x - 4, base - 14, 7, 11, "#5a3d2c");
+  px(ctx, x - 4, base - 14, 2, 11, "#7a563e");
+  px(ctx, x - 4, base - 14, 7, 2, A.gold);
+  px(ctx, x - 4, base - 14, 7, 1, A.goldLit);
+  px(ctx, x + 1, base - 9, 1, 1, A.gold);
+  px(ctx, x - 7, base - 18, 3, 4, A.ink);
+  px(ctx, x - 7, base - 17, 2, 2, A.goldLit);
+  // Amber windows with shutters and flower boxes.
+  const winTop = base - 15;
+  for (const wx of [x - 13, x + 6]) {
+    px(ctx, wx - 1, winTop - 1, 9, 8, A.woodDark);
+    px(ctx, wx, winTop, 7, 6, A.gold);
+    px(ctx, wx + 1, winTop + 1, 3, 2, A.goldLit);
+    px(ctx, wx + 3, winTop, 1, 6, A.woodDark);
+    px(ctx, wx, winTop + 3, 7, 1, A.woodDark);
+    px(ctx, wx - 2, winTop, 2, 6, roof.mid);
+    px(ctx, wx + 8, winTop, 2, 6, roof.dark);
+    px(ctx, wx - 2, winTop + 7, 11, 2, A.woodDark);
+    px(ctx, wx - 1, winTop + 7, 9, 1, A.wood);
+    for (let i = 0; i < 4; i++) {
+      px(ctx, wx + i * 2, winTop + 6, 2, 2, i % 2 === 0 ? A.coral : A.goldLit);
+    }
+  }
+  if (v === 2) {
+    // Orange trail pennant over the door.
+    px(ctx, x - 1, base - 24, 2, 7, A.woodDark);
+    fillPoly(ctx, [[x + 1, base - 24], [x + 8, base - 22], [x + 1, base - 19]], A.orange);
+    px(ctx, x + 2, base - 23, 4, 1, A.orangeLit);
+  } else if (v === 3) {
+    // Round attic window in the gable.
+    px(ctx, x - 3, base - 33, 6, 6, A.woodDark);
+    px(ctx, x - 2, base - 32, 4, 4, A.gold);
+    px(ctx, x - 1, base - 31, 2, 2, A.goldLit);
+  }
+  blob(ctx, x - 17, base - 2, 6, 2.6, A.snowShade, A.snow, A.snowLit);
+  blob(ctx, x + 17, base - 2, 6, 2.6, A.snowShade, A.snow, A.snowLit);
+}
+
+// Friendly alpine marmot standing upright by its burrow (dynamic: waves a
+// paw and nods; t = 0 is the gentle resting pose, frozen under reduced motion).
+const MARMOT_PALETTES = [
+  { fur: "#a9743f", lit: "#c99658", dark: "#6e4a2b", belly: "#e8c99a" },
+  { fur: "#b98552", lit: "#d6a66a", dark: "#7a5433", belly: "#f0d6ad" },
+  { fur: "#8f6a4a", lit: "#b28b63", dark: "#5c4130", belly: "#dcc2a0" },
+  { fur: "#a16f52", lit: "#c5936f", dark: "#684433", belly: "#e6c9ae" },
+] as const;
+
+function drawMarmotFriend(
+  ctx: Ctx,
+  x: number,
+  base: number,
+  variant: number,
+  t: number,
+): void {
+  const pal = MARMOT_PALETTES[wrapMod(variant, MARMOT_PALETTES.length)]!;
+  const wave = t > 0 ? Math.round(Math.sin(t * 4.2 + variant * 0.8) * 2) : 0;
+  const nod = t > 0 && Math.sin(t * 2.1 + variant * 0.6) > 0.4 ? 1 : 0;
+  px(ctx, x - 16, base - 1, 32, 2, "rgba(24,36,54,0.24)");
+  // Snowy burrow mound with a dark entrance and a little rock.
+  blob(ctx, x, base - 1, 17, 3, A.snowShade, A.snow, A.snowLit);
+  px(ctx, x - 11, base - 3, 8, 2, "#3a2c22");
+  px(ctx, x - 10, base - 3, 5, 1, "#594233");
+  px(ctx, x + 9, base - 4, 5, 3, A.rock);
+  px(ctx, x + 9, base - 4, 4, 1, A.rockLit);
+  px(ctx, x + 12, base - 3, 2, 2, A.rockDark);
+  // Tail resting on the snow behind.
+  px(ctx, x - 11, base - 10, 6, 3, pal.dark);
+  px(ctx, x - 10, base - 10, 4, 1, pal.lit);
+  // Upright plump body and pale belly.
+  pixelCircle(ctx, x, base - 12, 8, pal.dark);
+  pixelCircle(ctx, x, base - 12, 7, pal.fur);
+  px(ctx, x - 6, base - 17, 8, 2, pal.lit);
+  pixelCircle(ctx, x + 1, base - 11, 4, pal.belly);
+  px(ctx, x + 2, base - 15, 2, 6, pal.dark);
+  // Feet planted on the mound.
+  px(ctx, x - 6, base - 5, 5, 3, pal.dark);
+  px(ctx, x + 2, base - 5, 5, 3, pal.dark);
+  px(ctx, x - 5, base - 5, 3, 1, pal.lit);
+  px(ctx, x + 3, base - 5, 3, 1, pal.lit);
+  // Left forearm resting on the belly.
+  px(ctx, x - 8, base - 15, 3, 5, pal.fur);
+  px(ctx, x - 8, base - 15, 3, 1, pal.lit);
+  px(ctx, x - 7, base - 11, 3, 2, pal.dark);
+  // Head with ears, cheek, eye, nose and whiskers (nods when animated).
+  const hy = base - 24 + nod;
+  pixelCircle(ctx, x + 1, hy, 6, pal.dark);
+  pixelCircle(ctx, x + 1, hy, 5, pal.fur);
+  px(ctx, x - 1, hy - 5, 3, 2, pal.dark);
+  px(ctx, x + 4, hy - 5, 3, 2, pal.dark);
+  px(ctx, x, hy - 5, 2, 1, pal.lit);
+  px(ctx, x + 4, hy - 5, 2, 1, pal.lit);
+  px(ctx, x + 3, hy + 1, 5, 4, pal.belly);
+  px(ctx, x + 6, hy + 2, 2, 2, pal.dark);
+  px(ctx, x + 2, hy - 1, 2, 2, "#1d2430");
+  px(ctx, x + 2, hy - 1, 1, 1, "#ffffff");
+  px(ctx, x - 3, hy + 3, 3, 1, "#e8dcc8");
+  px(ctx, x - 2, hy + 5, 3, 1, "#e8dcc8");
+  // Raised friendly paw waving beside the head.
+  const pawX = x + 12 + wave;
+  const pawY = base - 21 + nod;
+  line(ctx, x + 6, base - 17, pawX, pawY, pal.dark, 2);
+  line(ctx, x + 6, base - 17, pawX, pawY, pal.fur, 1);
+  px(ctx, pawX, pawY - 1, 3, 3, pal.dark);
+  px(ctx, pawX + 1, pawY, 2, 2, pal.lit);
+  if (t > 0) {
+    // A couple of tiny waving ticks by the raised paw.
+    px(ctx, pawX + 4, pawY - 3, 1, 2, "rgba(255,255,255,0.6)");
+    px(ctx, pawX + 5, pawY + 1, 2, 1, "rgba(255,255,255,0.5)");
+  }
+}
+
 // ---- mountain wildlife + high-altitude gear (dynamic) ------------------------
 
 const GOAT_PALETTES = [
@@ -1884,6 +2204,28 @@ export const ELEMENTS: readonly BiomeElement[] = [
     id: "snow_boardwalk",
     weights: [2, 1, 1, 1, 1],
     draw: (ctx, x, base, variant) => drawSnowBoardwalk(ctx, x, base, variant),
+  },
+  // ---- sunny welcome props (gentler alpine meadows) ----
+  {
+    id: "wildflower_meadow",
+    weights: [4, 4, 3, 2, 1],
+    draw: (ctx, x, base, variant) => drawWildflowerMeadow(ctx, x, base, variant),
+  },
+  {
+    id: "picnic_table",
+    weights: [3, 2, 2, 1, 1],
+    draw: (ctx, x, base, variant) => drawPicnicTable(ctx, x, base, variant),
+  },
+  {
+    id: "cozy_chalet",
+    weights: [4, 3, 2, 1, 1],
+    draw: (ctx, x, base, variant) => drawCozyChalet(ctx, x, base, variant),
+  },
+  {
+    id: "marmot_friend",
+    weights: [3, 3, 2, 2, 1],
+    draw: (ctx, x, base, variant, anim) =>
+      drawMarmotFriend(ctx, x, base, variant, animTime(anim)),
   },
   // ---- mountain wildlife + high-altitude gear (dynamic) ----
   {

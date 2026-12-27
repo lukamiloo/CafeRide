@@ -1179,7 +1179,7 @@
     {
       "id": "mount-neverest",
       "name": "Mount Neverest",
-      "tagline": "Twenty relentless kilometres of steep summit switchbacks",
+      "tagline": "A flat base-camp warm-up then twenty brutal kilometres of summit switchbacks",
       "difficulty": "Extreme",
       "biome": "alpine",
       "distanceM": 20000,
@@ -1187,6 +1187,8 @@
       "estimatedMin": 122,
       "profile": {
         "climbM": 1240,
+        "flatStartM": 1500,
+        "transitionM": 2000,
         "waves": [
           {
             "amplitudeM": 60,
@@ -1212,13 +1214,13 @@
       },
       "sections": [
         {
-          "name": "Base Camp",
+          "name": "Base Camp Warm-up",
           "startPct": 0,
-          "endPct": 0.14
+          "endPct": 0.075
         },
         {
           "name": "The Ramparts",
-          "startPct": 0.14,
+          "startPct": 0.075,
           "endPct": 0.34
         },
         {
@@ -1234,6 +1236,65 @@
         {
           "name": "Summit Wall",
           "startPct": 0.78,
+          "endPct": 1
+        }
+      ]
+    },
+    {
+      "id": "mount-sometimesest",
+      "name": "Mount Sometimesest",
+      "tagline": "A sunny alpine tour with a flat warm-up and forgiving rolling climbs",
+      "difficulty": "Hard",
+      "biome": "alpine",
+      "distanceM": 16000,
+      "accent": "#f6ad55",
+      "estimatedMin": 50,
+      "profile": {
+        "climbM": 480,
+        "flatStartM": 1500,
+        "transitionM": 1500,
+        "waves": [
+          {
+            "amplitudeM": 48,
+            "cycles": 1.0,
+            "phaseRad": 0.6
+          },
+          {
+            "amplitudeM": 22,
+            "cycles": 2.0,
+            "phaseRad": 2.2
+          },
+          {
+            "amplitudeM": 9,
+            "cycles": 3.0,
+            "phaseRad": 0.4
+          }
+        ]
+      },
+      "sections": [
+        {
+          "name": "Meadow Warm-up",
+          "startPct": 0,
+          "endPct": 0.09375
+        },
+        {
+          "name": "Wildflower Meadows",
+          "startPct": 0.09375,
+          "endPct": 0.28125
+        },
+        {
+          "name": "Marmot Ridge",
+          "startPct": 0.28125,
+          "endPct": 0.5
+        },
+        {
+          "name": "Lake Overlook",
+          "startPct": 0.5,
+          "endPct": 0.75
+        },
+        {
+          "name": "Sunny Summit",
+          "startPct": 0.75,
           "endPct": 1
         }
       ]

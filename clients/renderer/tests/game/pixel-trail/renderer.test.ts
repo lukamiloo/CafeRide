@@ -196,13 +196,20 @@ describe("renderer keeps the incline coherent between ground and rider", () => {
       }
     }
 
-    // Mount Neverest must show a real, visible climbing tilt at the start.
+    // Mount Neverest opens on its flat 1.5 km warm-up with no climbing tilt.
     const start = planScene(worldInfo(neverest!, 0), 0);
-    expect(start.slope).toBeGreaterThan(0.15);
+    expect(start.slope).toBe(0);
     const dropAcrossView =
       terrainLineY(start.terrainLine, BIKE_X) -
       terrainLineY(start.terrainLine, 460);
-    expect(dropAcrossView).toBeGreaterThan(30);
+    expect(Math.abs(dropAcrossView)).toBeLessThan(1e-9);
+    // After the warm-up transition it still hits the brutal summit climb.
+    const climb = planScene(worldInfo(neverest!, 19_500), 19_500 * 28);
+    expect(climb.slope).toBeGreaterThan(0.15);
+    const climbDrop =
+      terrainLineY(climb.terrainLine, BIKE_X) -
+      terrainLineY(climb.terrainLine, 460);
+    expect(climbDrop).toBeGreaterThan(30);
   });
 
   it("draws every biome's curved scene at varying grades without errors", () => {
@@ -469,10 +476,13 @@ describe("sign art and writing stay anchored together on inclines", () => {
     const london = TRAILS.find((trail) => trail.id === "city-trail")!;
     for (const [trail, d] of [
       [neverest, 0],
-      [neverest, 1000],
+      [neverest, 6794],
       [london, 400],
     ] as Array<[Trail, number]>) {
       const rendered = renderSigns(trail, d);
+      if (trail === neverest && d === 6794) {
+        expect(rendered.layout.zoneSigns.length).toBeGreaterThan(0);
+      }
       for (const sign of rendered.layout.zoneSigns) {
         const signTexts = rendered.texts.filter(
           (t) => Math.abs(t.tx - sign.x) < 1e-9 && Math.abs(t.ty - sign.baseY) < 1e-9,
@@ -657,16 +667,16 @@ describe("route gate art stays rigidly anchored to the sliding terrain", () => {
   it("keeps Mount Neverest and Pinewood Ultra gates locked on steep and descending terrain", () => {
     const neverest = TRAILS.find((t) => t.id === "mount-neverest")!;
     const pinewood = TRAILS.find((t) => t.id === "pinewood-ultra")!;
-    for (const [realTrail, d] of [
-      [neverest, 0.4],
-      [neverest, 0.52],
-      [pinewood, 0.4],
-      [pinewood, 0.52],
-    ] as Array<[Trail, number]>) {
+    for (const [realTrail, d, style] of [
+      [neverest, 6799.6, "section"],
+      [neverest, 15_599.6, "section"],
+      [pinewood, 0.4, "start"],
+      [pinewood, 0.52, "start"],
+    ] as Array<[Trail, number, string]>) {
       const rendered = renderGates(realTrail, d);
-      const start = rendered.layout.gates.find((g) => g.style === "start");
-      expect(start, `${realTrail.id} start gate visible`).toBeDefined();
-      const { anchorY } = gateFrame(rendered, start!);
+      const gate = rendered.layout.gates.find((g) => g.style === style);
+      expect(gate, `${realTrail.id} ${style} gate visible`).toBeDefined();
+      const { anchorY } = gateFrame(rendered, gate!);
       expect(Math.abs(anchorY - Math.round(anchorY))).toBeGreaterThan(1e-6);
       expectGateRigidOnTerrain(rendered);
     }

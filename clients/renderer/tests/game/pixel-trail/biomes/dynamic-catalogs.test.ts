@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BIOMES } from "../../../../src/game/pixel-trail/biomes";
 import { animTime } from "../../../../src/game/pixel-trail/biomes/kit";
+import { TRAILS } from "../../../../src/game/pixel-trail/trails";
 import type {
   Biome,
   BiomeElement,
@@ -90,7 +91,14 @@ const DYNAMIC_ADDITIONS: Record<string, readonly string[]> = {
   vancouver: ["orca", "sea_kayaker", "harbor_seal", "seaplane"],
   montreal: ["jazz_musician", "pigeon_flock", "caleche", "squirrel", "river_ferry"],
   forest: ["deer", "owl", "squirrel", "woodpecker", "butterflies", "falling_leaves"],
-  alpine: ["mountain_goat", "golden_eagle", "alpine_skier", "snow_hare", "route_flags"],
+  alpine: [
+    "mountain_goat",
+    "golden_eagle",
+    "alpine_skier",
+    "snow_hare",
+    "route_flags",
+    "marmot_friend",
+  ],
   flatlands: ["tractor", "pumpjack", "crop_duster", "farm_dog", "laundry_line"],
 };
 
@@ -106,8 +114,9 @@ const biomeById = (id: string): Biome => {
 };
 
 describe("gameplay element catalogs are rich, animated and reduced-motion safe", () => {
-  it("every active biome ships at least 14 elements (10 biome themes, 17 routes)", () => {
+  it("every active biome ships at least 14 elements (10 biome themes, 18 routes)", () => {
     expect(BIOMES).toHaveLength(10);
+    expect(TRAILS).toHaveLength(18);
     for (const biome of BIOMES) {
       expect(biome.elements.length).toBeGreaterThanOrEqual(14);
       const ids = biome.elements.map((el) => el.id);

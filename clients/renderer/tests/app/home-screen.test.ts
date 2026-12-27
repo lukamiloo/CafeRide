@@ -137,6 +137,11 @@ describe("Home attract reel schedule", () => {
     for (let i = 1; i < HOME_REEL_ORDER.length; i++) {
       expect(HOME_REEL_ORDER[i]!.biome.id).not.toBe(HOME_REEL_ORDER[i - 1]!.biome.id);
     }
+    expect(
+      HOME_REEL_ORDER.filter((trail) => trail.biome.id === "alpine")
+        .map((trail) => trail.id)
+        .sort(),
+    ).toEqual(["mount-neverest", "mount-sometimesest"]);
   });
 
   it("keeps every clip's travel inside its trail with margin for the fade pre-roll", () => {
