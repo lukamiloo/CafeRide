@@ -1,5 +1,9 @@
 import { hash, line, pixelCircle, px } from "./pixel";
 import { drawHeartbeatVignette } from "./feedback";
+import {
+  normalizeAppearance,
+  type RiderAppearance,
+} from "../../../../desktop/electron/appearance-contract";
 import { drawBiomeElement, drawBiomeProp } from "./biomes/kit";
 import {
   BEAN_SCALE,
@@ -666,14 +670,53 @@ function drawBeans(
   }
 }
 
+function shadeHex(hex: string, factor: number): string {
+  const value = hex.replace("#", "");
+  const r = Math.max(0, Math.min(255, Math.round(parseInt(value.slice(0, 2), 16) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(parseInt(value.slice(2, 4), 16) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round(parseInt(value.slice(4, 6), 16) * factor)));
+  return `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+}
+
+interface RiderPalette {
+  jersey: string;
+  jerseyDark: string;
+  helmet: string;
+  helmetDark: string;
+  shorts: string;
+  shortsFar: string;
+  frame: string;
+  frameDark: string;
+  accent: string;
+  accentDark: string;
+  wheels: string;
+}
+
+function paletteFor(appearance: RiderAppearance | undefined): RiderPalette {
+  const colors = normalizeAppearance(appearance);
+  return {
+    jersey: colors.rider.jersey,
+    jerseyDark: shadeHex(colors.rider.jersey, 0.82),
+    helmet: colors.rider.helmet,
+    helmetDark: shadeHex(colors.rider.helmet, 0.78),
+    shorts: colors.rider.shorts,
+    shortsFar: shadeHex(colors.rider.shorts, 0.72),
+    frame: colors.bike.frame,
+    frameDark: shadeHex(colors.bike.frame, 0.7),
+    accent: colors.bike.accent,
+    accentDark: shadeHex(colors.bike.accent, 0.72),
+    wheels: colors.bike.wheels,
+  };
+}
+
 function drawWheel(
   ctx: Ctx,
   cx: number,
   cy: number,
   angle: number,
-  b: Biome,
+  colors: RiderPalette,
 ): void {
-  const rim = b.id === "neon" ? "#fb7185" : "#4fd1c5";
+  const rim = colors.wheels;
   for (let dy = -8; dy <= 8; dy++) {
     for (let dx = -8; dx <= 8; dx++) {
       const d2 = dx * dx + dy * dy;
@@ -698,7 +741,7 @@ function drawWheel(
       );
     }
   }
-  px(ctx, cx - 1, cy - 1, 2, 2, "#f6c85f");
+  px(ctx, cx - 1, cy - 1, 2, 2, colors.accent);
 }
 
 function drawLeg(
@@ -709,6 +752,7 @@ function drawLeg(
   crankY: number,
   angle: number,
   near: boolean,
+  colors: RiderPalette,
 ): void {
   const pedX = crankX + Math.cos(angle) * 7;
   const pedY = crankY + Math.sin(angle) * 7;
@@ -716,7 +760,7 @@ function drawLeg(
   const kneeY = (hipY + pedY) / 2 - 2;
   // Shorts / thigh.
   line(ctx, hipX, hipY, kneeX, kneeY, "#101624", near ? 5 : 4);
-  line(ctx, hipX, hipY, kneeX, kneeY, near ? "#26344c" : "#1a2940", near ? 3 : 2);
+  line(ctx, hipX, hipY, kneeX, kneeY, near ? colors.shorts : colors.shortsFar, near ? 3 : 2);
   // Shin (with dark outline then skin).
   line(ctx, kneeX, kneeY, pedX, pedY, "#101624", 3);
   line(ctx, kneeX, kneeY, pedX, pedY, near ? "#e8b58b" : "#b28462", 1);
@@ -724,12 +768,14 @@ function drawLeg(
   const sockX = Math.round(kneeX + (pedX - kneeX) * 0.78);
   const sockY = Math.round(kneeY + (pedY - kneeY) * 0.78);
   px(ctx, sockX - 1, sockY - 1, 3, 2, near ? "#e8ecf4" : "#9aa8ba");
-  px(ctx, pedX - 1, pedY - 1, near ? 5 : 4, 2, near ? "#f6c85f" : "#b67b2c");
+  px(ctx, pedX - 1, pedY - 1, near ? 5 : 4, 2, near ? colors.accent : colors.accentDark);
   px(ctx, pedX - 1, pedY + 1, near ? 5 : 4, 1, "#0b1019");
 }
 
 // Draws Cade (the coffee-cup rider) in side view with position/ground origin
 // parameters so both the full game scene and the pop-out HUD can reuse it.
+// `appearance` carries the rider/bike colour document; omitted defaults to the
+// standard palette so callers/tests that don't pass one keep rendering.
 export function drawCadeRider(
   ctx: Ctx,
   b: Biome,
@@ -739,7 +785,12 @@ export function drawCadeRider(
   ground = ROAD_Y,
   slope = 0,
   scale = 1,
+  appearance?: RiderAppearance,
 ): void {
+  const colors = paletteFor(appearance);
+  // Backdrops can leave a translucent alpha behind; the rider always paints
+  // with the exact chosen appearance colours.
+  ctx.globalAlpha = 1;
   const reduced = visual.reducedMotion;
   const moving = visual.moving;
   const wheelCenterY = ground - 8;
@@ -785,14 +836,14 @@ export function drawCadeRider(
   const shoulderY = wheelCenterY - 29 - bob;
 
   // Far leg sits behind the bike.
-  drawLeg(ctx, hipX, hipY, crankX, crankY, visual.pedalAngle + Math.PI, false);
+  drawLeg(ctx, hipX, hipY, crankX, crankY, visual.pedalAngle + Math.PI, false, colors);
 
   // Wheels.
-  drawWheel(ctx, rearX, wheelCenterY, visual.wheelAngle, b);
-  drawWheel(ctx, frontX, wheelCenterY, visual.wheelAngle + 0.5, b);
+  drawWheel(ctx, rearX, wheelCenterY, visual.wheelAngle, colors);
+  drawWheel(ctx, frontX, wheelCenterY, visual.wheelAngle + 0.5, colors);
 
   // Frame (2px dark tube + 1px highlight gives pixel-art volume).
-  const frameCol = b.id === "neon" ? "#fb7185" : "#4fd1c5";
+  const frameCol = colors.frame;
   const frameDark = "#0b1019";
   const tube = (x0: number, y0: number, x1: number, y1: number): void => {
     line(ctx, x0, y0, x1, y1, frameDark, 3);
@@ -808,7 +859,7 @@ export function drawCadeRider(
   // Chainring + crank arms.
   pixelCircle(ctx, crankX, crankY, 4, "#0b1019");
   pixelCircle(ctx, crankX, crankY, 3, frameCol);
-  pixelCircle(ctx, crankX, crankY, 1, "#f6c85f");
+  pixelCircle(ctx, crankX, crankY, 1, colors.accent);
   const nearPedalX = crankX + Math.cos(visual.pedalAngle) * 7;
   const nearPedalY = crankY + Math.sin(visual.pedalAngle) * 7;
   line(ctx, crankX, crankY, nearPedalX, nearPedalY, "#dbe4ee", 1);
@@ -822,7 +873,7 @@ export function drawCadeRider(
   line(ctx, headTopX, headTopY, x + 13, wheelCenterY - 21, "#101624", 2);
   line(ctx, x + 8, wheelCenterY - 21, x + 21, wheelCenterY - 22, "#101624", 2);
   px(ctx, x + 19, wheelCenterY - 23, 4, 3, "#101624");
-  px(ctx, x + 20, wheelCenterY - 22, 2, 1, "#4fd1c5");
+  px(ctx, x + 20, wheelCenterY - 22, 2, 1, colors.accent);
   px(ctx, x + 19, wheelCenterY - 20, 3, 2, "#101624");
 
   // Far arm to handlebar (mostly hidden behind torso).
@@ -830,9 +881,9 @@ export function drawCadeRider(
 
   // Torso: slightly forward-leaning jersey silhouette with dark outline.
   const torsoRows = 12;
-  const jersey = "#fb7185";
-  const jerseyDark = "#d95769";
-  const stripe = b.id === "neon" ? "#f6c85f" : "#4fd1c5";
+  const jersey = colors.jersey;
+  const jerseyDark = colors.jerseyDark;
+  const stripe = colors.helmet;
   for (let i = 0; i < torsoRows; i++) {
     const f = i / (torsoRows - 1);
     const cx = Math.round(hipX + (shoulderX - hipX) * f);
@@ -842,17 +893,17 @@ export function drawCadeRider(
     px(ctx, cx - half, cy, half * 2 + 1, 1, jersey);
     px(ctx, cx - half, cy, 1, 1, jerseyDark);
     if (i === 4 || i === 5) px(ctx, cx - half + 1, cy, half * 2 - 1, 1, stripe);
-    if (i === 8) px(ctx, cx + 1, cy, 2, 1, "#ffe7a3");
+    if (i === 8) px(ctx, cx + 1, cy, 2, 1, colors.accent);
   }
 
   // Near leg in front of the frame.
-  drawLeg(ctx, hipX, hipY, crankX, crankY, visual.pedalAngle, true);
+  drawLeg(ctx, hipX, hipY, crankX, crankY, visual.pedalAngle, true, colors);
 
   // Near arm: sleeve + forearm reaching to the bar.
   const elbowX = x + 12;
   const elbowY = wheelCenterY - 24;
   line(ctx, shoulderX, shoulderY + 2, elbowX, elbowY, "#101624", 4);
-  line(ctx, shoulderX, shoulderY + 2, elbowX, elbowY, "#d95769", 2);
+  line(ctx, shoulderX, shoulderY + 2, elbowX, elbowY, colors.jerseyDark, 2);
   line(ctx, elbowX, elbowY, x + 19, wheelCenterY - 21, "#101624", 3);
   line(ctx, elbowX, elbowY, x + 19, wheelCenterY - 21, "#e8b58b", 1);
   px(ctx, x + 18, wheelCenterY - 22, 4, 4, "#101624");
@@ -863,8 +914,8 @@ export function drawCadeRider(
   const headY = shoulderY - 7;
   const cupCream = "#f1e4cf";
   const cupShade = "#cbb89d";
-  const cupSleeve = b.id === "neon" ? "#f6c85f" : "#fb7185";
-  const cupSleeve2 = b.id === "neon" ? "#fb7185" : "#4fd1c5";
+  const cupSleeve = colors.jersey;
+  const cupSleeve2 = colors.helmet;
 
   // Neck.
   px(ctx, headX - 2, headY + 3, 4, 3, "#e8b58b");
@@ -889,11 +940,11 @@ export function drawCadeRider(
     px(ctx, headX - 2, headY - 11, 2, 1, "rgba(232,240,250,0.4)");
   }
 
-  // Lid / rim.
+  // Helmet (coffee-cup lid/rim) uses the rider helmet colour.
   px(ctx, headX - 6, headY - 7, 13, 3, "#101624");
-  px(ctx, headX - 5, headY - 6, 11, 2, "#6b452d");
-  px(ctx, headX - 4, headY - 6, 6, 1, "#a16a45");
-  px(ctx, headX - 1, headY - 7, 3, 1, "#f6c85f");
+  px(ctx, headX - 5, headY - 6, 11, 2, colors.helmet);
+  px(ctx, headX - 4, headY - 6, 6, 1, colors.helmetDark);
+  px(ctx, headX - 1, headY - 7, 3, 1, colors.accent);
 
   // Tapered cup body with dark pixel outline.
   for (let i = 0; i < 11; i++) {
@@ -907,7 +958,7 @@ export function drawCadeRider(
   // Coffee sleeve band with tiny bean logo.
   px(ctx, headX - 5, headY - 1, 11, 4, cupSleeve);
   px(ctx, headX - 5, headY - 1, 11, 1, cupSleeve2);
-  px(ctx, headX - 4, headY, 3, 2, "#f6c85f");
+  px(ctx, headX - 4, headY, 3, 2, colors.accent);
   px(ctx, headX - 3, headY, 1, 2, "#6b452d");
   px(ctx, headX + 1, headY, 1, 2, "#6b452d");
   px(ctx, headX + 3, headY, 2, 2, cupSleeve2);
@@ -941,6 +992,7 @@ export function drawScene(
   visual: VisualState,
   t: number,
   scrollPx: number,
+  appearance?: RiderAppearance,
 ): void {
   const layout = planScene(info, scrollPx);
   const b = info.biome;
@@ -973,6 +1025,6 @@ export function drawScene(
   drawBeans(ctx, layout.beans, t, visual.reducedMotion);
   // Cade leans to the local terrain slope under the bike, which is exactly
   // the visible ground tangent at BIKE_X.
-  drawCadeRider(ctx, b, visual, t, BIKE_X, ROAD_Y, layout.slope, RIDER_SCALE);
+  drawCadeRider(ctx, b, visual, t, BIKE_X, ROAD_Y, layout.slope, RIDER_SCALE, appearance);
   drawHeartbeatVignette(ctx, visual, t, viewWidth, viewHeight);
 }

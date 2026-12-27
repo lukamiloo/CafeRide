@@ -23,6 +23,11 @@ import type {
   GearChannel,
 } from "./gear-contract";
 import type {
+  CaferideProfileBridge,
+  ProfileChannel,
+  ProfileSnapshot,
+} from "./profile-contract";
+import type {
   CaferideSyncBridge,
   SyncChannel,
   SyncStatus,
@@ -61,6 +66,9 @@ const CH_GEAR_LIST: GearChannel = "gear:list";
 const CH_GEAR_SAVE: GearChannel = "gear:save";
 const CH_GEAR_REMOVE: GearChannel = "gear:remove";
 const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";
+const CH_PROFILE_GET_STATE: ProfileChannel = "profile:get-state";
+const CH_PROFILE_SAVE: ProfileChannel = "profile:save";
+const CH_PROFILE_CHANGED: ProfileChannel = "profile:changed";
 const CH_WINDOW_MINIMIZE: WindowChannel = "window:minimize";
 const CH_WINDOW_TOGGLE_MAXIMIZE: WindowChannel = "window:toggle-maximize";
 const CH_WINDOW_CLOSE: WindowChannel = "window:close";
@@ -82,6 +90,22 @@ const gear: CaferideGearBridge = {
   save: (input) => ipcRenderer.invoke(CH_GEAR_SAVE, input),
   remove: (id) => ipcRenderer.invoke(CH_GEAR_REMOVE, id),
   setDefault: (id) => ipcRenderer.invoke(CH_GEAR_SET_DEFAULT, id),
+};
+
+// Rider profile/appearance sync: local SQLite + main-owned cloud sync. The
+// renderer only sees the projected profile snapshot and never tokens/keys.
+const profile: CaferideProfileBridge = {
+  getState: () => ipcRenderer.invoke(CH_PROFILE_GET_STATE),
+  save: (input) => ipcRenderer.invoke(CH_PROFILE_SAVE, input),
+  onChange: (callback: (snapshot: ProfileSnapshot) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, snapshot: ProfileSnapshot): void => {
+      if (snapshot && typeof snapshot === "object") callback(snapshot);
+    };
+    ipcRenderer.on(CH_PROFILE_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_PROFILE_CHANGED, listener);
+    };
+  },
 };
 
 // Main-process auth state is the only thing sent over this channel; tokens
@@ -157,6 +181,7 @@ const bridge: CaferideBridge = {
   auth,
   sync,
   gear,
+  profile,
 };
 
 contextBridge.exposeInMainWorld("caferide", bridge);

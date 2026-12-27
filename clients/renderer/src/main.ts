@@ -19,6 +19,7 @@ import {
 } from "@caferide/core";
 import { Router, type ScreenName } from "./app/router";
 import { AppStore } from "./app/store";
+import { startProfileSync } from "./app/profile-client";
 import { mountWindowTitlebar } from "./app/window-chrome";
 import { createTelemetryClient } from "./app/telemetry";
 import {
@@ -35,6 +36,9 @@ import { WorkoutsScreen } from "./screens/workouts";
 
 const root = document.getElementById("app") as HTMLElement;
 const windowTitlebar = mountWindowTitlebar(window.caferide);
+// Mirror rider profile + appearance between localStorage preferences and main
+// (owner-scoped SQLite + cloud sync); hydrates Settings/Home/HUD/game live.
+startProfileSync();
 const store = new AppStore();
 let client: TelemetryClient;
 let router: Router;

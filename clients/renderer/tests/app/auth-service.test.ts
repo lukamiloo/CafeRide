@@ -1065,3 +1065,64 @@ describe("auth service: main-process cloud client accessor", () => {
     expect(h.service.getCloudClient()).toBeNull();
   });
 });
+
+describe("auth service: profile projection refresh (Step 7)", () => {
+  it("updates projected display name/handle/units/visibility without network calls or touching session", async () => {
+    const h = createHarness();
+    await h.service.init();
+    h.fake().seedUser({
+      email: "ada@example.test",
+      displayName: "Cloud Ada",
+      handle: "ada_ab12",
+      password: "ProbePass123",
+    });
+    await h.service.signInWithPassword({ email: "ada@example.test", password: "ProbePass123" });
+    const callsBefore = h.fake().calls.length;
+    const statesBefore = h.states.length;
+
+    h.service.updateProfileProjection({
+      displayName: "Account Ada",
+      handle: "@ADA_UPDATED",
+      units: "imperial",
+      visibility: "public",
+    });
+    const state = await h.service.getState();
+    expect(state.profile).toMatchObject({
+      handle: "ada_updated",
+      displayName: "Account Ada",
+      units: "imperial",
+      visibility: "public",
+    });
+    expect(state.user).toMatchObject({
+      displayName: "Account Ada",
+      handle: "ada_updated",
+    });
+    expect(h.states.length).toBeGreaterThan(statesBefore);
+    // No extra Supabase calls; same-values update is a no-op event.
+    expect(h.fake().calls.length).toBe(callsBefore);
+    const afterUpdate = h.states.length;
+    h.service.updateProfileProjection({
+      displayName: "Account Ada",
+      handle: "ada_updated",
+      units: "imperial",
+      visibility: "public",
+    });
+    expect(h.states.length).toBe(afterUpdate);
+    // Invalid handle/units/visibility keep existing projections safely.
+    h.service.updateProfileProjection({
+      handle: "Bad Handle!",
+      units: "stones",
+      visibility: "everyone",
+    });
+    expect((await h.service.getState()).profile).toMatchObject({
+      handle: "ada_updated",
+      units: "imperial",
+      visibility: "public",
+    });
+    // Signed-out service ignores projection updates.
+    await h.service.signOut();
+    const signedOutStates = h.states.length;
+    h.service.updateProfileProjection({ displayName: "Nope" });
+    expect(h.states.length).toBe(signedOutStates);
+  });
+});

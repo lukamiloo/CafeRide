@@ -17,7 +17,7 @@
 // Tokens, raw server errors and PII never leave this module (logs are generic
 // codes, stored last_error is a short tag, status carries generic messages).
 import { normalizeUuid, type LocalActivity, type LocalGear } from "./activity-contract";
-import type { DueGearUpload, LocalActivityStore } from "./local-store";
+import type { DueGearUpload, DueProfileUpload, LocalActivityStore } from "./local-store";
 import type { SyncState, SyncStatus } from "./sync-contract";
 import {
   GEAR_MILEAGE_MAX_M,
@@ -34,10 +34,13 @@ import {
   computeBackoffMs,
   mapCloudActivityRow,
   mapCloudGearRow,
+  mapCloudProfileRow,
   mapLocalActivityToCloud,
   mapLocalGearToCloud,
+  mapLocalProfileToCloud,
   type CloudActivityUpsertRow,
   type CloudGearUpsertRow,
+  type CloudProfileUpdateRow,
   type MappedCloudActivity,
   type MappedCloudGear,
 } from "./sync-mapping";
@@ -92,6 +95,10 @@ export interface SyncCloudClient {
   deleteGear(gearId: string, userId: string): Promise<SyncDeleteResponse>;
   listGearPage(params: SyncPageParams): Promise<SyncListResponse>;
   updateGearMileage(params: SyncGearMileageParams): Promise<SyncUpsertResponse>;
+  // public.profiles: owner-scoped UPDATE patch returning id/updated_at, plus
+  // own-row read (RLS owner select) for last-write-wins download.
+  updateProfile(userId: string, row: CloudProfileUpdateRow): Promise<SyncUpsertResponse>;
+  getProfile(userId: string): Promise<SyncSingleResponse>;
 }
 
 export interface SyncAuthState {
@@ -110,20 +117,24 @@ export interface SyncStatusDerivationInput {
   failedCount: number;
   pendingGearCount?: number;
   failedGearCount?: number;
+  pendingProfileCount?: number;
+  failedProfileCount?: number;
   outcome: SyncRunOutcome;
 }
 
 // Pure status state machine:
 //   signed out / unconfigured -> idle
 //   pass in flight            -> syncing
-//   failed ride/gear/pass     -> error (manual retry resets failed items)
+//   failed ride/gear/profile/pass -> error (manual retry resets failed items)
 //   transient failure/pending -> offline (automatic retry scheduled)
 //   clean successful pass     -> synced
 export function deriveSyncState(input: SyncStatusDerivationInput): SyncState {
   if (!input.configured || !input.signedIn) return "idle";
   if (input.running) return "syncing";
-  const failed = input.failedCount + (input.failedGearCount ?? 0);
-  const pending = input.pendingCount + (input.pendingGearCount ?? 0);
+  const failed =
+    input.failedCount + (input.failedGearCount ?? 0) + (input.failedProfileCount ?? 0);
+  const pending =
+    input.pendingCount + (input.pendingGearCount ?? 0) + (input.pendingProfileCount ?? 0);
   if (failed > 0 || input.outcome === "failed") return "error";
   if (input.outcome === "retrying") return "offline";
   if (pending > 0) return "idle";
@@ -133,11 +144,12 @@ export function deriveSyncState(input: SyncStatusDerivationInput): SyncState {
 
 export function deriveSyncError(
   state: SyncState,
-  input: { failedCount: number; failedGearCount?: number },
+  input: { failedCount: number; failedGearCount?: number; failedProfileCount?: number },
 ): string | null {
   if (state === "error") {
     if (input.failedCount > 0) return "Some rides couldn't be uploaded.";
     if ((input.failedGearCount ?? 0) > 0) return "Some gear couldn't be synced.";
+    if ((input.failedProfileCount ?? 0) > 0) return "Couldn't sync your rider profile.";
     return "Couldn't sync with the cloud.";
   }
   if (state === "offline") return "Can't reach the cloud right now. We'll retry automatically.";
@@ -150,6 +162,9 @@ export interface SyncServiceOptions {
   now?: () => number;
   log?: (message: string) => void;
   onStatusChange?: (status: SyncStatus) => void;
+  // Called after a profile claim/download changes the active profile row so
+  // main can broadcast the hydrated profile to the renderer.
+  onProfileChanged?: () => void;
   pageSize?: number;
   maxCloudActivities?: number;
   maxCloudGear?: number;
@@ -228,6 +243,7 @@ export class SyncService {
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private readonly onStatusChange?: (status: SyncStatus) => void;
+  private readonly onProfileChanged?: () => void;
   private readonly pageSize: number;
   private readonly maxCloudActivities: number;
   private readonly maxCloudGear: number;
@@ -263,6 +279,7 @@ export class SyncService {
     this.now = options.now ?? (() => Date.now());
     this.log = options.log ?? (() => {});
     this.onStatusChange = options.onStatusChange;
+    this.onProfileChanged = options.onProfileChanged;
     this.pageSize = safePositiveInt(options.pageSize, SYNC_PAGE_SIZE);
     this.maxCloudActivities = safePositiveInt(options.maxCloudActivities, SYNC_MAX_CLOUD_ACTIVITIES);
     this.maxCloudGear = safePositiveInt(options.maxCloudGear, SYNC_MAX_CLOUD_GEAR);
@@ -289,6 +306,8 @@ export class SyncService {
     let failedCount = 0;
     let pendingGearCount = 0;
     let failedGearCount = 0;
+    let pendingProfileCount = 0;
+    let failedProfileCount = 0;
     let lastSyncedAt: string | null = null;
     try {
       const signedInOwner = this.signedIn && this.currentUserId ? this.currentUserId : null;
@@ -302,6 +321,11 @@ export class SyncService {
         : this.store.gearSyncCountsForGuest();
       pendingGearCount = gearCounts.pending;
       failedGearCount = gearCounts.failed;
+      const profileCounts = signedInOwner
+        ? this.store.profileSyncCountsForUser(signedInOwner)
+        : this.store.profileSyncCountsForGuest();
+      pendingProfileCount = profileCounts.pending;
+      failedProfileCount = profileCounts.failed;
       if (signedInOwner) {
         lastSyncedAt = this.store.latestSyncedAt(signedInOwner);
       }
@@ -316,6 +340,8 @@ export class SyncService {
       failedCount,
       pendingGearCount,
       failedGearCount,
+      pendingProfileCount,
+      failedProfileCount,
       outcome: this.outcome,
     });
     return {
@@ -326,9 +352,15 @@ export class SyncService {
       failedCount,
       pendingGearCount,
       failedGearCount,
+      pendingProfileCount,
+      failedProfileCount,
       lastSyncedAt,
       lastRunAt: this.signedIn ? this.lastRunAt : null,
-      lastError: deriveSyncError(state, { failedCount, failedGearCount }),
+      lastError: deriveSyncError(state, {
+        failedCount,
+        failedGearCount,
+        failedProfileCount,
+      }),
     };
   }
 
@@ -376,8 +408,18 @@ export class SyncService {
         this.log("guest gear claim failed");
       }
       try {
+        const claimedProfile = this.store.claimGuestProfileForUser(userId, this.nowIso());
+        if (claimedProfile) {
+          this.log("claimed guest rider profile");
+          this.notifyProfileChanged();
+        }
+      } catch {
+        this.log("guest profile claim failed");
+      }
+      try {
         this.store.cleanupSyncQueue();
         this.store.cleanupGearSyncQueue();
+        this.store.cleanupProfileSyncQueue();
       } catch {
         this.log("sync queue cleanup failed");
       }
@@ -406,6 +448,24 @@ export class SyncService {
       return;
     }
     void this.kick(false);
+  }
+
+  // Called after the rider profile or appearance is saved locally.
+  notifyLocalProfileChanged(): void {
+    if (this.disposed || !this.signedIn) return;
+    if (this.runPromise) {
+      this.rerunRequested = true;
+      return;
+    }
+    void this.kick(false);
+  }
+
+  private notifyProfileChanged(): void {
+    try {
+      this.onProfileChanged?.();
+    } catch {
+      // A broken broadcast listener must never break sync.
+    }
   }
 
   // Window-focus trigger, throttled so alt-tabbing does not poll the server.
@@ -462,7 +522,8 @@ export class SyncService {
           if (this.currentUserId) {
             failed =
               this.store.syncCountsForUser(this.currentUserId).failed +
-              this.store.gearSyncCountsForUser(this.currentUserId).failed;
+              this.store.gearSyncCountsForUser(this.currentUserId).failed +
+              this.store.profileSyncCountsForUser(this.currentUserId).failed;
           }
         } catch {
           failed = 0;
@@ -492,13 +553,21 @@ export class SyncService {
           try {
             const revived = this.store.resetFailedUploadsForUser(userId, this.nowIso());
             let revivedGear = 0;
+            let revivedProfile = 0;
             try {
               revivedGear = this.store.resetFailedGearForUser(userId, this.nowIso());
             } catch {
               this.log("failed gear reset skipped");
             }
-            if (revived > 0 || revivedGear > 0) {
-              this.log(`retrying ${revived} failed ride(s) and ${revivedGear} gear item(s)`);
+            try {
+              revivedProfile = this.store.resetFailedProfileForUser(userId, this.nowIso());
+            } catch {
+              this.log("failed profile reset skipped");
+            }
+            if (revived > 0 || revivedGear > 0 || revivedProfile > 0) {
+              this.log(
+                `retrying ${revived} failed ride(s), ${revivedGear} gear item(s) and ${revivedProfile} profile`,
+              );
             }
           } catch {
             this.log("failed ride reset skipped");
@@ -539,7 +608,19 @@ export class SyncService {
       return;
     }
 
-    // ---- 1. Gear first: pending deletes, then upserts ---------------------
+    // ---- 0. Rider profile first: upload dirty, then download/merge --------
+    const profileUpload = await this.uploadProfile(client, userId, generation);
+    if (profileUpload.aborted) return;
+    if (profileUpload.transient) sawTransient = true;
+    if (profileUpload.permanent) sawPermanent = true;
+
+    const profileDownload = await this.downloadAndMergeProfile(client, userId, generation);
+    if (profileDownload.aborted) return;
+    if (profileDownload.transient) sawTransient = true;
+    if (profileDownload.permanent) sawPermanent = true;
+    if (!this.isCurrent(generation, userId)) return;
+
+    // ---- 1. Gear: pending deletes, then upserts ----------------------------
     const gearPhase = await this.uploadGear(client, userId, generation);
     if (gearPhase.aborted) return;
     if (gearPhase.transient) sawTransient = true;
@@ -672,9 +753,11 @@ export class SyncService {
 
     let counts = { pending: 0, failed: 0 };
     let gearCounts = { pending: 0, failed: 0 };
+    let profileCounts = { pending: 0, failed: 0 };
     try {
       counts = this.store.syncCountsForUser(userId);
       gearCounts = this.store.gearSyncCountsForUser(userId);
+      profileCounts = this.store.profileSyncCountsForUser(userId);
     } catch {
       this.log("sync counts unavailable");
       sawPermanent = true;
@@ -683,15 +766,191 @@ export class SyncService {
     if (
       counts.failed > 0 ||
       gearCounts.failed > 0 ||
+      profileCounts.failed > 0 ||
       sawPermanent
     ) {
       this.outcome = "failed";
-    } else if (sawTransient || counts.pending > 0 || gearCounts.pending > 0) {
+    } else if (
+      sawTransient ||
+      counts.pending > 0 ||
+      gearCounts.pending > 0 ||
+      profileCounts.pending > 0
+    ) {
       this.outcome = "retrying";
     } else {
       this.outcome = "success";
       this.lastRunAt = this.nowIso();
     }
+  }
+
+  // ---- Rider profile sync ----------------------------------------------------
+
+  private async uploadProfile(
+    client: SyncCloudClient,
+    userId: string,
+    generation: number,
+  ): Promise<{ aborted?: boolean; transient: boolean; permanent: boolean }> {
+    let transient = false;
+    let permanent = false;
+    let item: DueProfileUpload | null = null;
+    try {
+      item = this.store.listDueProfileUpload(userId, this.nowIso());
+    } catch {
+      this.log("profile upload queue read failed");
+      permanent = true;
+    }
+    if (!item) return { transient, permanent };
+    if (!this.isCurrent(generation, userId)) return { aborted: true, transient, permanent };
+
+    const mapped = mapLocalProfileToCloud(item.profile, userId);
+    if (!mapped.ok) {
+      try {
+        this.store.recordProfileUploadFailure({
+          userId,
+          expectedUpdatedAt: item.profile.updatedAt,
+          attempts: item.attempts + 1,
+          nextAttemptAt: null,
+          lastError: "invalid",
+          failed: true,
+          nowIso: this.nowIso(),
+        });
+      } catch {
+        this.log("profile upload state update failed");
+      }
+      this.log(`profile rejected locally (${mapped.reason})`);
+      this.publishStatus();
+      return { transient, permanent: true };
+    }
+
+    let response: SyncUpsertResponse;
+    try {
+      response = await client.updateProfile(userId, mapped.row);
+    } catch (error) {
+      response = { data: null, error };
+    }
+    if (!this.isCurrent(generation, userId)) return { aborted: true, transient, permanent };
+
+    try {
+      if (!response.error) {
+        const rows = Array.isArray(response.data) ? response.data : [];
+        const cloudUpdatedAt = readServerUpdatedAt(response.data, userId) ?? this.nowIso();
+        if (rows.length === 0) {
+          // No profile row was updated (missing row / RLS hid it). Keep the
+          // local edit pending so a later retry can succeed after repair.
+          const outcome = this.handleProfileUploadFailure({
+            userId,
+            item,
+            error: { code: "profile_missing", status: 404 },
+            currentAttempts: item.attempts,
+          });
+          if (outcome === "transient") transient = true;
+          if (outcome === "permanent") permanent = true;
+        } else {
+          const applied = this.store.completeProfileUpload(
+            userId,
+            item.profile.updatedAt,
+            this.nowIso(),
+            cloudUpdatedAt,
+          );
+          if (!applied) this.rerunRequested = true;
+        }
+      } else {
+        const outcome = this.handleProfileUploadFailure({
+          userId,
+          item,
+          error: response.error,
+          currentAttempts: item.attempts,
+        });
+        if (outcome === "superseded") this.rerunRequested = true;
+        if (outcome === "transient") transient = true;
+        if (outcome === "permanent") permanent = true;
+      }
+    } catch {
+      this.log("profile upload state update failed");
+      permanent = true;
+    }
+    this.publishStatus();
+    return { transient, permanent };
+  }
+
+  private handleProfileUploadFailure(input: {
+    userId: string;
+    item: DueProfileUpload;
+    error: unknown;
+    currentAttempts: number;
+  }): GearFailureOutcome {
+    const info = classifySyncError(input.error);
+    const attempts = input.currentAttempts + 1;
+    const permanent = info.kind === "permanent";
+    const failed = permanent || attempts >= this.maxAttempts;
+    const nextAttemptAt = failed
+      ? null
+      : new Date(
+          this.now() + computeBackoffMs(attempts, this.backoffBaseMs, this.backoffMaxMs),
+        ).toISOString();
+    const recorded = this.store.recordProfileUploadFailure({
+      userId: input.userId,
+      expectedUpdatedAt: input.item.profile.updatedAt,
+      attempts,
+      nextAttemptAt,
+      lastError: info.tag,
+      failed,
+      nowIso: this.nowIso(),
+    });
+    this.log(
+      `profile upload failed (${info.tag}, ${permanent ? "permanent" : failed ? "gave up" : "will retry"})`,
+    );
+    if (recorded === "superseded") return "superseded";
+    if (recorded === "ignored") return "ignored";
+    return failed ? "permanent" : "transient";
+  }
+
+  private async downloadAndMergeProfile(
+    client: SyncCloudClient,
+    userId: string,
+    generation: number,
+  ): Promise<{ aborted?: boolean; transient: boolean; permanent: boolean }> {
+    let transient = false;
+    let permanent = false;
+    if (!this.isCurrent(generation, userId)) return { aborted: true, transient, permanent };
+    let response: SyncSingleResponse;
+    try {
+      response = await client.getProfile(userId);
+    } catch (error) {
+      response = { data: null, error };
+    }
+    if (!this.isCurrent(generation, userId)) return { aborted: true, transient, permanent };
+    if (response.error) {
+      const info = classifySyncError(response.error);
+      if (info.kind === "transient") transient = true;
+      else permanent = true;
+      this.log(`cloud profile download failed (${info.tag})`);
+      return { transient, permanent };
+    }
+    if (response.data === null || response.data === undefined) {
+      // Missing profile row (unavailable trigger/repair case) is non-fatal;
+      // local edits stay pending and retry on the next pass.
+      return { transient, permanent };
+    }
+    const mapped = mapCloudProfileRow(response.data, userId);
+    if (!mapped.ok) {
+      this.log(`skipped unreadable cloud profile row (${mapped.reason})`);
+      return { transient, permanent };
+    }
+    try {
+      const merged = this.store.mergeCloudProfile(userId, mapped.profile, this.nowIso());
+      if (merged.inserted + merged.updated > 0) {
+        this.log(
+          `merged cloud profile: ${merged.inserted} new, ${merged.updated} updated, ${merged.unchanged} unchanged, ${merged.skipped} skipped`,
+        );
+        this.notifyProfileChanged();
+        this.publishStatus();
+      }
+    } catch {
+      this.log("cloud profile merge failed");
+      permanent = true;
+    }
+    return { transient, permanent };
   }
 
   // ---- Gear sync -------------------------------------------------------------
@@ -1120,10 +1379,11 @@ export class SyncService {
     try {
       const rides = this.store.nextPendingUpload(userId);
       const gear = this.store.nextPendingGearUpload(userId);
+      const profile = this.store.nextPendingProfileUpload(userId);
       next = {
-        pending: rides.pending + gear.pending,
-        immediate: rides.immediate || gear.immediate,
-        earliest: earliestIso(rides.earliest, gear.earliest),
+        pending: rides.pending + gear.pending + profile.pending,
+        immediate: rides.immediate || gear.immediate || profile.immediate,
+        earliest: earliestIso(earliestIso(rides.earliest, gear.earliest), profile.earliest),
       };
     } catch {
       // A broken local store leaves no retry timer; polling still applies.

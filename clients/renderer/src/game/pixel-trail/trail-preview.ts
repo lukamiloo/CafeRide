@@ -1,6 +1,7 @@
 // Static pixel-art scene preview for trail picker cards. Renders the real side
 // view at a point along the route, then crops horizontally (keeping the sky,
 // sun, background and Cade) to a 4:3-ish thumbnail.
+import { loadPreferences } from "../../app/preferences";
 import { drawScene, TRAIL_HEIGHT, TRAIL_WIDTH } from "./renderer";
 import type { Trail, VisualState } from "./types";
 import { VISUAL_PX_PER_M, worldInfo } from "./world";
@@ -34,7 +35,7 @@ export function renderTrailPreview(canvas: HTMLCanvasElement, trail: Trail): voi
     moving: true,
     reducedMotion: true,
   };
-  drawScene(octx, info, visual, 0, d * VISUAL_PX_PER_M);
+  drawScene(octx, info, visual, 0, d * VISUAL_PX_PER_M, loadPreferences().appearance);
 
   const srcW = Math.round((TRAIL_HEIGHT * TRAIL_PREVIEW_WIDTH) / TRAIL_PREVIEW_HEIGHT);
   const srcX = Math.max(0, Math.min(TRAIL_WIDTH - srcW, 26));

@@ -6,6 +6,7 @@
 import type { CaferideActivitiesBridge } from "./activity-contract";
 import type { CaferideAuthBridge } from "./auth-contract";
 import type { CaferideGearBridge } from "./gear-contract";
+import type { CaferideProfileBridge } from "./profile-contract";
 import type { CaferideSyncBridge } from "./sync-contract";
 import type { CaferideWindowControlsBridge } from "./window-contract";
 
@@ -90,6 +91,8 @@ export interface CaferideBridge {
   sync: CaferideSyncBridge;
   // Local Bike Locker gear CRUD/default (validated + owner-scoped in main).
   gear: CaferideGearBridge;
+  // Local rider profile + appearance (owner-scoped, validated in main).
+  profile: CaferideProfileBridge;
 }
 
 export interface CaferideHudBridge {

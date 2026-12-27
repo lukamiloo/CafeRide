@@ -28,6 +28,8 @@ function draft(overrides: Partial<RiderDraft> = {}): RiderDraft {
     units: "metric",
     weightText: "75",
     ftpText: "200",
+    visibility: "friends",
+    leaderboardOptOut: false,
     ...overrides,
   };
 }
@@ -40,14 +42,27 @@ describe("rider draft from preferences", () => {
       units: "metric",
       weightText: "75",
       ftpText: "200",
+      visibility: "friends",
+      leaderboardOptOut: false,
     });
     expect(
-      riderDraftFromPreferences(prefs({ riderName: "Ada", units: "imperial", weightKg: 68, ftpW: 260 })),
+      riderDraftFromPreferences(
+        prefs({
+          riderName: "Ada",
+          units: "imperial",
+          weightKg: 68,
+          ftpW: 260,
+          visibility: "private",
+          leaderboardOptOut: true,
+        }),
+      ),
     ).toEqual({
       riderName: "Ada",
       units: "imperial",
       weightText: formatWeightInput(68, "imperial"),
       ftpText: "260",
+      visibility: "private",
+      leaderboardOptOut: true,
     });
   });
 
@@ -159,15 +174,38 @@ describe("rider FTP validation", () => {
 
 describe("rider draft validation", () => {
   it("returns a preferences patch for a valid draft", () => {
-    expect(validateRiderDraft(draft({ riderName: "Ada\nL", ftpText: "210.4" }))).toEqual({
+    expect(
+      validateRiderDraft(
+        draft({
+          riderName: "Ada\nL",
+          ftpText: "210.4",
+          visibility: "public",
+          leaderboardOptOut: true,
+        }),
+      ),
+    ).toEqual({
       ok: true,
-      patch: { riderName: "Ada L", units: "metric", weightKg: 75, ftpW: 210 },
+      patch: {
+        riderName: "Ada L",
+        units: "metric",
+        weightKg: 75,
+        ftpW: 210,
+        visibility: "public",
+        leaderboardOptOut: true,
+      },
     });
     expect(
       validateRiderDraft(draft({ units: "imperial", weightText: "165.3", ftpText: "240" })),
     ).toEqual({
       ok: true,
-      patch: { riderName: "Ada", units: "imperial", weightKg: 75, ftpW: 240 },
+      patch: {
+        riderName: "Ada",
+        units: "imperial",
+        weightKg: 75,
+        ftpW: 240,
+        visibility: "friends",
+        leaderboardOptOut: false,
+      },
     });
     // An empty rider name is allowed (same as Settings).
     expect(validateRiderDraft(draft({ riderName: "" })).ok).toBe(true);
@@ -230,5 +268,7 @@ describe("rider dirty tracking", () => {
     expect(riderDraftDirty({ ...baseline, ftpText: "201" }, baseline)).toBe(true);
     expect(riderDraftDirty({ ...baseline, weightText: "" }, baseline)).toBe(true);
     expect(riderDraftDirty({ ...baseline, ftpText: "abc" }, baseline)).toBe(true);
+    expect(riderDraftDirty({ ...baseline, visibility: "private" }, baseline)).toBe(true);
+    expect(riderDraftDirty({ ...baseline, leaderboardOptOut: true }, baseline)).toBe(true);
   });
 });

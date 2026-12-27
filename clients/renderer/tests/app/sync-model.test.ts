@@ -531,3 +531,125 @@ describe("gear sync copy (Gear tab strip)", () => {
     ).toMatchObject({ showAction: false, actionDisabled: true });
   });
 });
+
+describe("profile sync copy (Rider/Appearance strip)", () => {
+  it("pluralizes profile pending/failed labels and formats account detail", async () => {
+    const {
+      failedProfileLabel,
+      pendingProfileLabel,
+      profileSyncModel,
+      PROFILE_SYNC_SIGNED_OUT_NOTE,
+      PROFILE_SYNC_SIGNED_IN_NOTE,
+    } = await import("../../src/screens/bike-locker/sync-model");
+    expect(pendingProfileLabel(0)).toBe("0 profile changes waiting to sync");
+    expect(pendingProfileLabel(1)).toBe("Profile waiting to sync");
+    expect(pendingProfileLabel(2)).toBe("2 profile changes waiting to sync");
+    expect(failedProfileLabel(1)).toBe("Rider profile couldn't sync");
+    expect(failedProfileLabel(2)).toBe("2 profile changes couldn't sync");
+
+    const base = {
+      status: null,
+      signedIn: true,
+      hasSyncBridge: true,
+      requestBusy: false,
+      requestError: null,
+      nowMs: NOW,
+    };
+    expect(PROFILE_SYNC_SIGNED_OUT_NOTE).toContain("Saved on this device");
+    expect(PROFILE_SYNC_SIGNED_IN_NOTE).toContain("sync with your account");
+    expect(profileSyncModel({ ...base, signedIn: false })).toEqual({
+      text: PROFILE_SYNC_SIGNED_OUT_NOTE,
+      tone: "local",
+      showAction: false,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    });
+    expect(profileSyncModel({ ...base, hasSyncBridge: false })).toEqual({
+      text: PROFILE_SYNC_SIGNED_IN_NOTE,
+      tone: "ok",
+      showAction: false,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    });
+    expect(profileSyncModel(base)).toEqual({
+      text: "Checking sync status…",
+      tone: "local",
+      showAction: true,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    });
+    expect(profileSyncModel({ ...base, status: status() })).toEqual({
+      text: "Synced · just now",
+      tone: "ok",
+      showAction: true,
+      actionLabel: "Sync now",
+      actionDisabled: false,
+      busy: false,
+    });
+    expect(
+      profileSyncModel({ ...base, status: status({ state: "syncing" }) }),
+    ).toMatchObject({
+      text: "Syncing profile…",
+      tone: "busy",
+      actionLabel: "Syncing…",
+      actionDisabled: true,
+      busy: true,
+    });
+    expect(
+      profileSyncModel({
+        ...base,
+        status: status({ state: "idle", pendingProfileCount: 1, lastSyncedAt: null, lastRunAt: null }),
+      }),
+    ).toMatchObject({ text: "Profile waiting to sync", tone: "warn", actionLabel: "Sync now" });
+    expect(
+      profileSyncModel({
+        ...base,
+        status: status({
+          state: "offline",
+          pendingProfileCount: 1,
+          lastError: "Can't reach the cloud right now. We'll retry automatically.",
+        }),
+      }),
+    ).toMatchObject({ text: "Offline · Profile waiting to sync", tone: "warn" });
+    expect(
+      profileSyncModel({
+        ...base,
+        status: status({
+          state: "error",
+          failedProfileCount: 1,
+          lastError: "Couldn't sync your rider profile.",
+        }),
+      }),
+    ).toMatchObject({ text: "Rider profile couldn't sync", tone: "error", actionLabel: "Retry sync" });
+    expect(
+      profileSyncModel({
+        ...base,
+        status: status({ state: "error", failedProfileCount: 0, lastError: "Couldn't sync with the cloud." }),
+      }),
+    ).toMatchObject({ text: "Couldn't sync with the cloud.", tone: "error" });
+    expect(
+      profileSyncModel({ ...base, status: status(), requestBusy: true }),
+    ).toMatchObject({ text: "Syncing profile…", tone: "busy", actionDisabled: true });
+    expect(
+      profileSyncModel({ ...base, status: status(), requestError: "Couldn't sync right now. Try again." }),
+    ).toMatchObject({ tone: "error", actionLabel: "Retry sync" });
+
+    // Shared account detail and headline include profile counts too.
+    expect(syncAccountDetail(status({ pendingProfileCount: 1 }), NOW)).toBe(
+      "Last synced just now · Profile waiting to sync",
+    );
+    expect(syncAccountDetail(status({ failedProfileCount: 1 }), NOW)).toBe(
+      "Last synced just now · Rider profile couldn't sync",
+    );
+    expect(
+      syncHeadline({
+        status: status({ state: "idle", pendingProfileCount: 1, lastSyncedAt: null, lastRunAt: null }),
+        signedIn: true,
+        nowMs: NOW,
+      }),
+    ).toEqual({ text: "Profile waiting to sync", tone: "warn" });
+  });
+});

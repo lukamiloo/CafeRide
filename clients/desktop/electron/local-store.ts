@@ -23,11 +23,23 @@ import {
   type SyncOperation,
   type SyncQueueEntry,
 } from "./activity-contract";
+import { normalizeAppearance } from "./appearance-contract";
+import {
+  DEFAULT_PROFILE_FIELDS,
+  guestProfileHasLocalEdits,
+  normalizeProfilePatch,
+  normalizeProfileUnits,
+  normalizeProfileVisibility,
+  type LocalProfile,
+  type NormalizedProfileFields,
+} from "./profile-contract";
 import {
   decideActivityMerge,
   decideGearMerge,
+  decideProfileMerge,
   type MappedCloudActivity,
   type MappedCloudGear,
+  type MappedCloudProfile,
 } from "./sync-mapping";
 
 type SqliteValue = string | number | bigint | null | Uint8Array;
@@ -288,6 +300,39 @@ export const LOCAL_MIGRATIONS: readonly LocalMigration[] = [
         WHERE gear_id IS NOT NULL;
     `,
   },
+  {
+    version: 4,
+    name: "rider_profile_sync",
+    sql: `
+      CREATE TABLE rider_profiles (
+        scope TEXT PRIMARY KEY NOT NULL CHECK (length(scope) > 0),
+        user_id TEXT NULL,
+        handle TEXT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        avatar_key TEXT NULL,
+        weight_kg REAL NOT NULL DEFAULT 75 CHECK (weight_kg BETWEEN 30 AND 250),
+        ftp_w INTEGER NOT NULL DEFAULT 200 CHECK (ftp_w BETWEEN 50 AND 600),
+        units TEXT NOT NULL DEFAULT 'metric' CHECK (units IN ('metric', 'imperial')),
+        visibility TEXT NOT NULL DEFAULT 'friends'
+          CHECK (visibility IN ('friends', 'private', 'public')),
+        leaderboard_opt_out INTEGER NOT NULL DEFAULT 0
+          CHECK (leaderboard_opt_out IN (0, 1)),
+        appearance_json TEXT NOT NULL DEFAULT '{}',
+        origin TEXT NOT NULL DEFAULT 'local' CHECK (origin IN ('local', 'cloud')),
+        upload_state TEXT NOT NULL DEFAULT 'local'
+          CHECK (upload_state IN ('local', 'pending', 'synced', 'failed')),
+        cloud_updated_at TEXT NULL,
+        synced_at TEXT NULL,
+        claimed_at TEXT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK ((scope = 'guest' AND user_id IS NULL) OR (scope = user_id))
+      );
+
+      CREATE INDEX idx_rider_profiles_user_upload
+        ON rider_profiles (user_id, upload_state);
+    `,
+  },
 ];
 
 export const LATEST_LOCAL_SCHEMA_VERSION =
@@ -501,6 +546,39 @@ const INSERT_GEAR_QUEUE_SQL = `
   ON CONFLICT(entity_type, entity_id, operation) DO NOTHING
 `;
 
+const PROFILE_GUEST_SCOPE = "guest";
+const PROFILE_RAW_COLUMNS = `scope, user_id, handle, display_name, avatar_key,
+  weight_kg, ftp_w, units, visibility, leaderboard_opt_out, appearance_json,
+  origin, upload_state, cloud_updated_at, synced_at, claimed_at, created_at,
+  updated_at`;
+
+const INSERT_PROFILE_SQL = `
+  INSERT INTO rider_profiles (${PROFILE_RAW_COLUMNS})
+  VALUES (${PROFILE_RAW_COLUMNS.split(",").map(() => "?").join(", ")})
+`;
+
+const UPDATE_PROFILE_SQL = `
+  UPDATE rider_profiles SET
+    handle = ?,
+    display_name = ?,
+    weight_kg = ?,
+    ftp_w = ?,
+    units = ?,
+    visibility = ?,
+    leaderboard_opt_out = ?,
+    appearance_json = ?,
+    upload_state = ?,
+    updated_at = ?
+  WHERE scope = ?
+`;
+
+const INSERT_PROFILE_QUEUE_SQL = `
+  INSERT INTO sync_queue
+    (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
+  VALUES ('profile', ?, 'upsert', '{}', 0, NULL, NULL, ?)
+  ON CONFLICT(entity_type, entity_id, operation) DO NOTHING
+`;
+
 function asString(value: unknown): string {
   return typeof value === "string" ? value : String(value ?? "");
 }
@@ -615,6 +693,63 @@ function mapGearRow(row: Record<string, unknown>): LocalGear {
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
     deletedAt: asOptionalString(row.deleted_at),
+  };
+}
+
+function mapProfileRow(row: Record<string, unknown>): LocalProfile {
+  const scope = asString(row.scope);
+  const userId = asOptionalString(row.user_id);
+  return {
+    scope,
+    userId,
+    handle: asOptionalString(row.handle),
+    displayName: asString(row.display_name),
+    avatarKey: asOptionalString(row.avatar_key),
+    weightKg: asNumber(row.weight_kg, DEFAULT_PROFILE_FIELDS.weightKg),
+    ftpW: Math.round(asNumber(row.ftp_w, DEFAULT_PROFILE_FIELDS.ftpW)),
+    units: normalizeProfileUnits(row.units) ?? DEFAULT_PROFILE_FIELDS.units,
+    visibility:
+      normalizeProfileVisibility(row.visibility) ?? DEFAULT_PROFILE_FIELDS.visibility,
+    leaderboardOptOut: asNumber(row.leaderboard_opt_out) === 1,
+    appearance: normalizeAppearance(parseJsonObject(row.appearance_json)),
+    origin: row.origin === "cloud" ? "cloud" : "local",
+    uploadState: asUploadState(row.upload_state),
+    cloudUpdatedAt: asOptionalString(row.cloud_updated_at),
+    syncedAt: asOptionalString(row.synced_at),
+    claimedAt: asOptionalString(row.claimed_at),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function profileScopeId(viewer: ActivityViewer | undefined): string {
+  if (!viewer || viewer.userId === null) return PROFILE_GUEST_SCOPE;
+  return normalizeOwnerId(viewer.userId);
+}
+
+function profileFieldsEqual(a: NormalizedProfileFields, b: NormalizedProfileFields): boolean {
+  return (
+    a.displayName === b.displayName &&
+    a.handle === b.handle &&
+    a.weightKg === b.weightKg &&
+    a.ftpW === b.ftpW &&
+    a.units === b.units &&
+    a.visibility === b.visibility &&
+    a.leaderboardOptOut === b.leaderboardOptOut &&
+    JSON.stringify(a.appearance) === JSON.stringify(b.appearance)
+  );
+}
+
+function profileFieldsOf(profile: LocalProfile): NormalizedProfileFields {
+  return {
+    displayName: profile.displayName,
+    handle: profile.handle,
+    weightKg: profile.weightKg,
+    ftpW: profile.ftpW,
+    units: profile.units,
+    visibility: profile.visibility,
+    leaderboardOptOut: profile.leaderboardOptOut,
+    appearance: profile.appearance,
   };
 }
 
@@ -786,6 +921,21 @@ export interface RecordGearUploadFailureInput {
 
 export interface ReconcileGearDeletesResult {
   deleted: number;
+}
+
+export interface DueProfileUpload {
+  profile: LocalProfile;
+  attempts: number;
+}
+
+export interface RecordProfileUploadFailureInput {
+  userId: string;
+  expectedUpdatedAt: string;
+  attempts: number;
+  nextAttemptAt: string | null;
+  lastError: string;
+  failed: boolean;
+  nowIso?: string;
 }
 
 export class LocalActivityStore {
@@ -1421,6 +1571,509 @@ export class LocalActivityStore {
       .run(gearId);
   }
 
+  // ---- Rider profile (Step 7) ----------------------------------------------
+
+  getProfile(viewer: ActivityViewer): LocalProfile | null {
+    const scope = profileScopeId(viewer);
+    const row = this.db
+      .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+      .get(scope);
+    return row ? mapProfileRow(row) : null;
+  }
+
+  // UI/service write for the viewer's own scope: guest writes stay local
+  // (`upload_state='local'`); account writes mark the row pending and queue
+  // exactly one profile upsert. Partial payloads merge over the existing row
+  // (or preference defaults), so callers can update appearance or rider fields
+  // independently. No-op writes (identical fields) do not touch sync state.
+  saveProfile(input: unknown, viewer: ActivityViewer): LocalProfile {
+    const normalized = normalizeProfilePatch(input);
+    if (!normalized.ok) throw new LocalStoreValidationError(normalized.error);
+    const scope = profileScopeId(viewer);
+    const owner = scope === PROFILE_GUEST_SCOPE ? null : scope;
+    const now = this.nowIso();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existingRow = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(scope);
+      const existing = existingRow ? mapProfileRow(existingRow) : null;
+      const base = existing ? profileFieldsOf(existing) : DEFAULT_PROFILE_FIELDS;
+      const fields: NormalizedProfileFields = { ...base, ...normalized.patch };
+      if (existing && profileFieldsEqual(profileFieldsOf(existing), fields)) {
+        this.db.exec("COMMIT");
+        return existing;
+      }
+      const uploadState: ActivityUploadState = owner === null ? "local" : "pending";
+      const appearanceJson = JSON.stringify(normalizeAppearance(fields.appearance));
+      if (!existing) {
+        this.db
+          .prepare(INSERT_PROFILE_SQL)
+          .run(
+            scope,
+            owner,
+            fields.handle,
+            fields.displayName,
+            null,
+            fields.weightKg,
+            fields.ftpW,
+            fields.units,
+            fields.visibility,
+            fields.leaderboardOptOut ? 1 : 0,
+            appearanceJson,
+            "local",
+            uploadState,
+            null,
+            null,
+            null,
+            now,
+            now,
+          );
+      } else {
+        this.db
+          .prepare(UPDATE_PROFILE_SQL)
+          .run(
+            fields.handle,
+            fields.displayName,
+            fields.weightKg,
+            fields.ftpW,
+            fields.units,
+            fields.visibility,
+            fields.leaderboardOptOut ? 1 : 0,
+            appearanceJson,
+            uploadState,
+            now,
+            scope,
+          );
+      }
+      if (owner !== null) {
+        this.db.prepare(INSERT_PROFILE_QUEUE_SQL).run(owner, now);
+      } else {
+        // New guest edits become claimable by the next account that signs in.
+        this.db
+          .prepare("UPDATE rider_profiles SET claimed_at = NULL WHERE scope = ?")
+          .run(scope);
+      }
+      const row = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(scope);
+      this.db.exec("COMMIT");
+      if (!row) throw new Error("Saved profile could not be read back.");
+      return mapProfileRow(row);
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  // Claims a guest profile whose values differ from preferences defaults for
+  // the next signed-in account when that account has no local profile row yet.
+  // The guest row stays on the device (marked claimed) for signed-out use and
+  // is never claimed a second time; existing account rows/cloud cache are
+  // never overwritten. Returns the claimed account profile or null.
+  claimGuestProfileForUser(
+    userId: string,
+    claimedAt: string = this.nowIso(),
+  ): LocalProfile | null {
+    const owner = requireUuid(userId, "userId");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const accountRow = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(owner);
+      if (accountRow) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      const guestRow = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(PROFILE_GUEST_SCOPE);
+      if (!guestRow) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      const guest = mapProfileRow(guestRow);
+      if (guest.claimedAt !== null || !guestProfileHasLocalEdits(guest)) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      this.db
+        .prepare(INSERT_PROFILE_SQL)
+        .run(
+          owner,
+          owner,
+          guest.handle,
+          guest.displayName,
+          guest.avatarKey,
+          guest.weightKg,
+          guest.ftpW,
+          guest.units,
+          guest.visibility,
+          guest.leaderboardOptOut ? 1 : 0,
+          JSON.stringify(guest.appearance),
+          "local",
+          "pending",
+          null,
+          null,
+          claimedAt,
+          claimedAt,
+          claimedAt,
+        );
+      this.db
+        .prepare("UPDATE rider_profiles SET claimed_at = ? WHERE scope = ?")
+        .run(claimedAt, PROFILE_GUEST_SCOPE);
+      this.db.prepare(INSERT_PROFILE_QUEUE_SQL).run(owner, claimedAt);
+      const row = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(owner);
+      this.db.exec("COMMIT");
+      return row ? mapProfileRow(row) : null;
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  profileSyncCountsForUser(userId: string): SyncCounts {
+    const owner = requireUuid(userId, "userId");
+    const row = this.db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN upload_state = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
+           COALESCE(SUM(CASE WHEN upload_state = 'failed' THEN 1 ELSE 0 END), 0) AS failed
+         FROM rider_profiles
+         WHERE scope = ?`,
+      )
+      .get(owner);
+    return { pending: row ? asNumber(row.pending) : 0, failed: row ? asNumber(row.failed) : 0 };
+  }
+
+  // Guest profiles are device-local until claimed on sign-in; nothing is
+  // queued while signed out.
+  profileSyncCountsForGuest(): SyncCounts {
+    return { pending: 0, failed: 0 };
+  }
+
+  listDueProfileUpload(userId: string, nowIso: string): DueProfileUpload | null {
+    const owner = requireUuid(userId, "userId");
+    const nowMs = Date.parse(nowIso);
+    const now = Number.isFinite(nowMs) ? new Date(nowMs).toISOString() : nowIso;
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(q.attempts, 0) AS attempts
+         FROM rider_profiles p
+         LEFT JOIN sync_queue q
+           ON q.entity_type = 'profile' AND q.entity_id = p.scope
+          AND q.operation = 'upsert'
+         WHERE p.scope = ? AND p.upload_state = 'pending'
+           AND (q.id IS NULL OR q.next_attempt_at IS NULL OR q.next_attempt_at <= ?)
+         LIMIT 1`,
+      )
+      .get(owner, now);
+    if (!row) return null;
+    const profile = this.getProfile({ userId: owner });
+    return profile ? { profile, attempts: asNumber(row.attempts) } : null;
+  }
+
+  completeProfileUpload(
+    userId: string,
+    expectedUpdatedAt: string,
+    syncedAt: string,
+    cloudUpdatedAt: string | null,
+  ): boolean {
+    const owner = requireUuid(userId, "userId");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(owner);
+      if (!row) {
+        this.deleteProfileQueueRow(owner);
+        this.db.exec("COMMIT");
+        return false;
+      }
+      const profile = mapProfileRow(row);
+      if (profile.uploadState === "pending" && profile.updatedAt === expectedUpdatedAt) {
+        this.db
+          .prepare(
+            `UPDATE rider_profiles SET
+               upload_state = 'synced',
+               synced_at = ?,
+               cloud_updated_at = COALESCE(?, cloud_updated_at)
+             WHERE scope = ?`,
+          )
+          .run(syncedAt, cloudUpdatedAt, owner);
+        this.deleteProfileQueueRow(owner);
+        this.db.exec("COMMIT");
+        return true;
+      }
+      if (profile.uploadState === "pending") {
+        this.resetProfileQueueRow(owner);
+        this.db.exec("COMMIT");
+        return false;
+      }
+      if (profile.uploadState === "synced" || profile.uploadState === "local") {
+        this.deleteProfileQueueRow(owner);
+      }
+      this.db.exec("COMMIT");
+      return false;
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  recordProfileUploadFailure(
+    input: RecordProfileUploadFailureInput,
+  ): "recorded" | "superseded" | "ignored" {
+    const owner = requireUuid(input.userId, "userId");
+    const now = input.nowIso ?? this.nowIso();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(owner);
+      if (!row) {
+        this.deleteProfileQueueRow(owner);
+        this.db.exec("COMMIT");
+        return "ignored";
+      }
+      const profile = mapProfileRow(row);
+      if (profile.uploadState === "pending" && profile.updatedAt === input.expectedUpdatedAt) {
+        this.db
+          .prepare(
+            `INSERT INTO sync_queue
+               (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
+             VALUES ('profile', ?, 'upsert', '{}', ?, ?, ?, ?)
+             ON CONFLICT(entity_type, entity_id, operation) DO UPDATE SET
+               attempts = excluded.attempts,
+               next_attempt_at = excluded.next_attempt_at,
+               last_error = excluded.last_error`,
+          )
+          .run(
+            owner,
+            Math.max(0, Math.floor(input.attempts)),
+            input.nextAttemptAt,
+            input.lastError,
+            now,
+          );
+        if (input.failed) {
+          this.db
+            .prepare(
+              "UPDATE rider_profiles SET upload_state = 'failed' WHERE scope = ? AND upload_state = 'pending'",
+            )
+            .run(owner);
+        }
+        this.db.exec("COMMIT");
+        return "recorded";
+      }
+      if (profile.uploadState === "pending") {
+        this.resetProfileQueueRow(owner);
+        this.db.exec("COMMIT");
+        return "superseded";
+      }
+      this.db.exec("COMMIT");
+      return "ignored";
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  resetFailedProfileForUser(userId: string, nowIso: string = this.nowIso()): number {
+    const owner = requireUuid(userId, "userId");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const revived = this.db
+        .prepare(
+          "UPDATE rider_profiles SET upload_state = 'pending' WHERE scope = ? AND upload_state = 'failed'",
+        )
+        .run(owner);
+      this.db
+        .prepare(
+          `INSERT INTO sync_queue
+             (entity_type, entity_id, operation, payload_json, attempts, next_attempt_at, last_error, created_at)
+           SELECT 'profile', scope, 'upsert', '{}', 0, NULL, NULL, ?
+           FROM rider_profiles
+           WHERE scope = ? AND upload_state = 'pending'
+           ON CONFLICT(entity_type, entity_id, operation) DO NOTHING`,
+        )
+        .run(nowIso, owner);
+      this.db
+        .prepare(
+          `UPDATE sync_queue SET attempts = 0, next_attempt_at = NULL, last_error = NULL
+           WHERE entity_type = 'profile' AND entity_id = ?`,
+        )
+        .run(owner);
+      this.db.exec("COMMIT");
+      return revived.changes;
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+  }
+
+  cleanupProfileSyncQueue(): number {
+    const result = this.db
+      .prepare(
+        `DELETE FROM sync_queue
+         WHERE entity_type = 'profile'
+           AND NOT EXISTS (
+             SELECT 1 FROM rider_profiles p
+             WHERE p.scope = sync_queue.entity_id
+               AND p.upload_state IN ('pending', 'failed')
+           )`,
+      )
+      .run();
+    return result.changes;
+  }
+
+  nextPendingProfileUpload(userId: string): NextPendingUpload {
+    const owner = requireUuid(userId, "userId");
+    const row = this.db
+      .prepare(
+        `SELECT
+           COUNT(*) AS pending,
+           COALESCE(SUM(CASE WHEN q.id IS NULL OR q.next_attempt_at IS NULL THEN 1 ELSE 0 END), 0)
+             AS immediate_count,
+           MIN(CASE WHEN q.id IS NOT NULL AND q.next_attempt_at IS NOT NULL
+                    THEN q.next_attempt_at END) AS earliest
+         FROM rider_profiles p
+         LEFT JOIN sync_queue q
+           ON q.entity_type = 'profile' AND q.entity_id = p.scope
+          AND q.operation = 'upsert'
+         WHERE p.scope = ? AND p.upload_state = 'pending'`,
+      )
+      .get(owner);
+    const pending = row ? asNumber(row.pending) : 0;
+    return {
+      pending,
+      immediate: row ? asNumber(row.immediate_count) > 0 : false,
+      earliest: row ? asOptionalString(row.earliest) : null,
+    };
+  }
+
+  // Idempotent cloud -> local profile merge (see decideProfileMerge()). Never
+  // enqueues uploads and never clobbers dirty pending/failed local edits.
+  mergeCloudProfile(
+    userId: string,
+    incoming: MappedCloudProfile,
+    syncedAt: string = this.nowIso(),
+  ): MergeCloudResult {
+    const owner = requireUuid(userId, "userId");
+    const result: MergeCloudResult = { inserted: 0, updated: 0, unchanged: 0, skipped: 0 };
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare(`SELECT ${PROFILE_RAW_COLUMNS} FROM rider_profiles WHERE scope = ?`)
+        .get(owner);
+      const existing = row ? mapProfileRow(row) : null;
+      const decision = decideProfileMerge(
+        existing
+          ? {
+              userId: existing.userId,
+              uploadState: existing.uploadState,
+              cloudUpdatedAt: existing.cloudUpdatedAt,
+            }
+          : null,
+        { cloudUpdatedAt: incoming.cloudUpdatedAt },
+        owner,
+      );
+      if (decision.action === "skip") {
+        result.skipped += 1;
+        this.db.exec("COMMIT");
+        return result;
+      }
+      if (decision.action === "noop") {
+        result.unchanged += 1;
+        this.db.exec("COMMIT");
+        return result;
+      }
+      const appearanceJson = JSON.stringify(normalizeAppearance(incoming.appearance));
+      if (decision.action === "insert") {
+        this.db
+          .prepare(INSERT_PROFILE_SQL)
+          .run(
+            owner,
+            owner,
+            incoming.handle,
+            incoming.displayName,
+            incoming.avatarKey,
+            incoming.weightKg,
+            incoming.ftpW,
+            incoming.units,
+            incoming.visibility,
+            incoming.leaderboardOptOut ? 1 : 0,
+            appearanceJson,
+            "cloud",
+            "synced",
+            incoming.cloudUpdatedAt,
+            syncedAt,
+            null,
+            incoming.createdAt,
+            incoming.cloudUpdatedAt,
+          );
+        this.deleteProfileQueueRow(owner);
+        result.inserted += 1;
+      } else {
+        this.db
+          .prepare(
+            `UPDATE rider_profiles SET
+               handle = ?,
+               display_name = ?,
+               avatar_key = ?,
+               weight_kg = ?,
+               ftp_w = ?,
+               units = ?,
+               visibility = ?,
+               leaderboard_opt_out = ?,
+               appearance_json = ?,
+               upload_state = 'synced',
+               cloud_updated_at = ?,
+               synced_at = ?
+             WHERE scope = ? AND upload_state NOT IN ('pending', 'failed')`,
+          )
+          .run(
+            incoming.handle,
+            incoming.displayName,
+            incoming.avatarKey,
+            incoming.weightKg,
+            incoming.ftpW,
+            incoming.units,
+            incoming.visibility,
+            incoming.leaderboardOptOut ? 1 : 0,
+            appearanceJson,
+            incoming.cloudUpdatedAt,
+            syncedAt,
+            owner,
+          );
+        this.deleteProfileQueueRow(owner);
+        result.updated += 1;
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollbackQuietly();
+      throw error;
+    }
+    return result;
+  }
+
+  private deleteProfileQueueRow(userId: string): void {
+    this.db
+      .prepare(
+        "DELETE FROM sync_queue WHERE entity_type = 'profile' AND entity_id = ? AND operation = 'upsert'",
+      )
+      .run(userId);
+  }
+
+  private resetProfileQueueRow(userId: string): void {
+    this.db
+      .prepare(
+        `UPDATE sync_queue SET attempts = 0, next_attempt_at = NULL, last_error = NULL
+         WHERE entity_type = 'profile' AND entity_id = ? AND operation = 'upsert'`,
+      )
+      .run(userId);
+  }
 
   // ---- Sync queue ----------------------------------------------------------
 

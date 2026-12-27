@@ -23,7 +23,11 @@ import {
   type SyncUpsertResponse,
   type SyncListResponse,
 } from "../../../desktop/electron/sync-service";
-import type { CloudActivityUpsertRow, CloudGearUpsertRow } from "../../../desktop/electron/sync-mapping";
+import type {
+  CloudActivityUpsertRow,
+  CloudGearUpsertRow,
+  CloudProfileUpdateRow,
+} from "../../../desktop/electron/sync-mapping";
 
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";
@@ -161,6 +165,12 @@ function createFakeCloud(options: FakeCloudOptions) {
   let gearDeleteError: unknown = null;
   let gearListError: unknown = null;
   let gearMileageError: unknown = null;
+  // ---- Fake cloud profiles table (owner select/update via RLS) ----
+  const profileRows = new Map<string, Record<string, unknown>>();
+  const profileUpdateCalls: Array<{ userId: string; row: CloudProfileUpdateRow }> = [];
+  const profileGetCalls: string[] = [];
+  let profileUpdateError: unknown = null;
+  let profileGetError: unknown = null;
 
   const client: SyncCloudClient = {
     async upsertActivities(toUpsert): Promise<SyncUpsertResponse> {
@@ -292,6 +302,26 @@ function createFakeCloud(options: FakeCloudOptions) {
       row.updated_at = nowIso;
       return { data: [{ id: gearId, updated_at: nowIso }], error: null };
     },
+    async updateProfile(userId, row): Promise<SyncUpsertResponse> {
+      callOrder.push("profile.update");
+      profileUpdateCalls.push({ userId, row });
+      if (profileUpdateError) return { data: null, error: profileUpdateError };
+      const existing = profileRows.get(userId);
+      if (!existing || existing.id !== userId) return { data: [], error: null };
+      const nowIso = new Date(options.clock()).toISOString();
+      const patch: Record<string, unknown> = { ...row };
+      // Schema defaults: handle stays unchanged when omitted from the patch.
+      if (patch.handle === undefined) delete patch.handle;
+      Object.assign(existing, patch, { updated_at: nowIso });
+      return { data: [{ id: userId, updated_at: nowIso }], error: null };
+    },
+    async getProfile(userId): Promise<{ data?: unknown; error: unknown | null }> {
+      callOrder.push("profile.get");
+      profileGetCalls.push(userId);
+      if (profileGetError) return { data: null, error: profileGetError };
+      const existing = profileRows.get(userId);
+      return { data: existing ? { ...existing } : null, error: null };
+    },
     async listActivitiesPage(params): Promise<SyncListResponse> {
       callOrder.push("activity.list");
       listCalls.push(params);
@@ -328,7 +358,16 @@ function createFakeCloud(options: FakeCloudOptions) {
     gearDeleteCalls,
     gearListCalls,
     gearMileageCalls,
+    profileRows,
+    profileUpdateCalls,
+    profileGetCalls,
     client,
+    setProfileUpdateError(error: unknown) {
+      profileUpdateError = error;
+    },
+    setProfileGetError(error: unknown) {
+      profileGetError = error;
+    },
     setGearUpsertError(error: unknown) {
       gearUpsertError = error;
     },
@@ -589,6 +628,8 @@ describe("sync service: upload lifecycle", () => {
       failedCount: 0,
       pendingGearCount: 0,
       failedGearCount: 0,
+      pendingProfileCount: 0,
+      failedProfileCount: 0,
       lastSyncedAt: null,
       lastRunAt: null,
       lastError: null,
@@ -2061,5 +2102,346 @@ describe("sync service: gear download, deletes and mileage", () => {
     expect(deriveSyncError("error", { failedCount: 0, failedGearCount: 0 })).toBe(
       "Couldn't sync with the cloud.",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 7: rider profile + appearance sync
+// ---------------------------------------------------------------------------
+
+function cloudProfileSeedRow(
+  userId: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: userId,
+    handle: "rider_a",
+    display_name: "Cloud Rider",
+    avatar_key: null,
+    weight_kg: 68.5,
+    ftp_w: 255,
+    units: "imperial",
+    visibility: "private",
+    leaderboard_opt_out: true,
+    appearance: {
+      version: 1,
+      rider: { jersey: "#112233", helmet: "#445566", shorts: "#778899" },
+      bike: { frame: "#aabbcc", accent: "#ddeeff", wheels: "#123456" },
+    },
+    created_at: "2026-12-01T09:00:00.000Z",
+    updated_at: "2026-12-05T09:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("sync service: rider profile upload and download", () => {
+  it("uploads a pending profile patch before gear/rides, preserves handle and clears the queue", async () => {
+    const h = createHarness();
+    h.cloud.profileRows.set(USER_A, cloudProfileSeedRow(USER_A, { handle: "ada_ab12" }));
+    await h.signIn(USER_A);
+    h.cloud.callOrder.length = 0;
+    h.cloud.profileUpdateCalls.length = 0;
+
+    h.advance(1000);
+    h.store.saveProfile(
+      {
+        displayName: "Local Ada",
+        units: "imperial",
+        weightKg: 70.5,
+        ftpW: 260,
+        visibility: "public",
+        leaderboardOptOut: true,
+        appearance: {
+          version: 1,
+          rider: { jersey: "#ff0000", helmet: "#00ff00", shorts: "#0000ff" },
+          bike: { frame: "#111111", accent: "#222222", wheels: "#333333" },
+        },
+      },
+      { userId: USER_A },
+    );
+    const bike = h.store.saveGear(gearSeed("Bike", { isDefault: true }), { userId: USER_A });
+    const ride = h.store.recordActivity(summary({ gearId: bike.id }), { userId: USER_A }).activity;
+    await h.service.syncNow();
+
+    expect(h.cloud.profileUpdateCalls).toHaveLength(1);
+    expect(h.cloud.profileUpdateCalls[0]).toMatchObject({
+      userId: USER_A,
+      row: {
+        display_name: "Local Ada",
+        weight_kg: 70.5,
+        ftp_w: 260,
+        units: "imperial",
+        visibility: "public",
+        leaderboard_opt_out: true,
+        appearance: {
+          version: 1,
+          rider: { jersey: "#ff0000", helmet: "#00ff00", shorts: "#0000ff" },
+          bike: { frame: "#111111", accent: "#222222", wheels: "#333333" },
+        },
+      },
+    });
+    // Local handle was null (not downloaded yet? actually cloud download filled it)
+    // Either way the cloud's valid handle is never removed.
+    expect(h.cloud.profileRows.get(USER_A)?.handle).toBe("ada_ab12");
+    expect(h.cloud.profileRows.get(USER_A)).toMatchObject({
+      display_name: "Local Ada",
+      units: "imperial",
+      visibility: "public",
+      leaderboard_opt_out: true,
+    });
+    expect(h.store.getProfile({ userId: USER_A })).toMatchObject({
+      displayName: "Local Ada",
+      handle: "ada_ab12",
+      uploadState: "synced",
+      cloudUpdatedAt: "2026-12-20T12:00:01.000Z",
+    });
+    expect(
+      h.store.listSyncQueue().filter((row) => row.entityType === "profile"),
+    ).toEqual([]);
+    expect(h.lastStatus()).toMatchObject({
+      state: "synced",
+      pendingProfileCount: 0,
+      failedProfileCount: 0,
+    });
+    // Ordering: profile upload + profile download run before gear and rides.
+    expect(h.cloud.callOrder.indexOf("profile.update")).toBeGreaterThanOrEqual(0);
+    expect(h.cloud.callOrder.indexOf("profile.update")).toBeLessThan(
+      h.cloud.callOrder.indexOf("profile.get"),
+    );
+    expect(h.cloud.callOrder.indexOf("profile.get")).toBeLessThan(
+      h.cloud.callOrder.indexOf("gear.upsert"),
+    );
+    expect(h.cloud.callOrder.indexOf("gear.upsert")).toBeLessThan(
+      h.cloud.callOrder.indexOf("activity.upsert"),
+    );
+    expect(h.cloud.upsertCalls.at(-1)?.[0]).toMatchObject({ id: ride.id, gear_id: bike.id });
+  });
+
+  it("downloads and hydrates a cloud profile on a second device and applies newer LWW revisions", async () => {
+    const h = createHarness();
+    h.cloud.profileRows.set(USER_A, cloudProfileSeedRow(USER_A));
+    await h.signIn(USER_A);
+
+    expect(h.cloud.profileUpdateCalls).toHaveLength(0);
+    expect(h.cloud.profileGetCalls).toContain(USER_A);
+    expect(h.store.getProfile({ userId: USER_A })).toMatchObject({
+      handle: "rider_a",
+      displayName: "Cloud Rider",
+      weightKg: 68.5,
+      ftpW: 255,
+      units: "imperial",
+      visibility: "private",
+      leaderboardOptOut: true,
+      appearance: {
+        version: 1,
+        rider: { jersey: "#112233", helmet: "#445566", shorts: "#778899" },
+        bike: { frame: "#aabbcc", accent: "#ddeeff", wheels: "#123456" },
+      },
+      origin: "cloud",
+      uploadState: "synced",
+      cloudUpdatedAt: "2026-12-05T09:00:00.000Z",
+    });
+    expect(h.store.listSyncQueue()).toEqual([]);
+    expect(h.lastStatus()).toMatchObject({
+      state: "synced",
+      pendingProfileCount: 0,
+      failedProfileCount: 0,
+    });
+
+    // Newer cloud revision updates the synced local row.
+    h.cloud.profileRows.set(
+      USER_A,
+      cloudProfileSeedRow(USER_A, {
+        display_name: "Cloud Rider v2",
+        updated_at: "2026-12-06T09:00:00.000Z",
+        appearance: { rider: { jersey: "#abcdef" }, extra: "ignored" },
+      }),
+    );
+    h.advance(1000);
+    await h.service.syncNow();
+    expect(h.store.getProfile({ userId: USER_A })).toMatchObject({
+      displayName: "Cloud Rider v2",
+      cloudUpdatedAt: "2026-12-06T09:00:00.000Z",
+      appearance: {
+        version: 1,
+        rider: { jersey: "#abcdef", helmet: "#4fd1c5", shorts: "#1f2937" },
+        bike: { frame: "#60a5fa", accent: "#fb7185", wheels: "#e5e7eb" },
+      },
+    });
+    // Same or older revision is a no-op.
+    h.cloud.profileRows.set(
+      USER_A,
+      cloudProfileSeedRow(USER_A, {
+        display_name: "Older",
+        updated_at: "2026-12-04T09:00:00.000Z",
+      }),
+    );
+    await h.service.syncNow();
+    expect(h.store.getProfile({ userId: USER_A })?.displayName).toBe("Cloud Rider v2");
+    expect(h.cloud.profileUpdateCalls).toHaveLength(0);
+  });
+
+  it("never lets a cloud download clobber a dirty local profile; local pending uploads and wins", async () => {
+    const h = createHarness({ backoffBaseMs: 10_000, backoffMaxMs: 60_000 });
+    h.cloud.profileRows.set(USER_A, cloudProfileSeedRow(USER_A));
+    await h.signIn(USER_A);
+
+    h.advance(1000);
+    h.store.saveProfile({ displayName: "Local Pending" }, { userId: USER_A });
+    h.cloud.setProfileUpdateError({ status: 503, message: "unavailable" });
+    h.cloud.profileRows.set(
+      USER_A,
+      cloudProfileSeedRow(USER_A, {
+        display_name: "Cloud Newer",
+        updated_at: "2026-12-07T09:00:00.000Z",
+      }),
+    );
+    await h.service.syncNow();
+    expect(h.store.getProfile({ userId: USER_A })).toMatchObject({
+      displayName: "Local Pending",
+      uploadState: "pending",
+      cloudUpdatedAt: "2026-12-05T09:00:00.000Z",
+    });
+    expect(h.store.listSyncQueue().find((row) => row.entityType === "profile")).toMatchObject({
+      attempts: 1,
+      lastError: "server_error",
+    });
+    expect(h.lastStatus()).toMatchObject({
+      state: "offline",
+      pendingProfileCount: 1,
+      failedProfileCount: 0,
+    });
+
+    h.cloud.setProfileUpdateError(null);
+    h.advance(10_000);
+    await h.service.syncNow();
+    expect(h.store.getProfile({ userId: USER_A })).toMatchObject({
+      displayName: "Local Pending",
+      uploadState: "synced",
+      cloudUpdatedAt: "2026-12-20T12:00:11.000Z",
+    });
+    expect(h.cloud.profileRows.get(USER_A)?.display_name).toBe("Local Pending");
+    expect(h.cloud.profileUpdateCalls).toHaveLength(2);
+    expect(h.lastStatus().state).toBe("synced");
+  });
+
+  it("claims edited guest profiles on sign-in (not pristine ones), then hydrates cloud for existing accounts", async () => {
+    const h = createHarness();
+    h.service.applyAuthState({ configured: true, status: "signed_out", userId: null });
+    // Pristine guest default is not claimed.
+    h.store.saveProfile(
+      {
+        displayName: "",
+        units: "metric",
+        weightKg: 75,
+        ftpW: 200,
+        visibility: "friends",
+        leaderboardOptOut: false,
+        appearance: {
+          version: 1,
+          rider: { jersey: "#f6c85f", helmet: "#4fd1c5", shorts: "#1f2937" },
+          bike: { frame: "#60a5fa", accent: "#fb7185", wheels: "#e5e7eb" },
+        },
+      },
+      { userId: null },
+    );
+    h.cloud.profileRows.set(USER_A, cloudProfileSeedRow(USER_A));
+    await h.signIn(USER_A);
+    expect(h.store.getProfile({ userId: USER_A })).toMatchObject({
+      displayName: "Cloud Rider",
+      origin: "cloud",
+      uploadState: "synced",
+    });
+    expect(h.cloud.profileUpdateCalls).toHaveLength(0);
+
+    // Sign out, edit guest profile, sign into a fresh account with an
+    // auto-created cloud profile row -> guest edits are claimed + uploaded.
+    h.signOut();
+    h.store.saveProfile(
+      {
+        displayName: "Guest Racer",
+        weightKg: 64,
+        ftpW: 280,
+        appearance: {
+          version: 1,
+          rider: { jersey: "#ff0000", helmet: "#00ff00", shorts: "#0000ff" },
+          bike: { frame: "#111111", accent: "#222222", wheels: "#333333" },
+        },
+      },
+      { userId: null },
+    );
+    h.cloud.profileRows.set(USER_B, cloudProfileSeedRow(USER_B, { handle: "rider_b" }));
+    await h.signIn(USER_B);
+    expect(h.store.getProfile({ userId: USER_B })).toMatchObject({
+      displayName: "Guest Racer",
+      weightKg: 64,
+      ftpW: 280,
+      claimedAt: "2026-12-20T12:00:00.000Z",
+      uploadState: "synced",
+    });
+    expect(h.cloud.profileRows.get(USER_B)).toMatchObject({
+      handle: "rider_b",
+      display_name: "Guest Racer",
+      weight_kg: 64,
+      ftp_w: 280,
+      appearance: {
+        rider: { jersey: "#ff0000", helmet: "#00ff00", shorts: "#0000ff" },
+        bike: { frame: "#111111", accent: "#222222", wheels: "#333333" },
+      },
+    });
+    // Guest row remains local for signed-out use; A's profile was untouched.
+    expect(h.store.getProfile({ userId: null })).toMatchObject({ displayName: "Guest Racer" });
+    expect(h.cloud.profileRows.get(USER_A)?.display_name).toBe("Cloud Rider");
+  });
+
+  it("retries transient profile failures, flags permanent failures and manual Sync now revives them", async () => {
+    const h = createHarness({ backoffBaseMs: 10_000, backoffMaxMs: 60_000, maxAttempts: 2 });
+    h.cloud.profileRows.set(USER_A, cloudProfileSeedRow(USER_A));
+    await h.signIn(USER_A);
+
+    h.advance(1000);
+    h.store.saveProfile({ displayName: "Retry Me" }, { userId: USER_A });
+    h.cloud.setProfileUpdateError({ code: "42501", status: 403, message: "denied" });
+    await h.service.syncNow();
+    expect(h.store.getProfile({ userId: USER_A })?.uploadState).toBe("failed");
+    expect(h.lastStatus()).toMatchObject({
+      state: "error",
+      failedProfileCount: 1,
+      pendingProfileCount: 0,
+      lastError: "Couldn't sync your rider profile.",
+    });
+    expect(deriveSyncError("error", { failedCount: 0, failedProfileCount: 1 })).toBe(
+      "Couldn't sync your rider profile.",
+    );
+
+    // Manual Sync now turns failed -> pending, resets backoff and uploads.
+    h.cloud.setProfileUpdateError(null);
+    await h.service.syncNow();
+    expect(h.store.getProfile({ userId: USER_A })).toMatchObject({
+      displayName: "Retry Me",
+      uploadState: "synced",
+    });
+    expect(h.cloud.profileRows.get(USER_A)?.display_name).toBe("Retry Me");
+    expect(h.lastStatus()).toMatchObject({
+      state: "synced",
+      failedProfileCount: 0,
+      lastError: null,
+    });
+  });
+
+  it("keeps account profile rows isolated across accounts and sign-out", async () => {
+    const h = createHarness();
+    h.cloud.profileRows.set(USER_A, cloudProfileSeedRow(USER_A, { display_name: "Account A" }));
+    h.cloud.profileRows.set(USER_B, cloudProfileSeedRow(USER_B, { handle: "rider_b", display_name: "Account B" }));
+    await h.signIn(USER_A);
+    expect(h.store.getProfile({ userId: USER_A })?.displayName).toBe("Account A");
+    h.signOut();
+    expect(h.store.getProfile({ userId: null })).toBeNull();
+    await h.signIn(USER_B);
+    expect(h.store.getProfile({ userId: USER_B })?.displayName).toBe("Account B");
+    // A's local cache is untouched and hidden behind its own scope.
+    expect(h.store.getProfile({ userId: USER_A })?.displayName).toBe("Account A");
+    h.signOut();
+    expect(h.store.getProfile({ userId: null })).toBeNull();
   });
 });

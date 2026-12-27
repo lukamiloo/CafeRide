@@ -5,6 +5,7 @@
 // Drawn at 192×88 logical pixels and scaled with pixelated CSS.
 import { line, pixelCircle, px, wrapMod } from "./pixel";
 import { drawCadeRider } from "./renderer";
+import type { RiderAppearance } from "../../../../desktop/electron/appearance-contract";
 import type { Biome, BiomeId, Ctx, VisualState } from "./types";
 import { effortColorForPower } from "./world";
 
@@ -787,6 +788,7 @@ export function drawHudCadeScene(
   inclinePct: number,
   scrollPx: number,
   t: number,
+  appearance?: RiderAppearance,
 ): void {
   const W = HUD_CADE_WIDTH;
   const H = HUD_CADE_HEIGHT;
@@ -878,6 +880,6 @@ export function drawHudCadeScene(
   ctx.save();
   ctx.translate(CENTER_X, GROUND_Y);
   ctx.rotate(-slope);
-  drawCadeRider(ctx, b, visual, t, 0, 0);
+  drawCadeRider(ctx, b, visual, t, 0, 0, 0, 1, appearance);
   ctx.restore();
 }

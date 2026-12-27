@@ -51,29 +51,41 @@ function ruleBody(source: string, selector: string): string {
 }
 
 describe("Bike Locker section registry", () => {
-  it("exposes the implemented History, Rider, Gear and Account sections, History first", () => {
-    expect(LOCKER_SECTIONS.map((section) => section.id)).toEqual(["history", "rider", "gear", "account"]);
-    expect(LOCKER_SECTIONS.map((section) => section.title)).toEqual(["History", "Rider", "Gear", "Account"]);
+  it("exposes the implemented History, Rider, Gear, Appearance and Account sections, History first", () => {
+    expect(LOCKER_SECTIONS.map((section) => section.id)).toEqual([
+      "history",
+      "rider",
+      "gear",
+      "appearance",
+      "account",
+    ]);
+    expect(LOCKER_SECTIONS.map((section) => section.title)).toEqual([
+      "History",
+      "Rider",
+      "Gear",
+      "Appearance",
+      "Account",
+    ]);
     expect(LOCKER_SECTIONS[0]?.hint).toBe("Rides & progress");
     expect(LOCKER_SECTIONS[1]?.hint).toBe("Profile, FTP & units");
     expect(LOCKER_SECTIONS[2]?.hint).toBe("Bikes, mileage & defaults");
-    expect(LOCKER_SECTIONS[3]?.hint).toBe("Sign in & cloud sync");
+    expect(LOCKER_SECTIONS[3]?.hint).toBe("Rider & bike colours");
+    expect(LOCKER_SECTIONS[4]?.hint).toBe("Sign in & cloud sync");
     expect(DEFAULT_LOCKER_SECTION).toBe("history");
     expect(isLockerSectionId("account")).toBe(true);
     expect(isLockerSectionId("gear")).toBe(true);
-    expect(isLockerSectionId("appearance")).toBe(false);
+    expect(isLockerSectionId("appearance")).toBe(true);
     expect(isLockerSectionId(null)).toBe(false);
   });
 
-  it("ships Gear and Account from the registry while Appearance stays unrendered (no dead tabs)", () => {
-    for (const dead of ["Appearance"]) {
-      expect(lockerTs).not.toContain(`>${dead}<`);
-      expect(lockerTs).not.toContain(`"${dead.toLowerCase()}"`);
-      expect(historyViewTs).not.toContain(`${dead} tab`);
-    }
+  it("ships Gear, Appearance and Account from the registry with no dead tabs", () => {
     expect(lockerTs).toContain("new GearView()");
     expect(lockerTs).toContain("gearPanel.appendChild(this.gear.el)");
     expect(lockerTs).toContain("this.gear.dispose()");
+    expect(lockerTs).toContain("new AppearanceView()");
+    expect(lockerTs).toContain("appearancePanel.appendChild(this.appearance.el)");
+    expect(lockerTs).toContain("this.appearance.dispose()");
+    expect(historyViewTs).not.toContain("Appearance tab");
     // Tabs and panels are generated from the registry, not hard-coded copies.
     expect(lockerTs).toContain("LOCKER_SECTIONS.map(");
     expect(lockerTs).toContain('role="tablist"');
@@ -329,15 +341,18 @@ describe("Rider view contract", () => {
     expect(riderViewTs).toContain('novalidate');
   });
 
-  it("keeps rider details local, updates the sync note from auth state and owns no sign-in controls", () => {
+  it("updates the sync note from auth state, shows profile sync and owns no sign-in controls", () => {
     expect(riderViewTs).toContain(
-      "Signed out · saved on this device. Rider profile sync comes in a later step.",
+      "Signed out · saved on this device. Sign in to sync your rider profile and appearance.",
     );
     expect(riderViewTs).toContain(
-      "Signed in · rider details saved on this device. Profile sync comes in a later step.",
+      "Signed in · rider details save here and sync with your account.",
     );
     expect(riderViewTs).toContain("setAuthState(state: AuthState | null): void");
-    expect(riderViewTs).toContain("state?.status === \"signed_in\" ? RIDER_NOTE_SIGNED_IN : RIDER_NOTE_SIGNED_OUT");
+    expect(riderViewTs).toContain("signedIn ? RIDER_NOTE_SIGNED_IN : RIDER_NOTE_SIGNED_OUT");
+    expect(riderViewTs).toContain("new ProfileSyncStrip(");
+    expect(riderViewTs).toContain("data-rider-visibility");
+    expect(riderViewTs).toContain("locker-rider-leaderboard");
     expect(riderViewTs).not.toMatch(/type="password"|type="email"|signInWith|signUp\(|Create account|Sign out/i);
   });
 });
@@ -459,8 +474,8 @@ describe("Account tab + auth bridge contract", () => {
     expect(accountViewTs).toContain("Your account");
     expect(accountViewTs).toContain("Signed in");
     expect(accountViewTs).toContain("Sign out");
-    expect(accountViewTs).toContain("Ride history and gear sync to your account while you're signed in.");
-    expect(accountViewTs).toContain("Sign in to back up your rides and gear to your account.");
+    expect(accountViewTs).toContain("Ride history, gear, rider profile and appearance sync to your account while you're signed in.");
+    expect(accountViewTs).toContain("Sign in to back up your rides, gear, rider profile and appearance to your account.");
     expect(accountViewTs).toContain('data-account-sync-status');
     expect(accountViewTs).toContain('data-account-sync-detail');
     expect(accountViewTs).toContain('data-account-action="sync-now"');
@@ -588,7 +603,7 @@ describe("Gear tab + local gear bridge contract", () => {
     expect(preloadTs).toContain('const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";');
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SAVE, input)");
     expect(preloadTs).toContain("ipcRenderer.invoke(CH_GEAR_SET_DEFAULT, id)");
-    expect(preloadTs).toContain("gear,\n};");
+    expect(preloadTs).toContain("gear,\n  profile,\n};");
     expect(hudContractTs).toContain("gear: CaferideGearBridge;");
     expect(gearBridgeTs).toContain("window.caferide?.gear ?? null");
     expect(gearViewTs).not.toMatch(/@supabase|safeStorage|ipcRenderer|refresh_token|access_token|service_role/i);

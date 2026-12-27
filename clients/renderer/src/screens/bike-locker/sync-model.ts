@@ -32,6 +32,16 @@ export function failedGearLabel(count: number): string {
   return n === 1 ? "1 gear item couldn't sync" : `${n} gear items couldn't sync`;
 }
 
+export function pendingProfileLabel(count: number): string {
+  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  return n === 1 ? "Profile waiting to sync" : `${n} profile changes waiting to sync`;
+}
+
+export function failedProfileLabel(count: number): string {
+  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  return n === 1 ? "Rider profile couldn't sync" : `${n} profile changes couldn't sync`;
+}
+
 // Compact relative time for "Synced · just now" / "Last synced 5 min ago".
 export function syncRelativeTime(iso: string | null, nowMs: number): string {
   if (typeof iso !== "string" || iso.length === 0) return "";
@@ -77,7 +87,9 @@ export function syncHeadline(input: {
         text:
           status.pendingCount > 0
             ? `Offline · ${pendingRidesLabel(status.pendingCount)}`
-            : (status.lastError ?? "Offline — will retry"),
+            : (status.pendingProfileCount ?? 0) > 0
+              ? `Offline · ${pendingProfileLabel(status.pendingProfileCount ?? 0)}`
+              : (status.lastError ?? "Offline — will retry"),
         tone: "warn",
       };
     case "error":
@@ -85,13 +97,18 @@ export function syncHeadline(input: {
         text:
           status.failedCount > 0
             ? failedRidesLabel(status.failedCount)
-            : (status.lastError ?? "Couldn't sync right now"),
+            : (status.failedProfileCount ?? 0) > 0
+              ? failedProfileLabel(status.failedProfileCount ?? 0)
+              : (status.lastError ?? "Couldn't sync right now"),
         tone: "error",
       };
     case "idle":
     default:
       if (status.pendingCount > 0) {
         return { text: pendingRidesLabel(status.pendingCount), tone: "warn" };
+      }
+      if ((status.pendingProfileCount ?? 0) > 0) {
+        return { text: pendingProfileLabel(status.pendingProfileCount ?? 0), tone: "warn" };
       }
       return { text: "Connected", tone: "ok" };
   }
@@ -173,8 +190,22 @@ export function syncAccountDetail(status: SyncStatus | null, nowMs: number): str
   }
   if (status.pendingCount > 0) parts.push(pendingRidesLabel(status.pendingCount));
   if (status.failedCount > 0) parts.push(failedCountLabel(status.failedCount));
+  if ((status.pendingProfileCount ?? 0) > 0) {
+    parts.push(pendingProfileLabel(status.pendingProfileCount ?? 0));
+  }
+  if ((status.failedProfileCount ?? 0) > 0) {
+    parts.push(failedProfileLabel(status.failedProfileCount ?? 0));
+  }
   const note = status.lastError?.trim();
-  if (note && ((status.state === "error" && status.failedCount === 0) || (status.state === "offline" && status.pendingCount === 0))) {
+  if (
+    note &&
+    ((status.state === "error" &&
+      status.failedCount === 0 &&
+      (status.failedProfileCount ?? 0) === 0) ||
+      (status.state === "offline" &&
+        status.pendingCount === 0 &&
+        (status.pendingProfileCount ?? 0) === 0))
+  ) {
     parts.push(note);
   }
   return parts.join(" · ");
@@ -232,4 +263,135 @@ export function accountSyncModel(input: {
     actionDisabled: syncing || input.status === null,
     busy: syncing,
   };
+}
+
+// Rider/Appearance profile sync strip copy (profile + appearance row only;
+// ride/gear copy stays in History/Gear/Account).
+export interface ProfileSyncModel {
+  text: string;
+  tone: SyncTone;
+  showAction: boolean;
+  actionLabel: string;
+  actionDisabled: boolean;
+  busy: boolean;
+}
+
+export const PROFILE_SYNC_SIGNED_OUT_NOTE =
+  "Saved on this device · rider profile and appearance sync when signed in";
+export const PROFILE_SYNC_SIGNED_IN_NOTE =
+  "Signed in · rider profile and appearance sync with your account";
+
+export function profileSyncModel(input: {
+  status: SyncStatus | null;
+  signedIn: boolean;
+  hasSyncBridge: boolean;
+  requestBusy: boolean;
+  requestError: string | null;
+  nowMs: number;
+}): ProfileSyncModel {
+  const canSync = input.signedIn && input.hasSyncBridge;
+  if (input.requestBusy) {
+    return {
+      text: "Syncing profile…",
+      tone: "busy",
+      showAction: canSync,
+      actionLabel: "Syncing…",
+      actionDisabled: true,
+      busy: true,
+    };
+  }
+  if (input.requestError) {
+    return {
+      text: input.requestError,
+      tone: "error",
+      showAction: canSync,
+      actionLabel: "Retry sync",
+      actionDisabled: false,
+      busy: false,
+    };
+  }
+  if (!input.signedIn) {
+    return {
+      text: PROFILE_SYNC_SIGNED_OUT_NOTE,
+      tone: "local",
+      showAction: false,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    };
+  }
+  if (!input.hasSyncBridge) {
+    return {
+      text: PROFILE_SYNC_SIGNED_IN_NOTE,
+      tone: "ok",
+      showAction: false,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    };
+  }
+  const status = input.status;
+  if (!status) {
+    return {
+      text: "Checking sync status…",
+      tone: "local",
+      showAction: true,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    };
+  }
+  const pendingProfile = Math.max(0, Math.floor(status.pendingProfileCount ?? 0));
+  const failedProfile = Math.max(0, Math.floor(status.failedProfileCount ?? 0));
+  const action = (tone: SyncTone): Pick<ProfileSyncModel, "showAction" | "actionLabel" | "actionDisabled" | "busy"> => {
+    const syncing = status.state === "syncing";
+    return {
+      showAction: true,
+      actionLabel: syncing ? "Syncing…" : tone === "error" ? "Retry sync" : "Sync now",
+      actionDisabled: syncing,
+      busy: syncing,
+    };
+  };
+  if (!status.signedIn || !status.configured) {
+    return {
+      text: PROFILE_SYNC_SIGNED_OUT_NOTE,
+      tone: "local",
+      showAction: false,
+      actionLabel: "Sync now",
+      actionDisabled: true,
+      busy: false,
+    };
+  }
+  switch (status.state) {
+    case "syncing":
+      return { text: "Syncing profile…", tone: "busy", ...action("busy") };
+    case "synced": {
+      const when = syncRelativeTime(status.lastSyncedAt ?? status.lastRunAt, input.nowMs);
+      return { text: when ? `Synced · ${when}` : "Synced", tone: "ok", ...action("ok") };
+    }
+    case "offline":
+      return {
+        text:
+          pendingProfile > 0
+            ? `Offline · ${pendingProfileLabel(pendingProfile)}`
+            : (status.lastError ?? "Offline — will retry"),
+        tone: "warn",
+        ...action("warn"),
+      };
+    case "error":
+      return {
+        text:
+          failedProfile > 0
+            ? failedProfileLabel(failedProfile)
+            : (status.lastError ?? "Couldn't sync your rider profile right now"),
+        tone: "error",
+        ...action("error"),
+      };
+    case "idle":
+    default:
+      if (pendingProfile > 0) {
+        return { text: pendingProfileLabel(pendingProfile), tone: "warn", ...action("warn") };
+      }
+      return { text: "Connected", tone: "ok", ...action("ok") };
+  }
 }

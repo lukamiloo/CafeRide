@@ -6,7 +6,11 @@
 // untouched for the sync service to classify.
 import { describe, expect, it } from "vitest";
 import { createSupabaseSyncClient } from "../../../desktop/electron/sync-client";
-import type { CloudActivityUpsertRow, CloudGearUpsertRow } from "../../../desktop/electron/sync-mapping";
+import type {
+  CloudActivityUpsertRow,
+  CloudGearUpsertRow,
+  CloudProfileUpdateRow,
+} from "../../../desktop/electron/sync-mapping";
 
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const GEAR_ID = "33333333-3333-4333-8333-333333333333";
@@ -62,7 +66,26 @@ interface FakeOptions {
   gearListResponse?: { data?: unknown; error?: unknown };
   gearDeleteResponse?: { data?: unknown; error?: unknown };
   gearUpdateResponse?: { data?: unknown; error?: unknown };
+  profileUpdateResponse?: { data?: unknown; error?: unknown };
+  profileGetResponse?: { data?: unknown; error?: unknown };
   rpcResponse?: { data?: unknown; error?: unknown };
+}
+
+function profilePatch(): CloudProfileUpdateRow {
+  return {
+    display_name: "Ada",
+    handle: "ada_ab12",
+    weight_kg: 68.5,
+    ftp_w: 240,
+    units: "imperial",
+    visibility: "friends",
+    leaderboard_opt_out: false,
+    appearance: {
+      version: 1,
+      rider: { jersey: "#f6c85f", helmet: "#4fd1c5", shorts: "#1f2937" },
+      bike: { frame: "#60a5fa", accent: "#fb7185", wheels: "#e5e7eb" },
+    },
+  };
 }
 
 function makeFakeSource(options: FakeOptions = {}) {
@@ -157,9 +180,40 @@ function makeFakeSource(options: FakeOptions = {}) {
       };
     },
   };
+  const profilesTable = {
+    update(patch: CloudProfileUpdateRow) {
+      calls.push({ method: "profile.update", args: [patch] });
+      return {
+        eq(column: string, value: string) {
+          calls.push({ method: "profile.update.eq", args: [column, value] });
+          return {
+            select(columns: string) {
+              calls.push({ method: "profile.update.select", args: [columns] });
+              return Promise.resolve(options.profileUpdateResponse ?? { data: [], error: null });
+            },
+          };
+        },
+      };
+    },
+    select(columns: string) {
+      calls.push({ method: "profile.select", args: [columns] });
+      return {
+        eq(column: string, value: string) {
+          calls.push({ method: "profile.select.eq", args: [column, value] });
+          return {
+            maybeSingle() {
+              calls.push({ method: "profile.select.maybeSingle", args: [] });
+              return Promise.resolve(options.profileGetResponse ?? { data: null, error: null });
+            },
+          };
+        },
+      };
+    },
+  };
   const source = {
-    from(table: "activities" | "gear") {
+    from(table: "activities" | "gear" | "profiles") {
       calls.push({ method: "from", args: [table] });
+      if (table === "profiles") return profilesTable;
       return table === "gear" ? gearTable : activitiesTable;
     },
     rpc(fn: string, args: { p_gear_id: string }) {
@@ -318,5 +372,64 @@ describe("Supabase sync client adapter (gear)", () => {
     expect(odd.calls).toContainEqual({ method: "gear.range", args: [0, 9] });
     expect(await oddClient.setDefaultGear(GEAR_ID)).toEqual({ data: null, error: null });
     expect(await oddClient.deleteGear(GEAR_ID, USER_A)).toEqual({ error: null });
+  });
+});
+
+describe("Supabase sync client adapter (profile)", () => {
+  it("updates the owner profile row with id filter and reads own row via maybeSingle", async () => {
+    const updated = [{ id: USER_A, updated_at: "2026-12-20T12:00:00+00:00" }];
+    const seed = {
+      id: USER_A,
+      handle: "ada_ab12",
+      display_name: "Ada",
+      weight_kg: 68.5,
+      ftp_w: 240,
+      units: "imperial",
+      visibility: "friends",
+      leaderboard_opt_out: false,
+      appearance: {},
+      created_at: "2026-12-01T09:00:00+00:00",
+      updated_at: "2026-12-20T12:00:00+00:00",
+    };
+    const { source, calls } = makeFakeSource({
+      profileUpdateResponse: { data: updated, error: null },
+      profileGetResponse: { data: seed, error: null },
+    });
+    const client = createSupabaseSyncClient(source);
+    const patch = profilePatch();
+    expect(await client.updateProfile(USER_A, patch)).toEqual({ data: updated, error: null });
+    expect(await client.getProfile(USER_A)).toEqual({ data: seed, error: null });
+    expect(calls).toEqual([
+      { method: "from", args: ["profiles"] },
+      { method: "profile.update", args: [patch] },
+      { method: "profile.update.eq", args: ["id", USER_A] },
+      { method: "profile.update.select", args: ["id, updated_at"] },
+      { method: "from", args: ["profiles"] },
+      { method: "profile.select", args: ["*"] },
+      { method: "profile.select.eq", args: ["id", USER_A] },
+      { method: "profile.select.maybeSingle", args: [] },
+    ]);
+  });
+
+  it("passes profile errors through and normalizes missing/non-array payloads", async () => {
+    const error = { code: "42501", status: 403, message: "permission denied" };
+    const failed = makeFakeSource({
+      profileUpdateResponse: { data: null, error },
+      profileGetResponse: { data: null, error },
+    });
+    const client = createSupabaseSyncClient(failed.source);
+    expect(await client.updateProfile(USER_A, profilePatch())).toEqual({ data: null, error });
+    expect(await client.getProfile(USER_A)).toEqual({ data: null, error });
+
+    const odd = makeFakeSource({
+      profileUpdateResponse: { data: { not: "array" }, error: undefined },
+      profileGetResponse: { data: undefined, error: undefined },
+    });
+    const oddClient = createSupabaseSyncClient(odd.source);
+    expect(await oddClient.updateProfile(USER_A, profilePatch())).toEqual({
+      data: null,
+      error: null,
+    });
+    expect(await oddClient.getProfile(USER_A)).toEqual({ data: null, error: null });
   });
 });

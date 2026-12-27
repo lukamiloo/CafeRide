@@ -14,6 +14,16 @@ import {
   type LocalActivity,
   type LocalGear,
 } from "./activity-contract";
+import { normalizeAppearance, type RiderAppearance } from "./appearance-contract";
+import {
+  DEFAULT_PROFILE_FIELDS,
+  normalizeProfileHandle,
+  normalizeProfileUnits,
+  normalizeProfileVisibility,
+  type LocalProfile,
+  type ProfileUnits,
+  type ProfileVisibility,
+} from "./profile-contract";
 
 export const SYNC_PAGE_SIZE = 200;
 // Gear lists are small (a rider keeps a handful of bikes/shoes); 500 cloud
@@ -595,6 +605,194 @@ export function decideGearMerge(
 ): GearMergeDecision {
   if (!local) return { action: "insert" };
   if (local.deletedAt !== null) return { action: "skip", reason: "deleted_locally" };
+  if (local.userId === null) return { action: "skip", reason: "unowned_local" };
+  if (local.userId !== expectedUserId) return { action: "skip", reason: "other_owner" };
+  if (local.uploadState === "local") return { action: "skip", reason: "local_only" };
+  if (local.uploadState === "pending" || local.uploadState === "failed") {
+    return { action: "skip", reason: "local_unsynced" };
+  }
+  if (local.cloudUpdatedAt === null) return { action: "update" };
+  const localMs = Date.parse(local.cloudUpdatedAt);
+  const incomingMs = Date.parse(incoming.cloudUpdatedAt);
+  if (!Number.isFinite(localMs)) return { action: "update" };
+  if (!Number.isFinite(incomingMs)) return { action: "noop", reason: "same_version" };
+  if (incomingMs > localMs) return { action: "update" };
+  if (incomingMs < localMs) return { action: "noop", reason: "cloud_older" };
+  return { action: "noop", reason: "same_version" };
+}
+
+// ---- Rider profile: upload local row -> cloud update patch ------------------
+//
+// Cloud table: public.profiles (0001_init.sql). The row is auto-created by the
+// auth.users trigger, so sync uses an owner-scoped UPDATE (RLS owner update
+// policy) instead of an insert. `handle` is included only when the local row
+// already has a valid handle (downloaded/auth-hydrated); otherwise the column
+// is omitted so the server's generated handle is never overwritten with null.
+export const CLOUD_PROFILE_LIMITS = {
+  displayNameChars: 60,
+  avatarKeyChars: 512,
+} as const;
+
+export interface CloudProfileUpdateRow {
+  display_name: string;
+  handle?: string;
+  weight_kg: number;
+  ftp_w: number;
+  units: ProfileUnits;
+  visibility: ProfileVisibility;
+  leaderboard_opt_out: boolean;
+  appearance: RiderAppearance;
+  // Deliberately omitted: id/user_id (owner filter), avatar/region/height/
+  // birth_year/max_hr (not editable yet), created_at/updated_at (server).
+}
+
+export type MapProfileUploadResult =
+  | { ok: true; row: CloudProfileUpdateRow }
+  | { ok: false; reason: string };
+
+export function mapLocalProfileToCloud(
+  profile: LocalProfile,
+  userId: string,
+): MapProfileUploadResult {
+  const owner = normalizeUuid(userId);
+  if (!owner) return { ok: false, reason: "invalid_user" };
+  if (profile.userId !== null && profile.userId !== owner) {
+    return { ok: false, reason: "wrong_user" };
+  }
+  const displayName =
+    typeof profile.displayName === "string"
+      ? profile.displayName
+          .replace(/[\u0000-\u001f\u007f]+/g, " ")
+          .slice(0, CLOUD_PROFILE_LIMITS.displayNameChars)
+      : "";
+  const handle = normalizeProfileHandle(profile.handle);
+  const row: CloudProfileUpdateRow = {
+    display_name: displayName,
+    weight_kg: clampRounded(
+      profile.weightKg,
+      30,
+      250,
+      1,
+      DEFAULT_PROFILE_FIELDS.weightKg,
+    ),
+    ftp_w: Math.round(
+      clampNumber(profile.ftpW, 50, 600, DEFAULT_PROFILE_FIELDS.ftpW),
+    ),
+    units: normalizeProfileUnits(profile.units) ?? DEFAULT_PROFILE_FIELDS.units,
+    visibility:
+      normalizeProfileVisibility(profile.visibility) ?? DEFAULT_PROFILE_FIELDS.visibility,
+    leaderboard_opt_out: profile.leaderboardOptOut === true,
+    appearance: normalizeAppearance(profile.appearance),
+  };
+  if (handle !== null) row.handle = handle;
+  return { ok: true, row };
+}
+
+// Local profile limits are tighter (and match preferences) than the cloud
+// check ranges, so clamp to the local bounds before uploading.
+function clampProfileWeight(value: unknown): number {
+  const number = cloudNumber(value);
+  if (number === null) return DEFAULT_PROFILE_FIELDS.weightKg;
+  const clamped = Math.min(250, Math.max(30, number));
+  return roundTo(clamped, 1);
+}
+
+function clampProfileFtp(value: unknown): number {
+  const number = cloudNumber(value);
+  if (number === null) return DEFAULT_PROFILE_FIELDS.ftpW;
+  const clamped = Math.min(600, Math.max(50, number));
+  return Math.round(clamped);
+}
+
+// ---- Rider profile: cloud row -> local merged profile ----------------------
+
+export interface MappedCloudProfile {
+  handle: string | null;
+  displayName: string;
+  avatarKey: string | null;
+  weightKg: number;
+  ftpW: number;
+  units: ProfileUnits;
+  visibility: ProfileVisibility;
+  leaderboardOptOut: boolean;
+  appearance: RiderAppearance;
+  createdAt: string;
+  cloudUpdatedAt: string;
+}
+
+export type MapCloudProfileResult =
+  | { ok: true; profile: MappedCloudProfile }
+  | { ok: false; reason: string };
+
+export function mapCloudProfileRow(
+  raw: unknown,
+  expectedUserId: string,
+): MapCloudProfileResult {
+  const owner = normalizeUuid(expectedUserId);
+  if (!owner) return { ok: false, reason: "invalid_user" };
+  const row = asRecord(raw);
+  if (!row) return { ok: false, reason: "invalid_row" };
+  const id = normalizeUuid(row.id);
+  if (!id) return { ok: false, reason: "invalid_id" };
+  if (id !== owner) return { ok: false, reason: "wrong_user" };
+  const cloudUpdatedAt = cloudTimestamp(row.updated_at);
+  if (!cloudUpdatedAt) return { ok: false, reason: "invalid_updated_at" };
+  const createdAt = cloudTimestamp(row.created_at) ?? cloudUpdatedAt;
+
+  const rawDisplayName = typeof row.display_name === "string" ? row.display_name : "";
+  const displayName = rawDisplayName
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .slice(0, CLOUD_PROFILE_LIMITS.displayNameChars);
+  const rawAvatar = typeof row.avatar_key === "string" ? row.avatar_key.trim() : "";
+  const avatarKey =
+    rawAvatar.length > 0 && rawAvatar.length <= CLOUD_PROFILE_LIMITS.avatarKeyChars
+      ? rawAvatar
+      : null;
+
+  const profile: MappedCloudProfile = {
+    handle: normalizeProfileHandle(row.handle),
+    displayName,
+    avatarKey,
+    weightKg: clampProfileWeight(row.weight_kg),
+    ftpW: clampProfileFtp(row.ftp_w),
+    units: normalizeProfileUnits(row.units) ?? DEFAULT_PROFILE_FIELDS.units,
+    visibility:
+      normalizeProfileVisibility(row.visibility) ?? DEFAULT_PROFILE_FIELDS.visibility,
+    leaderboardOptOut: row.leaderboard_opt_out === true,
+    appearance: normalizeAppearance(row.appearance),
+    createdAt,
+    cloudUpdatedAt,
+  };
+  return { ok: true, profile };
+}
+
+// ---- Rider profile merge decision ------------------------------------------
+
+export interface ProfileMergeState {
+  userId: string | null;
+  uploadState: ActivityUploadState;
+  cloudUpdatedAt: string | null;
+}
+
+export type ProfileMergeDecision =
+  | { action: "insert" }
+  | { action: "update" }
+  | { action: "noop"; reason: "same_version" | "cloud_older" }
+  | {
+      action: "skip";
+      reason: "unowned_local" | "other_owner" | "local_only" | "local_unsynced";
+    };
+
+// Last-write-wins by server updated_at, with dirty local edits always winning
+// until they upload: pending/failed/local-only rows are never clobbered, and
+// a synced row updates only when the cloud revision is newer (or its local
+// cloud revision is unknown/invalid).
+export function decideProfileMerge(
+  local: ProfileMergeState | null,
+  incoming: { cloudUpdatedAt: string },
+  expectedUserId: string,
+): ProfileMergeDecision {
+  if (!local) return { action: "insert" };
   if (local.userId === null) return { action: "skip", reason: "unowned_local" };
   if (local.userId !== expectedUserId) return { action: "skip", reason: "other_owner" };
   if (local.uploadState === "local") return { action: "skip", reason: "local_only" };

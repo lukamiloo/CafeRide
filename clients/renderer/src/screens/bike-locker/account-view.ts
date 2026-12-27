@@ -46,11 +46,11 @@ const ACCOUNT_ICON = `
 
 const UNAVAILABLE_TITLE = "Cloud accounts aren't configured in this build";
 const UNAVAILABLE_NOT_CONFIGURED =
-  "This build isn't connected to a CafeRide account server, so signing in is turned off. Everything in Bike Locker still works locally — rides, gear and rider details are saved on this device.";
+  "This build isn't connected to a CafeRide account server, so signing in is turned off. Everything in Bike Locker still works locally — rides, gear, rider details and appearance are saved on this device.";
 const UNAVAILABLE_NO_BRIDGE =
-  "Signing in is available in the desktop app when it's connected to an account server. Local rides, gear and rider details keep working on this device.";
+  "Signing in is available in the desktop app when it's connected to an account server. Local rides, gear, rider details and appearance keep working on this device.";
 const UNAVAILABLE_BRIDGE_FAILED =
-  "Cloud accounts aren't reachable right now. Local rides, gear and rider details keep working on this device.";
+  "Cloud accounts aren't reachable right now. Local rides, gear, rider details and appearance keep working on this device.";
 
 export class AccountView {
   readonly el: HTMLElement;
@@ -192,7 +192,7 @@ export class AccountView {
             <button class="locker-btn" type="button" data-account-action="cancel">Cancel</button>
           </div>
 
-          <p class="account-footnote">Sign in to back up your rides and gear to your account. Without an account, rides, gear and rider details stay on this device and CafeRide keeps working offline.</p>
+          <p class="account-footnote">Sign in to back up your rides, gear, rider profile and appearance to your account. Without an account, everything stays on this device and CafeRide keeps working offline.</p>
         </form>
       </div>
 
@@ -239,7 +239,7 @@ export class AccountView {
           </div>
           <p class="account-banner is-error" data-account-sync-error role="alert" hidden></p>
 
-          <p class="account-footnote">Ride history and gear sync to your account while you're signed in. Rider details stay on this device for now.</p>
+          <p class="account-footnote">Ride history, gear, rider profile and appearance sync to your account while you're signed in.</p>
 
           <div class="account-signout-row">
             <button class="locker-btn account-signout" type="button" data-account-action="sign-out">Sign out</button>

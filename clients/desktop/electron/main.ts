@@ -20,6 +20,9 @@ import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
 import { registerAuthIpc } from "./auth-runtime";
 import { GearService } from "./gear-service";
 import { registerGearIpc } from "./gear-runtime";
+import { PROFILE_CHANNELS, type ProfileSnapshot } from "./profile-contract";
+import { ProfileService } from "./profile-service";
+import { registerProfileIpc } from "./profile-runtime";
 import { SYNC_CHANNELS, type SyncStatus } from "./sync-contract";
 import { registerSyncIpc, type SyncRuntime } from "./sync-runtime";
 import {
@@ -33,6 +36,7 @@ let mainWindow: MainWindow | null = null;
 // ride recording.
 const activityService = new ActivityService();
 const gearService = new GearService();
+const profileService = new ProfileService();
 // HUD is created only while popped out and destroyed on hide so no hidden
 // always-on-top panel lingers on every Space/display.
 const hudSession = new HudSession({
@@ -177,6 +181,15 @@ const unregisterActivityIpc = registerActivityIpc(activityService, {
 const unregisterGearIpc = registerGearIpc(gearService, {
   onChanged: () => syncRuntime?.notifyGearChanged(),
 });
+// Rider profile + appearance: validated local row scoped to guest/account,
+// with a background sync pass and snapshot broadcast on every change.
+const unregisterProfileIpc = registerProfileIpc(profileService, {
+  onChanged: () => {
+    syncRuntime?.notifyProfileChanged();
+    syncAuthProfileProjection();
+    broadcastProfileSnapshot();
+  },
+});
 
 // Cloud accounts: the Supabase client, tokens and encrypted session file live
 // only in main. The renderer receives the projected AuthState (never tokens)
@@ -191,6 +204,25 @@ function broadcastSyncStatus(status: SyncStatus): void {
     if (!win.isDestroyed()) win.webContents.send(SYNC_CHANNELS.statusChanged, status);
   }
 }
+function broadcastProfileSnapshot(): void {
+  const snapshot: ProfileSnapshot = profileService.getSnapshot();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(PROFILE_CHANNELS.changed, snapshot);
+  }
+}
+// Keep the auth/Account projection aligned with the synced profile row without
+// changing auth session state or triggering another profile sync pass.
+function syncAuthProfileProjection(): void {
+  const profile = profileService.getSnapshot().profile;
+  if (!profile) return;
+  authRuntime.service.updateProfileProjection({
+    handle: profile.handle,
+    displayName: profile.displayName,
+    avatarKey: profile.avatarKey,
+    units: profile.units,
+    visibility: profile.visibility,
+  });
+}
 const authRuntime = registerAuthIpc({
   onStateChange: (state) => {
     // Sync reacts synchronously (claim guest rides, update the History viewer
@@ -204,9 +236,15 @@ const authRuntime = registerAuthIpc({
 syncRuntime = registerSyncIpc({
   authService: authRuntime.service,
   onStatusChange: broadcastSyncStatus,
+  onProfileChanged: () => {
+    syncAuthProfileProjection();
+    broadcastProfileSnapshot();
+  },
   onViewerChange: (userId) => {
     activityService.setViewer(userId);
     gearService.setViewer(userId);
+    profileService.setViewer(userId);
+    broadcastProfileSnapshot();
   },
 });
 
@@ -308,6 +346,7 @@ app.on("before-quit", () => {
   unregisterIpcHandlers();
   unregisterActivityIpc();
   unregisterGearIpc();
+  unregisterProfileIpc();
   syncRuntime?.dispose();
   syncRuntime = null;
   authRuntime.dispose();

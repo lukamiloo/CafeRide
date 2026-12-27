@@ -37,6 +37,10 @@ export interface SyncStatus {
   pendingGearCount: number;
   // Gear items whose upload/delete was rejected or ran out of retries.
   failedGearCount: number;
+  // Rider profile/appearance row waiting to sync for the signed-in owner.
+  pendingProfileCount?: number;
+  // Rider profile that was rejected or ran out of retries.
+  failedProfileCount?: number;
   // Newest local sync timestamp for the signed-in owner (ISO) — null if none.
   lastSyncedAt: string | null;
   // When the last fully successful pass finished in this app run (ISO).
@@ -60,6 +64,8 @@ export function idleSyncStatus(overrides: Partial<SyncStatus> = {}): SyncStatus 
     failedCount: 0,
     pendingGearCount: 0,
     failedGearCount: 0,
+    pendingProfileCount: 0,
+    failedProfileCount: 0,
     lastSyncedAt: null,
     lastRunAt: null,
     lastError: null,

@@ -128,32 +128,33 @@ function summary(overrides: Partial<ActivitySummaryInput> = {}): ActivitySummary
 }
 
 describe("local store schema and migrations", () => {
-  it("creates schema v3 in WAL mode and records the migrations idempotently", () => {
+  it("creates schema v4 in WAL mode and records the migrations idempotently", () => {
     const dbPath = tempDbPath();
     const store = openTempStore(dbPath);
-    expect(store.schemaVersion).toBe(3);
+    expect(store.schemaVersion).toBe(4);
 
     const raw = rawOpen(dbPath);
     expect(raw.prepare("PRAGMA journal_mode").get()).toMatchObject({ journal_mode: "wal" });
-    expect(readUserVersion(raw)).toBe(3);
+    expect(readUserVersion(raw)).toBe(4);
     const migrations = raw.prepare("SELECT version, name FROM schema_migrations").all();
     expect(migrations).toEqual([
       expect.objectContaining({ version: 1, name: "activities_gear_sync_queue" }),
       expect.objectContaining({ version: 2, name: "sync_metadata" }),
       expect.objectContaining({ version: 3, name: "gear_sync_metadata" }),
+      expect.objectContaining({ version: 4, name: "rider_profile_sync" }),
     ]);
 
     expect(migrateLocalDatabase(raw).applied).toEqual([]);
-    expect(readUserVersion(raw)).toBe(3);
+    expect(readUserVersion(raw)).toBe(4);
 
     store.close();
     stores.length = 0;
     // Re-opening an already migrated database is a no-op that keeps data.
     const reopened = openTempStore(dbPath);
-    expect(reopened.schemaVersion).toBe(3);
+    expect(reopened.schemaVersion).toBe(4);
     const rawAfter = rawOpen(dbPath);
     expect(rawAfter.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toEqual(
-      expect.objectContaining({ count: 3 }),
+      expect.objectContaining({ count: 4 }),
     );
   });
 
@@ -161,12 +162,12 @@ describe("local store schema and migrations", () => {
     const db = rawOpen(tempDbPath("runner.db"));
     configureLocalDatabase(db);
     expect(readUserVersion(db)).toBe(0);
-    expect(migrateLocalDatabase(db).applied).toEqual([1, 2, 3]);
+    expect(migrateLocalDatabase(db).applied).toEqual([1, 2, 3, 4]);
     expect(migrateLocalDatabase(db).applied).toEqual([]);
-    expect(readUserVersion(db)).toBe(3);
+    expect(readUserVersion(db)).toBe(4);
   });
 
-  it("upgrades a populated v1 database through v2 to v3 additively without losing rides", () => {
+  it("upgrades a populated v1 database through v2–v4 additively without losing rides", () => {
     const dbPath = tempDbPath("legacy-v1.db");
     mkdirSync(path.dirname(dbPath), { recursive: true });
     const raw = openSqliteDatabase(dbPath);
@@ -217,7 +218,7 @@ describe("local store schema and migrations", () => {
     rawDbs.length = 0;
 
     const store = openTempStore(dbPath);
-    expect(store.schemaVersion).toBe(3);
+    expect(store.schemaVersion).toBe(4);
     const upgraded = store.getActivity(legacyId);
     expect(upgraded).toMatchObject({
       id: legacyId,
@@ -242,11 +243,12 @@ describe("local store schema and migrations", () => {
     expect(store.getActivity(legacyId)?.claimedAt).not.toBeNull();
 
     const rawAfter = rawOpen(dbPath);
-    expect(readUserVersion(rawAfter)).toBe(3);
+    expect(readUserVersion(rawAfter)).toBe(4);
     expect(rawAfter.prepare("SELECT version FROM schema_migrations ORDER BY version").all()).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
+      { version: 4 },
     ]);
   });
 
@@ -418,7 +420,7 @@ describe("local store activities", () => {
     stores.length = 0;
 
     const reopened = openTempStore(dbPath);
-    expect(reopened.schemaVersion).toBe(3);
+    expect(reopened.schemaVersion).toBe(4);
     expect(reopened.getActivity(input.id)).toEqual(recorded);
     expect(reopened.listActivities()).toHaveLength(1);
     expect(reopened.listSyncQueue()).toHaveLength(1);

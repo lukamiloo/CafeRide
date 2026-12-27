@@ -28,6 +28,7 @@ export interface RegisterSyncIpcOptions {
   dbPath?: string;
   onStatusChange?: (status: SyncStatus) => void;
   onViewerChange?: (userId: string | null) => void;
+  onProfileChanged?: () => void;
   log?: (message: string) => void;
 }
 
@@ -36,6 +37,7 @@ export interface SyncRuntime {
   handleAuthState: (state: AuthState) => void;
   notifyActivityRecorded: () => void;
   notifyGearChanged: () => void;
+  notifyProfileChanged: () => void;
   notifyWindowFocus: () => void;
   getStatus: () => SyncStatus;
   syncNow: () => Promise<SyncStatus>;
@@ -79,6 +81,7 @@ export function registerSyncIpc(options: RegisterSyncIpcOptions): SyncRuntime {
       getClient,
       log,
       onStatusChange: (status) => options.onStatusChange?.(status),
+      onProfileChanged: () => options.onProfileChanged?.(),
     });
   }
 
@@ -150,6 +153,9 @@ export function registerSyncIpc(options: RegisterSyncIpcOptions): SyncRuntime {
     },
     notifyGearChanged: () => {
       service?.notifyLocalGearChanged();
+    },
+    notifyProfileChanged: () => {
+      service?.notifyLocalProfileChanged();
     },
     notifyWindowFocus: () => {
       service?.notifyWindowFocus();

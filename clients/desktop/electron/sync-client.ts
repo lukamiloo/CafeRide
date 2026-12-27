@@ -9,7 +9,11 @@
 // RPC to switch the default atomically (the cloud has a one-default-per-user
 // unique index that a plain upsert could trip over).
 import type { SyncCloudClient } from "./sync-service";
-import type { CloudActivityUpsertRow, CloudGearUpsertRow } from "./sync-mapping";
+import type {
+  CloudActivityUpsertRow,
+  CloudGearUpsertRow,
+  CloudProfileUpdateRow,
+} from "./sync-mapping";
 
 interface SupabaseResult {
   data?: unknown;
@@ -65,9 +69,25 @@ export interface SupabaseGearTable extends SupabaseGearUpdates {
   delete(): SupabaseFilteredDelete;
 }
 
+export interface SupabaseProfilesTable {
+  update(
+    patch: CloudProfileUpdateRow,
+  ): {
+    eq(column: string, value: string): {
+      select(columns: string): PromiseLike<SupabaseResult>;
+    };
+  };
+  select(columns: string): {
+    eq(column: string, value: string): {
+      maybeSingle(): PromiseLike<SupabaseResult>;
+    };
+  };
+}
+
 export interface SupabaseActivitiesSource {
   from(table: "activities"): SupabaseActivitiesTable;
   from(table: "gear"): SupabaseGearTable;
+  from(table: "profiles"): SupabaseProfilesTable;
   rpc(fn: "set_default_gear", args: { p_gear_id: string }): PromiseLike<SupabaseResult>;
 }
 
@@ -151,6 +171,32 @@ export function createSupabaseSyncClient(source: unknown): SyncCloudClient {
         data: Array.isArray(result.data)
           ? (result.data as Array<{ id?: unknown; updated_at?: unknown }>)
           : null,
+        error: result.error ?? null,
+      };
+    },
+    // Owner-scoped profile UPDATE through RLS (profiles_update_own). Returns
+    // the updated row's id/updated_at; an empty array means no row matched.
+    async updateProfile(userId, row) {
+      const result = await db
+        .from("profiles")
+        .update(row)
+        .eq("id", userId)
+        .select("id, updated_at");
+      return {
+        data: Array.isArray(result.data)
+          ? (result.data as Array<{ id?: unknown; updated_at?: unknown }>)
+          : null,
+        error: result.error ?? null,
+      };
+    },
+    async getProfile(userId) {
+      const result = await db
+        .from("profiles")
+        .select("*")
+        .eq("id", userId)
+        .maybeSingle();
+      return {
+        data: result.data ?? null,
         error: result.error ?? null,
       };
     },

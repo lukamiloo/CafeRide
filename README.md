@@ -50,23 +50,27 @@ handcrafted routes.
 - **No-nonsense or game mode** — when you press Start, pick **No-nonsense mode** for the
   classic workout display or **Game mode** to ride the workout inside any map you choose,
   with targets, timers, workout map and controls overlaid on the world.
-- **Bike Locker** — your personal hub for ride history, rider details, gear and your
-  account. Browse local rides newest first, filter progress by the last 7 days, 30 days
-  or all time, see total distance, time, climbing and average power, watch a distance
-  chart fill in, and expand any ride for full stats including the gear used. The Rider
-  tab edits your name, FTP, weight and units in sync with Settings and the HUD. The
-  **Gear** tab tracks bikes, shoes, trainers and other gear with brand/model, colour
-  swatches, Default/Retired badges, mileage and ride counts, plus add/edit, Set default,
+- **Bike Locker** — your personal hub for ride history, rider details, gear, appearance
+  and your account. Browse local rides newest first, filter progress by the last 7 days,
+  30 days or all time, see total distance, time, climbing and average power, watch a
+  distance chart fill in, and expand any ride for full stats including the gear used.
+  The **Rider** tab edits your name, FTP, weight, units, default visibility and
+  leaderboard participation in sync with Settings and the HUD. The **Gear** tab tracks
+  bikes, shoes, trainers and other gear with brand/model, colour swatches,
+  Default/Retired badges, mileage and ride counts, plus add/edit, Set default,
   Retire/Reactivate and confirmed delete; new rides link to your default gear
-  automatically. The **Account** tab creates an account or signs you in with email and
-  password, a one-time email link or Google where configured, shows your rider handle
-  and cloud profile, keeps you signed in between launches and signs out cleanly. While
-  you're signed in, finished rides and gear back up to your account automatically and
-  show up on your other computers, with sync status lines and **Sync now** in History,
-  Gear and Account; rides and gear that couldn't upload retry on their own, and guest
-  rides/gear are claimed the next time you sign in. Everything works fully offline
-  without an account, and rider details stay on your computer for now. Appearance and
-  friends are coming in later updates.
+  automatically. The **Appearance** tab customises Cade's jersey, helmet and shorts and
+  your bike's frame, accent and wheels with palette swatches or hex colours, live
+  preview, and colours applied live in Free Ride, game mode and the pop-out HUD. The
+  **Account** tab creates an account or signs you in with email and password, a one-time
+  email link or Google where configured, shows your rider handle and cloud profile,
+  keeps you signed in between launches and signs out cleanly. While you're signed in,
+  finished rides, gear, rider details and appearance back up to your account
+  automatically and show up on your other computers, with sync status lines and **Sync
+  now** in History, Gear, Appearance, Rider and Account; anything that couldn't upload
+  retries on its own, and guest rides, gear and rider edits are claimed the next time
+  you sign in. Everything works fully offline without an account, and friends are
+  coming in a later update.
 
 ## Quick start
 
@@ -108,6 +112,16 @@ See [`LICENSE`](LICENSE) for license details.
 
 ### 2026-12-27
 
+- **Rider profile sync + Appearance** — your **Rider** details (name, weight, FTP, units,
+  default visibility and leaderboard participation) and a new **Appearance** tab now
+  save locally for guests and sync to your account when signed in. Appearance lets you
+  colour Cade's jersey, helmet and shorts plus your bike's frame, accent and wheels with
+  palette swatches or hex values, a live preview, Reset/Discard/Save and a sync strip;
+  saved colours show up immediately in Free Ride, game-mode workouts, the pop-out HUD
+  and trail cards. Guest rider edits are claimed on your next sign-in, cross-device
+  changes hydrate automatically with last-write-wins merge and retry/backoff, and
+  signing out restores your device's guest profile without exposing another account's
+  data. Friends/leaderboards UI is next.
 - **Bike Locker Gear** — your locker now has a **Gear** tab for bikes, shoes, trainers
   and other gear: add or edit with kind, brand/model, colour swatches and a hex colour,
   mark one **Default** gear, retire/reactivate items, delete with inline confirmation
@@ -117,8 +131,8 @@ See [`LICENSE`](LICENSE) for license details.
   with your guest rides on your next sign-in; while signed in, gear syncs with your
   account alongside rides — uploads, cross-device download/merge, default switches,
   deletes, guest claim and mileage snapshots — with a sync strip and **Sync now** in
-  Gear, account isolation, and automatic retry on connection blips. Appearance colours,
-  rider-profile sync and friends are still to come.
+  Gear, account isolation, and automatic retry on connection blips. Friends are still
+  to come.
 - **Linux and Windows window controls** — the desktop app now draws its own compact
   **CafeRide** titlebar on Linux and Windows with Minimize, Maximize/Restore and Close
   controls, a draggable bar and double-click-to-maximize, while macOS keeps its native

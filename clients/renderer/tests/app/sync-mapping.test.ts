@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { LocalActivity, LocalGear } from "../../../desktop/electron/activity-contract";
+import type { LocalProfile } from "../../../desktop/electron/profile-contract";
 import {
   CLOUD_ACTIVITY_LIMITS,
   SYNC_BACKOFF_BASE_MS,
@@ -17,10 +18,13 @@ import {
   computeBackoffMs,
   decideActivityMerge,
   decideGearMerge,
+  decideProfileMerge,
   mapCloudActivityRow,
   mapCloudGearRow,
+  mapCloudProfileRow,
   mapLocalActivityToCloud,
   mapLocalGearToCloud,
+  mapLocalProfileToCloud,
 } from "../../../desktop/electron/sync-mapping";
 
 const USER_A = "11111111-1111-4111-8111-111111111111";
@@ -797,6 +801,219 @@ describe("gear merge decisions", () => {
     expect(decideGearMerge({ ...base, uploadState: "failed" }, incoming, USER_A)).toEqual({
       action: "skip",
       reason: "local_unsynced",
+    });
+  });
+});
+
+describe("rider profile mapping and merge decisions", () => {
+  function localProfile(overrides: Partial<LocalProfile> = {}): LocalProfile {
+    return {
+      scope: USER_A,
+      userId: USER_A,
+      handle: "rider_a",
+      displayName: "Ada Rider",
+      avatarKey: null,
+      weightKg: 68.54,
+      ftpW: 245.4,
+      units: "imperial",
+      visibility: "private",
+      leaderboardOptOut: true,
+      appearance: {
+        version: 1,
+        rider: { jersey: "#AABBCC", helmet: "#445566", shorts: "#778899" },
+        bike: { frame: "#123456", accent: "#abcdef", wheels: "#fedcba" },
+      },
+      origin: "local",
+      uploadState: "pending",
+      cloudUpdatedAt: null,
+      syncedAt: null,
+      claimedAt: null,
+      createdAt: "2026-12-01T09:00:00.000Z",
+      updatedAt: "2026-12-10T09:00:00.000Z",
+      ...overrides,
+    };
+  }
+
+  it("maps a local profile to a cloud UPDATE patch, clamping values and normalizing appearance", () => {
+    const mapped = mapLocalProfileToCloud(
+      localProfile({
+        displayName: "x".repeat(80),
+        handle: null,
+        weightKg: 999,
+        ftpW: 9000,
+        appearance: {
+          version: 9,
+          rider: { jersey: "#AABBCC", unknown: "#fff" },
+          bike: { frame: "bad" },
+          extra: true,
+        } as unknown as LocalProfile["appearance"],
+      }),
+      USER_A,
+    );
+    expect(mapped.ok).toBe(true);
+    if (!mapped.ok) return;
+    expect(mapped.row).toEqual({
+      display_name: "x".repeat(60),
+      weight_kg: 250,
+      ftp_w: 600,
+      units: "imperial",
+      visibility: "private",
+      leaderboard_opt_out: true,
+      appearance: {
+        version: 1,
+        rider: { jersey: "#aabbcc", helmet: "#4fd1c5", shorts: "#1f2937" },
+        bike: { frame: "#60a5fa", accent: "#fb7185", wheels: "#e5e7eb" },
+      },
+    });
+    expect("handle" in mapped.row).toBe(false);
+
+    const withHandle = mapLocalProfileToCloud(localProfile({ weightKg: 20, ftpW: 10 }), USER_A);
+    expect(withHandle).toEqual({
+      ok: true,
+      row: expect.objectContaining({
+        handle: "rider_a",
+        weight_kg: 30,
+        ftp_w: 50,
+        appearance: {
+          version: 1,
+          rider: { jersey: "#aabbcc", helmet: "#445566", shorts: "#778899" },
+          bike: { frame: "#123456", accent: "#abcdef", wheels: "#fedcba" },
+        },
+      }),
+    });
+    expect(mapLocalProfileToCloud(localProfile(), USER_B)).toEqual({
+      ok: false,
+      reason: "wrong_user",
+    });
+    expect(mapLocalProfileToCloud(localProfile(), "nope")).toEqual({
+      ok: false,
+      reason: "invalid_user",
+    });
+  });
+
+  it("maps a cloud profile row defensively (owner, timestamps, clamps, appearance cleanup)", () => {
+    const raw = {
+      id: USER_A,
+      handle: "RIDER_A",
+      display_name: "Cloud\nRider",
+      avatar_key: "avatars/a.png",
+      weight_kg: "68.25",
+      ftp_w: 255.6,
+      units: "imperial",
+      visibility: "public",
+      leaderboard_opt_out: true,
+      appearance: {
+        version: 2,
+        rider: { jersey: "#FF0000", bogus: "#000000" },
+        bike: { wheels: "#00FF00" },
+        future: { skin: "gold" },
+      },
+      created_at: "2026-12-01T09:00:00+00:00",
+      updated_at: "2026-12-05T09:00:00+00:00",
+    };
+    const mapped = mapCloudProfileRow(raw, USER_A);
+    expect(mapped).toEqual({
+      ok: true,
+      profile: {
+        handle: "rider_a",
+        displayName: "Cloud Rider",
+        avatarKey: "avatars/a.png",
+        weightKg: 68.3,
+        ftpW: 256,
+        units: "imperial",
+        visibility: "public",
+        leaderboardOptOut: true,
+        appearance: {
+          version: 1,
+          rider: { jersey: "#ff0000", helmet: "#4fd1c5", shorts: "#1f2937" },
+          bike: { frame: "#60a5fa", accent: "#fb7185", wheels: "#00ff00" },
+        },
+        createdAt: "2026-12-01T09:00:00.000Z",
+        cloudUpdatedAt: "2026-12-05T09:00:00.000Z",
+      },
+    });
+
+    // Null/out-of-range cloud values fall back to local-safe defaults/bounds.
+    expect(
+      mapCloudProfileRow(
+        {
+          ...raw,
+          display_name: 42,
+          avatar_key: "",
+          weight_kg: null,
+          ftp_w: null,
+          units: "stones",
+          visibility: "everyone",
+          leaderboard_opt_out: false,
+          appearance: [],
+        },
+        USER_A,
+      ),
+    ).toMatchObject({
+      ok: true,
+      profile: {
+        displayName: "",
+        avatarKey: null,
+        weightKg: 75,
+        ftpW: 200,
+        units: "metric",
+        visibility: "friends",
+        leaderboardOptOut: false,
+        appearance: {
+          rider: { jersey: "#f6c85f", helmet: "#4fd1c5", shorts: "#1f2937" },
+          bike: { frame: "#60a5fa", accent: "#fb7185", wheels: "#e5e7eb" },
+        },
+      },
+    });
+    expect(mapCloudProfileRow({ ...raw, id: USER_B }, USER_A)).toEqual({
+      ok: false,
+      reason: "wrong_user",
+    });
+    expect(mapCloudProfileRow({ ...raw, updated_at: "bad" }, USER_A)).toEqual({
+      ok: false,
+      reason: "invalid_updated_at",
+    });
+    expect(mapCloudProfileRow(null, USER_A)).toEqual({ ok: false, reason: "invalid_row" });
+  });
+
+  it("decides profile merge with LWW and never clobbers dirty/local-only/other-owner rows", () => {
+    const incoming = { cloudUpdatedAt: "2026-12-10T00:00:00.000Z" };
+    const base = {
+      userId: USER_A,
+      uploadState: "synced" as const,
+      cloudUpdatedAt: "2026-12-09T00:00:00.000Z",
+    };
+    expect(decideProfileMerge(null, incoming, USER_A)).toEqual({ action: "insert" });
+    expect(decideProfileMerge(base, incoming, USER_A)).toEqual({ action: "update" });
+    expect(
+      decideProfileMerge({ ...base, cloudUpdatedAt: "2026-12-10T00:00:00.000Z" }, incoming, USER_A),
+    ).toEqual({ action: "noop", reason: "same_version" });
+    expect(
+      decideProfileMerge({ ...base, cloudUpdatedAt: "2026-12-11T00:00:00.000Z" }, incoming, USER_A),
+    ).toEqual({ action: "noop", reason: "cloud_older" });
+    expect(decideProfileMerge({ ...base, cloudUpdatedAt: null }, incoming, USER_A)).toEqual({
+      action: "update",
+    });
+    expect(decideProfileMerge({ ...base, cloudUpdatedAt: "garbage" }, incoming, USER_A)).toEqual({
+      action: "update",
+    });
+    for (const uploadState of ["pending", "failed"] as const) {
+      expect(decideProfileMerge({ ...base, uploadState }, incoming, USER_A)).toEqual({
+        action: "skip",
+        reason: "local_unsynced",
+      });
+    }
+    expect(decideProfileMerge({ ...base, uploadState: "local" }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "local_only",
+    });
+    expect(decideProfileMerge({ ...base, userId: null }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "unowned_local",
+    });
+    expect(decideProfileMerge({ ...base, userId: USER_B }, incoming, USER_A)).toEqual({
+      action: "skip",
+      reason: "other_owner",
     });
   });
 });

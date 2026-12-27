@@ -160,6 +160,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function normalizeProfileProjectionHandle(value: string): string | null {
+  const cleaned = value.trim().replace(/^@+/, "").toLowerCase();
+  return /^[a-z0-9_]{3,24}$/.test(cleaned) ? cleaned : null;
+}
+
 function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
   const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -419,6 +424,72 @@ export class AuthService {
     this.storage?.clear();
     this.setState(this.signedOutState());
     return this.ok("Signed out. Your rides, gear and rider details are still saved on this device.");
+  }
+
+  // Keeps the projected AuthState profile in step with the synced local
+  // profile row (display name, handle, units, visibility, avatar) without a
+  // network round-trip. Called from main after profile saves/claims/merges so
+  // the Account tab and header pill never show stale identity after Rider sync.
+  updateProfileProjection(input: {
+    handle?: string | null;
+    displayName?: string | null;
+    avatarKey?: string | null;
+    units?: string | null;
+    visibility?: string | null;
+  }): void {
+    if (this.state.status !== "signed_in") return;
+    const current = this.state.profile;
+    const id = this.state.user?.id ?? current?.id ?? null;
+    if (!id) return;
+    const nextHandle =
+      typeof input.handle === "string" ? normalizeProfileProjectionHandle(input.handle) : null;
+    const handle = nextHandle ?? (current?.handle ?? null);
+    const displayName =
+      input.displayName !== undefined
+        ? cleanText(input.displayName, 60)
+        : (current?.displayName ?? null);
+    const avatarKey =
+      typeof input.avatarKey === "string" && input.avatarKey.trim().length > 0
+        ? input.avatarKey.trim().slice(0, 512)
+        : (current?.avatarKey ?? null);
+    const units =
+      input.units === "metric" || input.units === "imperial"
+        ? input.units
+        : (current?.units ?? null);
+    const visibility =
+      input.visibility === "friends" ||
+      input.visibility === "private" ||
+      input.visibility === "public"
+        ? input.visibility
+        : (current?.visibility ?? null);
+    const nextProfile: AuthProfile = {
+      id,
+      handle,
+      displayName,
+      avatarKey,
+      units,
+      visibility,
+    };
+    const user = this.state.user;
+    const nextUser = user
+      ? {
+          ...user,
+          displayName: displayName ?? user.displayName,
+          handle: handle ?? user.handle,
+          avatarKey: avatarKey ?? user.avatarKey,
+        }
+      : null;
+    if (
+      current &&
+      JSON.stringify(current) === JSON.stringify(nextProfile) &&
+      (!user ||
+        (user.displayName === nextUser?.displayName &&
+          user.handle === nextUser?.handle &&
+          user.avatarKey === nextUser?.avatarKey))
+    ) {
+      return;
+    }
+    this.setState({ profile: nextProfile, user: nextUser });
   }
 
   // Main-process-only accessor for the authenticated Supabase client, used by

@@ -722,7 +722,7 @@ export class WorkoutGameView {
       0,
     );
     this.ctx.imageSmoothingEnabled = false;
-    drawScene(this.ctx, info, visual, this.animTimeS, scrollPx);
+    drawScene(this.ctx, info, visual, this.animTimeS, scrollPx, this.prefs.appearance);
 
     if (now - this.lastLive >= HUD_LIVE_INTERVAL_MS || this.lastLive === 0) {
       this.lastLive = now;

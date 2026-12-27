@@ -126,7 +126,7 @@ CafeRide/
   rebuild/packaging. The DB defaults to `~/.caferide/caferide.db` and is overridable
   with `CAFERIDE_DB_FILE`. Each open enables WAL, foreign keys and a 5 s busy timeout;
   versioned migrations (`schema_migrations` + `PRAGMA user_version`) create
-  `activities`, `gear` and `sync_queue`.
+  `activities`, `gear`, `rider_profiles` and `sync_queue`.
 - **Capture path (renderer):** `RideScreen` feeds pure `RideSummaryAccumulator`
   (`app/ride-summary.ts`) and `RideCaptureController` (`app/ride-capture.ts`) from live
   samples, workout transitions and Free Ride route progress (`FreeRideFlow` /
@@ -142,23 +142,25 @@ CafeRide/
   `ActivityService`, which lazily opens the store and converts validation/storage/open
   failures into typed `{ ok: false, error }` results (it never rejects or throws into the
   ride flow). Plain browser dev has no bridge and capture saves are silent no-ops.
-- **Schema & sync readiness:** versioned SQLite migrations now reach v3 — v2 adds
+- **Schema & sync readiness:** versioned SQLite migrations now reach v4 — v2 adds
   activity `origin`/`cloud_updated_at`/`synced_at`/`claimed_at` for cloud merge and
-  account claiming, and v3 adds gear `brand`/`model`/`color`/owner/provenance/`deleted_at`
-  plus per-owner single-default and gear-link indexes. `sync_queue` carries activity and
-  gear upserts/deletes with attempts/backoff/tags; `gear` reads derive mileage/ride count
-  from linked same-owner rides. Local persistence stays complete and offline-first even
-  when cloud auth/sync are unavailable. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the
-  decision log, verification and open questions.
+  account claiming, v3 adds gear `brand`/`model`/`color`/owner/provenance/`deleted_at`
+  plus per-owner single-default and gear-link indexes, and v4 adds owner-scoped
+  `rider_profiles` (rider details, visibility/leaderboard opt-out, versioned appearance
+  JSON, provenance/claim metadata). `sync_queue` carries activity, gear and profile
+  work with attempts/backoff/tags; `gear` reads derive mileage/ride count from linked
+  same-owner rides. Local persistence stays complete and offline-first even when cloud
+  auth/sync are unavailable. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision
+  log, verification and open questions.
 
 ### 3.2 Bike Locker / History UI (2026-12-26 → Gear 2026-12-27)
 
 - **Shell:** `screens/bike-locker.ts` is registered in `main.ts` as the `bike-locker`
   route (Home card, third in row 1; Settings starts row 2 of the same 3-column grid so a
   future Friends card can fill column 2). Sections come from `LOCKER_SECTIONS`
-  (`screens/bike-locker/sections.ts`) — **History** (default), **Rider**, **Gear** and
-  **Account** are registry entries (Appearance remains pending, not a placeholder tab).
-  The header pill reflects auth state; selection is preserved across visits.
+  (`screens/bike-locker/sections.ts`) — **History** (default), **Rider**, **Gear**,
+  **Appearance** and **Account** are registry entries (no dead tabs). The header pill
+  reflects auth state; selection is preserved across visits.
 - **History data flow:** `bike-locker/history-data.ts` calls
   `window.caferide.activities.list({ limit, offset })` (200 per page, newest first, up
   to 1,000 rides) and `stats()` in parallel through the Step 1 preload bridge; missing
@@ -179,11 +181,17 @@ CafeRide/
   `history-chart.ts` computes pure geometry and renders dependency-free SVG sized to the
   slot width; `history-view.ts` updates only the affected sections on period/unit
   changes, keeps expanded cards, and renders user data via `textContent`.
-- **Rider:** `rider-model.ts` + `rider-view.ts` buffer a validated draft (name, units,
-  weight 30–250 kg / 66.1–551.2 lb, FTP 50–600 W) and save it through the existing
-  `app/preferences.ts` store (`updatePreferences`), so Settings, Home, HUD and History
-  stay in sync through `onPreferencesChange`. Details and verification live in
-  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 (Step 3).
+- **Rider & Appearance:** `rider-model.ts` + `rider-view.ts` buffer a validated draft
+  (name, units, weight 30–250 kg / 66.1–551.2 lb, FTP 50–600 W, default visibility,
+  leaderboard opt-out) and save it through the existing `app/preferences.ts` store
+  (`updatePreferences`), so Settings, Home, HUD and History stay in sync through
+  `onPreferencesChange`; signed-in Rider shows the read-only `@handle` and a profile sync
+  strip. `appearance-model.ts`/`appearance-view.ts` edit the versioned rider/bike colour
+  document (palette swatches + hex inputs, inline validation, live pixel preview,
+  Reset/Discard/Save, profile sync strip) through the same preferences store; the game
+  renderer (`drawCadeRider`/`drawScene`/`drawHudCadeScene`) applies saved colours live in
+  Free Ride, game-mode workouts, the pop-out HUD and trail previews. Details live in
+  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 3 & 7.
 
 ### 3.3 Cloud accounts, ride sync & Bike Locker gear sync (2026-12-26 → 2026-12-27)
 
@@ -197,6 +205,15 @@ CafeRide/
   per account; `sync-runtime.ts` wires status/Sync now IPC, auth changes, ride/gear
   triggers, focus/poll/retry timers; `sync-client.ts`/`sync-mapping.ts` isolate Supabase
   queries and pure mapping/merge/classification rules.
+- **Profile + appearance sync:** `profile-service.ts`/`profile-runtime.ts` expose
+  validated, owner-scoped local profile reads/saves over `window.caferide.profile`
+  (`profile:get-state|save|changed`); `app/profile-client.ts` mirrors preferences
+  (rider fields, visibility/opt-out, appearance) and hydrates Settings/Home/HUD/History/
+  game live. `sync-service.ts` runs profile upload/download before gear and rides:
+  owner-scoped `profiles` UPDATE / own-row SELECT via RLS, `decideProfileMerge` LWW with
+  dirty-local-wins, one-time guest-edit claim, retry/backoff through `sync_queue`, and
+  `pendingProfileCount`/`failedProfileCount` in `SyncStatus`; `auth-service.ts` keeps the
+  Account/header profile projection aligned.
 - **Gear sync:** `gear-service.ts`/`gear-runtime.ts` lazily open the same SQLite DB and
   expose validated, owner-scoped local gear CRUD over `window.caferide.gear`
   (`gear:list|save|remove|set-default`). Cloud sync rides the same pass: gear deletes/
@@ -208,9 +225,9 @@ CafeRide/
   by cloud `activities_guard_gear_owner` + RLS. New rides inherit the viewer-scope default
   gear in `ActivityService`.
 - **Docs & limits:** full rules, backoff/limits, account isolation and verification live
-  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–6 and `docs/SUPABASE_SELF_HOSTING.md`
-  §11. Real BLE hardware is not involved; profile/rider sync, appearance, friends/
-  leaderboards, Strava and raw streams remain future steps.
+  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–7 and `docs/SUPABASE_SELF_HOSTING.md`
+  §11. Real BLE hardware is not involved; friends/leaderboards, Strava and raw streams
+  remain future steps.
 
 ### 3.4 Linux/Windows window chrome (2026-12-27)
 
