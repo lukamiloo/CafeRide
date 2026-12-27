@@ -1,0 +1,149 @@
+name: Auto-promote staging to release
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [staging]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-promote-staging-to-release
+  cancel-in-progress: true
+
+jobs:
+  promote:
+    name: Promote staging to release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'staging'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      PROMOTION_TOKEN: ${{ secrets.PROMOTION_TOKEN }}
+    steps:
+      - name: Open or update promotion PR and enable auto-merge
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.PROMOTION_TOKEN || github.token }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const run = context.payload.workflow_run;
+            const headSha = String(run.head_sha || "").slice(0, 7);
+            const compare = await github.rest.repos.compareCommitsWithBasehead({
+              owner,
+              repo,
+              basehead: `${owner}:release...${owner}:staging`,
+            });
+            const status = compare.data.status;
+            if (status === "identical" || status === "behind") {
+              core.info(`Nothing to promote (staging is ${status} release).`);
+              return;
+            }
+
+            const commitCount = compare.data.total_commits ?? compare.data.commits.length;
+            const title = `Promote staging to release (${headSha})`;
+            const body = [
+              "## Summary",
+              "",
+              `Automated promotion of ${commitCount} commit(s) from \`staging\` (\`${headSha}\`) to \`release\`.`,
+              "This PR is opened automatically after a successful CI run on `staging` and updates as new stable staging builds pass.",
+              "",
+              "## Verification",
+              "",
+              `- [CI](${run.html_url}) passed on \`staging\` for \`${headSha}\` (\`Build & test (Ubuntu)\`, \`TypeScript & desktop (macOS)\`).`,
+              "- Required PR checks must also pass before auto-merge completes.",
+              "",
+              "## Limitations / unverified",
+              "",
+              "Automated promotion does not include real BLE hardware validation, Electron visual/E2E checks, or production packaging; validate the release candidate before promoting to `main`.",
+              "",
+              "## Promotion / rollback notes",
+              "",
+              `- Scope since last promotion: ${commitCount} commit(s) from \`staging\`.`,
+              "- Rollback: revert this PR on `release` (or restore the previous release commit) and re-run promotion only after the revert is on `staging`.",
+              "",
+            ].join("\n");
+
+            const { data: open } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: "open",
+              base: "release",
+              head: `${owner}:staging`,
+            });
+            let pr = open[0];
+            if (pr) {
+              const updated = await github.rest.pulls.update({
+                owner,
+                repo,
+                pull_number: pr.number,
+                title,
+                body,
+              });
+              pr = updated.data;
+              core.info(`Updated promotion PR #${pr.number} (${pr.html_url})`);
+            } else {
+              const created = await github.rest.pulls.create({
+                owner,
+                repo,
+                title,
+                body,
+                head: "staging",
+                base: "release",
+              });
+              pr = created.data;
+              core.info(`Created promotion PR #${pr.number} (${pr.html_url})`);
+            }
+
+            for (const label of ["stage:release", "type:infra"]) {
+              try {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  labels: [label],
+                });
+              } catch (error) {
+                core.info(`Label ${label} not applied: ${error.status ?? error.message}`);
+              }
+            }
+
+            if (!process.env.PROMOTION_TOKEN) {
+              core.warning(
+                "PROMOTION_TOKEN secret is not configured; PR checks triggered by GITHUB_TOKEN may not run and auto-merge is skipped. Add PROMOTION_TOKEN to enable automatic promotion.",
+              );
+              return;
+            }
+
+            const details = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number,
+            });
+            if (details.data.auto_merge) {
+              core.info(`Auto-merge already enabled on PR #${pr.number}.`);
+              return;
+            }
+            try {
+              await github.graphql(
+                `mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!) {
+                  enablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, mergeMethod: $mergeMethod }) {
+                    pullRequest { number autoMergeRequest { enabledAt } }
+                  }
+                }`,
+                { pullRequestId: details.data.node_id, mergeMethod: "MERGE" },
+              );
+              core.info(`Auto-merge enabled for PR #${pr.number}.`);
+            } catch (error) {
+              core.setFailed(
+                `Promotion PR #${pr.number} was created/updated, but auto-merge could not be enabled: ${error.message}. Enable "Allow auto-merge" in repository settings or merge the PR manually.`,
+              );
+            }
