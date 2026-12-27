@@ -5,6 +5,9 @@ CafeRide uses three long-lived branches plus short-lived feature/fix branches.
 `main` is the production baseline. All current and future feature work targets
 `staging` until it is promoted.
 
+For the click-by-click GitHub setup and rollout checklist, see
+[`GITHUB_BRANCH_SETUP_STEPS.md`](GITHUB_BRANCH_SETUP_STEPS.md).
+
 ## 1. Branch roles
 
 | Branch | Purpose | Who merges into it |
