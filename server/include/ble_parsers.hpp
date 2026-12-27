@@ -45,6 +45,9 @@ class CrankCadence {
 public:
     // Returns rpm, or nullopt when the gap is missing or too large to trust.
     std::optional<float> update(uint16_t revs, uint16_t time1024);
+    // Forget the previous event so the first sample after a reconnect only
+    // establishes a new baseline instead of comparing across sessions.
+    void reset();
 
 private:
     bool have_ = false;

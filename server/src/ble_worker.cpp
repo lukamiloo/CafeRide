@@ -117,6 +117,7 @@ void BleWorker::stop() {
     ctrl_.interrupt();
     if (thread_.joinable()) thread_.join();
     trainer_connected_.store(false);
+    cadence_sensor_connected_.store(false);
     ctrl_.reset();
 }
 
@@ -242,6 +243,12 @@ void BleWorker::disconnect_trainer_link() {
         } catch (const std::exception&) {
         }
     }
+    if (!trainer_csc_chr_.empty()) {
+        try {
+            trainer.unsubscribe(trainer_csc_svc_, trainer_csc_chr_);
+        } catch (const std::exception&) {
+        }
+    }
     if (link_up(trainer)) {
         try {
             trainer.disconnect();
@@ -252,6 +259,8 @@ void BleWorker::disconnect_trainer_link() {
     trainer_bike_chr_.clear();
     trainer_cps_svc_.clear();
     trainer_cps_chr_.clear();
+    trainer_csc_svc_.clear();
+    trainer_csc_chr_.clear();
     trainer_ctl_chr_.clear();
     ctl_write_request_ = false;
     sim_unsupported_ = false;
@@ -323,6 +332,8 @@ bool BleWorker::connect_trainer(Peripheral& candidate) {
         trainer_bike_chr_.clear();
         trainer_cps_svc_.clear();
         trainer_cps_chr_.clear();
+        trainer_csc_svc_.clear();
+        trainer_csc_chr_.clear();
         trainer_ctl_chr_.clear();
         ctl_write_request_ = false;
         sim_unsupported_ = false;
@@ -358,6 +369,11 @@ bool BleWorker::connect_trainer(Peripheral& candidate) {
                     for (auto& ch : svc.characteristics()) {
                         if (uuid_eq(ch.uuid(), "2a63")) trainer_cps_chr_ = ch.uuid();
                     }
+                } else if (uuid_eq(su, "1816")) {
+                    trainer_csc_svc_ = su;
+                    for (auto& ch : svc.characteristics()) {
+                        if (uuid_eq(ch.uuid(), "2a5b")) trainer_csc_chr_ = ch.uuid();
+                    }
                 }
             }
         } catch (const std::exception& e) {
@@ -385,6 +401,8 @@ bool BleWorker::connect_trainer(Peripheral& candidate) {
             std::printf("[ble] control point has no indicate/notify\n");
         }
 
+        bool has_ftms_data = false;
+        bool has_data = false;
         if (!trainer_bike_chr_.empty()) {
             try {
                 candidate.notify(
@@ -393,21 +411,51 @@ bool BleWorker::connect_trainer(Peripheral& candidate) {
                         cache.on_bike(to_span(payload), Clock::now());
                     });
                 std::printf("[ble] subscribed to FTMS Indoor Bike Data\n");
+                has_ftms_data = true;
+                has_data = true;
             } catch (const std::exception& e) {
                 std::printf("[ble] FTMS subscribe failed: %s\n", e.what());
             }
-        } else if (!trainer_cps_chr_.empty()) {
+        }
+        // Keep CPS cadence available as the trainer's fallback even when FTMS
+        // data is present; only let CPS own power when FTMS data is absent.
+        if (!trainer_cps_chr_.empty()) {
             try {
-                candidate.notify(
-                    trainer_cps_svc_, trainer_cps_chr_,
-                    [&cache = cache_](ByteArray payload) {
-                        cache.on_cps(to_span(payload), Clock::now());
-                    });
+                if (has_ftms_data) {
+                    candidate.notify(
+                        trainer_cps_svc_, trainer_cps_chr_,
+                        [&cache = cache_](ByteArray payload) {
+                            cache.on_trainer_cps_cadence(to_span(payload), Clock::now());
+                        });
+                } else {
+                    candidate.notify(
+                        trainer_cps_svc_, trainer_cps_chr_,
+                        [&cache = cache_](ByteArray payload) {
+                            cache.on_cps(to_span(payload), Clock::now());
+                        });
+                }
                 std::printf("[ble] subscribed to Cycling Power Measurement\n");
+                has_data = true;
             } catch (const std::exception& e) {
                 std::printf("[ble] CPS subscribe failed: %s\n", e.what());
             }
-        } else {
+        }
+        // Some trainers expose cadence through their own CSC service; parse it
+        // into the trainer fallback cache, never the dedicated cadence cache.
+        if (!trainer_csc_chr_.empty()) {
+            try {
+                candidate.notify(
+                    trainer_csc_svc_, trainer_csc_chr_,
+                    [&cache = cache_](ByteArray payload) {
+                        cache.on_trainer_csc(to_span(payload), Clock::now());
+                    });
+                std::printf("[ble] subscribed to trainer CSC Measurement\n");
+                has_data = true;
+            } catch (const std::exception& e) {
+                std::printf("[ble] trainer CSC subscribe failed: %s\n", e.what());
+            }
+        }
+        if (!has_data) {
             std::printf("[ble] trainer has no usable data characteristic\n");
         }
 
@@ -929,6 +977,7 @@ void BleWorker::worker() {
         }
     }
     trainer_connected_.store(false);
+    cadence_sensor_connected_.store(false);
 }
 
 } // namespace caferide

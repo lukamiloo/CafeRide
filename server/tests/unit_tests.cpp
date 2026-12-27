@@ -742,7 +742,26 @@ void test_mock_trainer_sim() {
     CHECK_EQ(mock.sim_grade_centi_pct(), 0);
     CHECK(!mock.erg_active());
     CHECK_EQ(mock.target_power(), 0);
+
+    // Mock cadence flows through companion and trainer switches without
+    // requiring any extra cadence source setup.
+    float cadence = -1.f;
+    uint32_t cadence_ts = 0;
+    CHECK(mock.latest(0x0003, caferide::METRIC_CADENCE, cadence, cadence_ts));
+    CHECK(cadence >= 0.f);
+    CHECK(mock.select("mock-cad-2", caferide::DeviceKind::Cadence));
+    CHECK(mock.select("mock-trainer-2", caferide::DeviceKind::Trainer));
+    bool trainer_connected = false;
+    bool cadence_connected = false;
+    for (const auto& d : mock.devices()) {
+        if (d.connected && d.kind == caferide::DeviceKind::Trainer) trainer_connected = true;
+        if (d.connected && d.kind == caferide::DeviceKind::Cadence) cadence_connected = true;
+    }
+    CHECK(trainer_connected);
+    CHECK(cadence_connected);
+    CHECK(mock.latest(0x0003, caferide::METRIC_CADENCE, cadence, cadence_ts));
     mock.stop();
+    CHECK(!mock.latest(0x0003, caferide::METRIC_CADENCE, cadence, cadence_ts));
 }
 
 void test_sensor_cache() {
@@ -821,6 +840,142 @@ void test_sensor_cache() {
     cache.clear_for(caferide::DeviceKind::Cadence);
     CHECK(!latest(kCadence, value, ts));
     CHECK(latest(kHeartRate, value, ts));
+}
+
+void test_cadence_source_precedence() {
+    using namespace caferide::ble;
+    using Clock = SensorCache::Clock;
+    constexpr uint8_t kPower = caferide::METRIC_POWER;
+    constexpr uint8_t kCadence = caferide::METRIC_CADENCE;
+    std::printf("cadence source precedence\n");
+
+    auto bike_cadence = [](uint16_t half_rpm) {
+        return std::vector<uint8_t>{0x05, 0x00, static_cast<uint8_t>(half_rpm & 0xff),
+                                    static_cast<uint8_t>(half_rpm >> 8)};
+    };
+    auto cps_cadence = [](uint16_t watts, uint16_t revs, uint16_t time1024) {
+        return std::vector<uint8_t>{
+            0x20, 0x00, static_cast<uint8_t>(watts & 0xff),
+            static_cast<uint8_t>(watts >> 8), static_cast<uint8_t>(revs & 0xff),
+            static_cast<uint8_t>(revs >> 8), static_cast<uint8_t>(time1024 & 0xff),
+            static_cast<uint8_t>(time1024 >> 8)};
+    };
+    auto csc = [](uint16_t revs, uint16_t time1024) {
+        return std::vector<uint8_t>{0x02, static_cast<uint8_t>(revs & 0xff),
+                                    static_cast<uint8_t>(revs >> 8),
+                                    static_cast<uint8_t>(time1024 & 0xff),
+                                    static_cast<uint8_t>(time1024 >> 8)};
+    };
+
+    SensorCache cache;
+    std::atomic<bool> trainer_connected{false};
+    std::atomic<bool> cadence_connected{false};
+    auto latest = [&](uint8_t metric, float& v, uint32_t& t) {
+        return cache.latest(metric, trainer_connected, cadence_connected, v, t);
+    };
+    const auto t0 = Clock::now();
+    float value = 0.f;
+    uint32_t ts = 0;
+
+    // Dedicated-only ownership: a connected cadence sensor does not depend on
+    // the trainer slot and exclusively owns cadence.
+    cache.on_bike(bike_cadence(180), t0); // 90 rpm trainer fallback
+    cache.on_csc(csc(0, 0), t0);
+    cache.on_csc(csc(2, 1024), t0 + std::chrono::seconds(1)); // 120 rpm
+    cadence_connected.store(true);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+    CHECK(!latest(kPower, value, ts)); // still no trainer-sourced power
+
+    // Both connected: a fresh trainer sample cannot override or blend with
+    // the dedicated sensor.
+    trainer_connected.store(true);
+    cache.on_bike(bike_cadence(140), t0 + std::chrono::seconds(2)); // 70 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+    cache.on_trainer_csc(csc(0, 0), t0);
+    cache.on_trainer_csc(csc(1, 1024), t0 + std::chrono::seconds(1)); // 60 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+
+    // Dedicated sensor drops: deterministically fall back to the trainer's
+    // freshest built-in cadence (FTMS primary once it reported non-zero).
+    cadence_connected.store(false);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 70.f) < 1e-3f);
+    cache.clear_for(caferide::DeviceKind::Cadence);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 70.f) < 1e-3f);
+
+    // Dedicated connects again but has not produced a sample yet: never leak
+    // the trainer fallback into an exclusively-owned cadence slot.
+    cadence_connected.store(true);
+    CHECK(!latest(kCadence, value, ts));
+    // Reconnect baseline was reset by clear_for(Cadence): first CSC sample
+    // only establishes the baseline, second yields the new cadence.
+    cache.on_csc(csc(10, 0), t0 + std::chrono::seconds(3));
+    CHECK(!latest(kCadence, value, ts));
+    cache.on_csc(csc(12, 1024), t0 + std::chrono::seconds(4)); // 120 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+
+    // trainer link drops while the dedicated sensor stays connected: cadence
+    // keeps flowing from the dedicated sensor.
+    cache.clear_for(caferide::DeviceKind::Trainer);
+    trainer_connected.store(false);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+    // Without either source cadence disappears.
+    cadence_connected.store(false);
+    CHECK(!latest(kCadence, value, ts));
+
+    // Trainer-only CPS fallback (standalone power meter / trainer without
+    // FTMS cadence).
+    trainer_connected.store(true);
+    cache.on_cps(cps_cadence(210, 0, 0), t0);
+    CHECK(latest(kPower, value, ts));
+    CHECK(std::fabs(value - 210.f) < 1e-3f);
+    CHECK(!latest(kCadence, value, ts)); // first crank event is baseline only
+    cache.on_cps(cps_cadence(215, 1, 1024), t0 + std::chrono::seconds(1)); // 60 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 60.f) < 1e-3f);
+
+    // Trainer CPS cadence-only handler updates fallback cadence without
+    // overwriting FTMS-sourced power.
+    cache.clear_for(caferide::DeviceKind::Trainer);
+    cache.on_bike(bike_cadence(180), t0); // FTMS power absent, cadence 90 rpm
+    cache.on_trainer_cps_cadence(cps_cadence(999, 0, 0), t0);
+    cache.on_trainer_cps_cadence(cps_cadence(999, 1, 1024),
+                                 t0 + std::chrono::seconds(1)); // 60 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 90.f) < 1e-3f); // FTMS cadence stays primary
+
+    // FTMS never reports non-zero cadence (e.g. firmware quirk): CPS/CSC
+    // trainer cadence is the automatic fallback.
+    cache.clear_for(caferide::DeviceKind::Trainer);
+    cache.on_bike(bike_cadence(0), t0);
+    cache.on_trainer_cps_cadence(cps_cadence(150, 0, 0), t0);
+    cache.on_trainer_cps_cadence(cps_cadence(150, 1, 1024),
+                                 t0 + std::chrono::seconds(1)); // 60 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 60.f) < 1e-3f);
+    // Once FTMS reports a real cadence it becomes primary deterministically.
+    cache.on_bike(bike_cadence(180), t0 + std::chrono::seconds(2)); // 90 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 90.f) < 1e-3f);
+
+    // Trainer-only CSC service cadence works through the same fallback path.
+    cache.clear_for(caferide::DeviceKind::Trainer);
+    cache.on_trainer_csc(csc(0, 0), t0);
+    cache.on_trainer_csc(csc(2, 1024), t0 + std::chrono::seconds(1)); // 120 rpm
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value - 120.f) < 1e-3f);
+
+    // Zero cadence is a valid trainer sample, not a missing one.
+    cache.clear_for(caferide::DeviceKind::Trainer);
+    cache.on_bike(bike_cadence(0), t0);
+    CHECK(latest(kCadence, value, ts));
+    CHECK(std::fabs(value) < 1e-4f);
 }
 
 void test_device_registry() {
@@ -1990,6 +2145,7 @@ int main() {
     test_mock_trainer_sim();
     test_trainer_mode_switching();
     test_sensor_cache();
+    test_cadence_source_precedence();
     test_device_registry();
     test_workout_runner();
     test_workout_mixed();

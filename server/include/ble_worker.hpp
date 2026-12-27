@@ -117,7 +117,7 @@ private:
     // Worker-thread-only state.
     std::array<LinkState, 3> links_;
     std::string trainer_ftms_svc_, trainer_bike_chr_, trainer_cps_svc_,
-        trainer_cps_chr_, trainer_ctl_chr_;
+        trainer_cps_chr_, trainer_csc_svc_, trainer_csc_chr_, trainer_ctl_chr_;
     std::string hr_svc_, hr_chr_;
     std::string csc_svc_, csc_chr_;
     bool ctl_write_request_ = false;
