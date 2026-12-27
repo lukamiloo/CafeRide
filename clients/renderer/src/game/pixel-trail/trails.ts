@@ -23,6 +23,16 @@ interface RawStreets {
   names?: unknown;
 }
 
+interface RawProfile {
+  climbM: number;
+  waves: RawWave[];
+  // Optional warm-up plateau: the opening flatStartM metres stay exactly flat
+  // (0 m elevation, 0.0% grade), then a smoothstep transition of transitionM
+  // metres eases into the authored climb profile.
+  flatStartM?: number;
+  transitionM?: number;
+}
+
 interface RawTrail {
   id: string;
   name: string;
@@ -32,7 +42,7 @@ interface RawTrail {
   distanceM: number;
   accent: string;
   estimatedMin: number;
-  profile: { climbM: number; waves: RawWave[] };
+  profile: RawProfile;
   sections: RawSection[];
   streets?: RawStreets;
 }
@@ -93,16 +103,39 @@ function buildTrail(raw: RawTrail): Trail {
     return e;
   };
   const base = profile(0);
-  const elevationAt = (m: number): number => {
-    const x = clamp(m / dist, 0, 1);
-    return profile(x) - base;
+  const flatStartM =
+    raw.profile && isFiniteNumber(raw.profile.flatStartM)
+      ? clamp(raw.profile.flatStartM, 0, dist)
+      : 0;
+  const transitionM =
+    raw.profile && isFiniteNumber(raw.profile.transitionM)
+      ? clamp(raw.profile.transitionM, 0, Math.max(0, dist - flatStartM))
+      : 0;
+  const transitionEndM = flatStartM + transitionM;
+  const effectiveElevationAt = (m: number): number => {
+    const mm = clamp(m, 0, dist);
+    if (flatStartM > 0 && mm <= flatStartM) return 0;
+    const rawElevation = profile(mm / dist) - base;
+    if (flatStartM > 0 && transitionM > 0 && mm < transitionEndM) {
+      const t = (mm - flatStartM) / transitionM;
+      const smooth = t * t * (3 - 2 * t);
+      return rawElevation * smooth;
+    }
+    return rawElevation;
   };
+  const elevationAt = (m: number): number => effectiveElevationAt(m);
   const gradePctAt = (m: number): number => {
-    const x = clamp(m / dist, 0, 1);
+    const mm = clamp(m, 0, dist);
+    if (flatStartM > 0 && mm <= flatStartM) return 0;
+    const x = clamp(mm / dist, 0, 1);
     const dx = 0.003;
     const x0 = Math.max(0, x - dx);
     const x1 = Math.min(1, x + dx);
-    return ((profile(x1) - profile(x0)) / ((x1 - x0) * dist)) * 100;
+    return (
+      ((effectiveElevationAt(x1 * dist) - effectiveElevationAt(x0 * dist)) /
+        ((x1 - x0) * dist)) *
+      100
+    );
   };
 
   // Integrate stats from the profile so menu numbers always match the route.

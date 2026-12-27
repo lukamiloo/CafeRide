@@ -2,6 +2,7 @@ import { loadPreferences, onPreferencesChange } from "../app/preferences";
 import type { AppStore } from "../app/store";
 import { BIKE_LOCKER_ICON } from "./bike-locker/icon";
 import { drawHomeBackdrop, HOME_BG_HEIGHT, HOME_BG_WIDTH } from "./home-backdrop";
+import { pixelWordmarkSvg } from "./home-wordmark";
 
 // Cade — the coffee-cup mascot — as a 24×24 pixel-art head. Used as the app logo.
 const CADE_HEAD = `
@@ -116,11 +117,14 @@ export class HomeScreen {
   private readonly statusEl: HTMLElement;
   private readonly greetingEl: HTMLElement;
 
-  // Animated pixel-art backdrop.
+  // Attract-mode trail reel (shared Pixel Trail renderer).
   private readonly bgCanvas: HTMLCanvasElement;
   private readonly bgCtx: CanvasRenderingContext2D;
+  private readonly bgBuffer: HTMLCanvasElement;
   private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   private reducedMotion = this.reducedQuery.matches;
+  private appearance = loadPreferences().appearance;
+  private visible = false;
   private bgRaf = 0;
   private bgLast = 0;
   private bgLastDraw = 0;
@@ -139,9 +143,12 @@ export class HomeScreen {
         <div class="home-greeting" id="home-greeting" hidden></div>
         <div class="home-lockup">
           <span class="home-cade" aria-hidden="true">${CADE_HEAD}</span>
-          <h1>Cafe<span>Ride</span></h1>
+          <div class="home-wordmark">
+            <span class="home-kicker">Indoor cycling, freshly brewed</span>
+            <h1 class="home-title">${pixelWordmarkSvg()}<span class="home-title-sr">CafeRide</span></h1>
+          </div>
         </div>
-        <p class="home-tagline">Coffee first, miles second.</p>
+        <p class="home-tagline">Spin, sip, repeat.</p>
       </div>
       <div class="home-cards">
         <button class="home-card" type="button" data-screen="ride">
@@ -196,46 +203,76 @@ export class HomeScreen {
     if (!bgCtx) throw new Error("2d canvas context unavailable");
     this.bgCtx = bgCtx;
     this.bgCtx.imageSmoothingEnabled = false;
+    this.bgBuffer = document.createElement("canvas");
+    this.bgBuffer.width = HOME_BG_WIDTH;
+    this.bgBuffer.height = HOME_BG_HEIGHT;
     this.renderBackdrop();
     const onReducedMotionChange = (ev: MediaQueryListEvent): void => {
       this.reducedMotion = ev.matches;
+      if (this.reducedMotion) this.stopBackdrop();
       this.renderBackdrop();
+      if (!this.reducedMotion && this.visible) this.startBackdrop();
     };
     this.reducedQuery.addEventListener("change", onReducedMotionChange);
     this.disposers.push(() =>
       this.reducedQuery.removeEventListener("change", onReducedMotionChange),
     );
+    const onVisibilityChange = (): void => {
+      if (document.hidden) {
+        this.stopBackdrop();
+        return;
+      }
+      if (this.visible) this.startBackdrop();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    this.disposers.push(() =>
+      document.removeEventListener("visibilitychange", onVisibilityChange),
+    );
 
     this.disposers.push(
       store.watch(["connected", "sourceConnected", "sensorCount"], () => this.update()),
-      onPreferencesChange(() => this.updateGreeting()),
+      onPreferencesChange((prefs) => {
+        this.appearance = prefs.appearance;
+        this.updateGreeting();
+        if (this.visible) this.renderBackdrop();
+      }),
     );
     this.updateGreeting();
     this.update();
   }
 
   dispose(): void {
+    this.visible = false;
     this.stopBackdrop();
     for (const dispose of this.disposers) dispose();
     this.disposers.length = 0;
   }
 
   onShow(): void {
+    this.visible = true;
     this.startBackdrop();
   }
 
   onHide(): void {
+    this.visible = false;
     this.stopBackdrop();
   }
 
   private renderBackdrop(): void {
-    drawHomeBackdrop(this.bgCtx, this.bgT, this.reducedMotion, this.bgT * 18);
+    drawHomeBackdrop(
+      this.bgCtx,
+      this.bgT,
+      this.reducedMotion,
+      this.appearance,
+      this.bgBuffer,
+    );
   }
 
   private startBackdrop(): void {
     if (this.bgRaf !== 0) return;
-    this.bgLast = performance.now();
     this.renderBackdrop();
+    if (this.reducedMotion) return;
+    this.bgLast = performance.now();
     this.bgRaf = requestAnimationFrame(this.backdropFrame);
   }
 
@@ -247,10 +284,14 @@ export class HomeScreen {
   }
 
   private backdropFrame = (now: number): void => {
+    if (!this.visible || this.reducedMotion) {
+      this.stopBackdrop();
+      return;
+    }
     this.bgRaf = requestAnimationFrame(this.backdropFrame);
     const dt = Math.min(0.1, Math.max(0, (now - this.bgLast) / 1000));
     this.bgLast = now;
-    if (this.reducedMotion || document.hidden) return;
+    if (document.hidden) return;
     this.bgT += dt;
     if (now - this.bgLastDraw < 32) return;
     this.bgLastDraw = now;

@@ -148,4 +148,14 @@ describe("grade-aware bean schedule", () => {
     expect(flatlandsPerKm).toBeLessThan(4);
     expect(neverestPerKm).toBeGreaterThan(flatlandsPerKm * 8);
   });
+
+  it("keeps both alpine 1.5 km warm-ups sparse and their summit climbs dense", () => {
+    for (const id of ["mount-neverest", "mount-sometimesest"]) {
+      const t = TRAILS.find((item) => item.id === id)!;
+      const warmup = beanSlotsInRange(t, 0, 1500);
+      const summit = beanSlotsInRange(t, t.distanceM - 4000, t.distanceM);
+      expect(warmup.length).toBeLessThan(12);
+      expect(summit.length).toBeGreaterThan(warmup.length * 4);
+    }
+  });
 });

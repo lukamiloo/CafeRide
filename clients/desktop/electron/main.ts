@@ -33,6 +33,17 @@ import {
   WINDOW_CHANNELS,
   type WindowControlState,
 } from "./window-contract";
+import { linuxDisabledFeatures } from "./window-platform";
+
+// Work around Chromium's mixed-DPI Wayland maximize/unmaximize bug on Linux
+// while keeping the native Wayland backend and macOS/Windows switches untouched.
+const linuxDisabled = linuxDisabledFeatures(
+  process.platform,
+  app.commandLine.getSwitchValue("disable-features"),
+);
+if (linuxDisabled !== null) {
+  app.commandLine.appendSwitch("disable-features", linuxDisabled);
+}
 
 let mainWindow: MainWindow | null = null;
 // Local SQLite ride history and Bike Locker gear live only in the main

@@ -35,21 +35,26 @@ Use explicit labels while this is still being designed:
 
 ## 2. Current experience (baseline)
 
-- **Home** — cozy title screen over an animated pixel-art **Brew Bay backdrop** (480×270
-  canvas cover-scaled to the window: sunrise sky bands, sun + sea shimmer, drifting
-  clouds, lighthouse headland, sailboat, boardwalk with palms and the striped beach
-  café). Pixel-art **Cade head logo** (coffee-cup mascot with steam, face, bean sleeve,
-  handle), `CafeRide` wordmark, short tagline, optional "Welcome back, <name>" greeting
-  from the rider profile, five game-menu tiles in a three-column grid — **Free Ride /
-  Workouts / Bike Locker** across the first row, **Settings** in row 2 column 1 and
-  **Friends** in row 2 column 2 at the same card size (no spanning or stretching) —
-  each with icon, title, one-line subtitle and arrow, plus a small connection status
-  pill. At ≤760px the cards stack vertically in the same order. Animation pauses when
-  Home is hidden and freezes under `prefers-reduced-motion`.
+- **Home** — arcade title screen over a live **Trail Reel** backdrop: the shared Pixel
+  Trail renderer cycles Cade sprinting across all 18 trails / 10 biomes (biome
+  round-robin order, 6.4 s clips with crossfades, rider's saved appearance) in the clear
+  left lane beside the menu. Standalone pixel-art **Cade head logo** (coffee-cup mascot
+  with steam, face, bean sleeve, handle, no background tile), a custom hand-built
+  **pixel-art `CafeRide` wordmark** (cream `CAFE` + amber `RIDE` with extruded pixels,
+  accessible heading text underneath) and pixel-mono kicker/tagline, optional "Welcome
+  back, <name>" greeting from the rider profile, and five numbered game-menu tiles in a
+  six-track grid — **Free Ride / Workouts / Bike Locker** across the top row,
+  **Settings** and **Friends** centered on the second row at the same card width — each
+  with icon, pixel-mono title, one-line subtitle, arrow and a small connection status
+  pill. At ≤760px the cards stack vertically in the same order. The reel pauses when
+  Home or the window is hidden and freezes one representative frame under
+  `prefers-reduced-motion`.
 - **Desktop window chrome** — on Linux and Windows the dashboard is frameless with a
   slim sticky **CafeRide** titlebar carrying Minimize, Maximize/Restore and Close
-  controls (double-click the bar to maximize; fullscreen hides it). macOS keeps its
-  native traffic-light window frame. Plain browser dev has no titlebar.
+  controls (double-click the bar to maximize; fullscreen hides it). On Linux native
+  Wayland, fractional scaling is disabled to avoid a mixed-DPI external-monitor
+  restore freeze (integer scale on fractional panels); macOS keeps its native
+  traffic-light window frame. Plain browser dev has no titlebar.
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
@@ -228,7 +233,7 @@ Use explicit labels while this is still being designed:
   rows (interval full width, Power + Cadence side by side, stats card full width
   beneath) that still fit 760×768. **Game
   mode** additionally asks the rider
-  to pick any map from the 17-route catalog and runs the workout inside that full-frame
+  to pick any map from the full catalog and runs the workout inside that full-frame
   Pixel Trail world with the workout details overlaid (see 5.6); the last mode/map is
   remembered. Escape/Cancel starts nothing; the backend runner owns ERG/SIM targets in
   both modes.
@@ -267,8 +272,11 @@ Use explicit labels while this is still being designed:
   header-less stats card with taller centered cells, Avg Watts/Avg Speed plus the plain
   SIM-only Gradient cell), crisp workout map and bottom Power × Heart Rate graph.
   Other screens keep the shared 65rem `.screen` column.
-- **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; dedicated
-  cadence owns the cadence metric while connected, otherwise trainer cadence is used.
+- **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; a
+  connected dedicated cadence sensor exclusively owns the cadence metric and stays live
+  if the trainer link drops. Otherwise the trainer's cadence automatically takes over
+  from FTMS/CPS/CSC without competing or blending with a dedicated sensor.
+  Settings shows the active cadence source and fallback hint.
 
 ### Current gaps this doc addresses
 
@@ -795,7 +803,9 @@ stable internal biome id `city`.
   truth for every map/trail. Each entry stores `id`, `name`, `tagline`, `difficulty`
   (`Easy | Moderate | Hard | Extreme`), `biome` id, `distanceM`, `accent`,
   `estimatedMin`, an elevation `profile` (`climbM` + sine
-  `waves[{ amplitudeM, cycles, phaseRad }]`), ordered
+  `waves[{ amplitudeM, cycles, phaseRad }]`, plus optional `flatStartM` /
+  `transitionM` for a warm-up plateau that stays exactly 0 m / 0.0% grade before a
+  smoothstep transition into the authored climb), ordered
   `sections[{ name, startPct, endPct }]`, and optional `streets`
   (`{ intervalM, offsetM, names[] }`) for real street-name blades on city routes.
   `trails.ts` validates the JSON, builds `elevationAt(m)` / `gradePctAt(m)` and derives
@@ -817,7 +827,8 @@ stable internal biome id `city`.
   - **Montreal Canal Run** — 18.0 km · +31 m · 0.7% max · ends flat · Easy · ~45 min · streets every 200 m
   - **Mount Royal Grind** — 12.0 km · +458 m · 8.1% max · ends -3.0% · Hard · ~53 min (climb to summit → Camillien Houde descent)
   - **Redwood Rail Trail** — 60.0 km · +38 m · 0.3% max · ends flat · Easy · ~150 min (forest rail-trail)
-  - **Mount Neverest** — 20.0 km · +1,218 m · 13.7% max · ends +13.4% climb · **Extreme** · ~122 min (the brutal alpine mountain)
+  - **Mount Neverest** — 20.0 km · +1,218 m · 13.7% max · ends +13.4% climb · **Extreme** · ~122 min (1.5 km flat `Base Camp Warm-up` then the brutal alpine mountain)
+  - **Mount Sometimesest** — 16.0 km · +485 m · 6.0% max · ends +4.6% climb · **Hard** · ~50 min (1.5 km flat `Meadow Warm-up` then a forgiving alpine tour sharing the `alpine` biome)
   - **The Flatlands of Bore** — 100.0 km · +0 m · 0.0% max · completely flat (0.0% grade everywhere) · Moderate · ~250 min (dead-flat open prairie, ERG-friendly; no street grid)
 - **Pre-ride trail picker (`screens/trail-picker.ts`, `styles/trail-picker.css`):**
   entering Free Ride from Home opens a full-viewport **"Choose a trail"** menu before the
@@ -963,9 +974,12 @@ stable internal biome id `city`.
   Royal Grind -3.0%, Sea to Sky flat valley run-in), mid-route hills with descents
   (Vancouver Prospect Point, Mount Royal), steep climbs (Aurora Ascent 8.1%, Sea to
   Sky 8.1%, Mount Royal Grind 8.1%) and summit finishes (London, Pinewood
-  Ultra, Aurora Long Night, Mount Neverest). Mount Neverest is the dedicated Extreme
-  mountain: 20 km, +1,218 m, 13.7% max, only 2–14% grades the whole way (never flat)
-  and a 13.4% summit wall finish. **The Flatlands of Bore** is the opposite
+  Ultra, Aurora Long Night, Mount Neverest, Mount Sometimesest). Mount Neverest is
+  the dedicated Extreme mountain: 20 km, +1,218 m, 13.7% max, opening with a flat
+  1.5 km Base Camp Warm-up before a smooth transition into 2–14% grades and a 13.4%
+  summit wall finish. **Mount Sometimesest** is its friendlier alpine counterpart:
+  16 km, +485 m, 6.0% max, 4.6% finishing climb and a flat 1.5 km Meadow Warm-up
+  before gentle rolling climbs on the same alpine biome. **The Flatlands of Bore** is the opposite
   extreme: 100 km with `climbM: 0` and no waves, so `elevationAt` / `gradePctAt`
   are exactly 0 everywhere, every section reports 0 gain and 0.0% max/min, the
   profile chart draws a calm flat line, the HUD reads `FLAT 0.0%`, and all six
@@ -988,7 +1002,9 @@ stable internal biome id `city`.
   pileated woodpecker, butterflies, drifting leaves/fireflies) and **Alpine** (jagged
   snow-capped peaks, glacial lake, cable car, weather hut, cairns, chevron switchback
   signs, snow poles, refuge hut, summit marker, mountain goat, golden eagle, carving
-  skier, snow hare, fluttering route flags).
+  skier, snow hare, fluttering route flags; plus sunny meadow wildflowers, wooden
+  picnic tables, cozy timber chalets and a friendly waving marmot for base camps
+  and gentler alpine tours).
 - **Pop-out HUD incline is now real:** the dashboard pushes the current trail grade and
   trail id over IPC (`setHudIncline(pct, trailId)` → `hud:incline`), so the HUD's Incline
   tile and Cade cam tilt show the actual route grade and selected trail biome; the old
@@ -1071,7 +1087,9 @@ stable internal biome id `city`.
   leaves); **Alpine** (jagged peaks, glacial lake, cable car, cairns, chevron
   switchback signs, refuge hut, snow poles, **•** mountain goat on a ledge, **•**
   golden eagle stretching its wings, **•** carving skier with snow spray, **•** snow
-  hare, **•** rippling route flags); **Flatlands** (dead-straight prairie horizon, big
+  hare, **•** rippling route flags, plus sunny snow-melt wildflower meadows, wooden
+  picnic tables, cozy timber chalets with flower boxes and a **•** friendly waving
+  marmot); **Flatlands** (dead-straight prairie horizon, big
   calm six-band sky, three world-indexed patchwork field bands with crop rows, far
   windbreak hedgerow, grain elevators + farmsteads, water tower, slow-turning wind
   turbines, birds; 17 roadside elements — fence post, telephone pole, hay bale, grain
@@ -1291,8 +1309,9 @@ narrower displays wrap cards into centred rows.
   (rebuilt for the 480×270 frame; enlarged terrain backdrop and taller sky, same
   rider/biome art). The experimental third-person chase camera was retired after
   iteration — it never matched the side-scroller's readability. Trail-picker previews
-  and the Home backdrop are rendered with the same side-view renderer, so thumbnails
-  match play. Pacing/scroll speed is distance-driven.
+  and the Home Trail Reel backdrop are rendered with the same side-view renderer, so
+  thumbnails and the title-screen attract reel match play across every trail.
+  Pacing/scroll speed is distance-driven.
   - **Pulled-back map camera:** foreground spacing/scroll use `VIEW_SCALE = 0.8`,
     Cade uses `RIDER_SCALE = 0.64`, and the road sits higher (`ROAD_Y = 188`) so the
     foreground/trail owns more of the frame and less is sky/backdrop. Roadside props are
@@ -1354,7 +1373,7 @@ use the full-frame Pixel Trail stage with the workout overlay described below.
 
 Implemented flow: Start opens the accessible **No-nonsense or game mode?** dialog
 (`workout-launch-dialog.ts`); choosing Game mode reveals a scrollable map picker with
-live previews of all 17 routes, remembers the last mode/map in localStorage-safe prefs,
+live previews of all 18 routes, remembers the last mode/map in localStorage-safe prefs,
 and routes the launch choice through `main.ts` → `RideScreen.setWorkoutLaunch`.
 `workout-game-view.ts` takes over the full-viewport game frame (hiding the classic
 panel/picker/metric cards/ERG pod) and renders the chosen map with the real
@@ -1431,7 +1450,7 @@ unchanged.
   XP pickups.
 - Pixel cyclist Cade with rotating wheels, crank arms/pedals, legs synced 1:1 to
   cadence, torso bob/sway, dust puffs, effort speed lines at high power.
-- **Ten biome themes, seventeen trails** (all maps can be looped endlessly; Neon Espresso
+- **Ten biome themes, eighteen trails** (all maps can be looped endlessly; Neon Espresso
   parked for a later neon pass):
 
 | Trail / biome | Distance · climb | Mood | Signature props & background |
@@ -1451,15 +1470,17 @@ unchanged.
 | **Montreal Canal Run** (`montreal`) | 18.0 km · +31 m | Flat canal city | Mount Royal cross, Oratory, Biosphère, clock tower, basilica spires, BAGEL shop, spiral-stair rowhouses; animated jazz saxophonist, pigeon flock, calèche, park squirrel, river ferry; flat 0.7% max |
 | **Mount Royal Grind** (`montreal`) | 12.0 km · +458 m | Short steep climb | Plateau → Peel Street Steps → Mount Royal Summit → Camillien Houde descent → Outremont finish |
 | **Redwood Rail Trail** (`forest`) | 60.0 km · +38 m | Giant redwood forest | World-indexed redwoods/cedars with connected crowns, sun shafts, ferns, trestles, ranger hut, fireflies; animated deer/stag, spotted owl, Douglas squirrel, pileated woodpecker, butterflies, drifting leaves; nearly flat 0.3% max |
-| **Mount Neverest** (`alpine`) | 20.0 km · +1,218 m | Brutal alpine mountain (Extreme) | Jagged snow peaks, glacial lake, cable car, chevron switchback signs, cairns, refuge hut; animated mountain goat, golden eagle, carving skier, snow hare, route flags; 2–14% grade, 13.7% max |
+| **Mount Neverest** (`alpine`) | 20.0 km · +1,218 m | Brutal alpine mountain (Extreme) | 1.5 km flat Base Camp Warm-up → smooth transition → 2–14% grade, 13.7% max; jagged snow peaks, glacial lake, cable car, chevron switchback signs, cairns, refuge hut; animated mountain goat, golden eagle, carving skier, snow hare, route flags, plus sunny wildflower meadows, picnic tables, cozy chalets and a friendly waving marmot |
+| **Mount Sometimesest** (`alpine`) | 16.0 km · +485 m | Forgiving sunny alpine tour (Hard) | 1.5 km flat Meadow Warm-up → Wildflower Meadows → Marmot Ridge → Lake Overlook → Sunny Summit; same alpine peaks/glacier/cable-car vibe with gentler rolling 0–6% grades (6.0% max, +4.6% finish), sunny wildflower patches, picnic tables, cozy timber chalets, friendly marmot |
 | **The Flatlands of Bore** (`flatlands`) | 100.0 km · +0 m | Dead-flat open prairie (steady ERG) | Huge calm sky + straight horizon, patchwork wheat fields, grain elevators/farmsteads, water tower, slow wind turbines, windbreak hedgerow, birds; fence posts, telephone poles, hay bales, grain silos, farm windmills, farmhouses, red barns, scarecrows, grazing cows, wheat tufts, tumbleweeds, old trucks; animated tractors, nodding pumpjacks, crop-duster with shadow + spray, farm dogs, fluttering laundry lines; 0.0% grade everywhere, no street grid |
 
 **Trail progression, elevation & rewards**
 
 - **Finite trails + endless loops:** each route is a fixed distance from `trails.json`
   (6–100 km, including flat 18/25/60/100 km cruisers, the completely flat 100 km
-  prairie century, steep 8.1–13.7% climbs, and the
-  Extreme Mount Neverest) with its own elevation profile, finish character (climb,
+  prairie century, steep 8.1–13.7% climbs, and the alpine pair —
+  Extreme Mount Neverest and gentler Mount Sometimesest, both with flat 1.5 km
+  warm-ups) with its own elevation profile, finish character (climb,
   descent or flat) and named zones. Finish shows the TRAIL COMPLETE summary, or enable
   `LOOP` / choose `Loop forever` to ride any map lap after lap with cumulative rewards.
 - **1 km postcards** — every 1,000 m (and the finish line, since distances are whole km)
@@ -1901,6 +1922,7 @@ sync_state (entity, last_pulled_at / cursor)
 | Date | Decision | Status / notes |
 |---|---|---|
 | 2026-12-27 | **Linux/Windows custom Electron window controls:** `MainWindow` is frameless on non-macOS and the renderer mounts a sticky draggable titlebar with Minimize / Maximize-or-Restore / Close wired through `window:minimize`, `window:toggle-maximize`, `window:close`, `window:get-state` and `window:state-changed`; maximize/fullscreen state syncs the icon/label and hides the bar in fullscreen. macOS keeps its native traffic lights and plain browser dev stays unchanged | Implemented (`clients/desktop/electron/{window-contract,window,main-window,main,preload,hud-contract}.ts`, `clients/renderer/src/app/window-chrome.ts`, `styles/window-titlebar.css`, `main.ts`, tests, docs) |
+| 2026-12-27 | **Linux/Wayland external-monitor restore freeze fix:** reproduced on mixed-DPI dual-display Wayland (primary 1.6667× panel + 1× external monitor): restoring a maximized frameless window on the external display left the renderer sized at the maximized window minus CSD insets (e.g. 1888×1038 instead of 1280×800) and stalled rAF/input until maximized again; `main.ts` appends Chromium `WaylandFractionalScaleV1` to `disable-features` on `linux` only through pure `window-platform.ts` (existing switches preserved, macOS/Windows untouched). macOS keeps its native frame; Electron 45/Chromium 156's separate upstream external-display drag/zoom regression (`electron/electron#55518`, absent in Electron 44/Chromium 152) is documented as external to app code | Implemented (`clients/desktop/electron/{main,window-platform}.ts`, `clients/renderer/tests/app/window-platform.test.ts`, docs); verified with real-pointer maximize/restore cycles on both Linux displays; macOS hardware/runtime not verified |
 | 2026-12-27 | **Post-ride Strava upload prompt (Step 9):** when signed in with an active Strava connection, saving a ride (natural workout/Free Ride finish or End & Save) opens an app-level **Upload ride to Strava?** dialog above completion overlays with Skip/Upload, once per saved activity UUID (Loop forever re-save does not re-prompt); discard/exit-without-saving and disconnected/unconfigured/signed-out states never prompt or fake uploads. Upload calls main-process `strava-upload` after cloud sync; tokens/secrets live only in server-side Edge Function scaffold (`strava-connect/upload/disconnect/worker`), Account manages Connect/Reconnect/Disconnect/Retry, History shows per-ride uploaded/queued/failed status; local SQLite v6 `external_uploads` drives retry/backoff/status and idempotency; no cloud migration needed; real Strava network/live Edge runtime not verified | Implemented (`clients/desktop/electron/{strava-contract,strava-config,strava-client,strava-service,strava-runtime,local-store,main,preload,hud-contract}.ts`, `supabase/functions/{_shared/*,strava-*}/`, `clients/renderer/src/app/strava-bridge.ts`, `screens/ride/strava-upload-prompt.ts`, `screens/{ride,main}.ts`, `screens/bike-locker/{strava-model,account-view,history-view}.ts`, `styles/bike-locker.css`, tests, docs/README) |
 | 2026-12-18 | Document created to track user workout experience design | Living doc |
 | 2026-12-18 | Recommend local-first SQLite now → API + PostgreSQL for accounts/sync | Proposed |
@@ -1943,7 +1965,7 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-25 | **The Flatlands of Bore**: 17th trail and 10th active biome `flatlands` — a 100 km, 0 m-climb, 0.0%-grade-everywhere prairie route (Moderate, ~250 min, no street grid) for calm steady ERG mileage. Flat profile (`climbM: 0`, empty `waves`) parses to exact zero elevation/grade/gain with six flat zones (Bore Flats → The Longest Straight) and neutral `ZONE AHEAD` signs; new biome folder with 12 rural elements, patchwork-field/windbreak/grain-elevator/water-tower/wind-turbine backdrop, 4 verge variants, `propSpacing: 220` and `PROP_SCALE_BY_BIOME` 1.45 | Implemented (`trails.json`, `biomes/flatlands/`, `biomes/index.ts`, `types.ts`, `scene-planner.ts`, tests, docs) |
 | 2026-12-25 | **London retheme + animated worlds**: the `city` biome is now **London** (`London Trail` 8 km, **London** 20 km, stable ids `city-trail`/`city-grand-tour`, internal biome id `city`) with Thames/Westminster/Hyde Park/Buckingham zones, London street grids and a `london-sign` gateway; backdrop rethemed to St Paul's, rotating London Eye, ticking Big Ben, Tower Bridge, embankment double-deckers + black cabs; London adds double-decker bus, black cab, Underground roundel, red K6 phone box, King's Guard, pigeons, Thames swan + sailing barge, bus-stop flag, street musician; every active biome gains 4–6 non-building/living elements (animals, boats, vehicles, skiers, farm machinery, weather) with ≥1 time-animated each and flatlands turbines/cow/tumbleweed now animate. New `ElementAnim` context + `anim?` 5th draw arg + `drawFar(t, reducedMotion)` args threaded through `renderer.ts`/`kit.ts`, deterministic and frozen to the rest pose under reduced motion and static previews; docs + tests updated | Implemented (`types.ts`, `biomes/kit.ts`, `renderer.ts`, all active `biomes/*/elements.ts` + `city-trail/backdrop.ts`, `trails.json`, `trail-template.ts`, tests, docs, README) |
 | 2026-12-25 | **Universal workout creator (protocol v2)**: mixed ERG power (W start→end) and SIM gradient (% start→end, centi-percent ±20%) workout steps with backend ERG↔SIM switching on step boundaries; data-entry table + drag-and-drop workout map (block reorder, gap drops, template palette) over one draft; dual-lane ERG/SIM profile charts and ride/HUD target labels; fixed WebSocket frame-length mask bug (`0x3F`→`0x7F`) | Implemented (`screens/workouts.ts`, `screens/workouts/workout-draft.ts`, `components/power-profile.ts`, `screens/ride/workout-ride-view.ts`, `screens/hud.ts`, `packages/core/src/*`, `protocol/spec.json`, generated protocol, `server/src/{workout,workout_store,session,ws_server,ble_worker}.cpp`, tests, `docs/protocol.md`) |
-| 2026-12-25 | **Game-mode workouts**: Start now asks No-nonsense mode (classic panel) vs Game mode on a map of your choosing (all 17 routes with live previews, remembered choice); full-frame in-world workout view (`workout-game-view.ts`) overlays workout name/step/countdown, ERG/SIM target+ramp guidance, mixed profile/progress, next interval, Pause/Stop and live metrics while the map loops and the backend runner owns trainer targets | Implemented (`app/workout-launch.ts`, `screens/ride/workout-launch-dialog.ts`, `screens/ride/workout-game-view.ts`, `styles/workout-game.css`, `screens/ride.ts`, `screens/ride/hud-launcher.ts`, `main.ts`, tests) |
+| 2026-12-25 | **Game-mode workouts**: Start now asks No-nonsense mode (classic panel) vs Game mode on a map of your choosing (all offered routes with live previews, remembered choice); full-frame in-world workout view (`workout-game-view.ts`) overlays workout name/step/countdown, ERG/SIM target+ramp guidance, mixed profile/progress, next interval, Pause/Stop and live metrics while the map loops and the backend runner owns trainer targets | Implemented (`app/workout-launch.ts`, `screens/ride/workout-launch-dialog.ts`, `screens/ride/workout-game-view.ts`, `styles/workout-game.css`, `screens/ride.ts`, `screens/ride/hud-launcher.ts`, `main.ts`, tests) |
 | 2026-12-25 | **Pop-out HUD pause, target/next prominence, customization**: pause/resume button in the HUD drives `setWorkoutPaused` (live state, offline/pending disabled, trainer auto-pause waits); current Target upgraded to a hero card (ERG/SIM badge, large value, ramp range, guidance/delta/cadence) and Next Set to a distinct larger card; Settings → Ride adds HUD size (Compact/Standard/Large) plus Cade cam / Next set / Live metrics toggles persisted in preferences and live-synced via `hud:preferences` with root size/visibility classes and wider Electron height clamps | Implemented (`app/hud-controls.ts`, `app/preferences.ts`, `screens/hud.ts`, `hud-main.ts`, `styles/hud.css`, `screens/settings.ts`, `styles/settings.css`, `hud-window.ts`, tests, docs, README) |
 | 2026-12-25 | **Pop-out HUD gradient map + biome-matched Cade cam**: HUD gains a **Gradient map** panel (active workout: mixed ERG power + SIM grade-ramp interval profile with current-step highlight and live step marker; Free Ride: trail elevation profile with live rider marker driven by HUD-cadence `hud:ride-state` updates; hidden when idle/finished/unavailable) and the `hudGradientMap` preference toggle (default on, `hide-gradient-map` + height reflow) in Settings → Ride; Cade live cam gains distinct 192×88 pixel backdrops for all biomes (Brew headland/lighthouse/sea, London Eye/Big Ben/Tower Bridge skyline, pine ridges, aurora curtains + snow peaks, Toronto CN Tower/Rogers Centre lakefront, Vancouver sails/Lions Gate, Mount Royal cross/Oratory/rowhouses, redwood forest, alpine snow peaks, flatlands silos/turbines, parked neon), time-frozen under reduced motion. Biome context wiring: game-mode workouts push chosen map + live grade via `setHudIncline` (cleared on hide), standard workouts use last chosen workout map or deterministic non-Brew trail (`app/hud-biome.ts`), Free Ride unchanged; `drawElevationProfile` gained logical-size options, `drawPowerProfile` gained compact label-free/observe-resize options | Implemented (`app/hud-gradient.ts`, `app/hud-biome.ts`, `screens/hud.ts`, `game/pixel-trail/hud-scene.ts`, `game/pixel-trail/trail-profile.ts`, `components/power-profile.ts`, `styles/hud.css`, `screens/settings.ts`, `screens/ride.ts`, `screens/ride/workout-game-view.ts`, `game/pixel-trail/pixel-trail.ts`, `app/preferences.ts`, tests, docs, README) |
 | 2026-12-25 | **World-anchored sliding terrain + locked signs**: replaced the live-pivot straight road line with a cached elevation-profile terrain curve sampled across the viewport, so hills/inclines slide through the world with scroll instead of the whole scene tilting/snapping to current grade; Cade leans to the local visible road tangent; props/beans/road marks/verges/landmarks/zone boards/street signs/gates are anchored to the terrain curve under their own x (lowest-footprint grounding for wide props; static scenery no longer bobs while intentional biome animations keep running); zone-sign board/posts/glyph + text lines share one fractional `translate(sign.x, sign.baseY)` anchor frame so sign art and writing are locked on inclines/descents (landmark/street signs audited/covered by tests) | Implemented (`scene-planner.ts`, `renderer.ts`, `renderer.test.ts`, planner/dynamic tests; docs/README updated) |
@@ -1975,4 +1997,6 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-26 | **Bike Locker shell + local History / Progress + Rider (Step 3)**: Home's third card opens `#screen-bike-locker` with registry-driven **History** (default) and **Rider** tabs only (no dead Gear/Appearance/Account placeholders); History pages `activities.list` (200/page, max 1,000) with optional `stats()`, uses local calendar-day 7-day / 30-day windows (default All time) shared by the five summary tiles and a dependency-free SVG distance chart (7/30 daily bars, All time 12 seven-day bars ending today), lists rides newest first 50 at a time with expandable complete stats + provenance and `—` for missing metrics, and refreshes on entry, manual Refresh and throttled window focus; Rider saves a validated draft (name, units, weight, FTP) through the existing preferences store; Home remains a 3-column grid with Free Ride / Workouts / Bike Locker in row 1 and Settings in row 2 column 1, ready for a fifth Friends card | Implemented (`screens/bike-locker*`, `styles/bike-locker.css`, `screens/home.ts`, `styles/home.css`, `app/router.ts`, `main.ts`, tests, docs/README) |
 | 2026-12-27 | **Bike Locker Gear + cloud gear sync (Step 6)**: Gear tab (History/Rider/Gear/Account) adds bikes/shoes/trainers/other with add/edit validation, color swatches/hex, default/retired coupling, Set default, Retire/Reactivate, inline-confirm Delete (retry stays open on failure), unit-aware derived mileage + ride counts, sync strip + Sync now; main-process SQLite migration v3 + `GearService`/`window.caferide.gear` owner-scoped CRUD; new rides inherit the scoped default gear, explicit foreign/unknown gear ids dropped, History details show gear names; cloud sync uploads gear before rides (always non-default upsert + `set_default_gear` RPC), downloads/merges/deletes gear before rides, backfills first-upload ride gear links, pushes mileage snapshots, claims guest gear/rides on sign-in, retries via `sync_queue` with gear counts in `SyncStatus`; ownership checked locally and by RLS/trigger; 938 renderer tests + 79-check local-Supabase Electron E2E; appearance/rider-profile sync still pending | Implemented (`clients/desktop/electron/{activity-contract,activity-service,gear-contract,gear-service,gear-runtime,local-store,sync-*,main,preload,hud-contract}.ts`, `clients/renderer/src/app/gear-bridge.ts`, `screens/bike-locker/{sections,gear-model,gear-view,history-model,history-view,sync-model,account-view}.ts`, `styles/bike-locker.css`, tests, docs/README) |
 | 2026-12-27 | **Bike Locker profile + appearance sync and in-game colours (Step 7)**: Rider adds default visibility, leaderboard opt-out, read-only handle and profile sync strip; new Appearance tab edits versioned rider/bike colour JSON with palette/hex validation, live preview, Reset/Discard/Save and sync strip; main-process SQLite migration v4 `rider_profiles` + `ProfileService`/`window.caferide.profile` + `app/profile-client` mirrors existing preferences and hydrates Settings/Home/HUD/History/game live; cloud sync runs profile upload/download first (owner RLS UPDATE/own-row SELECT, dirty-local-wins, newer-cloud LWW, guest-edit claim, retry/backoff + profile status counts, auth projection kept aligned); `drawCadeRider`/`drawScene`/`drawHudCadeScene` apply jersey/helmet/shorts/frame/accent/wheels deterministically in Free Ride, game mode, HUD and previews while preserving biome art/reduced motion; 993 renderer tests + local-Supabase Electron E2E (guest claim/upload, cross-device hydration/LWW, sign-out isolation, user-C RLS, 390px/reduced-motion, console clean) | Implemented (`clients/desktop/electron/{appearance-contract,profile-contract,profile-service,profile-runtime,auth-service,local-store,sync-*,main,preload,hud-contract}.ts`, `clients/renderer/src/app/{preferences,profile-bridge,profile-client}.ts`, `screens/bike-locker/{sections,appearance-model,appearance-preview,appearance-view,profile-sync-strip,rider-model,rider-view,account-view,sync-model}.ts`, `game/pixel-trail/{renderer,hud-scene,pixel-trail,trail-preview}.ts`, `screens/{hud,bike-locker}.ts`, `screens/ride/workout-game-view.ts`, `styles/bike-locker.css`, tests, docs/README) |
-| 2026-12-27 | **Friends + leaderboards/privacy (Step 8)**: new top-level **Friends** screen (Home fifth card, row 2 column 2) with Friends / Leaderboards / Privacy tabs; main-process social service/client/runtime over reviewed RPCs with fixed error messages and account-scoped SQLite cache migration v5 (friends/requests/blocks/leaderboard + meta, stale-while-revalidate); requests by handle (trimmed/case-insensitive validation), accept/decline/cancel, remove, two-step block/unblock; friends-only unit-aware leaderboards for distance/time/elevation/TSS/rides × weekly/monthly/all-time with server-enforced opt-out/visibility/private-ride filtering and immediate cache invalidation on friend/profile changes; Privacy panel edits default visibility + leaderboard opt-out through preferences/profile sync (+ sync pass, live Account/Rider/header), blocked list Unblock; additive migration 0004 (`list_friends` +`friendship_id`, `list_blocked_users`), signed-out/unavailable messaging and DOM/cache isolation on sign-out; 1,043 renderer tests + 276 RLS assertions + 54-check local-Supabase Electron E2E across three accounts; Strava deferred to Step 9 | Implemented (`clients/desktop/electron/{social-contract,social-service,social-client,social-runtime,local-store,sync-service,sync-runtime,main,preload,hud-contract}.ts`, `supabase/migrations/0004_social_blocks.sql`, `supabase/tests/rls_test.sql`, `clients/renderer/src/app/social-bridge.ts`, `screens/friends.ts`, `screens/friends/{sections,model,friends-list-view,leaderboard-view,privacy-view}.ts`, `screens/{home,bike-locker/account-view}.ts`, `app/router.ts`, `main.ts`, `styles/{home,friends}.css`, tests, docs/README) |
+| 2026-12-27 | **Home cosmetic refresh + Trail Reel attract backdrop:** Home backdrop replaced by a deterministic looping demo reel of Cade riding fast across all 18 trails / 10 biomes via shared `drawScene` (biome round-robin clip order, 6.4 s clips, 1.1 s crossfades, rider appearance, window/visibility pause, one frozen frame under `prefers-reduced-motion`), framed slightly zoomed so Cade rides in the clear left lane beside the menu with no bottom caption; title is a hand-built pixel-art `CafeRide` wordmark SVG (cream/amber extruded pixel paths, semantic hidden heading text, no remote/system display font), surrounding kicker/tagline/card titles use the local pixel-mono stack, standalone Cade cup logo has no tile/border/glow, and Settings + Friends are centered as the second row of a six-track grid at the same card width with the single-column ≤760px stack preserved | Implemented (`screens/{home-backdrop,home-wordmark,home}.ts`, `styles/home.css`, `tests/app/home-screen.test.ts`, `tests/app/{bike-locker-screen,friends-wiring}.test.ts`, docs/README) |
+| 2026-12-27 | **Mount Neverest flat warm-up + Mount Sometimesest alpine route (18th trail):** `trails.json` profiles support optional `flatStartM`/`transitionM` warm-up plateaus (exact 0 m / 0.0% grade for the opening kilometres, smoothstep transition into the authored climb); Mount Neverest (20 km, +1,218 m, 13.7% max, Extreme) adds a 1.5 km `Base Camp Warm-up` and 2 km transition while keeping its summit max grade, climb and finish; new **Mount Sometimesest** (`mount-sometimesest`, 16 km, +485 m, 6.0% max, +4.6% finish, Hard, ~50 min, `alpine` biome, 1.5 km `Meadow Warm-up` then Wildflower Meadows → Marmot Ridge → Lake Overlook → Sunny Summit) is offered in the trail picker, Home Trail Reel and game-mode map picker; alpine catalog gains sunny wildflower meadows, wooden picnic tables, cozy timber chalets and an animated friendly marmot (static props stay static, marmot freezes under reduced motion); tests/README/docs updated | Implemented (`trails.json`, `trails.ts`, `biomes/alpine/elements.ts`, tests, docs, README) |
+| 2026-12-27 | **Friends + leaderboards/privacy (Step 8)**: new top-level **Friends** screen (Home fifth card, now centered beside Settings on row 2) with Friends / Leaderboards / Privacy tabs; main-process social service/client/runtime over reviewed RPCs with fixed error messages and account-scoped SQLite cache migration v5 (friends/requests/blocks/leaderboard + meta, stale-while-revalidate); requests by handle (trimmed/case-insensitive validation), accept/decline/cancel, remove, two-step block/unblock; friends-only unit-aware leaderboards for distance/time/elevation/TSS/rides × weekly/monthly/all-time with server-enforced opt-out/visibility/private-ride filtering and immediate cache invalidation on friend/profile changes; Privacy panel edits default visibility + leaderboard opt-out through preferences/profile sync (+ sync pass, live Account/Rider/header), blocked list Unblock; additive migration 0004 (`list_friends` +`friendship_id`, `list_blocked_users`), signed-out/unavailable messaging and DOM/cache isolation on sign-out; 1,043 renderer tests + 276 RLS assertions + 54-check local-Supabase Electron E2E across three accounts; Strava deferred to Step 9 | Implemented (`clients/desktop/electron/{social-contract,social-service,social-client,social-runtime,local-store,sync-service,sync-runtime,main,preload,hud-contract}.ts`, `supabase/migrations/0004_social_blocks.sql`, `supabase/tests/rls_test.sql`, `clients/renderer/src/app/social-bridge.ts`, `screens/friends.ts`, `screens/friends/{sections,model,friends-list-view,leaderboard-view,privacy-view}.ts`, `screens/{home,bike-locker/account-view}.ts`, `app/router.ts`, `main.ts`, `styles/{home,friends}.css`, tests, docs/README) |

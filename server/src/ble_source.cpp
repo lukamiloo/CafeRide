@@ -80,7 +80,11 @@ public:
 
     void stop() override { worker_.stop(); }
 
-    bool is_connected() const override { return trainer_connected_.load(); }
+    bool is_connected() const override {
+        // The dedicated cadence slot is an independent companion source: a
+        // cadence sample must still publish when the trainer link is absent.
+        return trainer_connected_.load() || cadence_sensor_connected_.load();
+    }
 
     // ---- TrainerControl ---------------------------------------------------
     bool has_control() const override { return ctrl_.has_control(); }

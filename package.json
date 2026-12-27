@@ -2,7 +2,7 @@
   "name": "caferide",
   "version": "0.1.0",
   "private": true,
-  "license": "GPL-3.0-only",
+  "license": "UNLICENSED",
   "description": "CafeRide — cycling trainer dashboard (C++ server + TS clients)",
   "workspaces": [
     "packages/*",

@@ -6,14 +6,15 @@ CafeRide is an indoor-cycling desktop app that turns your trainer into a pixel-a
 adventure. A C++ server talks to your smart trainer and heart-rate strap over
 Bluetooth and streams live telemetry to the desktop app, where structured workouts,
 real-time metrics and a pop-out HUD meet **Free Ride: Pixel Trail** — an
-elevation-aware, side-scrolling ride across real grades, real landmarks and 17
+elevation-aware, side-scrolling ride across real grades, real landmarks and 18
 handcrafted routes.
 
 ## Highlights
 
-- **Free Ride: Pixel Trail** — 17 routes across 10 biome themes, from flat lakefront
+- **Free Ride: Pixel Trail** — 18 routes across 10 biome themes, from flat lakefront
   cruisers and the dead-flat prairie of **The Flatlands of Bore** to rolling
-  forests and the Extreme **Mount Neverest**.
+  forests and the alpine pair: forgiving **Mount Sometimesest** and the Extreme
+  **Mount Neverest**, both opening with a flat 1.5 km warm-up.
 - **Real places, pixel-perfect** — ride past London's Big Ben, St Paul's and the
   turning London Eye, Toronto's CN Tower and TTC streetcar, Vancouver's Lions Gate
   Bridge and Stanley Park, Montreal's Mount Royal and Old Port, through towering
@@ -109,16 +110,29 @@ Trails are data-driven: [`clients/renderer/src/game/pixel-trail/trails.json`](cl
 defines each route's distance, elevation profile, named zones, street grid and
 difficulty.
 
-## License
+## Copyright
 
-Copyright (C) 2026 Luka Milosevic.
-
-See [`LICENSE`](LICENSE) for license details.
+Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ## Latest updates
 
 ### 2026-12-27
 
+- **New alpine routes + flat warm-ups** — **Mount Sometimesest** joins the catalog
+  as an 18th route: a friendlier 16 km alpine tour (+485 m, 6.0% max) with sunny
+  wildflower meadows, picnic tables, cozy timber chalets and a friendly waving
+  marmot. **Mount Neverest** now opens with the same flat 1.5 km base-camp warm-up
+  before its 13.7% summit walls, so riders can spin up their legs on both alpine
+  routes before the climbs kick in.
+- **A Home screen worth staring at** — Cade now takes over the Home backdrop in a
+  looping **Trail Reel** that sprints across every trail and biome CafeRide offers,
+  crossfading between routes in your own rider colours. The title screen gets a sharper
+  arcade café look — a hand-built pixel-art **CafeRide** wordmark, pixel-mono kicker,
+  tagline and menu titles, a clean standalone Cade cup logo, numbered menu tiles — and
+  the bottom row (**Settings** and **Friends**) is centered under **Free Ride**,
+  **Workouts** and **Bike Locker**, stacking cleanly on narrow windows. Motion pauses
+  whenever Home or the window is hidden and freezes on a single frame with reduced
+  motion enabled.
 - **Strava upload** — connect your own Strava account in **Bike Locker → Account** and
   choose **Upload to Strava** or **Skip** after each saved ride (natural workout or
   Free Ride finish, or **End & Save**). You're only prompted when signed in with an
@@ -269,7 +283,7 @@ See [`LICENSE`](LICENSE) for license details.
   profile. Mix **ERG watts** and **SIM gradient** intervals (with ramps) in one workout,
   and the trainer switches between ERG and gradient simulation automatically.
 - **Workouts in the world** — every Start now asks **No-nonsense mode** (classic workout
-  panel) or **Game mode**: choose any of the 17 maps and ride your workout inside it
+  panel) or **Game mode**: choose any offered map and ride your workout inside it
   with the interval map, countdown, ERG/SIM target guidance, pause/stop and live metrics
   overlaid on the game.
 - **A wider, shorter pop-out HUD** — the floating HUD is now a wide, low cockpit strip

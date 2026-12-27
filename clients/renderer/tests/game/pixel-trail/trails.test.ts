@@ -55,6 +55,7 @@ describe("trail catalog shape", () => {
       "mount-royal-grind",
       "redwood-rail-trail",
       "mount-neverest",
+      "mount-sometimesest",
       "flatlands-of-bore",
     ]);
     expect(new Set(TRAILS.map((t) => t.id)).size).toBe(TRAILS.length);
@@ -435,8 +436,22 @@ describe("trail catalog variety", () => {
     expect(neverest.biome.id).toBe("alpine");
     expect(neverest.maxGradePct).toBeGreaterThanOrEqual(12);
     expect(neverest.elevationGainM).toBeGreaterThan(1000);
-    expect(neverest.gradePctAt(0)).toBeGreaterThan(5);
+    expect(neverest.gradePctAt(0)).toBe(0);
     expect(endGrade(neverest)).toBeGreaterThan(10);
+
+    const sometimesest = byId("mount-sometimesest");
+    expect(sometimesest.name).toBe("Mount Sometimesest");
+    expect(sometimesest.difficulty).toBe("Hard");
+    expect(sometimesest.biome).toBe(neverest.biome);
+    expect(sometimesest.biome.id).toBe("alpine");
+    expect(sometimesest.distanceM).toBe(16_000);
+    expect(sometimesest.estimatedMin).toBe(50);
+    expect(sometimesest.elevationGainM).toBeGreaterThan(300);
+    expect(sometimesest.elevationGainM).toBeLessThan(neverest.elevationGainM / 2);
+    expect(sometimesest.maxGradePct).toBeLessThanOrEqual(7);
+    expect(sometimesest.maxGradePct).toBeGreaterThanOrEqual(5);
+    expect(sometimesest.maxGradePct).toBeLessThan(neverest.maxGradePct);
+    expect(endGrade(sometimesest)).toBeGreaterThan(2.5);
 
     // Two 100 km routes: the rolling lakeshore century and the dead-flat prairie.
     const centuries = TRAILS.filter((t) => t.distanceM === 100_000);
@@ -467,7 +482,7 @@ describe("trail catalog variety", () => {
     expect(endsClimbing.length).toBeGreaterThanOrEqual(4);
     expect(endsFlat.length).toBeGreaterThanOrEqual(4);
     // Climb-to-summit classics finish uphill.
-    for (const id of ["aurora-ascent", "city-grand-tour", "pinewood-ultra", "aurora-long-night", "mount-neverest"]) {
+    for (const id of ["aurora-ascent", "city-grand-tour", "pinewood-ultra", "aurora-long-night", "mount-neverest", "mount-sometimesest"]) {
       expect(endGrade(byId(id))).toBeGreaterThanOrEqual(2.5);
     }
     // Downhill run-outs (harbour/lighthouse, seawall, Mount Royal descent) exist.
@@ -481,6 +496,63 @@ describe("trail catalog variety", () => {
     }
     // All routes keep their finish at or above trailhead elevation.
     for (const t of TRAILS) expect(t.elevationAt(t.distanceM)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("gives both alpine routes a 1.5 km flat warm-up and smooth transition into climbs", () => {
+    const neverest = byId("mount-neverest");
+    const sometimesest = byId("mount-sometimesest");
+    expect(neverest.biome).toBe(sometimesest.biome);
+    expect(neverest.sections.map((s) => s.name)).toEqual([
+      "Base Camp Warm-up",
+      "The Ramparts",
+      "Hairpin Hell",
+      "Thin Air Ridge",
+      "Summit Wall",
+    ]);
+    expect(sometimesest.sections.map((s) => s.name)).toEqual([
+      "Meadow Warm-up",
+      "Wildflower Meadows",
+      "Marmot Ridge",
+      "Lake Overlook",
+      "Sunny Summit",
+    ]);
+    for (const trail of [neverest, sometimesest]) {
+      const warmup = trail.sections[0];
+      expect(warmup.startM).toBe(0);
+      expect(warmup.endM).toBe(1500);
+      expect(warmup.gainM).toBe(0);
+      expect(warmup.maxGradePct).toBe(0);
+      expect(warmup.minGradePct).toBe(0);
+      // Exact 0 m elevation and 0.0% grade across the whole warm-up.
+      for (const m of [0, 1, 100, 500, 1000, 1499.9, 1500]) {
+        expect(trail.elevationAt(m)).toBe(0);
+        expect(trail.gradePctAt(m)).toBe(0);
+      }
+      // Grade rises smoothly out of the flat rather than snapping on.
+      const startRamp = trail.gradePctAt(1550);
+      expect(startRamp).toBeGreaterThan(0);
+      expect(startRamp).toBeLessThan(1);
+      expect(trail.gradePctAt(1600)).toBeGreaterThan(startRamp);
+      // The route still has real climbs later.
+      expect(trail.maxGradePct).toBeGreaterThan(startRamp);
+    }
+    // Mount Neverest keeps its brutal identity after the warm-up.
+    expect(neverest.distanceM).toBe(20_000);
+    expect(neverest.estimatedMin).toBe(122);
+    expect(neverest.elevationGainM).toBe(1218);
+    expect(neverest.maxGradePct).toBe(13.7);
+    expect(neverest.gradePctAt(2500)).toBeGreaterThan(10);
+    expect(neverest.gradePctAt(19_500)).toBeGreaterThan(10);
+    // Mount Sometimesest is a gentler alpine tour with the same biome art.
+    expect(sometimesest.elevationGainM).toBeLessThan(neverest.elevationGainM);
+    expect(sometimesest.maxGradePct).toBeLessThan(neverest.maxGradePct);
+    expect(sometimesest.maxGradePct).toBeLessThanOrEqual(6);
+    // Both alpine routes share the alpine welcome catalog additions.
+    const alpineIds = neverest.biome.elements.map((el) => el.id);
+    for (const id of ["wildflower_meadow", "picnic_table", "cozy_chalet", "marmot_friend"]) {
+      expect(alpineIds).toContain(id);
+      expect(sometimesest.biome.elements.map((el) => el.id)).toContain(id);
+    }
   });
 
   it("covers forest, alpine, Toronto, Vancouver, Montreal and the Flatlands with landmarks and street grids", () => {

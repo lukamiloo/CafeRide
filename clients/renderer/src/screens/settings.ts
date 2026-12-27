@@ -32,7 +32,7 @@ const SENSOR_KINDS: { kind: number; title: string; hint: string }[] = [
   {
     kind: DEVICE_KIND_TRAINER,
     title: "Trainer / power",
-    hint: "Power, speed and ERG control",
+    hint: "Power, speed, ERG control and built-in cadence",
   },
   {
     kind: DEVICE_KIND_HR,
@@ -42,7 +42,7 @@ const SENSOR_KINDS: { kind: number; title: string; hint: string }[] = [
   {
     kind: DEVICE_KIND_CADENCE,
     title: "Cadence",
-    hint: "Overrides trainer cadence while connected",
+    hint: "Optional — trainer cadence is used automatically while none is connected",
   },
 ];
 

@@ -168,10 +168,13 @@ describe("Home entry + five-card grid", () => {
     expect(homeTs).not.toContain("home-card--wide");
   });
 
-  it("keeps a 3-column grid where Settings sits in column 1 and Friends fills column 2", () => {
+  it("keeps the 3-column top row and centers Settings + Friends at the same card width", () => {
     const cards = ruleBody(homeCss, ".home-cards {");
-    expect(cards).toMatch(/grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
-    expect(homeCss).not.toMatch(/grid-column:\s*(span|1\s*\/)/);
+    expect(cards).toMatch(/grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
+    const card = ruleBody(homeCss, ".home-card {");
+    expect(card).toMatch(/grid-column:\s*span 2;/);
+    expect(homeCss).toMatch(/\.home-card:nth-child\(4\) \{ grid-column: 2 \/ span 2; \}/);
+    expect(homeCss).toMatch(/\.home-card:nth-child\(5\) \{ grid-column: 4 \/ span 2; \}/);
     expect(homeCss).not.toMatch(/home-card--wide/);
     // Five distinct card tints so Settings keeps blue and Friends is lavender.
     expect(homeCss).toContain(".home-card:nth-child(1) { --card-tint: var(--amber); }");
@@ -179,9 +182,12 @@ describe("Home entry + five-card grid", () => {
     expect(homeCss).toContain(".home-card:nth-child(3) { --card-tint: var(--danger); }");
     expect(homeCss).toContain(".home-card:nth-child(4) { --card-tint: #8fb6ff; }");
     expect(homeCss).toContain(".home-card:nth-child(5) { --card-tint: #c4a3ff; }");
-    // Existing mobile stacking still collapses to a single column.
+    // Existing mobile stacking still collapses to a single column with auto placement.
     const mobile = atRuleBody(homeCss, "@media (max-width: 760px)");
     expect(mobile).toContain(".home-cards { grid-template-columns: 1fr;");
+    expect(mobile).toContain(
+      ".home-card, .home-card:nth-child(4), .home-card:nth-child(5) { grid-column: auto; }",
+    );
   });
 });
 

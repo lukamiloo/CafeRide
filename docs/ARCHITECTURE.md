@@ -158,8 +158,8 @@ CafeRide/
 ### 3.2 Bike Locker / History UI (2026-12-26 → Gear 2026-12-27)
 
 - **Shell:** `screens/bike-locker.ts` is registered in `main.ts` as the `bike-locker`
-  route (Home card, third in row 1; Settings starts row 2 column 1 with the Friends
-  card beside it in column 2). Sections come from `LOCKER_SECTIONS`
+  route (Home card, third in row 1; Settings and Friends are centered together on row 2
+  at the same card width). Sections come from `LOCKER_SECTIONS`
   (`screens/bike-locker/sections.ts`) — **History** (default), **Rider**, **Gear**,
   **Appearance** and **Account** are registry entries (no dead tabs). The header pill
   reflects auth state; selection is preserved across visits.
@@ -283,12 +283,24 @@ CafeRide/
   bar. Double-clicking the bar toggles maximize, and the maximize icon/label switches
   to Restore. Styling lives in `styles/window-titlebar.css`; tests in
   `tests/app/window-chrome.test.ts`.
+- **Linux/Wayland mixed-DPI restore workaround:** Chromium's fractional-scale Wayland
+  path can desync a maximized frameless window restored on a second monitor with a
+  different DPI: the renderer stays at the maximized size minus CSD insets and frame
+  callbacks/input stall until the window is maximized again. `main.ts` merges
+  `WaylandFractionalScaleV1` into Chromium's `--disable-features` on `linux` only
+  through the pure `window-platform.ts` helper (existing switches are preserved and
+  `darwin`/`win32` are untouched), keeping native Wayland with integer scale factors
+  and responsive maximize/restore. macOS keeps its native frame and traffic lights;
+  Electron 45/Chromium 156 has a separate upstream AppKit external-display drag/zoom
+  regression (`electron/electron#55518`, not present in Electron 44/Chromium 152)
+  outside app code, and the dashboard never invokes custom maximize APIs on macOS.
 
 ### 3.5 Friends, leaderboards & privacy screen (2026-12-27)
 
-- **Navigation:** Home's fifth card (`#screen-friends`) joins the 3-column menu in row 2
-  column 2 and opens a top-level Friends screen with registry-driven **Friends**,
-  **Leaderboards** and **Privacy** tabs (keyboard tabs, preserved selection, auth pill,
+- **Navigation:** Home's fifth card (`#screen-friends`) sits centered beside Settings on
+  the second row of the Home arcade menu and opens a top-level Friends screen with
+  registry-driven **Friends**, **Leaderboards** and **Privacy** tabs (keyboard tabs,
+  preserved selection, auth pill,
   refresh on entry/tab switch/throttled focus). `router.ts` registers `"friends"` beside
   `"bike-locker"`; Bike Locker remains the personal hub.
 - **Main-only data path:** `social-contract.ts` (pure projected types + validators +
@@ -521,8 +533,13 @@ and no hardware.
 - `SCAN` → refresh and publish `DEVICE_LIST` without disturbing any connected sensor.
 - `SELECT_DEVICE` → disconnect/reconnect **only that kind's slot** (clear only its cache);
   other connected sensors, including the trainer's ERG session, stay untouched.
-- A connected cadence sensor exclusively owns the cadence metric; the trainer's built-in
-  cadence is used only while no dedicated cadence sensor is connected.
+- Standalone CSC/CPS devices are classified as the dedicated **cadence** slot rather than
+  replacing the trainer slot. A connected dedicated cadence sensor exclusively owns the
+  cadence metric and remains active if the trainer link drops. With no dedicated sensor
+  connected, the trainer's built-in cadence is used automatically as the fallback across
+  FTMS Indoor Bike Data (`0x2AD2`), CPS crank cadence (`0x2A63`) and trainer CSC (`0x2A5B`)
+  with deterministic precedence; sources are never blended, and reconnects reset crank
+  baselines before a fresh fallback source takes over.
 - Heart rate prefers the dedicated strap; if the trainer's FTMS Indoor Bike Data also
   reports HR and no strap is connected, use the trainer value.
 

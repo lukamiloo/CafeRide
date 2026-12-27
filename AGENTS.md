@@ -207,7 +207,8 @@ State that clearly and never claim physical-hardware validation.
   development/testing-environment dump. Update counts/routes/features and the dated
   `Latest updates` section.
 - Do not put dev/testing-environment instructions or the "free software" sentence in
-  README. The license section keeps the copyright line and a `LICENSE` pointer only.
+  README. The copyright section keeps only the copyright notice and
+  all-rights-reserved statement (no `LICENSE` pointer).
 - Make no fabricated claims; everything stated must match shipped behavior.
 
 ## 6. Agent orchestration & PR reporting

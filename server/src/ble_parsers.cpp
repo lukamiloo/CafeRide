@@ -149,4 +149,10 @@ std::optional<float> CrankCadence::update(uint16_t revs, uint16_t time1024) {
     return rpm;
 }
 
+void CrankCadence::reset() {
+    have_ = false;
+    last_revs_ = 0;
+    last_time_ = 0;
+}
+
 } // namespace caferide::ble
