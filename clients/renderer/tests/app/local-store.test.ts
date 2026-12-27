@@ -128,31 +128,32 @@ function summary(overrides: Partial<ActivitySummaryInput> = {}): ActivitySummary
 }
 
 describe("local store schema and migrations", () => {
-  it("creates schema v2 in WAL mode and records the migrations idempotently", () => {
+  it("creates schema v3 in WAL mode and records the migrations idempotently", () => {
     const dbPath = tempDbPath();
     const store = openTempStore(dbPath);
-    expect(store.schemaVersion).toBe(2);
+    expect(store.schemaVersion).toBe(3);
 
     const raw = rawOpen(dbPath);
     expect(raw.prepare("PRAGMA journal_mode").get()).toMatchObject({ journal_mode: "wal" });
-    expect(readUserVersion(raw)).toBe(2);
+    expect(readUserVersion(raw)).toBe(3);
     const migrations = raw.prepare("SELECT version, name FROM schema_migrations").all();
     expect(migrations).toEqual([
       expect.objectContaining({ version: 1, name: "activities_gear_sync_queue" }),
       expect.objectContaining({ version: 2, name: "sync_metadata" }),
+      expect.objectContaining({ version: 3, name: "gear_sync_metadata" }),
     ]);
 
     expect(migrateLocalDatabase(raw).applied).toEqual([]);
-    expect(readUserVersion(raw)).toBe(2);
+    expect(readUserVersion(raw)).toBe(3);
 
     store.close();
     stores.length = 0;
     // Re-opening an already migrated database is a no-op that keeps data.
     const reopened = openTempStore(dbPath);
-    expect(reopened.schemaVersion).toBe(2);
+    expect(reopened.schemaVersion).toBe(3);
     const rawAfter = rawOpen(dbPath);
     expect(rawAfter.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toEqual(
-      expect.objectContaining({ count: 2 }),
+      expect.objectContaining({ count: 3 }),
     );
   });
 
@@ -160,12 +161,12 @@ describe("local store schema and migrations", () => {
     const db = rawOpen(tempDbPath("runner.db"));
     configureLocalDatabase(db);
     expect(readUserVersion(db)).toBe(0);
-    expect(migrateLocalDatabase(db).applied).toEqual([1, 2]);
+    expect(migrateLocalDatabase(db).applied).toEqual([1, 2, 3]);
     expect(migrateLocalDatabase(db).applied).toEqual([]);
-    expect(readUserVersion(db)).toBe(2);
+    expect(readUserVersion(db)).toBe(3);
   });
 
-  it("upgrades a populated v1 database to v2 additively without losing rides", () => {
+  it("upgrades a populated v1 database through v2 to v3 additively without losing rides", () => {
     const dbPath = tempDbPath("legacy-v1.db");
     mkdirSync(path.dirname(dbPath), { recursive: true });
     const raw = openSqliteDatabase(dbPath);
@@ -216,7 +217,7 @@ describe("local store schema and migrations", () => {
     rawDbs.length = 0;
 
     const store = openTempStore(dbPath);
-    expect(store.schemaVersion).toBe(2);
+    expect(store.schemaVersion).toBe(3);
     const upgraded = store.getActivity(legacyId);
     expect(upgraded).toMatchObject({
       id: legacyId,
@@ -241,10 +242,11 @@ describe("local store schema and migrations", () => {
     expect(store.getActivity(legacyId)?.claimedAt).not.toBeNull();
 
     const rawAfter = rawOpen(dbPath);
-    expect(readUserVersion(rawAfter)).toBe(2);
+    expect(readUserVersion(rawAfter)).toBe(3);
     expect(rawAfter.prepare("SELECT version FROM schema_migrations ORDER BY version").all()).toEqual([
       { version: 1 },
       { version: 2 },
+      { version: 3 },
     ]);
   });
 
@@ -416,7 +418,7 @@ describe("local store activities", () => {
     stores.length = 0;
 
     const reopened = openTempStore(dbPath);
-    expect(reopened.schemaVersion).toBe(2);
+    expect(reopened.schemaVersion).toBe(3);
     expect(reopened.getActivity(input.id)).toEqual(recorded);
     expect(reopened.listActivities()).toHaveLength(1);
     expect(reopened.listSyncQueue()).toHaveLength(1);
@@ -1178,16 +1180,20 @@ describe("local store cloud merge rules", () => {
     expect(store.getActivity(other.id)).toMatchObject({ userId: USER_A, distanceM: 3000 });
   });
 
-  it("keeps local gear links only when the gear exists locally", () => {
+  it("keeps local gear links only when the gear exists locally for the same owner", () => {
     const store = openTempStore();
     const localGear = randomUUID();
     const remoteGear = randomUUID();
-    store.upsertGear({ id: localGear, name: "Gravel Bike", isDefault: true });
+    const guestGear = randomUUID();
+    store.upsertGear({ id: localGear, name: "Gravel Bike", isDefault: true }, { userId: USER_A });
+    store.upsertGear({ id: guestGear, name: "Guest Bike" }, { userId: null });
 
     const unknownGear = cloudActivity({ gearId: remoteGear });
+    const foreignGuestGear = cloudActivity({ gearId: guestGear });
     const knownGear = cloudActivity({ gearId: localGear });
-    store.mergeCloudActivities(USER_A, [unknownGear, knownGear]);
+    store.mergeCloudActivities(USER_A, [unknownGear, foreignGuestGear, knownGear]);
     expect(store.getActivity(unknownGear.id)?.gearId).toBeNull();
+    expect(store.getActivity(foreignGuestGear.id)?.gearId).toBeNull();
     expect(store.getActivity(knownGear.id)?.gearId).toBe(localGear);
 
     // A later cloud update with no gear keeps the existing local link.

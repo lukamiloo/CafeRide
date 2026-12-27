@@ -5,12 +5,20 @@
 // Cloud table: public.activities (supabase/migrations/0001_init.sql).
 // Local table: SQLite activities (local-store.ts schema v2).
 import {
+  GEAR_HEX_COLOR_RE,
+  GEAR_KINDS,
+  GEAR_LIMITS,
   normalizeUuid,
   type ActivityUploadState,
+  type GearKind,
   type LocalActivity,
+  type LocalGear,
 } from "./activity-contract";
 
 export const SYNC_PAGE_SIZE = 200;
+// Gear lists are small (a rider keeps a handful of bikes/shoes); 500 cloud
+// gear rows per pass is generous and still paged like activities.
+export const SYNC_MAX_CLOUD_GEAR = 500;
 // "Keep all ride summaries forever" — read up to 5,000 cloud summaries per
 // pass (25 pages of 200); older cloud-only rows beyond that wait for a later
 // pass or a future date-ranged incremental download.
@@ -68,12 +76,20 @@ export interface CloudActivityUpsertRow {
   workout_name: string | null;
   route_id: string | null;
   route_name: string | null;
+  // Cloud gear id when the linked gear exists in the cloud for this rider,
+  // otherwise null (the cloud trigger rejects gear ids the rider doesn't own).
+  gear_id: string | null;
   source: "caferide";
   is_historic: boolean;
   summary_json: Record<string, unknown>;
-  // Deliberately omitted: gear_id (cloud gear is not synced yet and the cloud
-  // trigger rejects unknown gear ids), visibility (inherits profile default),
+  // Deliberately omitted: visibility (inherits profile default),
   // normalized_power_w (not recorded locally), created_at/updated_at (server).
+}
+
+export interface MapActivityOptions {
+  // Gear ids that already exist in the cloud for this rider (uploaded or
+  // downloaded in this pass). Only those are referenced by uploaded rides.
+  syncedGearIds?: ReadonlySet<string>;
 }
 
 export type MapUploadResult =
@@ -132,6 +148,7 @@ function cloneJsonObject(value: unknown): Record<string, unknown> {
 export function mapLocalActivityToCloud(
   activity: LocalActivity,
   userId: string,
+  options: MapActivityOptions = {},
 ): MapUploadResult {
   const owner = normalizeUuid(userId);
   if (!owner) return { ok: false, reason: "invalid_user" };
@@ -185,11 +202,21 @@ export function mapLocalActivityToCloud(
     workout_name: truncateText(activity.workoutName, CLOUD_ACTIVITY_LIMITS.workoutNameChars),
     route_id: truncateText(activity.routeId, CLOUD_ACTIVITY_LIMITS.routeIdChars),
     route_name: truncateText(activity.routeName, CLOUD_ACTIVITY_LIMITS.routeNameChars),
+    gear_id: resolveSyncedGearId(activity.gearId, options.syncedGearIds),
     source: "caferide",
     is_historic: activity.isHistoric === true,
     summary_json: summary,
   };
   return { ok: true, row };
+}
+
+function resolveSyncedGearId(
+  gearId: string | null,
+  syncedGearIds: ReadonlySet<string> | undefined,
+): string | null {
+  const normalized = normalizeUuid(gearId);
+  if (!normalized) return null;
+  return syncedGearIds?.has(normalized) ? normalized : null;
 }
 
 // ---- Download: cloud row -> local merged activity --------------------------
@@ -390,6 +417,182 @@ export function decideActivityMerge(
   incoming: { cloudUpdatedAt: string },
   expectedUserId: string,
 ): MergeDecision {
+  if (!local) return { action: "insert" };
+  if (local.deletedAt !== null) return { action: "skip", reason: "deleted_locally" };
+  if (local.userId === null) return { action: "skip", reason: "unowned_local" };
+  if (local.userId !== expectedUserId) return { action: "skip", reason: "other_owner" };
+  if (local.uploadState === "local") return { action: "skip", reason: "local_only" };
+  if (local.uploadState === "pending" || local.uploadState === "failed") {
+    return { action: "skip", reason: "local_unsynced" };
+  }
+  if (local.cloudUpdatedAt === null) return { action: "update" };
+  const localMs = Date.parse(local.cloudUpdatedAt);
+  const incomingMs = Date.parse(incoming.cloudUpdatedAt);
+  if (!Number.isFinite(localMs)) return { action: "update" };
+  if (!Number.isFinite(incomingMs)) return { action: "noop", reason: "same_version" };
+  if (incomingMs > localMs) return { action: "update" };
+  if (incomingMs < localMs) return { action: "noop", reason: "cloud_older" };
+  return { action: "noop", reason: "same_version" };
+}
+
+// ---- Gear: upload local row -> cloud upsert row -----------------------------
+//
+// Cloud table: public.gear (0001_init.sql). Constraints mirrored here:
+//   name 1..80 trimmed, kind bike|shoes|trainer|other, brand/model <= 60,
+//   color #RRGGBB, retired gear cannot be default, mileage_m numeric(12,1) >= 0,
+//   single default per rider (unique partial index).
+// `is_default` is ALWAYS uploaded as false and the default is applied through
+// the `set_default_gear` RPC after the row exists, so an upsert can never trip
+// the one-default-per-user unique index.
+
+export const GEAR_MILEAGE_MAX_M = 9_999_999_999.9;
+
+export interface CloudGearUpsertRow {
+  id: string;
+  user_id: string;
+  name: string;
+  kind: GearKind;
+  brand: string | null;
+  model: string | null;
+  color: string | null;
+  is_default: boolean;
+  retired_at: string | null;
+  mileage_m: number;
+  appearance: Record<string, unknown>;
+  // Deliberately omitted: created_at/updated_at (server-managed).
+}
+
+export type MapGearUploadResult =
+  | { ok: true; row: CloudGearUpsertRow }
+  | { ok: false; reason: string };
+
+export function mapLocalGearToCloud(gear: LocalGear, userId: string): MapGearUploadResult {
+  const owner = normalizeUuid(userId);
+  if (!owner) return { ok: false, reason: "invalid_user" };
+  const id = normalizeUuid(gear.id);
+  if (!id) return { ok: false, reason: "invalid_id" };
+  const name = truncateText(gear.name, GEAR_LIMITS.nameChars);
+  if (name === null) return { ok: false, reason: "invalid_name" };
+  const kind = (GEAR_KINDS as readonly string[]).includes(gear.kind) ? gear.kind : "bike";
+  const color =
+    typeof gear.color === "string" && GEAR_HEX_COLOR_RE.test(gear.color.trim())
+      ? gear.color.trim().toLowerCase()
+      : null;
+  const retiredAt = gear.retiredAt === null ? null : cloudTimestamp(gear.retiredAt);
+  const row: CloudGearUpsertRow = {
+    id,
+    user_id: owner,
+    name,
+    kind,
+    brand: truncateText(gear.brand, GEAR_LIMITS.brandChars),
+    model: truncateText(gear.model, GEAR_LIMITS.modelChars),
+    color,
+    is_default: false,
+    retired_at: retiredAt,
+    mileage_m: clampRounded(gear.totalMileageM, 0, GEAR_MILEAGE_MAX_M, 1),
+    appearance: cloneJsonObject(gear.appearance),
+  };
+  return { ok: true, row };
+}
+
+// ---- Gear: cloud row -> local merged gear ----------------------------------
+
+export interface MappedCloudGear {
+  id: string;
+  name: string;
+  kind: GearKind;
+  brand: string | null;
+  model: string | null;
+  color: string | null;
+  isDefault: boolean;
+  retiredAt: string | null;
+  mileageM: number;
+  appearance: Record<string, unknown>;
+  createdAt: string;
+  cloudUpdatedAt: string;
+}
+
+export type MapCloudGearResult =
+  | { ok: true; gear: MappedCloudGear }
+  | { ok: false; reason: string };
+
+export function mapCloudGearRow(raw: unknown, expectedUserId: string): MapCloudGearResult {
+  const owner = normalizeUuid(expectedUserId);
+  if (!owner) return { ok: false, reason: "invalid_user" };
+  const row = asRecord(raw);
+  if (!row) return { ok: false, reason: "invalid_row" };
+  const id = normalizeUuid(row.id);
+  if (!id) return { ok: false, reason: "invalid_id" };
+  const rowUserId = normalizeUuid(row.user_id);
+  if (!rowUserId || rowUserId !== owner) return { ok: false, reason: "wrong_user" };
+
+  const name = truncateText(row.name, GEAR_LIMITS.nameChars);
+  if (name === null) return { ok: false, reason: "invalid_name" };
+  const cloudUpdatedAt = cloudTimestamp(row.updated_at);
+  if (!cloudUpdatedAt) return { ok: false, reason: "invalid_updated_at" };
+  const createdAt = cloudTimestamp(row.created_at) ?? cloudUpdatedAt;
+  const retiredAt = row.retired_at === null || row.retired_at === undefined
+    ? null
+    : cloudTimestamp(row.retired_at);
+  const kind = (GEAR_KINDS as readonly string[]).includes(asStringKind(row.kind))
+    ? (row.kind as GearKind)
+    : "bike";
+  const rawColor = typeof row.color === "string" ? row.color.trim() : "";
+  const color = GEAR_HEX_COLOR_RE.test(rawColor) ? rawColor.toLowerCase() : null;
+
+  const gear: MappedCloudGear = {
+    id,
+    name,
+    kind,
+    brand: truncateText(row.brand, GEAR_LIMITS.brandChars),
+    model: truncateText(row.model, GEAR_LIMITS.modelChars),
+    color,
+    // Cloud enforces retired-not-default; defensively never mark retired gear default.
+    isDefault: row.is_default === true && retiredAt === null,
+    retiredAt,
+    mileageM: clampRounded(cloudNumber(row.mileage_m), 0, GEAR_MILEAGE_MAX_M, 1),
+    appearance: cloneJsonObject(row.appearance),
+    createdAt,
+    cloudUpdatedAt,
+  };
+  return { ok: true, gear };
+}
+
+function asStringKind(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+// ---- Gear merge decision ----------------------------------------------------
+
+export interface GearMergeState {
+  userId: string | null;
+  uploadState: ActivityUploadState;
+  deletedAt: string | null;
+  cloudUpdatedAt: string | null;
+}
+
+export type GearMergeDecision =
+  | { action: "insert" }
+  | { action: "update" }
+  | { action: "noop"; reason: "same_version" | "cloud_older" }
+  | {
+      action: "skip";
+      reason:
+        | "deleted_locally"
+        | "unowned_local"
+        | "other_owner"
+        | "local_only"
+        | "local_unsynced";
+    };
+
+// Same deterministic rules as rides: never clobber dirty local gear (pending/
+// failed/local-only), never steal another owner's row, local delete tombstones
+// win, and synced rows update only when the cloud revision is newer.
+export function decideGearMerge(
+  local: GearMergeState | null,
+  incoming: { cloudUpdatedAt: string },
+  expectedUserId: string,
+): GearMergeDecision {
   if (!local) return { action: "insert" };
   if (local.deletedAt !== null) return { action: "skip", reason: "deleted_locally" };
   if (local.userId === null) return { action: "skip", reason: "unowned_local" };

@@ -1,6 +1,6 @@
 # CafeRide — User Workout Experience
 
-> **Status:** Living design document · **Updated:** 2026-12-26  
+> **Status:** Living design document · **Updated:** 2026-12-27  
 > Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`protocol.md`](protocol.md)
 
 This document tracks the design of the rider's workout journey: creating workouts,
@@ -61,14 +61,22 @@ Use explicit labels while this is still being designed:
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
 - **Bike Locker** — personal hub opened from the third Home card. The sidebar renders
-  only implemented sections: **History** (default) and **Rider** (Gear, Appearance and
-  Account arrive in later steps). History reads local ride history through the Step 1
-  Electron bridge, shows 7-day / 30-day / All-time progress tiles and an SVG distance
-  chart, and lists rides newest first with expandable stats + provenance; loading,
-  empty, desktop-only unavailable (plain browser) and error/retry states are handled.
-  Rider edits name, units, weight and FTP through the existing shared preferences store,
-  keeping Settings, Home and the HUD in sync. Details and decisions live in
-  `docs/ACCOUNTS_AND_BIKE_LOCKER.md`.
+  implemented sections **History** (default), **Rider**, **Gear** and **Account**
+  (Appearance arrives later). History reads local ride history through the Electron
+  bridge, shows 7-day / 30-day / All-time progress tiles and an SVG distance chart, lists
+  rides newest first with expandable stats + provenance (including the linked gear name),
+  and has a sync strip + **Sync now**; loading, empty, desktop-only unavailable (plain
+  browser) and error/retry states are handled. Rider edits name, units, weight and FTP
+  through the existing shared preferences store, keeping Settings, Home and the HUD in
+  sync. **Gear** lists bikes/shoes/trainers/other with kind, brand/model, colour swatch,
+  Default/Retired badges, derived unit-aware mileage + ride count, and add/edit,
+  Set default, Retire/Reactivate and inline-confirm Delete actions; new rides inherit the
+  default gear, guest gear is claimed on the next sign-in, and while signed in gear syncs
+  with the account (Gear sync strip + Sync now) alongside rides — including cross-device
+  download/merge, cloud defaults, deletes and mileage snapshots. Account signs in/creates
+  an account (email/password, magic link, gated Google), shows the cloud profile, signs
+  out cleanly, and shows ride-sync status/Sync now; everything works local-only without
+  an account. Details and decisions live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
 - **Workouts library** — seeded sample catalog of **38 presets** covering all ten
   training categories (Base / Endurance, Recovery, Tempo, Sweet Spot, Threshold,
   VO2 Max, Sprint / Anaerobic, Climb / Gradient, Mixed / Race, Warm-up / Opener) plus
@@ -227,13 +235,18 @@ Use explicit labels while this is still being designed:
 
 - Builder extras beyond v1 (drag-edge duration resize, undo/redo, repeat groups,
   generators/import) are still planned.
-- Local ride summaries are recorded (Step 1: `activities` SQLite store + typed IPC),
-  but there is no History/Progress UI, cloud sync, or postcard/progression persistence
-  yet; calories/TSS and raw streams are not stored.
+- Local ride summaries/gear and cloud ride/gear sync are implemented (Steps 1–6:
+  `activities`/`gear` SQLite store + typed IPC, Supabase auth, cloud upload/download,
+  Bike Locker History/Rider/Gear/Account), but rider-profile sync, appearance/custom
+  colours in-game, friends/leaderboards/privacy, Strava, cloud ride delete/visibility,
+  per-ride gear selection, gear components/maintenance, postcard/progression persistence
+  and raw streams/calories/TSS estimation remain pending.
 - Re-entering the Ride screen mid-workout restarts the game-mode map scenery from the
   start (backend workout progress is unaffected); map elevation is cosmetic in game
   mode while the workout runner owns the ERG/SIM targets.
-- Storage is local line-based files (`~/.caferide/workouts`, prefs) with no accounts/sync.
+- Workouts and preferences remain local line-based/shared-preference storage
+  (`~/.caferide/workouts`, `localStorage`); rides/gear live in the Electron-main SQLite
+  DB and sync to the self-hosted Supabase account when signed in.
 
 ---
 
@@ -1564,6 +1577,14 @@ BLE sensors → Session/RideRecorder → SQLite (WAL) ──outbox──► HTTP
     becomes a hosted service, the same Postgres schema is the server of record.
   - If the product stays single-user local, SQLite is already sufficient forever.
 
+**Implemented state (Steps 1–6, 2026-12-27):** Electron main owns the local SQLite store
+(`~/.caferide/caferide.db`, schema v3: `activities`, `gear`, `sync_queue`, WAL) and the
+Supabase client; `activities`/`gear` sync through `sync_queue` with retry/backoff and
+deterministic UUID merge rules while signed in (rides and gear upload/download, guest
+claim, account isolation), and the renderer only talks to main through typed IPC with no
+tokens or Supabase dependency. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for Step 1–6
+architecture, limits and verification.
+
 ### 6.3 Draft relational schema (Postgres target)
 
 > Draft for discussion; final DDL lives in versioned migrations. `JSONB` maps to `TEXT`
@@ -1893,3 +1914,4 @@ sync_state (entity, last_pulled_at / cursor)
 | 2026-12-26 | **Gradient climb catalog + seed v4 migration**: seeded catalog grows 33 → 38 presets with five new Climb / Gradient sessions (SIM Twin Peaks, Tempo Climbs 3x6, Rolling Descents and Staircase Summit plus mixed ERG+SIM Power Climbs), mapped into the existing Hills & Repeats (4) and Summit & Mixed (6) sections so the library keeps 15 sections; store header is `V|4` with per-preset `introduced_version` 4 so v1/v2 files gain newer presets, v3 files gain only the five new gradient presets, v4 files never re-seed, and deletions/edits/custom workouts are preserved | Implemented (`server/src/workout_store.cpp`, `server/include/workout_store.hpp`, `server/tests/unit_tests.cpp`, `packages/core/src/workout-subcategories.ts`, renderer tests, docs/README) |
 | 2026-12-26 | **Local ride summary capture + End & Save leave guard (Step 1)**: pure `RideSummaryAccumulator`/`RideCaptureController` save one UUID-keyed activity per ride session through `window.caferide.activities` to an Electron-main SQLite store (`node:sqlite`, WAL, schema v1); workouts auto-save once on FINISHED, End & Save stores unfinished workouts (`completed: false`), Exit without saving/Stop discard and late runner frames are suppressed; Free Ride natural finish auto-saves, Home mid-ride prompts Cancel / Exit without saving / End & Save, Loop forever resumes and extends the same activity id, and Trails mid-ride still discards; no History UI, cloud/auth or raw streams yet | Implemented (`clients/desktop/electron/{activity-contract,local-store,activity-service,main,preload,hud-contract}.ts`, `clients/renderer/src/app/{ride-summary,ride-capture}.ts`, `screens/ride.ts`, `screens/ride/free-ride-flow.ts`, `game/pixel-trail/pixel-trail.ts`, `main.ts`, tests, docs) |
 | 2026-12-26 | **Bike Locker shell + local History / Progress + Rider (Step 3)**: Home's third card opens `#screen-bike-locker` with registry-driven **History** (default) and **Rider** tabs only (no dead Gear/Appearance/Account placeholders); History pages `activities.list` (200/page, max 1,000) with optional `stats()`, uses local calendar-day 7-day / 30-day windows (default All time) shared by the five summary tiles and a dependency-free SVG distance chart (7/30 daily bars, All time 12 seven-day bars ending today), lists rides newest first 50 at a time with expandable complete stats + provenance and `—` for missing metrics, and refreshes on entry, manual Refresh and throttled window focus; Rider saves a validated draft (name, units, weight, FTP) through the existing preferences store; Home remains a 3-column grid with Free Ride / Workouts / Bike Locker in row 1 and Settings in row 2 column 1, ready for a fifth Friends card | Implemented (`screens/bike-locker*`, `styles/bike-locker.css`, `screens/home.ts`, `styles/home.css`, `app/router.ts`, `main.ts`, tests, docs/README) |
+| 2026-12-27 | **Bike Locker Gear + cloud gear sync (Step 6)**: Gear tab (History/Rider/Gear/Account) adds bikes/shoes/trainers/other with add/edit validation, color swatches/hex, default/retired coupling, Set default, Retire/Reactivate, inline-confirm Delete (retry stays open on failure), unit-aware derived mileage + ride counts, sync strip + Sync now; main-process SQLite migration v3 + `GearService`/`window.caferide.gear` owner-scoped CRUD; new rides inherit the scoped default gear, explicit foreign/unknown gear ids dropped, History details show gear names; cloud sync uploads gear before rides (always non-default upsert + `set_default_gear` RPC), downloads/merges/deletes gear before rides, backfills first-upload ride gear links, pushes mileage snapshots, claims guest gear/rides on sign-in, retries via `sync_queue` with gear counts in `SyncStatus`; ownership checked locally and by RLS/trigger; 938 renderer tests + 79-check local-Supabase Electron E2E; appearance/rider-profile sync still pending | Implemented (`clients/desktop/electron/{activity-contract,activity-service,gear-contract,gear-service,gear-runtime,local-store,sync-*,main,preload,hud-contract}.ts`, `clients/renderer/src/app/gear-bridge.ts`, `screens/bike-locker/{sections,gear-model,gear-view,history-model,history-view,sync-model,account-view}.ts`, `styles/bike-locker.css`, tests, docs/README) |

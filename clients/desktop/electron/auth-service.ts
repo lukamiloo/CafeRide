@@ -418,7 +418,7 @@ export class AuthService {
     }
     this.storage?.clear();
     this.setState(this.signedOutState());
-    return this.ok("Signed out. Your rides and rider details are still saved on this device.");
+    return this.ok("Signed out. Your rides, gear and rider details are still saved on this device.");
   }
 
   // Main-process-only accessor for the authenticated Supabase client, used by

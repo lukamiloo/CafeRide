@@ -142,25 +142,36 @@ CafeRide/
   `ActivityService`, which lazily opens the store and converts validation/storage/open
   failures into typed `{ ok: false, error }` results (it never rejects or throws into the
   ride flow). Plain browser dev has no bridge and capture saves are silent no-ops.
-- **Readiness for later phases:** `sync_queue` already receives an activity `upsert` row
-  for every pending record (one per entity/operation) and `activities.upload_state`
-  defaults to `pending`; no network/cloud/auth code exists yet. `gear` has minimal
-  repository CRUD only. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the decision log,
-  verification and open questions.
+- **Schema & sync readiness:** versioned SQLite migrations now reach v3 — v2 adds
+  activity `origin`/`cloud_updated_at`/`synced_at`/`claimed_at` for cloud merge and
+  account claiming, and v3 adds gear `brand`/`model`/`color`/owner/provenance/`deleted_at`
+  plus per-owner single-default and gear-link indexes. `sync_queue` carries activity and
+  gear upserts/deletes with attempts/backoff/tags; `gear` reads derive mileage/ride count
+  from linked same-owner rides. Local persistence stays complete and offline-first even
+  when cloud auth/sync are unavailable. See `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 for the
+  decision log, verification and open questions.
 
-### 3.2 Bike Locker / History UI (2026-12-26)
+### 3.2 Bike Locker / History UI (2026-12-26 → Gear 2026-12-27)
 
 - **Shell:** `screens/bike-locker.ts` is registered in `main.ts` as the `bike-locker`
   route (Home card, third in row 1; Settings starts row 2 of the same 3-column grid so a
   future Friends card can fill column 2). Sections come from `LOCKER_SECTIONS`
-  (`screens/bike-locker/sections.ts`) — only **History** (default) and **Rider** exist
-  now; Gear, Appearance and Account are later entries, not placeholder tabs.
+  (`screens/bike-locker/sections.ts`) — **History** (default), **Rider**, **Gear** and
+  **Account** are registry entries (Appearance remains pending, not a placeholder tab).
+  The header pill reflects auth state; selection is preserved across visits.
 - **History data flow:** `bike-locker/history-data.ts` calls
   `window.caferide.activities.list({ limit, offset })` (200 per page, newest first, up
   to 1,000 rides) and `stats()` in parallel through the Step 1 preload bridge; missing
   bridge → unavailable card, `{ ok: false }`/thrown list failures → error card, stats
-  failure alone is non-fatal. No network or Supabase client is involved. Refresh runs on
-  screen entry, on the Refresh button and on window focus (3 s throttle).
+  failure alone is non-fatal. Refresh runs on screen entry, on the manual Refresh button,
+  on throttled window focus and when a background sync pass finishes; History also adds a
+  sync strip + Sync now and resolves linked gear names in expanded ride details via the
+  local gear bridge. No Supabase client or tokens are involved in the renderer.
+- **Gear:** `bike-locker/gear-model.ts` owns pure display/draft/validation/sync-strip
+  helpers; `gear-view.ts` renders the Gear tab (loading/unavailable/error/empty/list,
+  add/edit/validation, set default, retire/reactivate, inline-confirmed delete, unit-aware
+  mileage/ride counts, account-scope reload, sync strip + Sync now) through
+  `window.caferide.gear`. Details live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Step 6.
 - **Pure model & view:** `history-model.ts` owns calendar-day period windows (7 days =
   today + previous 6 local days; 30 days = today + previous 29; All time = every ride),
   duration-weighted summaries, unit-aware formatting, ride-card/detail view models and
@@ -174,7 +185,34 @@ CafeRide/
   stay in sync through `onPreferencesChange`. Details and verification live in
   `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 (Step 3).
 
-### 3.3 Linux/Windows window chrome (2026-12-27)
+### 3.3 Cloud accounts, ride sync & Bike Locker gear sync (2026-12-26 → 2026-12-27)
+
+- **Auth (main only):** `auth-service.ts` wraps `@supabase/supabase-js` with PKCE,
+  encrypted `safeStorage` session storage (`~/.caferide/auth-session.enc`), loopback
+  callback flows (email/password, magic link, gated Google) and projects only an
+  `AuthState` to `window.caferide.auth`; tokens/keys never enter preload or renderer.
+- **Ride sync:** `sync-service.ts` (Electron-free, injected local store/cloud client/clock)
+  uploads pending rides through `sync_queue` with exponential backoff, downloads/merges
+  own cloud summaries into SQLite, claims guest rides on sign-in, and scopes reads/writes
+  per account; `sync-runtime.ts` wires status/Sync now IPC, auth changes, ride/gear
+  triggers, focus/poll/retry timers; `sync-client.ts`/`sync-mapping.ts` isolate Supabase
+  queries and pure mapping/merge/classification rules.
+- **Gear sync:** `gear-service.ts`/`gear-runtime.ts` lazily open the same SQLite DB and
+  expose validated, owner-scoped local gear CRUD over `window.caferide.gear`
+  (`gear:list|save|remove|set-default`). Cloud sync rides the same pass: gear deletes/
+  upserts run first (upsert `is_default:false`, then `set_default_gear` RPC), then
+  paginated gear download/merge + cloud-delete reconciliation, then ride uploads whose
+  `gear_id` exists in cloud, best-effort gear `mileage_m` snapshots, then ride download/
+  merge; first gear upload backfills synced rides' gear links. Activity gear links are
+  ownership-checked locally (explicit input sanitization, merge/mileage owner filter) and
+  by cloud `activities_guard_gear_owner` + RLS. New rides inherit the viewer-scope default
+  gear in `ActivityService`.
+- **Docs & limits:** full rules, backoff/limits, account isolation and verification live
+  in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Steps 4–6 and `docs/SUPABASE_SELF_HOSTING.md`
+  §11. Real BLE hardware is not involved; profile/rider sync, appearance, friends/
+  leaderboards, Strava and raw streams remain future steps.
+
+### 3.4 Linux/Windows window chrome (2026-12-27)
 
 - **Framing:** `MainWindow` keeps the native frame (and macOS traffic lights) on
   `darwin`, but is frameless on Linux and Windows so the renderer can draw a consistent

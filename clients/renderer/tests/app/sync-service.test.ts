@@ -23,7 +23,7 @@ import {
   type SyncUpsertResponse,
   type SyncListResponse,
 } from "../../../desktop/electron/sync-service";
-import type { CloudActivityUpsertRow } from "../../../desktop/electron/sync-mapping";
+import type { CloudActivityUpsertRow, CloudGearUpsertRow } from "../../../desktop/electron/sync-mapping";
 
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";
@@ -148,9 +148,23 @@ function createFakeCloud(options: FakeCloudOptions) {
     null;
   let concurrentUpserts = 0;
   let maxConcurrentUpserts = 0;
+  // ---- Fake cloud gear table (owner-only RLS + one default + FK SET NULL) ----
+  const callOrder: string[] = [];
+  const gearRows = new Map<string, Record<string, unknown>>();
+  const gearUpsertCalls: CloudGearUpsertRow[][] = [];
+  const gearDefaultCalls: string[] = [];
+  const gearDeleteCalls: Array<{ gearId: string; userId: string }> = [];
+  const gearListCalls: Array<{ userId: string; limit: number; offset: number }> = [];
+  const gearMileageCalls: Array<{ gearId: string; userId: string; mileageM: number }> = [];
+  let gearUpsertError: unknown = null;
+  let gearRpcError: unknown = null;
+  let gearDeleteError: unknown = null;
+  let gearListError: unknown = null;
+  let gearMileageError: unknown = null;
 
   const client: SyncCloudClient = {
     async upsertActivities(toUpsert): Promise<SyncUpsertResponse> {
+      callOrder.push("activity.upsert");
       upsertCalls.push(toUpsert);
       concurrentUpserts += 1;
       maxConcurrentUpserts = Math.max(maxConcurrentUpserts, concurrentUpserts);
@@ -187,7 +201,99 @@ function createFakeCloud(options: FakeCloudOptions) {
         concurrentUpserts -= 1;
       }
     },
+    async upsertGear(toUpsert): Promise<SyncUpsertResponse> {
+      callOrder.push("gear.upsert");
+      gearUpsertCalls.push(toUpsert);
+      const error =
+        typeof gearUpsertError === "function"
+          ? (gearUpsertError as (row: CloudGearUpsertRow) => unknown)(toUpsert[0])
+          : gearUpsertError;
+      if (error) return { data: null, error };
+      const data: Array<{ id: string; updated_at: string }> = [];
+      const nowIso = new Date(options.clock()).toISOString();
+      for (const row of toUpsert) {
+        const existing = gearRows.get(row.id);
+        if (existing && existing.user_id !== row.user_id) {
+          return { data: null, error: { code: "42501", status: 403, message: "rls" } };
+        }
+        // Cloud rule: one default per user; rows arrive with is_default=false.
+        if (row.is_default === true) {
+          for (const other of gearRows.values()) {
+            if (other.user_id === row.user_id && other.id !== row.id) other.is_default = false;
+          }
+        }
+        gearRows.set(row.id, {
+          ...row,
+          created_at: existing?.created_at ?? nowIso,
+          updated_at: nowIso,
+        });
+        data.push({ id: row.id, updated_at: nowIso });
+      }
+      return { data, error: null };
+    },
+    async setDefaultGear(gearId): Promise<{ data?: unknown; error: unknown | null }> {
+      callOrder.push("gear.default");
+      gearDefaultCalls.push(gearId);
+      if (gearRpcError) return { data: null, error: gearRpcError };
+      const row = gearRows.get(gearId);
+      if (!row) return { data: null, error: { code: "P0001", status: 400, message: "Gear not found" } };
+      if (row.retired_at !== null) {
+        return { data: null, error: { code: "22023", status: 400, message: "Retired gear cannot be the default" } };
+      }
+      const nowIso = new Date(options.clock()).toISOString();
+      for (const other of gearRows.values()) {
+        if (other.user_id === row.user_id && other.is_default === true && other.id !== gearId) {
+          other.is_default = false;
+          other.updated_at = nowIso;
+        }
+      }
+      row.is_default = true;
+      row.updated_at = nowIso;
+      return { data: { ...row }, error: null };
+    },
+    async deleteGear(gearId, userId): Promise<{ error: unknown | null }> {
+      callOrder.push("gear.delete");
+      gearDeleteCalls.push({ gearId, userId });
+      if (gearDeleteError) return { error: gearDeleteError };
+      const row = gearRows.get(gearId);
+      if (row && row.user_id === userId) {
+        gearRows.delete(gearId);
+        const nowIso = new Date(options.clock()).toISOString();
+        // FK activities.gear_id ON DELETE SET NULL (+ updated_at trigger).
+        for (const activity of rows.values()) {
+          if (activity.user_id === userId && activity.gear_id === gearId) {
+            activity.gear_id = null;
+            activity.updated_at = nowIso;
+          }
+        }
+      }
+      return { error: null };
+    },
+    async listGearPage(params): Promise<SyncListResponse> {
+      callOrder.push("gear.list");
+      gearListCalls.push(params);
+      if (gearListError) return { data: null, error: gearListError };
+      const all = [...gearRows.values()].filter((row) => row.user_id === params.userId);
+      all.sort((a, b) => {
+        const created = String(a.created_at).localeCompare(String(b.created_at));
+        if (created !== 0) return created;
+        return String(a.id).localeCompare(String(b.id));
+      });
+      return { data: all.slice(params.offset, params.offset + params.limit), error: null };
+    },
+    async updateGearMileage({ gearId, userId, mileageM }): Promise<SyncUpsertResponse> {
+      callOrder.push("gear.mileage");
+      gearMileageCalls.push({ gearId, userId, mileageM });
+      if (gearMileageError) return { data: null, error: gearMileageError };
+      const row = gearRows.get(gearId);
+      if (!row || row.user_id !== userId) return { data: [], error: null };
+      const nowIso = new Date(options.clock()).toISOString();
+      row.mileage_m = mileageM;
+      row.updated_at = nowIso;
+      return { data: [{ id: gearId, updated_at: nowIso }], error: null };
+    },
     async listActivitiesPage(params): Promise<SyncListResponse> {
+      callOrder.push("activity.list");
       listCalls.push(params);
       onListStart?.();
       if (listGate) await listGate();
@@ -215,7 +321,29 @@ function createFakeCloud(options: FakeCloudOptions) {
     rows,
     upsertCalls,
     listCalls,
+    callOrder,
+    gearRows,
+    gearUpsertCalls,
+    gearDefaultCalls,
+    gearDeleteCalls,
+    gearListCalls,
+    gearMileageCalls,
     client,
+    setGearUpsertError(error: unknown) {
+      gearUpsertError = error;
+    },
+    setGearRpcError(error: unknown) {
+      gearRpcError = error;
+    },
+    setGearDeleteError(error: unknown) {
+      gearDeleteError = error;
+    },
+    setGearListError(error: unknown) {
+      gearListError = error;
+    },
+    setGearMileageError(error: unknown) {
+      gearMileageError = error;
+    },
     setUpsertError(error: UpsertErrorInput) {
       upsertError = error;
     },
@@ -416,7 +544,7 @@ describe("sync service: upload lifecycle", () => {
         maxSpeedMps: 9.2,
       },
     });
-    expect(uploaded).not.toHaveProperty("gear_id");
+    expect(uploaded.gear_id).toBeNull();
     expect(h.cloud.rows.get(ride.id)).toMatchObject({ user_id: USER_A, distance_m: 12345.67 });
 
     const stored = h.store.getActivity(ride.id);
@@ -459,6 +587,8 @@ describe("sync service: upload lifecycle", () => {
       state: "idle",
       pendingCount: 1,
       failedCount: 0,
+      pendingGearCount: 0,
+      failedGearCount: 0,
       lastSyncedAt: null,
       lastRunAt: null,
       lastError: null,
@@ -1219,5 +1349,717 @@ describe("sync service: account privacy, races and in-flight guards", () => {
     h.service.notifyLocalActivityRecorded();
     await h.service.syncNow();
     expect(h.cloud.listCalls).toHaveLength(calls);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 6: gear sync (gear before rides, defaults via RPC, deletes, mileage)
+// ---------------------------------------------------------------------------
+
+function gearSeed(
+  name = "Gravel Bike",
+  overrides: Partial<{
+    id: string;
+    kind: "bike" | "shoes" | "trainer" | "other";
+    brand: string | null;
+    model: string | null;
+    color: string | null;
+    isDefault: boolean;
+  }> = {},
+) {
+  return {
+    id: overrides.id ?? randomUUID(),
+    name,
+    kind: overrides.kind ?? "bike",
+    brand: overrides.brand ?? "Canyon",
+    model: overrides.model ?? "Grail",
+    color: overrides.color ?? "#4fd1c5",
+    isDefault: overrides.isDefault ?? false,
+  };
+}
+
+function cloudGearSeedRow(
+  userId: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: randomUUID(),
+    user_id: userId,
+    name: "Cloud Bike",
+    kind: "bike",
+    brand: "Trek",
+    model: "Domane",
+    color: "#8fb6ff",
+    is_default: false,
+    retired_at: null,
+    mileage_m: 0,
+    appearance: {},
+    created_at: "2026-12-05T09:00:00.000Z",
+    updated_at: "2026-12-05T09:40:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("sync service: gear upload, default RPC and ride linking", () => {
+  it("uploads gear before rides, sets the default via RPC, links rides and pushes mileage", async () => {
+    const h = createHarness();
+    await h.signIn(USER_A);
+    h.cloud.callOrder.length = 0;
+
+    const bike = h.store.saveGear(gearSeed("Gravel Bike", { isDefault: true }), { userId: USER_A });
+    const ride = h.store.recordActivity(summary({ gearId: bike.id, distanceM: 10000 }), {
+      userId: USER_A,
+    }).activity;
+    h.service.notifyLocalGearChanged();
+    await h.service.syncNow();
+
+    // Gear upsert (non-default) -> RPC default -> gear download -> ride upload
+    // with gear_id -> mileage snapshot -> ride download.
+    expect(h.cloud.callOrder.indexOf("gear.upsert")).toBeGreaterThanOrEqual(0);
+    expect(h.cloud.callOrder.indexOf("gear.upsert")).toBeLessThan(
+      h.cloud.callOrder.indexOf("gear.default"),
+    );
+    expect(h.cloud.callOrder.indexOf("gear.default")).toBeLessThan(
+      h.cloud.callOrder.indexOf("gear.list"),
+    );
+    expect(h.cloud.callOrder.indexOf("gear.list")).toBeLessThan(
+      h.cloud.callOrder.indexOf("activity.upsert"),
+    );
+    expect(h.cloud.callOrder.indexOf("activity.upsert")).toBeLessThan(
+      h.cloud.callOrder.indexOf("gear.mileage"),
+    );
+    expect(h.cloud.callOrder.indexOf("gear.mileage")).toBeLessThan(
+      h.cloud.callOrder.indexOf("activity.list"),
+    );
+
+    expect(h.cloud.gearUpsertCalls).toHaveLength(1);
+    expect(h.cloud.gearUpsertCalls[0]?.[0]).toMatchObject({
+      id: bike.id,
+      user_id: USER_A,
+      name: "Gravel Bike",
+      kind: "bike",
+      brand: "Canyon",
+      model: "Grail",
+      color: "#4fd1c5",
+      is_default: false,
+      retired_at: null,
+      mileage_m: 10000,
+    });
+    expect(h.cloud.gearDefaultCalls).toEqual([bike.id]);
+    expect(h.cloud.gearRows.get(bike.id)).toMatchObject({
+      user_id: USER_A,
+      is_default: true,
+      name: "Gravel Bike",
+    });
+
+    expect(h.cloud.upsertCalls).toHaveLength(1);
+    expect(h.cloud.upsertCalls[0]?.[0]).toMatchObject({ id: ride.id, gear_id: bike.id });
+    expect(h.cloud.rows.get(ride.id)).toMatchObject({ gear_id: bike.id });
+
+    expect(h.cloud.gearMileageCalls).toEqual([{ gearId: bike.id, userId: USER_A, mileageM: 10000 }]);
+    expect(h.cloud.gearRows.get(bike.id)?.mileage_m).toBe(10000);
+
+    const localGear = h.store.getGear(bike.id, { userId: USER_A });
+    expect(localGear).toMatchObject({
+      uploadState: "synced",
+      origin: "local",
+      isDefault: true,
+      cloudUpdatedAt: "2026-12-20T12:00:00.000Z",
+      syncedAt: "2026-12-20T12:00:00.000Z",
+      totalMileageM: 10000,
+      rideCount: 1,
+    });
+    expect(h.store.getActivity(ride.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      gearId: bike.id,
+    });
+    expect(h.store.listSyncQueue()).toEqual([]);
+    expect(h.lastStatus()).toMatchObject({
+      state: "synced",
+      pendingCount: 0,
+      failedCount: 0,
+      pendingGearCount: 0,
+      failedGearCount: 0,
+      lastError: null,
+    });
+
+    // A second pass is a no-op (gear already synced, ride linked, mileage equal).
+    await h.service.syncNow();
+    expect(h.cloud.gearUpsertCalls).toHaveLength(1);
+    expect(h.cloud.gearDefaultCalls).toHaveLength(1);
+    expect(h.cloud.upsertCalls).toHaveLength(1);
+    expect(h.cloud.gearMileageCalls).toHaveLength(1);
+  });
+
+  it("switches the default via RPC when a different gear is made default and reconciles the old one", async () => {
+    const h = createHarness();
+    await h.signIn(USER_A);
+    const first = h.store.saveGear(gearSeed("First Bike", { isDefault: true }), { userId: USER_A });
+    await h.service.syncNow();
+    const second = h.store.saveGear(gearSeed("Second Bike"), { userId: USER_A });
+    await h.service.syncNow();
+    expect(h.cloud.gearDefaultCalls).toEqual([first.id]);
+    expect(h.cloud.gearRows.get(first.id)?.is_default).toBe(true);
+    expect(h.cloud.gearRows.get(second.id)?.is_default).toBe(false);
+
+    // Switch default locally: only the new default is left pending (the RPC
+    // clears the old cloud default atomically).
+    h.advance(5000);
+    h.store.setDefaultGear(second.id, { userId: USER_A });
+    expect(h.store.getGear(first.id, { userId: USER_A })).toMatchObject({
+      isDefault: false,
+      uploadState: "synced",
+    });
+    expect(h.store.getGear(second.id, { userId: USER_A })).toMatchObject({
+      isDefault: true,
+      uploadState: "pending",
+    });
+    await h.service.syncNow();
+    expect(h.cloud.gearDefaultCalls).toEqual([first.id, second.id]);
+    // The new default row is uploaded non-default first, then the RPC wins.
+    const lastUpsert = h.cloud.gearUpsertCalls.at(-1)?.[0];
+    expect(lastUpsert).toMatchObject({ id: second.id, is_default: false });
+    expect(h.cloud.gearRows.get(second.id)).toMatchObject({ is_default: true });
+    expect(h.cloud.gearRows.get(first.id)).toMatchObject({ is_default: false });
+    expect(h.store.getGear(second.id, { userId: USER_A })).toMatchObject({
+      isDefault: true,
+      uploadState: "synced",
+    });
+    expect(h.store.getGear(first.id, { userId: USER_A })).toMatchObject({
+      isDefault: false,
+      uploadState: "synced",
+    });
+    expect(h.store.listSyncQueue()).toEqual([]);
+  });
+
+  it("keeps gear pending when set_default_gear fails and retries it on the next pass", async () => {
+    const h = createHarness({ backoffBaseMs: 10_000, backoffMaxMs: 60_000 });
+    await h.signIn(USER_A);
+    h.cloud.setGearRpcError({ status: 503, message: "rpc unavailable" });
+    const bike = h.store.saveGear(gearSeed("Bike", { isDefault: true }), { userId: USER_A });
+    await h.service.syncNow();
+
+    // Row exists in the cloud non-default; local stays pending with backoff.
+    expect(h.cloud.gearUpsertCalls).toHaveLength(1);
+    expect(h.cloud.gearRows.get(bike.id)).toMatchObject({ is_default: false });
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      uploadState: "pending",
+      isDefault: true,
+      cloudUpdatedAt: null,
+    });
+    expect(h.store.listSyncQueue().find((q) => q.entityId === bike.id)).toMatchObject({
+      entityType: "gear",
+      operation: "upsert",
+      attempts: 1,
+      lastError: "server_error",
+    });
+    expect(h.lastStatus()).toMatchObject({
+      state: "offline",
+      pendingGearCount: 1,
+      failedGearCount: 0,
+    });
+
+    h.cloud.setGearRpcError(null);
+    h.advance(10_000);
+    await h.service.syncNow();
+    expect(h.cloud.gearUpsertCalls).toHaveLength(2);
+    // The first pass already attempted the RPC (and failed); this pass retries it.
+    expect(h.cloud.gearDefaultCalls).toEqual([bike.id, bike.id]);
+    expect(h.cloud.gearRows.get(bike.id)).toMatchObject({ is_default: true });
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      isDefault: true,
+    });
+    expect(h.lastStatus().state).toBe("synced");
+  });
+
+  it("keeps the cloud gear link for a pending gear edit that already exists in the cloud", async () => {
+    const h = createHarness({ backoffBaseMs: 10_000, backoffMaxMs: 60_000 });
+    await h.signIn(USER_A);
+    const bike = h.store.saveGear(gearSeed("Edited Gear", { isDefault: true }), { userId: USER_A });
+    await h.service.syncNow();
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      cloudUpdatedAt: expect.any(String),
+    });
+
+    // Edit locally (pending, already in cloud), then fail its upload while a
+    // new ride linked to it uploads in the same pass.
+    h.advance(1000);
+    h.store.saveGear(
+      { ...h.store.getGear(bike.id, { userId: USER_A })!, name: "Edited Gear v2" },
+      { userId: USER_A },
+    );
+    h.cloud.setGearUpsertError({ status: 503, message: "unavailable" });
+    const ride = h.store.recordActivity(summary({ gearId: bike.id, distanceM: 3000 }), {
+      userId: USER_A,
+    }).activity;
+    await h.service.syncNow();
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      uploadState: "pending",
+      cloudUpdatedAt: expect.any(String),
+    });
+    expect(h.cloud.upsertCalls.at(-1)?.[0]).toMatchObject({ id: ride.id, gear_id: bike.id });
+    expect(h.cloud.rows.get(ride.id)).toMatchObject({ gear_id: bike.id });
+    // The failed edit keeps its cloud revision; the ride link was not lost.
+    expect(h.store.getActivity(ride.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      gearId: bike.id,
+    });
+  });
+
+  it("backfills ride gear links when a gear upload fails first and succeeds on retry", async () => {
+    const h = createHarness({ backoffBaseMs: 10_000, backoffMaxMs: 60_000 });
+    await h.signIn(USER_A);
+    h.cloud.setGearUpsertError({ status: 503, message: "unavailable" });
+    const bike = h.store.saveGear(gearSeed("Late Gear", { isDefault: true }), { userId: USER_A });
+    const ride = h.store.recordActivity(summary({ gearId: bike.id, distanceM: 12000 }), {
+      userId: USER_A,
+    }).activity;
+    await h.service.syncNow();
+
+    // Pass 1: gear failed -> ride uploads with gear_id null, mileage not pushed.
+    expect(h.cloud.gearRows.size).toBe(0);
+    expect(h.cloud.upsertCalls).toHaveLength(1);
+    expect(h.cloud.upsertCalls[0]?.[0]).toMatchObject({ id: ride.id, gear_id: null });
+    expect(h.cloud.rows.get(ride.id)).toMatchObject({ gear_id: null });
+    expect(h.store.getActivity(ride.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      gearId: bike.id,
+    });
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      uploadState: "pending",
+      cloudUpdatedAt: null,
+    });
+    expect(h.cloud.gearMileageCalls).toHaveLength(0);
+    expect(h.lastStatus()).toMatchObject({ state: "offline", pendingGearCount: 1 });
+
+    // Pass 2: gear uploads -> linked synced ride is re-queued in the same pass
+    // and re-uploaded with gear_id -> mileage snapshot follows.
+    h.cloud.setGearUpsertError(null);
+    h.advance(10_000);
+    await h.service.syncNow();
+    expect(h.cloud.gearUpsertCalls).toHaveLength(2);
+    expect(h.cloud.gearDefaultCalls).toEqual([bike.id]);
+    expect(h.cloud.gearRows.get(bike.id)).toMatchObject({ is_default: true });
+    expect(h.cloud.upsertCalls).toHaveLength(2);
+    expect(h.cloud.upsertCalls[1]?.[0]).toMatchObject({ id: ride.id, gear_id: bike.id });
+    expect(h.cloud.rows.get(ride.id)).toMatchObject({ gear_id: bike.id });
+    expect(h.cloud.gearMileageCalls).toEqual([{ gearId: bike.id, userId: USER_A, mileageM: 12000 }]);
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      isDefault: true,
+      totalMileageM: 12000,
+      rideCount: 1,
+    });
+    expect(h.store.getActivity(ride.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      gearId: bike.id,
+    });
+    expect(h.lastStatus().state).toBe("synced");
+    expect(h.store.listSyncQueue()).toEqual([]);
+  });
+
+  it("claims guest gear on sign-in and uploads it before the guest rides linked to it", async () => {
+    const h = createHarness();
+    h.service.applyAuthState({ configured: true, status: "signed_out", userId: null });
+    const guestBike = h.store.saveGear(gearSeed("Guest Bike", { isDefault: true }), { userId: null });
+    const guestRide = h.store.recordActivity(summary({ gearId: guestBike.id }), {}).activity;
+    await h.service.syncNow();
+    expect(h.cloud.gearUpsertCalls).toHaveLength(0);
+    expect(h.cloud.upsertCalls).toHaveLength(0);
+    expect(h.lastStatus()).toMatchObject({
+      signedIn: false,
+      state: "idle",
+      pendingCount: 1,
+      pendingGearCount: 1,
+    });
+
+    h.cloud.callOrder.length = 0;
+    await h.signIn(USER_A);
+    expect(h.store.getGear(guestBike.id, { userId: USER_A })).toMatchObject({
+      userId: USER_A,
+      claimedAt: "2026-12-20T12:00:00.000Z",
+      uploadState: "synced",
+      isDefault: true,
+    });
+    expect(h.store.getActivity(guestRide.id, { userId: USER_A })).toMatchObject({
+      userId: USER_A,
+      claimedAt: "2026-12-20T12:00:00.000Z",
+      uploadState: "synced",
+      gearId: guestBike.id,
+    });
+    expect(h.cloud.gearRows.get(guestBike.id)).toMatchObject({ user_id: USER_A, is_default: true });
+    expect(h.cloud.rows.get(guestRide.id)).toMatchObject({ user_id: USER_A, gear_id: guestBike.id });
+    expect(h.cloud.callOrder.indexOf("gear.default")).toBeLessThan(
+      h.cloud.callOrder.indexOf("activity.upsert"),
+    );
+    expect(h.lastStatus()).toMatchObject({
+      state: "synced",
+      pendingCount: 0,
+      pendingGearCount: 0,
+    });
+  });
+});
+
+describe("sync service: gear download, deletes and mileage", () => {
+  it("downloads cloud gear and linked rides on a second device with derived mileage and no re-upload", async () => {
+    const clock = { now: T0 };
+    const cloud = createFakeCloud({ clock: () => clock.now });
+    const deviceA = createHarness({ cloud, startMs: T0 });
+    await deviceA.signIn(USER_A);
+    const bike = deviceA.store.saveGear(gearSeed("A Bike", { isDefault: true }), { userId: USER_A });
+    const ride = deviceA.store.recordActivity(summary({ gearId: bike.id, distanceM: 15000 }), {
+      userId: USER_A,
+    }).activity;
+    await deviceA.service.syncNow();
+    const gearUpsertsAfterA = cloud.gearUpsertCalls.length;
+    const rideUpsertsAfterA = cloud.upsertCalls.length;
+
+    const deviceB = createHarness({ cloud, startMs: T0 + 60_000 });
+    await deviceB.signIn(USER_A);
+    // No uploads from B: only the owner's own rows were downloaded.
+    expect(cloud.gearUpsertCalls).toHaveLength(gearUpsertsAfterA);
+    expect(cloud.upsertCalls).toHaveLength(rideUpsertsAfterA);
+    expect(cloud.gearDefaultCalls).toEqual([bike.id]);
+    const downloaded = deviceB.store.listGear({ viewer: { userId: USER_A } });
+    expect(downloaded).toHaveLength(1);
+    expect(downloaded[0]).toMatchObject({
+      id: bike.id,
+      name: "A Bike",
+      brand: "Canyon",
+      model: "Grail",
+      color: "#4fd1c5",
+      userId: USER_A,
+      isDefault: true,
+      origin: "cloud",
+      uploadState: "synced",
+      totalMileageM: 15000,
+      rideCount: 1,
+      deletedAt: null,
+    });
+    expect(downloaded[0]?.cloudUpdatedAt).not.toBeNull();
+    expect(deviceB.store.getActivity(ride.id, { userId: USER_A })).toMatchObject({
+      origin: "cloud",
+      uploadState: "synced",
+      gearId: bike.id,
+    });
+    expect(deviceB.store.listSyncQueue()).toEqual([]);
+    expect(deviceB.lastStatus()).toMatchObject({
+      state: "synced",
+      pendingCount: 0,
+      pendingGearCount: 0,
+    });
+
+    // A new ride on B inherits the downloaded default gear (ActivityService
+    // fills it in main) and uploads with it.
+    const defaultOnB = deviceB.store.getDefaultGear({ userId: USER_A });
+    expect(defaultOnB?.id).toBe(bike.id);
+    const rideB = deviceB.store.recordActivity(summary({ gearId: defaultOnB!.id }), {
+      userId: USER_A,
+    }).activity;
+    expect(rideB.gearId).toBe(bike.id);
+    deviceB.service.notifyLocalActivityRecorded();
+    // Wall clock moves on, so the mileage PATCH is a newer cloud revision.
+    clock.now = T0 + 120_000;
+    await deviceB.service.syncNow();
+    expect(cloud.rows.get(rideB.id)).toMatchObject({ gear_id: bike.id, user_id: USER_A });
+    // Cloud gear mileage snapshot now reflects both linked rides.
+    expect(cloud.gearRows.get(bike.id)?.mileage_m).toBe(15000 + 12000);
+    // Device A picks up the new ride + mileage on its next pass.
+    await deviceA.service.syncNow();
+    expect(deviceA.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      totalMileageM: 27000,
+      rideCount: 2,
+      mileageM: 27000,
+    });
+  });
+
+  it("paginates cloud gear downloads and skips unreadable or foreign rows", async () => {
+    const h = createHarness({ pageSize: 1 });
+    await h.signIn(USER_A);
+    h.cloud.gearRows.set(
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      cloudGearSeedRow(USER_A, {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        name: "First Cloud Bike",
+        is_default: true,
+      }),
+    );
+    h.cloud.gearRows.set(
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      cloudGearSeedRow(USER_A, {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        name: "Second Cloud Bike",
+        kind: "shoes",
+      }),
+    );
+    // Foreign + malformed rows are ignored defensively.
+    h.cloud.gearRows.set(randomUUID(), cloudGearSeedRow(USER_B, { name: "B Bike" }));
+    h.cloud.gearRows.set(randomUUID(), cloudGearSeedRow(USER_A, { name: "   " }));
+    h.cloud.gearListCalls.length = 0;
+    await h.service.syncNow();
+
+    const listed = h.store.listGear({ viewer: { userId: USER_A } });
+    expect(listed.map((g) => g.name).sort()).toEqual(["First Cloud Bike", "Second Cloud Bike"]);
+    expect(listed.find((g) => g.name === "First Cloud Bike")?.isDefault).toBe(true);
+    // pageSize 1: offset 0, 1, 2 then an empty page to confirm the listing ended.
+    expect(h.cloud.gearListCalls.map((call) => call.offset)).toEqual([0, 1, 2, 3]);
+    expect(h.cloud.gearListCalls.every((call) => call.userId === USER_A)).toBe(true);
+    // The foreign row never reaches the mapper (owner filter on the query);
+    // the malformed own row is skipped without failing the pass.
+    expect(
+      h.logs.filter((line) => line.includes("skipped 1 unreadable cloud gear row(s)")),
+    ).toHaveLength(1);
+    expect(h.lastStatus().state).toBe("synced");
+  });
+
+  it("reconciles cloud-deleted gear only after a complete, error-free listing", async () => {
+    const h = createHarness({ pageSize: 1, backoffBaseMs: 10_000, backoffMaxMs: 60_000 });
+    await h.signIn(USER_A);
+    const cloudId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const keepCloudId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    h.cloud.gearRows.set(cloudId, cloudGearSeedRow(USER_A, { id: cloudId, name: "Cloud One" }));
+    h.cloud.gearRows.set(keepCloudId, cloudGearSeedRow(USER_A, { id: keepCloudId, name: "Cloud Two" }));
+    await h.service.syncNow();
+    expect(h.store.listGear({ viewer: { userId: USER_A } })).toHaveLength(2);
+
+    // Cloud deletes one gear; a transient listing error must NOT wipe local gear.
+    h.cloud.gearRows.delete(cloudId);
+    h.cloud.setGearListError({ status: 503, message: "down" });
+    await h.service.syncNow();
+    expect(h.store.listGear({ viewer: { userId: USER_A } })).toHaveLength(2);
+    expect(h.lastStatus().state).toBe("offline");
+
+    // Next complete listing reconciles the delete and keeps the other row.
+    h.cloud.setGearListError(null);
+    await h.service.syncNow();
+    expect(h.store.listGear({ viewer: { userId: USER_A } }).map((g) => g.id)).toEqual([keepCloudId]);
+
+    // A pending local gear is never removed by reconciliation, and deleting the
+    // synced cloud gear unlinks local rides.
+    const cloudRide = cloudSeedRow(USER_A, { id: randomUUID(), gear_id: keepCloudId });
+    h.cloud.rows.set(String(cloudRide.id), cloudRide);
+    await h.service.syncNow();
+    const localRide = h.store.getActivity(String(cloudRide.id), { userId: USER_A });
+    expect(localRide?.gearId).toBe(keepCloudId);
+    h.cloud.gearRows.delete(keepCloudId);
+    await h.service.syncNow();
+    expect(h.store.getGear(keepCloudId)).toBeNull();
+    expect(h.store.getActivity(String(cloudRide.id), { userId: USER_A })?.gearId).toBeNull();
+  });
+
+  it("propagates local gear deletes to the cloud and unlinks rides", async () => {
+    const h = createHarness({ backoffBaseMs: 10_000, backoffMaxMs: 60_000 });
+    await h.signIn(USER_A);
+    const bike = h.store.saveGear(gearSeed("Delete Me", { isDefault: true }), { userId: USER_A });
+    const ride = h.store.recordActivity(summary({ gearId: bike.id }), { userId: USER_A }).activity;
+    await h.service.syncNow();
+    expect(h.cloud.rows.get(ride.id)).toMatchObject({ gear_id: bike.id });
+
+    h.advance(1000);
+    h.store.removeGear(bike.id, { userId: USER_A });
+    expect(h.store.getActivity(ride.id, { userId: USER_A })?.gearId).toBeNull();
+    expect(h.store.getGear(bike.id)).toMatchObject({ deletedAt: expect.any(String) });
+    expect(h.lastStatus()).toMatchObject({ pendingGearCount: 1 });
+
+    // Delete is pushed before rides download; the cloud clears ride.gear_id.
+    await h.service.syncNow();
+    expect(h.cloud.gearDeleteCalls).toEqual([{ gearId: bike.id, userId: USER_A }]);
+    expect(h.cloud.gearRows.has(bike.id)).toBe(false);
+    expect(h.cloud.rows.get(ride.id)).toMatchObject({ gear_id: null });
+    expect(h.store.getGear(bike.id)).toBeNull();
+    expect(h.store.getActivity(ride.id, { userId: USER_A })).toMatchObject({
+      gearId: null,
+      uploadState: "synced",
+    });
+    expect(h.store.listSyncQueue()).toEqual([]);
+    expect(h.lastStatus()).toMatchObject({
+      state: "synced",
+      pendingGearCount: 0,
+      failedGearCount: 0,
+    });
+  });
+
+  it("retries failed gear deletes, marks permanent failures, and manual Sync now revives them", async () => {
+    const h = createHarness({ maxAttempts: 2, backoffBaseMs: 10_000, backoffMaxMs: 60_000 });
+    await h.signIn(USER_A);
+    const transient = h.store.saveGear(gearSeed("Transient Delete"), { userId: USER_A });
+    await h.service.syncNow();
+    h.advance(1000);
+    h.store.removeGear(transient.id, { userId: USER_A });
+    h.cloud.setGearDeleteError({ status: 503, message: "unavailable" });
+    await h.service.syncNow();
+    expect(h.cloud.gearRows.has(transient.id)).toBe(true);
+    expect(h.store.getGear(transient.id)).toMatchObject({
+      uploadState: "pending",
+      deletedAt: expect.any(String),
+    });
+    expect(
+      h.store.listSyncQueue().find((q) => q.entityId === transient.id && q.operation === "delete"),
+    ).toMatchObject({ attempts: 1, lastError: "server_error" });
+    expect(h.lastStatus()).toMatchObject({
+      state: "offline",
+      pendingGearCount: 1,
+      failedGearCount: 0,
+    });
+
+    h.cloud.setGearDeleteError(null);
+    h.advance(10_000);
+    await h.service.syncNow();
+    expect(h.cloud.gearRows.has(transient.id)).toBe(false);
+    expect(h.store.getGear(transient.id)).toBeNull();
+
+    // Permanent rejection -> failed gear delete surfaces as a sync error.
+    const permanent = h.store.saveGear(gearSeed("Permanent Delete"), { userId: USER_A });
+    await h.service.syncNow();
+    h.store.removeGear(permanent.id, { userId: USER_A });
+    h.cloud.setGearDeleteError({ code: "42501", status: 403, message: "rls" });
+    await h.service.syncNow();
+    expect(h.store.getGear(permanent.id)).toMatchObject({ uploadState: "failed" });
+    expect(h.store.gearSyncCountsForUser(USER_A)).toEqual({ pending: 0, failed: 1 });
+    expect(h.lastStatus()).toMatchObject({
+      state: "error",
+      failedGearCount: 1,
+      lastError: "Some gear couldn't be synced.",
+    });
+
+    // Automatic passes leave failed gear alone; manual Sync now revives it.
+    h.cloud.setGearDeleteError(null);
+    h.advance(120_000);
+    await h.service.syncNow();
+    expect(h.cloud.gearRows.has(permanent.id)).toBe(false);
+    expect(h.store.getGear(permanent.id)).toBeNull();
+    expect(h.lastStatus()).toMatchObject({ state: "synced", failedGearCount: 0, lastError: null });
+  });
+
+  it("keeps cloud gear mileage best-effort: a failed PATCH never fails the ride upload pass", async () => {
+    const h = createHarness();
+    await h.signIn(USER_A);
+    const bike = h.store.saveGear(gearSeed("Mileage Bike", { isDefault: true }), { userId: USER_A });
+    await h.service.syncNow();
+    expect(h.cloud.gearRows.get(bike.id)?.mileage_m).toBe(0);
+
+    h.cloud.setGearMileageError({ status: 503, message: "unavailable" });
+    const first = h.store.recordActivity(summary({ gearId: bike.id, distanceM: 12000 }), {
+      userId: USER_A,
+    }).activity;
+    h.service.notifyLocalActivityRecorded();
+    await h.service.syncNow();
+    expect(h.cloud.rows.get(first.id)).toMatchObject({ gear_id: bike.id });
+    expect(h.cloud.gearRows.get(bike.id)?.mileage_m).toBe(0);
+    expect(h.logs.some((line) => line.includes("gear mileage update failed (server_error)"))).toBe(true);
+    expect(h.lastStatus()).toMatchObject({ state: "synced", failedCount: 0, failedGearCount: 0 });
+    // Local mileage is derived from rides, so it is already correct.
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      totalMileageM: 12000,
+      mileageM: 0,
+      uploadState: "synced",
+    });
+
+    h.cloud.setGearMileageError(null);
+    h.store.recordActivity(summary({ gearId: bike.id, distanceM: 8000 }), { userId: USER_A });
+    await h.service.syncNow();
+    expect(h.cloud.gearMileageCalls.at(-1)).toEqual({
+      gearId: bike.id,
+      userId: USER_A,
+      mileageM: 20000,
+    });
+    expect(h.cloud.gearRows.get(bike.id)?.mileage_m).toBe(20000);
+  });
+
+  it("keeps another account's gear private on a shared device (no upload, no download, no claim)", async () => {
+    const h = createHarness();
+    await h.signIn(USER_A);
+    const aBike = h.store.saveGear(gearSeed("A Private Bike", { isDefault: true }), { userId: USER_A });
+    const aRide = h.store.recordActivity(summary({ gearId: aBike.id }), { userId: USER_A }).activity;
+    await h.service.syncNow();
+    const aGearRow = { ...h.cloud.gearRows.get(aBike.id)! };
+    h.cloud.gearListCalls.length = 0;
+
+    // Account switch: B sees nothing of A's gear and uploads only B's own.
+    h.signOut();
+    await h.signIn(USER_B);
+    expect(h.store.listGear({ viewer: { userId: USER_B } })).toEqual([]);
+    expect(h.store.listGear({ viewer: { userId: USER_A } }).map((g) => g.id)).toEqual([aBike.id]);
+    expect(h.cloud.gearListCalls.every((call) => call.userId === USER_B)).toBe(true);
+    const bBike = h.store.saveGear(gearSeed("B Bike", { isDefault: true }), { userId: USER_B });
+    await h.service.syncNow();
+    expect(h.cloud.gearRows.get(bBike.id)).toMatchObject({ user_id: USER_B, is_default: true });
+    // A's cloud gear row is untouched (same default, no new upload for A).
+    expect(h.cloud.gearRows.get(aBike.id)).toEqual(aGearRow);
+    expect(
+      h.cloud.gearUpsertCalls.filter((call) => call[0]?.id === aBike.id),
+    ).toHaveLength(1);
+    expect(h.store.listGear({ viewer: { userId: USER_B } }).map((g) => g.id)).toEqual([bBike.id]);
+
+    // Back to A: B's gear is hidden and A's gear/ride are still intact.
+    h.signOut();
+    await h.signIn(USER_A);
+    expect(h.store.listGear({ viewer: { userId: USER_A } }).map((g) => g.id)).toEqual([aBike.id]);
+    expect(h.store.getActivity(aRide.id, { userId: USER_A })).toMatchObject({
+      gearId: aBike.id,
+      uploadState: "synced",
+    });
+    expect(h.store.getGear(bBike.id, { userId: USER_B })).not.toBeNull();
+  });
+
+  it("retries a transient gear upload automatically when its backoff elapses (timer)", async () => {
+    const h = createHarness({
+      maxAttempts: 3,
+      backoffBaseMs: 30,
+      backoffMaxMs: 30,
+      pollIntervalMs: 0,
+      minRetryDelayMs: 10,
+    });
+    await h.signIn(USER_A);
+    h.cloud.setGearUpsertError({ status: 429, message: "slow down" });
+    const bike = h.store.saveGear(gearSeed("Timer Bike", { isDefault: true }), { userId: USER_A });
+    h.service.notifyLocalGearChanged();
+    await waitFor(() => h.cloud.gearUpsertCalls.length === 1);
+    await waitFor(() => h.lastStatus().state === "offline");
+    expect(h.store.listSyncQueue().find((q) => q.entityId === bike.id)).toMatchObject({
+      attempts: 1,
+      lastError: "rate_limited",
+    });
+
+    h.cloud.setGearUpsertError(null);
+    h.advance(30);
+    await waitFor(() => h.cloud.gearUpsertCalls.length === 2, 2000);
+    await waitFor(() => h.lastStatus().state === "synced", 2000);
+    expect(h.store.getGear(bike.id, { userId: USER_A })).toMatchObject({
+      uploadState: "synced",
+      isDefault: true,
+    });
+    expect(h.cloud.gearRows.get(bike.id)).toMatchObject({ is_default: true });
+    expect(h.store.listSyncQueue()).toEqual([]);
+  });
+
+  it("reports gear-only status derivation and generic gear error/offline messages", () => {
+    const base = {
+      configured: true,
+      signedIn: true,
+      running: false,
+      pendingCount: 0,
+      failedCount: 0,
+      outcome: "none" as const,
+    };
+    expect(deriveSyncState({ ...base, pendingCount: 1 })).toBe("idle");
+    expect(deriveSyncState({ ...base, pendingCount: 1, outcome: "retrying" })).toBe("offline");
+    expect(deriveSyncState({ ...base, pendingGearCount: 2 })).toBe("idle");
+    expect(deriveSyncState({ ...base, pendingGearCount: 2, outcome: "success" })).toBe("idle");
+    expect(deriveSyncState({ ...base, failedGearCount: 1 })).toBe("error");
+    expect(
+      deriveSyncState({ ...base, running: true, failedGearCount: 1, outcome: "failed" }),
+    ).toBe("syncing");
+    expect(deriveSyncError("error", { failedCount: 0, failedGearCount: 2 })).toBe(
+      "Some gear couldn't be synced.",
+    );
+    expect(deriveSyncError("error", { failedCount: 1, failedGearCount: 2 })).toBe(
+      "Some rides couldn't be uploaded.",
+    );
+    expect(deriveSyncError("error", { failedCount: 0, failedGearCount: 0 })).toBe(
+      "Couldn't sync with the cloud.",
+    );
   });
 });

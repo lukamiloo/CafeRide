@@ -140,6 +140,9 @@ export interface GearInput {
   id: string;
   name: string;
   kind?: GearKind;
+  brand?: string | null;
+  model?: string | null;
+  color?: string | null;
   isDefault?: boolean;
   appearance?: Record<string, unknown>;
   mileageM?: number;
@@ -150,22 +153,54 @@ export interface NormalizedGearInput {
   id: string;
   name: string;
   kind: GearKind;
+  brand: string | null;
+  model: string | null;
+  color: string | null;
   isDefault: boolean;
   appearance: Record<string, unknown>;
   mileageM: number;
   retiredAt: string | null;
 }
 
+// Boundary limits mirror public.gear constraints (0001_init.sql) so a valid
+// local gear item can always upload.
+export const GEAR_LIMITS = {
+  nameChars: 80,
+  brandChars: 60,
+  modelChars: 60,
+} as const;
+
+export const GEAR_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
 export interface LocalGear {
   id: string;
+  // Owner account id; null while the gear is an unclaimed guest item.
+  userId: string | null;
   name: string;
   kind: GearKind;
+  brand: string | null;
+  model: string | null;
+  color: string | null;
   isDefault: boolean;
   appearance: Record<string, unknown>;
+  // Stored/cloud mileage snapshot in metres. Total mileage shown in the UI and
+  // uploaded to the cloud is derived on read from linked rides (totalMileageM).
   mileageM: number;
+  // Sum of distance_m of linked non-deleted rides (local + cloud-downloaded).
+  totalMileageM: number;
+  // Number of linked non-deleted rides.
+  rideCount: number;
   retiredAt: string | null;
+  origin: ActivityOrigin;
+  uploadState: ActivityUploadState;
+  // Server `updated_at` at the last successful gear upload/download (ISO).
+  cloudUpdatedAt: string | null;
+  syncedAt: string | null;
+  claimedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  // Set while a synced gear delete is waiting to propagate to the cloud.
+  deletedAt: string | null;
 }
 
 export interface SyncQueueInput {
@@ -471,7 +506,7 @@ export function normalizeGearInput(value: unknown): ValidationResult<NormalizedG
   const id = normalizeUuid(value.id);
   if (!id) return { ok: false, error: "id must be a UUID." };
 
-  const name = optionalText(value.name, "name", 120);
+  const name = optionalText(value.name, "name", GEAR_LIMITS.nameChars);
   if (!name.ok) return name;
   if (name.value === null) return { ok: false, error: "name is required." };
 
@@ -481,6 +516,25 @@ export function normalizeGearInput(value: unknown): ValidationResult<NormalizedG
       return { ok: false, error: `kind must be one of ${GEAR_KINDS.join(", ")}.` };
     }
     kind = value.kind as GearKind;
+  }
+
+  const brand = optionalText(value.brand, "brand", GEAR_LIMITS.brandChars);
+  if (!brand.ok) return brand;
+  const model = optionalText(value.model, "model", GEAR_LIMITS.modelChars);
+  if (!model.ok) return model;
+
+  let color: string | null = null;
+  if (value.color !== undefined && value.color !== null) {
+    if (typeof value.color !== "string") {
+      return { ok: false, error: "color must be a #RRGGBB hex color or empty." };
+    }
+    const trimmedColor = value.color.trim();
+    if (trimmedColor.length > 0) {
+      if (!GEAR_HEX_COLOR_RE.test(trimmedColor)) {
+        return { ok: false, error: "color must be a #RRGGBB hex color or empty." };
+      }
+      color = trimmedColor.toLowerCase();
+    }
   }
 
   let isDefault = false;
@@ -508,12 +562,19 @@ export function normalizeGearInput(value: unknown): ValidationResult<NormalizedG
   const retiredAt = optionalIsoTimestamp(value.retiredAt, "retiredAt");
   if (!retiredAt.ok) return retiredAt;
 
+  if (isDefault && retiredAt.value !== null) {
+    return { ok: false, error: "Retired gear can't be the default." };
+  }
+
   return {
     ok: true,
     value: {
       id,
       name: name.value,
       kind,
+      brand: brand.value,
+      model: model.value,
+      color,
       isDefault,
       appearance: appearance.value,
       mileageM,

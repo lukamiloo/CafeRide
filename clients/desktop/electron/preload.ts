@@ -19,6 +19,10 @@ import type {
   CaferideAuthBridge,
 } from "./auth-contract";
 import type {
+  CaferideGearBridge,
+  GearChannel,
+} from "./gear-contract";
+import type {
   CaferideSyncBridge,
   SyncChannel,
   SyncStatus,
@@ -53,6 +57,10 @@ const CH_AUTH_STATE_CHANGED: AuthChannel = "auth:state-changed";
 const CH_SYNC_GET_STATUS: SyncChannel = "sync:get-status";
 const CH_SYNC_NOW: SyncChannel = "sync:sync-now";
 const CH_SYNC_STATUS_CHANGED: SyncChannel = "sync:status-changed";
+const CH_GEAR_LIST: GearChannel = "gear:list";
+const CH_GEAR_SAVE: GearChannel = "gear:save";
+const CH_GEAR_REMOVE: GearChannel = "gear:remove";
+const CH_GEAR_SET_DEFAULT: GearChannel = "gear:set-default";
 const CH_WINDOW_MINIMIZE: WindowChannel = "window:minimize";
 const CH_WINDOW_TOGGLE_MAXIMIZE: WindowChannel = "window:toggle-maximize";
 const CH_WINDOW_CLOSE: WindowChannel = "window:close";
@@ -64,6 +72,16 @@ const activities: CaferideActivitiesBridge = {
   list: (query) => ipcRenderer.invoke(CH_ACTIVITY_LIST, query),
   get: (id) => ipcRenderer.invoke(CH_ACTIVITY_GET, id),
   stats: () => ipcRenderer.invoke(CH_ACTIVITY_STATS),
+};
+
+// Bike Locker gear: every call returns a typed result object ({ ok, ... }) from
+// main and never rejects for validation/business errors; owner scoping and
+// sanitization stay in the main process.
+const gear: CaferideGearBridge = {
+  list: () => ipcRenderer.invoke(CH_GEAR_LIST),
+  save: (input) => ipcRenderer.invoke(CH_GEAR_SAVE, input),
+  remove: (id) => ipcRenderer.invoke(CH_GEAR_REMOVE, id),
+  setDefault: (id) => ipcRenderer.invoke(CH_GEAR_SET_DEFAULT, id),
 };
 
 // Main-process auth state is the only thing sent over this channel; tokens
@@ -138,6 +156,7 @@ const bridge: CaferideBridge = {
   activities,
   auth,
   sync,
+  gear,
 };
 
 contextBridge.exposeInMainWorld("caferide", bridge);

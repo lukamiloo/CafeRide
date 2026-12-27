@@ -722,8 +722,14 @@ export function rideSavedLabel(activity: LocalActivity): string {
 }
 
 // Expanded ride detail: complete stats (missing values as "—") plus provenance
-// so recorded / not-recorded / ended-early rides are self-explanatory.
-export function rideDetail(activity: LocalActivity, units: Units): RideDetail {
+// so recorded / not-recorded / ended-early rides are self-explanatory. The
+// linked gear name is resolved by the view from the Gear list; rides without a
+// gear (or whose gear is unknown/deleted) read "—".
+export function rideDetail(
+  activity: LocalActivity,
+  units: Units,
+  gearName?: string | null,
+): RideDetail {
   const stats: RideMetricItem[] = [
     {
       key: "avgPower",
@@ -789,11 +795,13 @@ export function rideDetail(activity: LocalActivity, units: Units): RideDetail {
 
   const startedMs = Date.parse(activity.startedAt);
   const endedMs = Date.parse(activity.endedAt);
+  const linkedGear = cleanText(gearName);
   const provenance: RideDetailProvenance[] = [
     { label: "Started", value: formatFullDateTime(startedMs) },
     { label: "Finished", value: formatFullDateTime(endedMs) },
     { label: "Completion", value: rideCompletionLabel(activity) },
     { label: "Source", value: sourceLabel(activity.source) },
+    { label: "Gear", value: activity.gearId !== null && linkedGear ? linkedGear : EMPTY_VALUE },
     { label: "Distance", value: provenanceLabel(rideDistanceSource(activity)) },
     { label: "Elevation", value: provenanceLabel(rideElevationSource(activity)) },
     { label: "Saved", value: rideSavedLabel(activity) },
