@@ -270,8 +270,11 @@ Use explicit labels while this is still being designed:
   header-less stats card with taller centered cells, Avg Watts/Avg Speed plus the plain
   SIM-only Gradient cell), crisp workout map and bottom Power × Heart Rate graph.
   Other screens keep the shared 65rem `.screen` column.
-- **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; dedicated
-  cadence owns the cadence metric while connected, otherwise trainer cadence is used.
+- **Sensor model** — trainer, HR, and cadence connect as independent BLE slots; a
+  connected dedicated cadence sensor exclusively owns the cadence metric and stays live
+  if the trainer link drops. Otherwise the trainer's cadence automatically takes over
+  from FTMS/CPS/CSC without competing or blending with a dedicated sensor.
+  Settings shows the active cadence source and fallback hint.
 
 ### Current gaps this doc addresses
 

@@ -522,8 +522,13 @@ and no hardware.
 - `SCAN` → refresh and publish `DEVICE_LIST` without disturbing any connected sensor.
 - `SELECT_DEVICE` → disconnect/reconnect **only that kind's slot** (clear only its cache);
   other connected sensors, including the trainer's ERG session, stay untouched.
-- A connected cadence sensor exclusively owns the cadence metric; the trainer's built-in
-  cadence is used only while no dedicated cadence sensor is connected.
+- Standalone CSC/CPS devices are classified as the dedicated **cadence** slot rather than
+  replacing the trainer slot. A connected dedicated cadence sensor exclusively owns the
+  cadence metric and remains active if the trainer link drops. With no dedicated sensor
+  connected, the trainer's built-in cadence is used automatically as the fallback across
+  FTMS Indoor Bike Data (`0x2AD2`), CPS crank cadence (`0x2A63`) and trainer CSC (`0x2A5B`)
+  with deterministic precedence; sources are never blended, and reconnects reset crank
+  baselines before a fresh fallback source takes over.
 - Heart rate prefers the dedicated strap; if the trainer's FTMS Indoor Bike Data also
   reports HR and no strap is connected, use the trainer value.
 
