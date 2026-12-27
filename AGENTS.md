@@ -212,6 +212,8 @@ State that clearly and never claim physical-hardware validation.
 
 ## 6. Agent orchestration & PR reporting
 
+- When the user says to do something "in another agent", spawn a subagent to handle
+  that work instead of doing it inline in the current session.
 - Use subagents to parallelize feature work when the user asks for another agent or
   parallel work, or when work splits cleanly into disjoint scopes. Assign disjoint
   file ownership and never let concurrent agents overwrite each other's work.
