@@ -47,6 +47,10 @@ git commit -m "<imperative title>" -m "<sentence 1. sentence 2. sentence 3.>"
   and use explicit staging.
 - Do not revert or delete unrelated existing work; inspect unfamiliar files first.
 - Work on the currently checked-out branch. Do not switch branches or force-push.
+- Branch flow: feature/fix work branches from `staging` and PRs target `staging`;
+  promotion is `staging -> release -> main` as documented in
+  `docs/BRANCHING_AND_RELEASES.md`. Agents never push branches, tags, or open/merge
+  PRs or change GitHub settings — report the exact commands for the human.
 
 ## 3. Verification before committing
 
@@ -223,6 +227,12 @@ State that clearly and never claim physical-hardware validation.
   step half-finished.
 - The orchestrator owns integration, final verification, the commits table and the
   PR summary, and integrates shared files only after owning agents commit.
+- PR titles and descriptions follow `.github/pull_request_template.md` and
+  `docs/BRANCHING_AND_RELEASES.md`: imperative descriptive title; 3-4 sentence
+  summary of what changed and why; verification commands/results; explicit
+  limitations/unverified items. Promotion PRs (`staging -> release` and
+  `release -> main`) and hotfixes to `main` also include scope since the last
+  promotion and rollback notes.
 - At the end of a multi-agent task, compile a row-per-commit table (hash, title,
   files, verification) for the user to push and a concise PR summary covering all
   shipped changes. Agents never push; the human user pushes.
