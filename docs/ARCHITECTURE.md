@@ -283,6 +283,17 @@ CafeRide/
   bar. Double-clicking the bar toggles maximize, and the maximize icon/label switches
   to Restore. Styling lives in `styles/window-titlebar.css`; tests in
   `tests/app/window-chrome.test.ts`.
+- **Linux/Wayland mixed-DPI restore workaround:** Chromium's fractional-scale Wayland
+  path can desync a maximized frameless window restored on a second monitor with a
+  different DPI: the renderer stays at the maximized size minus CSD insets and frame
+  callbacks/input stall until the window is maximized again. `main.ts` merges
+  `WaylandFractionalScaleV1` into Chromium's `--disable-features` on `linux` only
+  through the pure `window-platform.ts` helper (existing switches are preserved and
+  `darwin`/`win32` are untouched), keeping native Wayland with integer scale factors
+  and responsive maximize/restore. macOS keeps its native frame and traffic lights;
+  Electron 45/Chromium 156 has a separate upstream AppKit external-display drag/zoom
+  regression (`electron/electron#55518`, not present in Electron 44/Chromium 152)
+  outside app code, and the dashboard never invokes custom maximize APIs on macOS.
 
 ### 3.5 Friends, leaderboards & privacy screen (2026-12-27)
 
