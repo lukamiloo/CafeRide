@@ -268,8 +268,8 @@ describe("Home screen source + styling contracts", () => {
     expect(homeTs).toContain('document.addEventListener("visibilitychange", onVisibilityChange)');
     expect(homeTs).toContain("this.stopBackdrop();");
     expect(homeTs).toContain("pixelWordmarkSvg()");
-    expect(homeTs).toContain("Pixel café cycling club");
-    expect(homeTs).toContain("Coffee first, miles second.");
+    expect(homeTs).toContain("Indoor cycling, freshly brewed");
+    expect(homeTs).toContain("Spin, sip, repeat.");
     expect(homeTs).not.toContain("home-reel");
   });
 

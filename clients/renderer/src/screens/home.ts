@@ -144,11 +144,11 @@ export class HomeScreen {
         <div class="home-lockup">
           <span class="home-cade" aria-hidden="true">${CADE_HEAD}</span>
           <div class="home-wordmark">
-            <span class="home-kicker">Pixel café cycling club</span>
+            <span class="home-kicker">Indoor cycling, freshly brewed</span>
             <h1 class="home-title">${pixelWordmarkSvg()}<span class="home-title-sr">CafeRide</span></h1>
           </div>
         </div>
-        <p class="home-tagline">Coffee first, miles second.</p>
+        <p class="home-tagline">Spin, sip, repeat.</p>
       </div>
       <div class="home-cards">
         <button class="home-card" type="button" data-screen="ride">
