@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [staging, release, main]
+  push:
+    branches: [staging, release, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  # The desktop build only type-checks with tsc; skip the large Electron binary.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+jobs:
+  ubuntu:
+    name: Build & test (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Protocol freshness check
+        run: npm run protocol:check
+
+      - name: Configure backend (mock-only; no SimpleBLE)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build backend
+        run: cmake --build build -j "$(nproc)"
+
+      - name: Run C++ unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Protocol smoke test (isolated mock backend)
+        run: |
+          set -euo pipefail
+          TMP_HOME="$(mktemp -d)"
+          TMP_WORKOUTS="$(mktemp "${TMPDIR:-/tmp}/caferide-workouts.XXXXXX")"
+          rm -f "$TMP_WORKOUTS" # let the backend seed presets into a fresh file
+          PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          LOG="$TMP_HOME/backend.log"
+          BACKEND_PID=""
+          cleanup() {
+            if [ -n "$BACKEND_PID" ]; then
+              kill "$BACKEND_PID" 2>/dev/null || true
+              wait "$BACKEND_PID" 2>/dev/null || true
+            fi
+            rm -rf "$TMP_HOME" "$TMP_WORKOUTS"
+          }
+          trap cleanup EXIT
+          HOME="$TMP_HOME" CAFERIDE_WORKOUTS_FILE="$TMP_WORKOUTS" \
+            build/bin/caferide-backend "$PORT" --mock >"$LOG" 2>&1 &
+          BACKEND_PID=$!
+          READY=0
+          for _ in $(seq 1 50); do
+            if node -e 'const net=require("node:net");const s=net.connect(Number(process.argv[1]),"127.0.0.1");s.on("connect",()=>{s.end();process.exit(0)});s.on("error",()=>process.exit(1))' "$PORT"; then
+              READY=1
+              break
+            fi
+            if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+              echo "Backend exited before becoming ready:" >&2
+              cat "$LOG" >&2
+              exit 1
+            fi
+            sleep 0.2
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "Backend did not become ready on port $PORT:" >&2
+            cat "$LOG" >&2
+            exit 1
+          fi
+          node scripts/protocol_smoke.mjs "ws://127.0.0.1:$PORT"
+
+      - name: Renderer typecheck
+        working-directory: clients/renderer
+        run: npx tsc --noEmit
+
+      - name: Renderer tests
+        working-directory: clients/renderer
+        run: npm test
+
+      - name: Renderer build
+        working-directory: clients/renderer
+        run: npm run build
+
+      - name: Desktop build
+        working-directory: clients/desktop
+        run: npm run build
+
+  macos:
+    name: TypeScript & desktop (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Protocol freshness check
+        run: npm run protocol:check
+
+      - name: Renderer typecheck
+        working-directory: clients/renderer
+        run: npx tsc --noEmit
+
+      - name: Renderer tests
+        working-directory: clients/renderer
+        run: npm test
+
+      - name: Renderer build
+        working-directory: clients/renderer
+        run: npm run build
+
+      - name: Desktop build
+        working-directory: clients/desktop
+        run: npm run build
