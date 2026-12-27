@@ -109,11 +109,9 @@ Trails are data-driven: [`clients/renderer/src/game/pixel-trail/trails.json`](cl
 defines each route's distance, elevation profile, named zones, street grid and
 difficulty.
 
-## License
+## Copyright
 
-Copyright (C) 2026 Luka Milosevic.
-
-See [`LICENSE`](LICENSE) for license details.
+Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ## Latest updates
 
