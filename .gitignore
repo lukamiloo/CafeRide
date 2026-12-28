@@ -46,6 +46,7 @@ node_modules/
 dist/
 dist-ssr/
 dist-electron/
+clients/desktop/release/
 .vite/
 *.local
 *.tsbuildinfo

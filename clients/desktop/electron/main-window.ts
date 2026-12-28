@@ -3,6 +3,7 @@
 // or the built renderer page (packaged / file build).
 import { app } from "electron";
 import * as path from "path";
+import { rendererDistDir } from "./renderer-assets";
 import { Window } from "./window";
 
 export class MainWindow extends Window {
@@ -24,7 +25,7 @@ export class MainWindow extends Window {
       return;
     }
     if (app.isPackaged) {
-      void this.win.loadFile(path.join(__dirname, "../../renderer/dist/index.html"));
+      void this.win.loadFile(path.join(rendererDistDir(), "index.html"));
     } else {
       void this.win.loadURL("http://localhost:5173");
     }

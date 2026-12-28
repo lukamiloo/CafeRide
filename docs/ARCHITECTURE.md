@@ -61,7 +61,7 @@ tiny on-the-wire footprint.
 
 ```
 CafeRide/
-├── docs/                    ← ARCHITECTURE.md (this file) + protocol.md (wire payload reference)
+├── docs/                    ← ARCHITECTURE.md (this file), protocol.md, PACKAGING.md, plans/
 ├── protocol/
 │   └── spec.json            ← canonical machine-readable wire constants (source for codegen)
 ├── README.md
@@ -100,6 +100,9 @@ CafeRide/
 │   │       ├── screens/       ← home, ride, workouts, settings, bike-locker, hud
 │   │       └── styles/        ← tokens (theme) + per-screen CSS
 │   └── desktop/             ← Electron shell (main process, preloads, windows)
+│       ├── electron/          ← TS main/preload/window modules
+│       ├── resources/         ← packaging build resources (app icon)
+│       └── release/           ← generated electron-builder output (gitignored)
 ├── packages/
 │   └── core/                ← @caferide/core (protocol, TelemetryClient, effort palette)
 │       └── src/
@@ -319,6 +322,29 @@ CafeRide/
   visibility. Sign-out/DOM clearing/account-scoped cache prevent cross-account leakage;
   signed-out/unavailable states never fake social actions. Explicit Step 8 details/tests
   live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
+
+### 3.6 Desktop packaging foundation (2026-12-27)
+
+- **Tooling:** `clients/desktop` uses `electron-builder` (configured in the
+  `package.json` `build` field) with `productName` `CafeRide`, app id
+  `app.caferide.desktop`, and an icon in `clients/desktop/resources/icon.png`.
+  Electron is pinned to exact version `45.7.0` for reproducible packaging.
+- **Linux packaging spike:** `npm run package:dir` builds renderer + desktop and emits
+  an unpacked app at `clients/desktop/release/linux-unpacked/` (gitignored) with the
+  executable `caferide`. `npm run package:linux` is configured for AppImage + `.deb`;
+  macOS (`dmg`) and Windows (`nsis`) targets are config-only placeholders until later
+  plan steps.
+- **Contents & load paths:** `dist-electron/` + production dependencies go into
+  `resources/app.asar`; `clients/renderer/dist` (dashboard `index.html` + `hud.html`)
+  is copied to `resources/renderer/dist` via `extraResources`.
+  `clients/desktop/electron/renderer-assets.ts` resolves renderer assets from
+  `process.resourcesPath` when `app.isPackaged` and from the source-tree relative path
+  in development, so packaged windows load files via `file://` without touching the
+  dev server flow.
+- **Scope:** this step is packaging foundation only; backend process management,
+  bundled `caferide-backend`/SimpleBLE libraries, packaged config flags, updater,
+  signing and Windows/macOS runtime verification remain subsequent plan steps. See
+  [`PACKAGING.md`](PACKAGING.md) for commands, prerequisites and output layout.
 
 ---
 

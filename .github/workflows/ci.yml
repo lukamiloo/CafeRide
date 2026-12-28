@@ -16,7 +16,8 @@ concurrency:
 
 env:
   NODE_VERSION: "22"
-  # The desktop build only type-checks with tsc; skip the large Electron binary.
+  # Build/type-check steps skip npm's Electron binary postinstall; the Linux
+  # packaging smoke step still lets electron-builder fetch the pinned Electron.
   ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
 jobs:
@@ -107,6 +108,15 @@ jobs:
       - name: Desktop build
         working-directory: clients/desktop
         run: npm run build
+
+      - name: Desktop packaging smoke (unpacked)
+        run: |
+          set -euo pipefail
+          npm run package:dir
+          test -x clients/desktop/release/linux-unpacked/caferide
+          test -f clients/desktop/release/linux-unpacked/resources/app.asar
+          test -f clients/desktop/release/linux-unpacked/resources/renderer/dist/index.html
+          test -f clients/desktop/release/linux-unpacked/resources/renderer/dist/hud.html
 
   macos:
     name: TypeScript & desktop (macOS)
