@@ -10,7 +10,9 @@ Related docs: [`docs/ACCOUNTS_AND_BIKE_LOCKER.md`](../../docs/ACCOUNTS_AND_BIKE_
 (§9 Strava upload-only), [`docs/SUPABASE_SELF_HOSTING.md`](../../docs/SUPABASE_SELF_HOSTING.md)
 (self-hosted stack and auth setup), and
 [`docs/plans/SUPABASE_ACCOUNTS_HOSTING.md`](../../docs/plans/SUPABASE_ACCOUNTS_HOSTING.md)
-(hosted accounts hosting options/recommendation; decision still pending).
+(hosted accounts hosting options/recommendation; decision still pending), and
+[`docs/plans/STRAVA_UPLOADS_GO_LIVE.md`](../../docs/plans/STRAVA_UPLOADS_GO_LIVE.md)
+(step-by-step Strava deployment and live verification plan).
 
 | Function | Auth | Purpose |
 |---|---|---|
