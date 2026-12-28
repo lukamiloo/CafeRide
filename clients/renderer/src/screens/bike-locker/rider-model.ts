@@ -1,6 +1,7 @@
 // Pure draft / validation model for Bike Locker → Rider. Reuses the existing
 // preferences unit helpers (weightFromKg / weightToKg / weightUnitLabel) so the
-// Rider tab, Settings and the pop-out HUD share one preference source of truth.
+// Bike Locker Rider tab, profile sync and the pop-out HUD share one preference
+// source of truth.
 import {
   weightFromKg,
   weightToKg,

@@ -8,6 +8,15 @@ body {
   cursor: grab;
   -webkit-font-smoothing: antialiased;
 }
+/* Desktop-app chrome: keep HUD UI text non-selectable while leaving editable
+   controls and the .selectable escape hatch selectable/copyable. */
+input,
+textarea,
+[contenteditable="true"],
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
 [hidden] { display: none !important; }
 
 /* ---- HUD shell + size presets (Settings → Ride → Pop-out HUD) ----
@@ -709,6 +718,30 @@ body {
 @media (max-width: 560px) {
   .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .progress { max-width: none; }
+}
+
+/* Compact interface density scales the HUD rem typography without touching the
+   Electron window size presets. */
+html[data-density="compact"] { font-size: 13.5px; }
+
+/* The HUD window stays transparent in every theme; only the card surface is
+   painted. CRT scanlines stay inside the card instead of the window. */
+html:root:is([data-theme="daylight"], [data-theme="contrast"]) body {
+  background: transparent;
+  background-image: none;
+}
+html:root[data-crt="on"] body::after { display: none; }
+html[data-crt="on"] .hud::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  border-radius: 12px;
+  background:
+    repeating-linear-gradient(180deg, var(--crt-line) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at center, transparent 55%, var(--crt-vignette) 100%);
+  opacity: var(--crt-opacity);
 }
 
 @media (prefers-reduced-motion: reduce) {

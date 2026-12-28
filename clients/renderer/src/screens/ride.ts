@@ -47,6 +47,10 @@ import { WorkoutRideView } from "./ride/workout-ride-view";
 
 export interface RideCallbacks {
   onHome(): void;
+  // Trails / Choose trail request from the Free Ride game: the app-level
+  // leave guard decides whether to prompt (savable ride) or open the picker.
+  // Optional for isolated embeds; without it the picker opens directly.
+  onRequestTrailPicker?(): void;
   // Called only after the local activity was saved successfully, so the
   // Strava prompt can follow the same natural-finish / End & Save lifecycle
   // and never fire for discarded rides or failed saves.
@@ -160,8 +164,13 @@ export class RideScreen {
       {
         onHome: () => this.callbacks.onHome(),
         onOpenPicker: () => this.handlePickerOpen(),
+        onRequestPicker: () => {
+          if (this.callbacks.onRequestTrailPicker) this.callbacks.onRequestTrailPicker();
+          else this.openTrailPicker();
+        },
         onRideState: (state) => this.handleRideState(state),
         onResumeRide: () => this.capture.onFreeRideResume(),
+        onTrailStart: () => this.capture.onFreeRideStart(),
       },
       this.telemetry,
     );
@@ -251,6 +260,16 @@ export class RideScreen {
 
   hasSavableFreeRide(): boolean {
     return this.capture.hasSavableFreeRide;
+  }
+
+  isTrailPickerOpen(): boolean {
+    return this.freeRide.isPickerOpen;
+  }
+
+  // Open the Free Ride trail picker (guard already approved or confirmed),
+  // closing any current trail and releasing trainer/HUD state via the flow.
+  openTrailPicker(): void {
+    this.freeRide.openPicker();
   }
 
   // Leave-modal "End & Save" for an unfinished workout; already-finished

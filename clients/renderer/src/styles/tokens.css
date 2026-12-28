@@ -1,4 +1,6 @@
 /* Design tokens — single place to re-theme the whole renderer. */
+@import "./themes.css";
+
 :root {
   color-scheme: dark;
 

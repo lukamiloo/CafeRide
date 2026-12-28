@@ -20,6 +20,7 @@ import {
   type ServerError,
 } from "@caferide/core";
 import { Router, type ScreenName } from "./app/router";
+import { RideLeaveController } from "./app/ride-leave";
 import { AppStore } from "./app/store";
 import { startProfileSync } from "./app/profile-client";
 import { localStravaBridge } from "./app/strava-bridge";
@@ -71,122 +72,16 @@ const SENSOR_MODAL_NOTE = "Your workout will resume automatically once the senso
 const SENSOR_SCANNING_NOTE = "Scanning for sensors… keep your trainer awake.";
 
 // ---- Leaving a ride (workout or Free Ride) -----------------------------------
-type PendingNavigation = {
-  target: ScreenName;
-  freeRide: boolean;
-  kind: "workout" | "free-ride";
-};
-let pendingNavigation: PendingNavigation | null = null;
-const LOCAL_SAVE_NOTE = "Your ride summary is saved locally on this computer.";
-
 function hasActiveWorkout(): boolean {
   const ws = store.state.workoutState;
   return ws !== null && ws.status !== WORKOUT_STATUS_IDLE;
 }
 
-function openEndWorkoutModal(next: PendingNavigation): void {
-  pendingNavigation = next;
-  const finished =
-    next.kind === "workout" && store.state.workoutState?.status === WORKOUT_STATUS_FINISHED;
-
-  if (finished) {
-    // Completed workouts are saved automatically when the runner finishes;
-    // leaving must not pretend it can discard or re-save the same ride.
-    endWorkoutModal.open({
-      title: "Leave ride?",
-      body: "Your workout is complete and saved to ride history.",
-      note: LOCAL_SAVE_NOTE,
-      buttons: [
-        { id: "end-workout-cancel", label: "Cancel", onClick: closeEndWorkoutModal },
-        {
-          id: "end-workout-confirm",
-          label: "Leave",
-          variant: "primary",
-          onClick: confirmEndWorkout,
-        },
-      ],
-      onDismiss: closeEndWorkoutModal,
-    });
-    return;
-  }
-
-  const freeRide = next.kind === "free-ride";
-  endWorkoutModal.open({
-    title: freeRide ? "End Free Ride?" : "End workout?",
-    body: freeRide
-      ? "Save this Free Ride before leaving? Rides left without saving are not added to history."
-      : "Save this workout before leaving? Unfinished workouts are only kept if you choose End & Save.",
-    note: LOCAL_SAVE_NOTE,
-    buttons: [
-      { id: "end-workout-cancel", label: "Cancel", onClick: closeEndWorkoutModal },
-      {
-        id: "end-workout-discard",
-        label: "Exit without saving",
-        variant: "discard",
-        onClick: discardEndWorkout,
-      },
-      {
-        id: "end-workout-confirm",
-        label: "End & Save",
-        variant: "primary",
-        onClick: confirmEndWorkout,
-      },
-    ],
-    onDismiss: closeEndWorkoutModal,
-  });
-}
-
-function closeEndWorkoutModal(): void {
-  endWorkoutModal.close();
-  pendingNavigation = null;
-}
-
-function endWorkoutAndExit(save: boolean): void {
-  const next = pendingNavigation;
-  pendingNavigation = null;
-  endWorkoutModal.close();
-  if (!next) return;
-
-  if (save) {
-    if (next.kind === "workout") rideScreen.saveActiveWorkoutRide();
-    else rideScreen.saveActiveFreeRide();
-  } else {
-    rideScreen.discardActiveRide();
-  }
-
-  if (next.kind === "workout") {
-    // End the workout and clear local state optimistically so the destination
-    // screen never flashes the old workout panel while the server's Idle state
-    // is in flight.
-    client.stopWorkout();
-    store.update({ workoutState: null });
-  }
-  rideScreen.clearError();
-
-  router.show(next.target);
-}
-
-function confirmEndWorkout(): void {
-  endWorkoutAndExit(true);
-}
-
-function discardEndWorkout(): void {
-  endWorkoutAndExit(false);
-}
-
+let rideLeave: RideLeaveController;
+// Assigned below once rideScreen/router exist; beforeNavigate is only invoked
+// from user navigation after startup, so the late binding is safe.
 function beforeNavigate(target: ScreenName, freeRide: boolean): boolean {
-  const leavingRide = router.current === "ride" && target !== "ride";
-  const workoutNeedsEnd = (leavingRide || freeRide) && hasActiveWorkout();
-  if (workoutNeedsEnd) {
-    openEndWorkoutModal({ target, freeRide, kind: "workout" });
-    return false;
-  }
-  // Leaving an in-progress Free Ride via its Home button asks before
-  // discarding; a completed trail has already been saved and leaves directly.
-  if (leavingRide && rideScreen.hasSavableFreeRide()) {
-    openEndWorkoutModal({ target, freeRide, kind: "free-ride" });
-    return false;
-  }
+  if (!rideLeave.beforeNavigate(target, freeRide)) return false;
   if (target === "ride" && freeRide) {
     // Free Ride always presents the free-ride view (ERG controls + metrics),
     // never a workout panel.
@@ -274,9 +169,32 @@ client = createTelemetryClient(store);
 const homeScreen = new HomeScreen(store);
 rideScreen = new RideScreen(store, client, {
   onHome: () => router.request("home"),
+  onRequestTrailPicker: () => {
+    rideLeave.requestTrailPicker();
+  },
   onRideSaved: (activity) => {
     void stravaPrompt.onRideSaved(activity);
   },
+});
+rideLeave = new RideLeaveController(endWorkoutModal, {
+  currentScreen: () => router.current,
+  hasActiveWorkout,
+  isWorkoutFinished: () => store.state.workoutState?.status === WORKOUT_STATUS_FINISHED,
+  hasSavableFreeRide: () => rideScreen.hasSavableFreeRide(),
+  isPickerOpen: () => rideScreen.isTrailPickerOpen(),
+  saveActiveWorkoutRide: () => rideScreen.saveActiveWorkoutRide(),
+  saveActiveFreeRide: () => rideScreen.saveActiveFreeRide(),
+  discardActiveRide: () => rideScreen.discardActiveRide(),
+  stopWorkoutForLeave: () => {
+    // End the workout and clear local state optimistically so the destination
+    // screen never flashes the old workout panel while the server's Idle state
+    // is in flight.
+    client.stopWorkout();
+    store.update({ workoutState: null });
+  },
+  clearRideError: () => rideScreen.clearError(),
+  navigate: (target) => router.show(target),
+  openTrailPicker: () => rideScreen.openTrailPicker(),
 });
 const settingsScreen = new SettingsScreen(store, {
   onScan: () => client.sendScan(),
@@ -338,7 +256,7 @@ const onKeydown = (ev: KeyboardEvent): void => {
     // event reaches document (e.g. focus left the dialog).
     workoutLaunchDialog.cancel();
   } else if (endWorkoutModal.isOpen) {
-    closeEndWorkoutModal();
+    rideLeave.cancel();
   } else if (sensorModal.isOpen) {
     dismissSensorPopup();
   } else {

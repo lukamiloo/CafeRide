@@ -143,7 +143,7 @@ export class WorkoutLiveGraph {
     this.pausedEl.hidden = !paused;
   }
 
-  // Rider FTP preference (Settings → Rider); power zones recolor around it.
+  // Rider FTP preference (Bike Locker → Rider); power zones recolor around it.
   setFtpW(ftpW: number): void {
     if (this.ftpW === ftpW) return;
     this.ftpW = ftpW;

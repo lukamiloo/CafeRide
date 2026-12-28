@@ -29,12 +29,18 @@ export interface FreeRideRideState {
 
 export interface FreeRideCallbacks {
   onHome(): void;
+  // Invoked when the rider asks for the Trails / Choose trail picker from the
+  // game; the owner decides whether to prompt before opening it (embeds that
+  // omit it open the picker directly).
+  onRequestPicker?(): void;
   // Invoked before the trail picker opens (release manual ERG/simulation, clear HUD).
   onOpenPicker(): void;
   // Trail start/grade tick/finish/idle changes for resistance mirroring.
   onRideState?(state: FreeRideRideState): void;
   // Completion overlay "Loop forever" continues the same ride session.
   onResumeRide?(): void;
+  // A brand-new trail session begins (fresh capture, clearing stale suppression).
+  onTrailStart?(): void;
 }
 
 export class FreeRideFlow {
@@ -47,7 +53,10 @@ export class FreeRideFlow {
   private gradePct = 0;
 
   private readonly onHomeClick = (): void => this.callbacks.onHome();
-  private readonly onPickerClick = (): void => this.openPicker();
+  private readonly onPickerClick = (): void => {
+    if (this.callbacks.onRequestPicker) this.callbacks.onRequestPicker();
+    else this.openPicker();
+  };
 
   constructor(
     private readonly root: HTMLElement,
@@ -89,6 +98,10 @@ export class FreeRideFlow {
 
   get isFinished(): boolean {
     return this.rideStatus === "finished";
+  }
+
+  get isPickerOpen(): boolean {
+    return this.trailMode === "picker" && this.screenVisible && !this.workoutActive;
   }
 
   private handleRideSignal(signal: PixelTrailRideSignal): void {
@@ -134,6 +147,9 @@ export class FreeRideFlow {
   startTrail(trail: Trail): void {
     this.trailMode = "riding";
     this.trailPicker.hide();
+    // Clear any post-save/discard stale-signal suppression before the fresh
+    // trail emits its first riding state.
+    this.callbacks.onTrailStart?.();
     this.pixelTrail.startTrail(trail);
     this.syncTrailVisibility();
   }
