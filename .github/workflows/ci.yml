@@ -25,9 +25,9 @@ jobs:
     name: Build & test (Ubuntu)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -53,6 +53,9 @@ jobs:
 
       - name: Protocol freshness check
         run: npm run protocol:check
+
+      - name: Release version metadata check
+        run: npm run release:version:check
 
       - name: Configure backend (mock-only; no SimpleBLE)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -143,9 +146,9 @@ jobs:
     name: TypeScript & desktop (macOS)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -156,6 +159,9 @@ jobs:
 
       - name: Protocol freshness check
         run: npm run protocol:check
+
+      - name: Release version metadata check
+        run: npm run release:version:check
 
       - name: Renderer typecheck
         working-directory: clients/renderer

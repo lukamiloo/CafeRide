@@ -20,7 +20,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Apply stage label for the base branch
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const stages = {
@@ -95,7 +95,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Check PR title and body
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const pr = context.payload.pull_request;

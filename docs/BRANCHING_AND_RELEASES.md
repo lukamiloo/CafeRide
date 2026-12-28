@@ -9,6 +9,12 @@ production baseline. Actual user releases are prepared on short-lived
 For the click-by-click GitHub setup and rollout checklist, see
 [`GITHUB_BRANCH_SETUP_STEPS.md`](GITHUB_BRANCH_SETUP_STEPS.md).
 
+For the step-by-step release creation checklist (`release/vX.Y.Z -> main`, version
+bump, validation, tag and GitHub Release), see
+[`RELEASE_BUILD_CREATION.md`](RELEASE_BUILD_CREATION.md). Release numbering,
+prerelease channels and increment rules are defined in
+[`RELEASE_VERSIONING.md`](RELEASE_VERSIONING.md).
+
 ## 1. Branch roles
 
 | Branch | Purpose | Who merges into it |
