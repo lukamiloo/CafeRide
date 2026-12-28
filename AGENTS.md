@@ -50,10 +50,13 @@ git commit -m "<imperative title>" -m "<sentence 1. sentence 2. sentence 3.>"
   and use explicit staging.
 - Do not revert or delete unrelated existing work; inspect unfamiliar files first.
 - Work on the currently checked-out branch. Do not switch branches or force-push.
-- Branch flow: feature/fix work branches from `staging` and PRs target `staging`;
-  promotion is `staging -> release -> main` as documented in
-  `docs/BRANCHING_AND_RELEASES.md`. Agents never push branches, tags, or open/merge
-  PRs or change GitHub settings — report the exact commands for the human.
+- Branch flow: `staging` is the only active development branch; feature/fix work
+  branches from `staging` and PRs target `staging`. Stable `staging` CI builds
+  auto-promote `staging -> release`; actual user releases branch as
+  `release/vX.Y.Z` from `release` and promote to `main` via PR. `release` and `main`
+  are locked from direct pushes unless explicitly overridden by the human maintainer.
+  See `docs/BRANCHING_AND_RELEASES.md`. Agents never push branches, tags, or
+  open/merge PRs or change GitHub settings — report the exact commands for the human.
 
 ## 3. Verification before committing
 

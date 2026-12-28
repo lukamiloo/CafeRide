@@ -11,15 +11,22 @@ push or change GitHub settings).
 
 Branches:
 
-- `main` — stable/production baseline, currently `bc7c97a` (ahead of
-  `origin/main` by 2 commits).
-- `staging` — active integration branch, points at `bc7c97a`.
-- `release` — release-candidate branch, points at `bc7c97a`.
+- `staging` — the **only active development branch** (GitHub default branch).
+- `release` — receives automatic promotions from stable `staging` builds; locked
+  from direct pushes unless a maintainer explicitly overrides.
+- `main` — stable/production baseline; updated by promotion PRs from
+  `release/vX.Y.Z` version branches; locked from direct pushes unless overridden.
+
+Version release branches (`release/vX.Y.Z`) are short-lived branches cut from
+`release` when preparing an actual user release.
 
 Files:
 
 - `.github/workflows/ci.yml` — Ubuntu full build/tests/protocol smoke and macOS
   TypeScript/desktop build checks on pushes and PRs to `staging`, `release`, `main`.
+- `.github/workflows/promote.yml` — automatically opens/updates a
+  `staging -> release` PR after a successful CI run on `staging` and enables
+  auto-merge when `PROMOTION_TOKEN` is configured.
 - `.github/workflows/pr.yml` — automatic `stage:*` label based on PR base branch plus
   PR title/body checks.
 - `.github/pull_request_template.md` — required summary, verification, limitations
@@ -40,9 +47,8 @@ git branch -vv
 git log --oneline -3
 ```
 
-Expected: clean working tree; `staging`, `release` and `main` all at the same
-baseline commit (`bc7c97a` on this machine). If you have changed `main` since, make
-sure `staging`/`release` contain the commits you want.
+Expected: clean working tree and local `staging`/`release` pointers at the baseline
+you want promoted. Only `staging` should receive active development commits.
 
 ## Step 2 — Push the three long-lived branches
 
@@ -91,13 +97,21 @@ pre-creating all labels keeps colors/descriptions consistent.
 1. Open GitHub → **Actions** and confirm workflows are enabled.
 2. GitHub → **Settings → Actions → General → Workflow permissions**: leave the
    repository default read-only; the workflows request their own minimal permissions
-   (`issues: write` / `pull-requests: write` for the PR label job, read-only for CI).
-3. The push in Step 2 should trigger CI on `main`, `staging` and `release`. Open the
-   **Actions** tab and wait for the runs to finish.
-4. Confirm both jobs pass:
+   (`issues: write` / `pull-requests: write` for the PR/promotion jobs, read-only for
+   CI).
+3. GitHub → **Settings → General → Allow auto-merge**: enable so the automatic
+   `staging -> release` promotion PR can merge after required checks pass.
+4. GitHub → **Settings → Secrets and variables → Actions → New repository secret**:
+   add `PROMOTION_TOKEN` with a classic PAT (`repo` scope) or fine-grained PAT
+   (Contents read, Pull requests read/write, Issues read/write, Metadata read).
+   Without this secret the workflow opens/updates the PR but skips auto-merge with a
+   warning.
+5. The push in Step 2 should trigger CI on the branches. Open the **Actions** tab and
+   wait for the runs to finish.
+6. Confirm both jobs pass:
    - `Build & test (Ubuntu)`
    - `TypeScript & desktop (macOS)`
-5. If a job fails, open its logs. Common first-run issues:
+7. If a job fails, open its logs. Common first-run issues:
    - Node version mismatch — CI uses Node 22 matching the repo docs.
    - Missing `libssl-dev` — the Ubuntu job installs it before CMake.
    - Stale generated protocol files — run `npm run protocol:gen` locally, commit, push.
@@ -121,7 +135,10 @@ for each branch (`staging`, `release`, `main`) with exact branch name match:
   - `PR message check`
   - Do **not** require `Stage label`; it is advisory/automatic.
 - Require conversation resolution before merging (recommended).
-- Do not allow bypassing the above settings (include administrators).
+- Lock direct pushes on all three branches. `enforce_admins: false` (leave
+  **Include administrators** off) allows a maintainer to explicitly override the
+  lock for `release`/`main` in emergencies; set `enforce_admins: true` for strict
+  no-bypass protection.
 - Disallow force pushes and deletions.
 
 Optional `gh` command (run after branches exist on `origin` and the first CI run
@@ -139,7 +156,7 @@ for branch in staging release main; do
       { "context": "PR message check" }
     ]
   },
-  "enforce_admins": true,
+  "enforce_admins": false,
   "required_pull_request_reviews": {
     "required_approving_review_count": 0,
     "dismiss_stale_reviews": true
@@ -188,27 +205,42 @@ git switch -c feature/<short-name>
 git push -u origin feature/<short-name>
 ```
 
-Open PR `feature/<short-name> -> staging`. Use the template. All normal work lands
-on `staging`; do not commit directly to `staging`, `release` or `main`.
+Open PR `feature/<short-name> -> staging`. Use the template. `staging` is the only
+active development branch; `release` and `main` are locked from direct pushes unless
+a maintainer explicitly overrides.
 
-## Step 9 — Promote `staging` to `release`
+## Step 9 — Automatic promotion `staging` -> `release`
 
-When `staging` is stable and its CI is green:
+When a push to `staging` passes the `CI` workflow (both `Build & test (Ubuntu)` and
+`TypeScript & desktop (macOS)`), `.github/workflows/promote.yml` automatically:
 
-1. Open a PR with base `release` and compare `staging`.
-2. Fill the promotion/rollback section: scope since the last promotion, verification
-   results, limitations, rollback steps (revert PR or restore previous tag/build).
-3. Add `type:infra` or appropriate `type:*` label.
-4. Wait for required checks to pass and merge.
+1. Creates or updates a PR `staging -> release` titled
+   `Promote staging to release (<short-sha>)` with Summary, Verification,
+   Limitations / unverified and Promotion / rollback notes.
+2. Applies `stage:release` and `type:infra` labels when the labels exist.
+3. Enables auto-merge (merge commit) when the `PROMOTION_TOKEN` secret is configured;
+   the PR merges after required PR checks pass. Without the secret it still opens the
+   PR but skips auto-merge with a warning, and you merge manually after checks pass.
 
-## Step 10 — Promote `release` to `main` and tag a release
+Stable build definition: successful CI on a `staging` push, followed by green
+required checks on the promotion PR. If CI fails, no promotion PR is created/merged.
 
-After release-candidate validation on `release`:
+## Step 10 — Cut a version branch from `release`, promote to `main`, tag
 
-1. Open a PR with base `main` and compare `release`; include the same scope,
-   verification and rollback notes.
-2. Wait for required checks and merge.
-3. Tag the approved `main` commit and push the tag (human only):
+For an actual user release, branch the version from `release`:
+
+```sh
+git fetch origin
+git switch release
+git pull --ff-only origin release
+git switch -c release/v0.2.0
+git push -u origin release/v0.2.0
+```
+
+Validate the version branch (full tests, app smoke/visual checks, installer/package
+builds when available), open a PR `release/v0.2.0 -> main` with scope, verification,
+limitations and rollback notes, and merge once required checks pass. Then tag the
+approved `main` commit (human only):
 
 ```sh
 git fetch origin
@@ -219,7 +251,8 @@ git push origin v0.2.0
 ```
 
 Use semantic tags such as `v0.2.0-beta.1` for beta channels and `v0.2.0` for stable
-releases when packaging/update infrastructure is added.
+releases when packaging/update infrastructure is added. Port any version-branch-only
+fixes back to `release`/`staging` via PR.
 
 ## Step 11 — Hotfix flow
 
@@ -243,12 +276,17 @@ Open a PR to `main` with rollback notes; after merge, open back-merge PRs to
 - [ ] `staging` is the default branch.
 - [ ] Labels from `.github/labels.yml` exist (script or manual).
 - [ ] First CI run passed on `staging`.
-- [ ] Branch protection enabled on all three branches with required checks.
+- [ ] Branch protection enabled on all three branches with required checks; direct
+      pushes locked (maintainer override optional via `enforce_admins: false`).
+- [ ] Auto-merge enabled and `PROMOTION_TOKEN` secret configured.
 - [ ] Test PR to `staging` gets `stage:staging`, passes CI and PR message check.
-- [ ] Promotion PR to `release` requires rollback notes and CI.
+- [ ] Successful `staging` CI opens/updates `staging -> release` PR and auto-merges
+      after required PR checks.
+- [ ] Version branches are cut as `release/vX.Y.Z` from `release`; promotion PRs to
+      `main` require rollback notes and CI.
 - [ ] Merging into `staging`/`release`/`main` requires a PR and passing checks.
-- [ ] Agents use `staging` as the work target and never push or change GitHub
-      settings; the human handles pushes, PRs, tags and protection changes.
+- [ ] Agents use `staging` as the only development target and never push or change
+      GitHub settings; the human handles pushes, PRs, tags and protection changes.
 
 ## Troubleshooting
 
