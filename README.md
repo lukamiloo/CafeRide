@@ -106,6 +106,8 @@ Friends and Strava off until `resources/app-config.json` points at a hosted serv
   [`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) (see §5.6 for Pixel Trail) ·
   [`docs/ACCOUNTS_AND_BIKE_LOCKER.md`](docs/ACCOUNTS_AND_BIKE_LOCKER.md) ·
   [`docs/PACKAGING.md`](docs/PACKAGING.md) ·
+  [`docs/GRAPHICS_SETTINGS.md`](docs/GRAPHICS_SETTINGS.md) ·
+  [`docs/TEXT_SELECTION.md`](docs/TEXT_SELECTION.md) ·
   [`docs/SUPABASE_SELF_HOSTING.md`](docs/SUPABASE_SELF_HOSTING.md) ·
   [`docs/protocol.md`](docs/protocol.md)
 
@@ -165,6 +167,21 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   source. On Linux native Wayland, fractional scaling is disabled to stop a mixed-DPI
   external-monitor maximize/restore freeze; macOS keeps its native frame and is
   unaffected.
+
+- **Graphics settings & themes** — **Settings** now opens on a **Graphics** tab in
+  place of the old Rider profile panel (rider details stay in **Bike Locker → Rider**).
+  Pick **Coffee** (default), **Daylight** or **High Contrast** themes, choose
+  **Comfortable** or **Compact** interface density, and toggle a subtle **CRT scanlines**
+  effect; changes apply live across the dashboard, modals and pop-out HUD and persist
+  between launches.
+- **Safer mid-ride trail switching** — clicking **Trails** during a Free Ride now asks
+  **Cancel / Exit without saving / End & Save** just like leaving to Home, instead of
+  silently discarding the ride. **End & Save** saves the current ride and opens the
+  trail picker; choosing the next trail starts a fresh activity. Completed trails still
+  open the picker directly.
+- **Cleaner desktop feel** — normal UI text in the dashboard and pop-out HUD is no
+  longer accidentally selectable; text fields, contenteditable inputs and deliberate
+  `.selectable` content remain selectable for editing and copying.
 
 ### 2026-12-27
 

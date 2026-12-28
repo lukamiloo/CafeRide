@@ -179,7 +179,7 @@ export class HomeScreen {
           <span class="card-icon">${ICON_GEAR}</span>
           <span class="card-copy">
             <span class="card-title">Settings</span>
-            <span class="card-sub">Rider, ride &amp; sensors</span>
+            <span class="card-sub">Graphics, ride &amp; sensors</span>
           </span>
           <span class="card-arrow" aria-hidden="true">→</span>
         </button>

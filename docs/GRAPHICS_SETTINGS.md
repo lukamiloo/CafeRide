@@ -105,7 +105,5 @@ which writes `data-theme`, `data-density` and `data-crt` on `<html>`.
   theme, CRT overlay presence, reduced-motion disabling Settings/theme motion,
   and no app console errors. Bike Locker → Rider controls remained present and
   functional; no real BLE trainer/HR hardware was tested (mock only).
-- Follow-up outside this change's file scope: the Home **Settings** card
-  subtitle in `screens/home.ts` still reads “Rider, ride & sensors”; updating
-  that shared home copy to match the new Graphics/Ride/Sensors tabs is left to
-  the integration commit to avoid touching the parallel agent's shared files.
+- Integration note: the Home **Settings** card subtitle was updated to
+  “Graphics, ride & sensors” to match the new Graphics/Ride/Sensors tabs.
