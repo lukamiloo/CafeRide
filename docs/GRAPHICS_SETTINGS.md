@@ -29,6 +29,35 @@ modals/overlays, the win/loss/backend chrome and the pop-out HUD. The pixel-art
 canvases (Pixel Trail, Cade cam, charts) keep their deterministic art; the UI
 chrome around them re-themes. Font/wording/unit formatting is unchanged.
 
+### Free Ride / Pixel Trail map theming fix (2026-12-28)
+
+**Root cause.** `themes.css` originally themed the trail picker cards and the
+outer Free Ride frame, but the in-game Pixel Trail stage chrome in
+`clients/renderer/src/game/pixel-trail/pixel-trail.css` still hard-coded dark
+Coffee panel backgrounds and borders (`.trail-chip`, `.trail-telemetry`,
+`.trail-caption`, `.trail-elevation`, `.trail-erg-slot .erg`, `.trail-menubar`,
+`.trail-finish-card`, stat/xp/biome bars, stamps, toast/offline labels and the
+loop toggle). Those elements had no Daylight/High Contrast overrides, so after
+switching from High Contrast back to Daylight the in-game map panels stayed
+dark while Daylight's dark ink tokens were applied to their text (and High
+Contrast never received its black/white/cyan/yellow map surfaces).
+`data-theme`, `localStorage` and the profile-sync path were verified to switch
+correctly; the stale look was un-themed map chrome rather than a cached theme
+value.
+
+**Fix.** Added scoped `:root:is([data-theme="daylight"], [data-theme="contrast"])`
+overrides in `themes.css` using the existing semantic surface/ink tokens for the
+Pixel Trail stage chrome, plus the trail picker back button and preview frame.
+Coffee remains the component-CSS baseline, so returning to Coffee restores the
+original look immediately. The pixel-art canvases stay deterministic.
+
+**Regression coverage.**
+`clients/renderer/tests/app/free-ride-theme.test.ts` covers High Contrast →
+Coffee/Daylight → open Free Ride (trail picker and in-game map) in jsdom and
+statically asserts that every trail/map theme rule in `themes.css` is scoped to
+non-default themes and uses theme tokens, so Coffee cannot inherit a stuck
+High Contrast override later.
+
 ## Other graphics preferences
 
 Two additional real, persisted CSS-driven settings ship in the same Graphics tab:
@@ -90,6 +119,10 @@ which writes `data-theme`, `data-density` and `data-crt` on `<html>`.
 - `clients/renderer/tests/app/hud-graphics.test.ts` — HUD preferences JSON
   application path, shared helper wiring in `screens/hud.ts` and `settings.ts`,
   and theme/density/CRT CSS presence.
+- `clients/renderer/tests/app/free-ride-theme.test.ts` — jsdom High Contrast →
+  Coffee/Daylight → open Free Ride (trail picker/start trail) theme state plus
+  static checks that every Free Ride/Pixel Trail and trail-picker override in
+  `themes.css` is scoped to non-default themes and uses theme tokens.
 
 ## Verification notes (2026-12-28)
 
@@ -110,3 +143,20 @@ which writes `data-theme`, `data-density` and `data-crt` on `<html>`.
   functional; no real BLE trainer/HR hardware was tested (mock only).
 - Integration note: the Home **Settings** card subtitle was updated to
   “Graphics, ride & sensors” to match the new Graphics/Ride/Sensors tabs.
+
+### Free Ride map fix verification (2026-12-28)
+
+- Renderer: `npx tsc --noEmit`, `npm test` (114 files / 1,247 tests, including
+  `free-ride-theme.test.ts`), `npm run build`; root `npm run protocol:check` —
+  all passed.
+- Electron runtime/visual check (dev Electron/Chromium against Vite `:5173` and
+  mock backend `:9002`, isolated temp HOME/workouts/user-data; real `~/.caferide`
+  untouched): Settings High Contrast → Coffee and High Contrast → Daylight →
+  Free Ride trail picker + started trail. Computed styles confirmed Coffee kept
+  its original base map values (`rgba(9, 12, 20, 0.8)` chips, dark caption),
+  Daylight switched every map panel to light `--surface-chrome` with dark ink,
+  and High Contrast switched to black/white/cyan/yellow map surfaces. Emulated
+  `prefers-reduced-motion: reduce` kept the toast animation off and the loop
+  toggle transition at `0s`; no renderer console errors. The packaged app was
+  also checked before the fix (same pre-existing dark map chrome); packaged
+  output was not rebuilt for this UI check and real BLE hardware was not tested.

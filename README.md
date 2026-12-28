@@ -174,6 +174,10 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   **Comfortable** or **Compact** interface density, and toggle a subtle **CRT scanlines**
   effect; changes apply live across the dashboard, modals and pop-out HUD and persist
   between launches.
+- **Free Ride map theming fix** — switching from **High Contrast** back to **Coffee**
+  or **Daylight** now re-themes the in-game Pixel Trail map chrome (chips, elevation
+  panel, ERG frame, telemetry, caption and finish overlay) along with the trail
+  picker, instead of leaving dark map panels behind.
 - **Safer mid-ride trail switching** — clicking **Trails** during a Free Ride now asks
   **Cancel / Exit without saving / End & Save** just like leaving to Home, instead of
   silently discarding the ride. **End & Save** saves the current ride and opens the
