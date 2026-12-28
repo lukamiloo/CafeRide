@@ -23,6 +23,10 @@ import {
   type MotionPreference,
   type ThemeId,
 } from "./graphics";
+import {
+  TRAINER_DIFFICULTY_DEFAULT_PCT,
+  clampTrainerDifficultyPct,
+} from "./trainer-client";
 
 export type Units = "metric" | "imperial";
 export type HudSize = "compact" | "standard" | "large";
@@ -49,6 +53,9 @@ export interface UserPreferences {
   density: InterfaceDensity;
   crtEffect: boolean;
   motion: MotionPreference;
+  // Settings → Ride: percentage (50..150, default 100) scaling only the grade
+  // sent to FTMS simulation mode; routes, HUD grade and ride stats stay true.
+  trainerDifficultyPct: number;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -71,6 +78,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   density: DEFAULT_DENSITY,
   crtEffect: false,
   motion: DEFAULT_MOTION,
+  trainerDifficultyPct: TRAINER_DIFFICULTY_DEFAULT_PCT,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -108,6 +116,10 @@ export function normalizePreferences(raw: unknown): UserPreferences {
   const motion: MotionPreference = isMotionPreference(r.motion)
     ? r.motion
     : DEFAULT_MOTION;
+  const trainerDifficultyPct =
+    typeof r.trainerDifficultyPct === "number" && Number.isFinite(r.trainerDifficultyPct)
+      ? clampTrainerDifficultyPct(r.trainerDifficultyPct)
+      : TRAINER_DIFFICULTY_DEFAULT_PCT;
   return {
     riderName: name,
     units: r.units === "imperial" ? "imperial" : "metric",
@@ -125,6 +137,7 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     density,
     crtEffect: r.crtEffect === true,
     motion,
+    trainerDifficultyPct,
   };
 }
 

@@ -11,6 +11,12 @@ import {
   type HudSize,
   type UserPreferences,
 } from "../app/preferences";
+import {
+  TRAINER_DIFFICULTY_DEFAULT_PCT,
+  TRAINER_DIFFICULTY_MAX_PCT,
+  TRAINER_DIFFICULTY_MIN_PCT,
+  TRAINER_DIFFICULTY_STEP_PCT,
+} from "../app/trainer-client";
 import type { AppStore } from "../app/store";
 
 export interface SettingsCallbacks {
@@ -61,6 +67,8 @@ export class SettingsScreen {
   private readonly hudCadeInput: HTMLInputElement;
   private readonly hudNextInput: HTMLInputElement;
   private readonly hudMetricsInput: HTMLInputElement;
+  private readonly trainerDifficultyInput: HTMLInputElement;
+  private readonly trainerDifficultyValue: HTMLElement;
 
   private prefs: UserPreferences = loadPreferences();
   private activeTab: TabId = "graphics";
@@ -91,7 +99,7 @@ export class SettingsScreen {
           <button class="settings-tab" type="button" role="tab" id="settings-tab-ride"
             aria-controls="settings-panel-ride" aria-selected="false" data-tab="ride" tabindex="-1">
             <span class="settings-tab-title">Ride</span>
-            <small>HUD options</small>
+            <small>HUD &amp; trainer</small>
           </button>
           <button class="settings-tab" type="button" role="tab" id="settings-tab-sensors"
             aria-controls="settings-panel-sensors" aria-selected="false" data-tab="sensors" tabindex="-1">
@@ -212,6 +220,31 @@ export class SettingsScreen {
                 </label>
               </div>
             </div>
+            <div class="settings-card">
+              <header class="settings-card-head">
+                <h2>Trainer difficulty</h2>
+                <p>Scale how strongly Free Ride trail grades resist on a smart trainer. Route grade, HUD, distance and elevation stay true to the trail. Changes apply live.</p>
+              </header>
+              <div class="settings-row settings-row--stack">
+                <div class="settings-row-label">
+                  <label for="set-trainer-difficulty">Trainer difficulty</label>
+                  <span id="set-trainer-difficulty-hint">50% softens climbs and descents, 100% matches the route, 150% amplifies them. Only the grade sent to FTMS simulation mode is scaled and clamped to ±20%.</span>
+                </div>
+                <div class="difficulty-control">
+                  <input id="set-trainer-difficulty" type="range"
+                    min="${TRAINER_DIFFICULTY_MIN_PCT}" max="${TRAINER_DIFFICULTY_MAX_PCT}"
+                    step="${TRAINER_DIFFICULTY_STEP_PCT}" value="${TRAINER_DIFFICULTY_DEFAULT_PCT}"
+                    aria-describedby="set-trainer-difficulty-hint set-trainer-difficulty-scale"
+                    aria-valuetext="${TRAINER_DIFFICULTY_DEFAULT_PCT}%" />
+                  <output id="set-trainer-difficulty-value" for="set-trainer-difficulty" aria-live="polite">${TRAINER_DIFFICULTY_DEFAULT_PCT}%</output>
+                </div>
+                <div class="difficulty-scale" id="set-trainer-difficulty-scale" aria-hidden="true">
+                  <span>50% · Soften</span>
+                  <span>100% · Standard</span>
+                  <span>150% · Amplify</span>
+                </div>
+              </div>
+            </div>
           </section>
 
           <section class="settings-panel" id="settings-panel-sensors" role="tabpanel"
@@ -243,6 +276,8 @@ export class SettingsScreen {
     this.hudCadeInput = q("#set-hud-cade") as HTMLInputElement;
     this.hudNextInput = q("#set-hud-next") as HTMLInputElement;
     this.hudMetricsInput = q("#set-hud-metrics") as HTMLInputElement;
+    this.trainerDifficultyInput = q("#set-trainer-difficulty") as HTMLInputElement;
+    this.trainerDifficultyValue = q("#set-trainer-difficulty-value") as HTMLElement;
 
     this.buildThemeOptions(q("#set-theme"));
     this.buildTabs();
@@ -426,6 +461,21 @@ export class SettingsScreen {
     this.disposers.push(() =>
       this.hudMetricsInput.removeEventListener("change", onHudMetricsChange),
     );
+
+    const onTrainerDifficultyInput = (): void => {
+      const trainerDifficultyPct = Number(this.trainerDifficultyInput.value);
+      if (
+        !Number.isFinite(trainerDifficultyPct) ||
+        trainerDifficultyPct === this.prefs.trainerDifficultyPct
+      ) {
+        return;
+      }
+      this.prefs = updatePreferences({ trainerDifficultyPct });
+    };
+    this.trainerDifficultyInput.addEventListener("input", onTrainerDifficultyInput);
+    this.disposers.push(() =>
+      this.trainerDifficultyInput.removeEventListener("input", onTrainerDifficultyInput),
+    );
   }
 
   private syncFromPrefs(): void {
@@ -456,6 +506,12 @@ export class SettingsScreen {
     this.hudCadeInput.checked = prefs.hudCadeCam;
     this.hudNextInput.checked = prefs.hudNextSet;
     this.hudMetricsInput.checked = prefs.hudMetrics;
+    this.trainerDifficultyInput.value = String(prefs.trainerDifficultyPct);
+    this.trainerDifficultyInput.setAttribute(
+      "aria-valuetext",
+      `${prefs.trainerDifficultyPct}%`,
+    );
+    this.trainerDifficultyValue.textContent = `${prefs.trainerDifficultyPct}%`;
   }
 
   // ---- Sensors --------------------------------------------------------------

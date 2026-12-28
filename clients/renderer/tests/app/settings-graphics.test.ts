@@ -127,6 +127,66 @@ describe("Settings → Graphics tab shell", () => {
     gradient.dispatchEvent(new Event("change", { bubbles: true }));
     expect(loadPreferences().hudGradientMap).toBe(false);
   });
+
+  it("renders an accessible trainer difficulty slider with live readout and persistence", () => {
+    (window as unknown as { caferide: unknown }).caferide = { syncHudPreferences };
+    const screen = mount();
+    tabs(screen)[1]?.click();
+
+    const slider = screen.el.querySelector("#set-trainer-difficulty") as HTMLInputElement;
+    const output = screen.el.querySelector("#set-trainer-difficulty-value") as HTMLOutputElement;
+    const label = screen.el.querySelector('label[for="set-trainer-difficulty"]') as HTMLLabelElement;
+    expect(slider.type).toBe("range");
+    expect(slider.min).toBe("50");
+    expect(slider.max).toBe("150");
+    expect(slider.step).toBe("5");
+    expect(slider.value).toBe("100");
+    expect(slider.getAttribute("aria-valuetext")).toBe("100%");
+    expect(slider.getAttribute("aria-describedby")).toBe(
+      "set-trainer-difficulty-hint set-trainer-difficulty-scale",
+    );
+    expect(label.textContent).toBe("Trainer difficulty");
+    expect(output.textContent).toBe("100%");
+    expect(screen.el.querySelector("#set-trainer-difficulty-hint")?.textContent).toContain(
+      "50%",
+    );
+    expect(screen.el.querySelector("#set-trainer-difficulty-scale")?.textContent).toContain(
+      "150% · Amplify",
+    );
+
+    slider.value = "75";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(loadPreferences().trainerDifficultyPct).toBe(75);
+    expect(slider.getAttribute("aria-valuetext")).toBe("75%");
+    expect(output.textContent).toBe("75%");
+    expect(JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? "null").trainerDifficultyPct).toBe(75);
+    expect(syncHudPreferences).toHaveBeenCalledTimes(1);
+    expect(syncHudPreferences.mock.calls[0]?.[0]).toContain('"trainerDifficultyPct":75');
+
+    // Re-dispatching the same slider value is a no-op (no redundant write/sync).
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(syncHudPreferences).toHaveBeenCalledTimes(1);
+
+    // External preference updates (e.g. profile hydration/another window) sync live.
+    updatePreferences({ trainerDifficultyPct: 130 });
+    expect(slider.value).toBe("130");
+    expect(slider.getAttribute("aria-valuetext")).toBe("130%");
+    expect(output.textContent).toBe("130%");
+  });
+
+  it("hydrates a stored trainer difficulty value on mount", () => {
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ trainerDifficultyPct: 125 }),
+    );
+    const screen = mount();
+    const slider = screen.el.querySelector("#set-trainer-difficulty") as HTMLInputElement;
+    const output = screen.el.querySelector("#set-trainer-difficulty-value") as HTMLOutputElement;
+    expect(loadPreferences().trainerDifficultyPct).toBe(125);
+    expect(slider.value).toBe("125");
+    expect(slider.getAttribute("aria-valuetext")).toBe("125%");
+    expect(output.textContent).toBe("125%");
+  });
 });
 
 describe("Settings → Graphics controls", () => {

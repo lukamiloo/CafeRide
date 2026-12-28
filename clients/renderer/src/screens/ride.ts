@@ -135,6 +135,7 @@ export class RideScreen {
 
     this.trainerClient = new TrainerClient(client);
     this.ergPod = new ErgPodView(this.trainerClient);
+    this.ergPod.setTrainerDifficultyPct(this.prefs.trainerDifficultyPct);
     this.workoutView = new WorkoutRideView(
       store,
       client,
@@ -191,9 +192,14 @@ export class RideScreen {
       store.watch(["workoutState", "workoutLibrary"], () => this.syncWorkout()),
       store.onSamples((samples) => this.onSamples(samples)),
       onPreferencesChange((prefs) => {
+        const difficultyChanged =
+          prefs.trainerDifficultyPct !== this.prefs.trainerDifficultyPct;
         this.prefs = prefs;
         for (const card of this.cards.values()) card.setUnits(prefs.units);
+        this.ergPod.setTrainerDifficultyPct(prefs.trainerDifficultyPct);
         this.freeRide.refreshPicker();
+        // Apply a difficulty change live to the trainer while a ride owns SIM.
+        if (difficultyChanged) this.syncTrainerResistance();
       }),
     );
     this.syncFromStore();
@@ -368,6 +374,7 @@ export class RideScreen {
       eligible,
       gradePct: this.freeRide.currentGradePct,
       trainerState,
+      difficultyPct: this.prefs.trainerDifficultyPct,
     });
   }
 

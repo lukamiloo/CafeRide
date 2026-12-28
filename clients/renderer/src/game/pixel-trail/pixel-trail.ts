@@ -178,7 +178,10 @@ export class PixelTrail {
       onPreferencesChange((prefs) => {
         this.prefs = prefs;
         this.hud.applyUnits(prefs);
-        this.updateHud(this.session.info);
+        // Preference changes refresh displayed units/telemetry but must not
+        // re-emit a riding grade signal with stale consumer state (e.g. trainer
+        // difficulty updates are synced by RideScreen from the new preferences).
+        this.updateHud(this.session.info, false);
       }),
     );
 
@@ -381,7 +384,7 @@ export class PixelTrail {
     }
   }
 
-  private updateHud(info: WorldInfo): void {
+  private updateHud(info: WorldInfo, emitSignal = true): void {
     this.hud.updateRoute(
       info,
       this.session.distanceM,
@@ -410,7 +413,7 @@ export class PixelTrail {
       // Refresh the HUD ride state at HUD cadence so the pop-out gradient map
       // marker follows the rider in real time (distance/climb/elapsed).
       this.pushHudRideState("riding");
-      this.emitRideSignal("riding");
+      if (emitSignal) this.emitRideSignal("riding");
     }
   }
 

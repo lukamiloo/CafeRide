@@ -87,6 +87,7 @@ describe("preference defaults", () => {
       density: "comfortable",
       crtEffect: false,
       motion: "system",
+      trainerDifficultyPct: 100,
     });
   });
 });
@@ -194,6 +195,19 @@ describe("normalizePreferences", () => {
     }
   });
 
+  it("clamps and rounds trainer difficulty percentage to 50..150 with default 100", () => {
+    expect(normalizePreferences({ trainerDifficultyPct: 50 }).trainerDifficultyPct).toBe(50);
+    expect(normalizePreferences({ trainerDifficultyPct: 100 }).trainerDifficultyPct).toBe(100);
+    expect(normalizePreferences({ trainerDifficultyPct: 150 }).trainerDifficultyPct).toBe(150);
+    expect(normalizePreferences({ trainerDifficultyPct: 124.6 }).trainerDifficultyPct).toBe(125);
+    expect(normalizePreferences({ trainerDifficultyPct: 10 }).trainerDifficultyPct).toBe(50);
+    expect(normalizePreferences({ trainerDifficultyPct: -50 }).trainerDifficultyPct).toBe(50);
+    expect(normalizePreferences({ trainerDifficultyPct: 999 }).trainerDifficultyPct).toBe(150);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, "125", null, undefined, {}]) {
+      expect(normalizePreferences({ trainerDifficultyPct: bad }).trainerDifficultyPct).toBe(100);
+    }
+  });
+
   it("keeps existing saved preferences backward compatible with HUD defaults", () => {
     const legacy = normalizePreferences({
       riderName: "Ada",
@@ -219,6 +233,7 @@ describe("normalizePreferences", () => {
       density: "comfortable",
       crtEffect: false,
       motion: "system",
+      trainerDifficultyPct: 100,
     });
   });
 
@@ -238,6 +253,7 @@ describe("normalizePreferences", () => {
       "motion",
       "riderName",
       "theme",
+      "trainerDifficultyPct",
       "units",
       "visibility",
       "weightKg",
@@ -392,6 +408,21 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(legacyHud?.density).toBe("comfortable");
     expect(legacyHud?.crtEffect).toBe(false);
     expect(legacyHud?.motion).toBe("system");
+    expect(legacyHud?.trainerDifficultyPct).toBe(100);
+  });
+
+  it("persists trainer difficulty patches, clamps them and mirrors them in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({ trainerDifficultyPct: 75 });
+    expect(updated.trainerDifficultyPct).toBe(75);
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+    expect(parsePreferencesJson(JSON.stringify(updated))?.trainerDifficultyPct).toBe(75);
+
+    const clamped = updatePreferences({ trainerDifficultyPct: 400 });
+    expect(clamped.trainerDifficultyPct).toBe(150);
+    expect(loadPreferences().trainerDifficultyPct).toBe(150);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(clamped));
   });
 });
 

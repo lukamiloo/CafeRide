@@ -85,9 +85,14 @@ Use explicit labels while this is still being designed:
     and pedals/wheels plus live ride progress keep updating. Details in
     `docs/GRAPHICS_SETTINGS.md`. Rider name, units, weight and FTP live in
     **Bike Locker → Rider**.
-  - **Ride:** **Pop-out HUD** customization — HUD size segmented control (Compact /
-    Standard / Large) plus toggles for **Gradient map**, **Cade live cam**, **Next set**
-    card and **Live metrics**. Changes save locally and live-apply to an already-open HUD.
+  - **Ride:** **Trainer difficulty** range slider (50–150% in 5% steps, default 100%)
+    with a live percent readout and 50/100/150 labels; it scales only the grade sent
+    to FTMS simulation mode (`trainerDifficultyPct`, clamped ±20% after scaling) and
+    applies live to an active Free Ride while route grade, HUD, physics, ride stats
+    and ERG/workout targets stay unchanged. **Pop-out HUD** customization — HUD size
+    segmented control (Compact / Standard / Large) plus toggles for **Gradient map**,
+    **Cade live cam**, **Next set** card and **Live metrics**. Changes save locally and
+    live-apply to an already-open HUD.
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
@@ -1073,7 +1078,7 @@ stable internal biome id `city`.
 
 - **User preferences module [new]:** `clients/renderer/src/app/preferences.ts` owns the
   typed profile/preferences (`riderName`, `units`, `weightKg`, `ftpW`, `hudCadeCam`,
-  `hudSize`, `hudNextSet`, `hudMetrics`, `hudGradientMap`), validation/normalization, unit conversion
+  `hudSize`, `hudNextSet`, `hudMetrics`, `hudGradientMap`, `trainerDifficultyPct`), validation/normalization, unit conversion
   helpers, change events and HUD sync. Settings edits apply live: the in-game telemetry
   HUD, workout metric cards and pop-out HUD switch to mph/mi when Imperial is chosen;
   HUD size and visibility options set root `data-size="compact|standard|large"` plus
@@ -1178,8 +1183,11 @@ stable internal biome id `city`.
     display labels (tokens in `styles/tokens.css` + `styles/base.css`).
   - **ERG pod is inside the game frame:** `PixelTrail.ergSlot` is a placeholder in the
     stage's bottom HUD; `RideScreen` appends `#erg` into that slot, so manual ERG toggle,
-    slider and target render in pixel-styled chrome inside the stage. The slot is the
-    designated mount point for future in-game workout controls too.
+    slider and target render in pixel-styled chrome inside the stage. Its SIM status
+    shows the backend-confirmed applied SIM grade (`SIM · +3.9%`) and appends
+    `(N% difficulty)` when Settings → Ride trainer difficulty scales it away from the
+    route grade. The slot is the designated mount point for future in-game workout
+    controls too.
   - **External metric cards hidden in Free Ride:** the in-world telemetry bar is the
     single stats surface while riding free; the cards only appear for active/finished
     workouts, which still show the dedicated workout panel and hide the game stage.
@@ -1203,8 +1211,13 @@ stable internal biome id `city`.
   - **Physical trainer grade resistance (FTMS simulation mode) [implemented]:**
     while riding Free Ride with manual ERG off and no active workout, the live
     trail grade (`trail.gradePctAt(distanceM)`) is mirrored to the smart trainer
-    through FTMS Set Indoor Bike Simulation Parameters (`0x11`), quantized to
-    signed `0.01 %` steps and clamped to `±20 %` (`±2000` centi-percent). Wind
+    through FTMS Set Indoor Bike Simulation Parameters (`0x11`), scaled by the
+    persisted Settings → Ride **Trainer difficulty** percentage (50–150%, default
+    100%), quantized to signed `0.01 %` steps and clamped to `±20 %` (`±2000`
+    centi-percent) after scaling. Scaling applies only to the grade sent over
+    `MSG_SET_TRAINER_SIM`: route/HUD grade, game physics, progress, distance and
+    elevation, manual ERG and workout targets stay unscaled, and expected-grade
+    confirmation/retry compares against the scaled grade actually sent. Wind
     and rolling/aero coefficients are fixed concrete constants, not dynamic:
     wind `0.000 m/s`, `Crr = 0.005` (encoded `50` → `0x32`) and `Cw = 0.21 kg/m`
     (encoded `21` → `0x15`); only grade changes. ERG and workouts always take
@@ -1343,6 +1356,7 @@ narrower displays wrap cards into centred rows.
 | Cade live cam (`#hud-cade-canvas`) | Small equal-height card (124/150/178 px wide for Compact/Standard/Large → ~104×48 / ~126×58 / ~150×69 px canvas) with a `Cade live` header + current biome tag; 192×88 logical pixel canvas scaled with `image-rendering: pixelated`: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay; he only pedals while a workout is running or a Free Ride is riding with sensors online — paused/finished workouts, finished/closed Free Rides and offline sensors freeze him (crank/wheels/scroll/scene time frozen, no dust/wind/effort streaks) and he resumes on resume / `Ride again` / `Loop forever` / new ride |
 | Footer metrics + status (`#hud-footer`, `#hud-progress`) | Six equal compact tiles (Power, HR, Cadence, Speed, Dist, Incline) sharing the card border/radius/background, plus the status chip (trainer dot, Free Ride elapsed, `ready`/`ERG n W`/`free ride · trail`) aligned to the same height; footer disappears when metrics are off and the status line is hidden (active/finished workout), pausing/finishing shows `PAUSED` or the **WORKOUT/TRAIL COMPLETE** card |
 | Settings → Ride → Pop-out HUD | **HUD size** segmented control (`Compact` / `Standard` / `Large`) and **Gradient map**, **Cade live cam**, **Next set**, **Live metrics** toggles; persisted in `caferide.preferences.v1` and synced live to the open HUD |
+| Settings → Ride → Trainer difficulty | **Trainer difficulty** range slider (`50`–`150%`, 5% steps, default `100%`) with live percent `<output>`/`aria-valuetext`, hint and 50/100/150 labels; persisted as `trainerDifficultyPct` (backward-compatible 50..150 normalization) and applied live to an active Free Ride. Scales only the FTMS simulation grade sent by `TrainerClient` and clamps ±20% after scaling; route grade, HUD, physics, stats and ERG/workout targets stay unchanged |
 | Root layout hooks | `.hud[data-size]` (Compact 920px / Standard 1120px / Large 1280px target widths, scaled card padding, header height, type scale, canvas heights, cam width, metrics type), `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; hidden cards drop out of the flex row (no holes) and remaining cards grow up to proportional max-widths; `@media (max-width: 560px)` stacks metrics 3×2; reduced motion (system `prefers-reduced-motion` or `html[data-motion="reduce"]` from Settings → Graphics → Motion) disables HUD transitions and freezes time-driven cam/backdrop motion |
 | Electron window sizing | Pure `hud-layout.ts` owns presets (920×nominal 165 / 1120×195 / 1280×239 with all sections visible), visibility-aware height estimates, `HUD_WINDOW_MARGIN = 16`, work-area clamps (min 420×120, max height 640), first-pop-out top-right anchoring, restore-by-size, live preset resize and content-size fit. `hud-window.ts` uses these for creation, `applyPreset` and `setContentHeight`; `hud-session.ts` parses preferences, applies presets on `hud:show`/`hud:preferences`, and caches bounds with their size; the renderer's `ResizeObserver` keeps `hud:height` in sync with measured content |
 - **Pop-out HUD gradient map + biome Cade cam [implemented]:** pure selection/formatting
@@ -1494,7 +1508,7 @@ No-nonsense mode remains the existing `WorkoutRideView` unchanged.
 | Top-left chip | Trail stamp icon · `CADE RIDES · <difficulty>` · trail name · coffee bean count |
 | Top-center **elevation map** | Trail name · `LAP n · progress / total` when looping · `▲ current altitude` (tooltip: total climb) · full-route elevation chart with moving Cade marker · `CLIMB/DESCENT/FLAT <grade>` · `NEXT: <zone> IN <distance>` (final-stretch countdown at the end) |
 | Top-right chip | `TRAIL PASS · LV n`, segmented XP bar, `NEXT: <cosmetic reward>`, coffee-mug progress meter |
-| Bottom-left in-stage control | Manual **ERG pod**: ERG mode label, Start/Stop ERG toggle, target slider (`50–600 W`), live target readout |
+| Bottom-left in-stage control | Manual **ERG pod**: ERG mode label, Start/Stop ERG toggle, target slider (`50–600 W`), live target readout, and status showing `ERG on · n W` or backend-confirmed `SIM · +x.x%` (with `(N% difficulty)` appended when trainer difficulty is not 100%) |
 | Bottom-center | **In-world telemetry bar (large, exact-centered)**: Power, Heart, Cadence, Speed, Distance and **Grade** (`+3.9%` amber / `-2.4%` blue) with mini bars; grade bar grows from the center |
 | Bottom-right stack | `RIDE POSTCARDS · <count>` with the last 5 collected trail stamps · directly underneath: `NEXT POSTCARD · <distance to next 1 km landmark>` |
 | Caption strip | Legend (coffee beans, 1 km postcards, `FINISH AT <distance>`), `LOOP: OFF/ON` toggle, `TRAIL` progress bar |
@@ -1983,6 +1997,7 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-28 | **Trainer difficulty / grade scale (Settings → Ride):** added persisted `trainerDifficultyPct` (default `100`, normalized to a whole `50..150` with backward-compatible fallback; still stored in `caferide.preferences.v1` and mirrored in HUD JSON) plus a labelled keyboard-accessible range slider in Settings → Ride (50/150 bounds, 5% steps, live percent `<output>`/`aria-valuetext`, hint and 50/100/150 labels) that writes live on `input` and rehydrates/syncs on external preference changes. `TrainerClient.syncSimulationGrade` accepts `difficultyPct` and scales ONLY the grade sent to FTMS `Set Indoor Bike Simulation Parameters` via `scaleSimGradePct` before `quantizeSimGradeCentiPct` clamps it to ±20% (`±2000` centi-percent); route/HUD grade, physics, progress, distance/elevation, manual ERG and workout targets stay unscaled, while expected-grade confirmation/retry/throttle/release track the scaled grade actually sent. RideScreen re-syncs live on difficulty changes and guards ERG/workout takeovers; PixelTrail preference refreshes no longer re-emit a riding signal (avoiding stale-difficulty sends); the ERG pod shows the backend-confirmed applied SIM grade and appends `(N% difficulty)` when not 100% (honest applied value rather than a predicted/route value). No protocol, backend or desktop IPC changes were needed; Free Ride trail SIM only (workout SIM steps remain authored/backend-driven). Verified renderer `npx tsc --noEmit`, full `npm test` (117 files / 1,270 tests), `npm run build`, root `npm run protocol:check`, and an isolated Electron/Chromium/mock-backend runtime check (14/14: slider/ARIA/keyboard, live persistence/reload, 50%/150% SIM status suffixes, plain 100% label, unscaled route HUD, clean console); real BLE trainer hardware not validated. Docs: `docs/GRAPHICS_SETTINGS.md`, `docs/WORKOUT_EXPERIENCE.md`, README | Implemented (`clients/renderer/src/app/{preferences,trainer-client}.ts`, `screens/settings.ts`, `screens/ride.ts`, `screens/ride/erg-pod-view.ts`, `game/pixel-trail/pixel-trail.ts`, `styles/settings.css`, `tests/app/{preferences,settings-graphics,trainer-client,erg-pod-view,ride-trainer-difficulty}.test.ts`, docs/README) |
 | 2026-12-28 | **Manual Reduce motion override (Settings → Graphics):** added persisted `motion: "system" \| "reduce"` (default `system`; backward-compatible normalization) with **Motion** segmented control (**System default** / **Reduce motion**) and help text; `applyGraphicsPreferences` writes `<html data-motion>` for dashboard + pop-out HUD (synced over existing `hud:preferences`), every `@media (prefers-reduced-motion: reduce)` block gained matching `html[data-motion="reduce"]` rest-pose rules plus a global override shortening remaining dashboard/overlay transitions/animations; new shared `app/motion.ts` (`resolveReducedMotion` OR semantics, `currentReducedMotion`, `watchReducedMotion`) wires Home Trail Reel, Free Ride Pixel Trail, game-mode workout stage and HUD Cade cam to live system+override changes (HUD refreshes from IPC payloads) while keeping pedals/wheels and ride progress updating. Verified renderer `npx tsc --noEmit`, full `npm test` (115 files / 1,256 tests), `npm run build`, root `npm run protocol:check`, and isolated Electron/Chromium runtime checks for system motion on/off, live toggle, Free Ride/HUD and clean console; real BLE hardware not tested. Docs: `docs/GRAPHICS_SETTINGS.md` | Implemented (`clients/renderer/src/app/{motion,graphics,preferences}.ts`, `screens/{settings,home,hud}.ts`, `game/pixel-trail/{pixel-trail.ts,pixel-trail.css}`, `screens/ride/workout-game-view.ts`, `styles/*.css`, `tests/app/{motion,graphics,preferences,settings-graphics,hud-graphics,home-screen,free-ride-theme}.test.ts`, docs/README) |
 | 2026-12-28 | **Free Ride / Pixel Trail map theme-switch fix:** `themes.css` themed the trail picker and outer Free Ride frame but not the in-game Pixel Trail chrome, whose `pixel-trail.css` dark Coffee surfaces (menubar, chips, elevation panel, ERG pod frame, telemetry, caption, bars/stamps, toast/offline, finish card/buttons) had no Daylight/High Contrast overrides; switching from High Contrast to Daylight left dark map panels behind with dark Daylight ink, and High Contrast map surfaces were not truly high contrast. Added scoped `:root:is([data-theme="daylight"], [data-theme="contrast"])` token-based overrides for all map chrome plus trail-picker back/preview frame; Coffee remains the base component CSS so returning to Coffee restores it immediately. Verified `npx tsc --noEmit`, full `npm test` (114 files / 1,247 tests), `npm run build`, root `npm run protocol:check`, and isolated dev Electron/Vite/mock-backend runtime checks for High Contrast → Coffee/Daylight → trail picker + started trail, reduced motion and clean console (packaged app checked pre-fix; not rebuilt for this check; no real BLE hardware). Docs: `docs/GRAPHICS_SETTINGS.md` | Implemented (`clients/renderer/src/styles/themes.css`, `tests/app/free-ride-theme.test.ts`, docs/README) |
 | 2026-12-28 | **Free Ride trail-switch leave guard:** mid-ride Trails/Choose trail requests and Home/navigation share a pure `decideRideLeave`/`decideTrailPickerRequest` policy and `RideLeaveController` modal flow (Cancel keeps riding, Exit without saving discards then opens picker, End & Save writes one `completed: false` Free Ride summary then opens picker without navigation); completed/no-savable/picker-open states skip the prompt, stale post-close riding/finished/idle Free Ride signals are suppressed until a new trail starts, and trainer SIM release/HUD clearing/Strava post-save ordering are preserved. Does not implement multi-trail single-activity rides: switching trails ends or discards the current ride and the next selection starts a new activity. Verified with renderer `npx tsc --noEmit`, full `npm test` (108 files / 1,219 tests), `npm run build`, root `npm run protocol:check`, and packaged Linux Electron E2E with isolated temp data/mock backend (19/19 checks: Trails prompt/Cancel/Exit/End & Save no-navigation/one save, fresh new-trail activity, Home prompt/Cancel/End & Save, reduced motion, clean console, screenshots inspected) | Implemented (`clients/renderer/src/app/{ride-leave,ride-capture}.ts`, `screens/ride.ts`, `screens/ride/free-ride-flow.ts`, `main.ts`, `tests/app/{ride-leave,ride-trail-switch,ride-capture}.test.ts`, docs) |

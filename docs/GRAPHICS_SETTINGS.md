@@ -6,7 +6,8 @@ Future settings ideas and the prioritized next-branch scope are tracked in
 Settings now opens on **Graphics** as its first/default tab (Graphics → Ride →
 Sensors). The old Settings Rider profile panel was removed: rider name, units,
 weight and FTP are owned by **Bike Locker → Rider** (with profile sync intact).
-Settings → Ride (pop-out HUD options) and Settings → Sensors are unchanged.
+Settings → Ride now holds pop-out HUD options plus **Trainer difficulty**, and
+Settings → Sensors is unchanged.
 
 ## Themes
 
@@ -89,6 +90,28 @@ Three additional real, persisted settings ship in the same Graphics tab:
 No placeholder/fake controls are present: each control writes a preference that
 is applied live and covered by tests.
 
+## Settings → Ride: Trainer difficulty
+
+`trainerDifficultyPct` (default `100`, normalized to a whole `50..150` with
+backward-compatible fallback for older stored preferences) lives in the same
+`UserPreferences` document and HUD JSON payload, though only the dashboard Ride
+screen consumes it. Settings → Ride renders a labelled, keyboard-accessible
+range slider (`50`–`150`, step `5`) with a live percent `<output>`,
+`aria-valuetext`, hint and 50/100/150 labels; it writes on `input` and
+rehydrates/syncs from external preference changes.
+
+Only the grade sent to FTMS simulation mode (`Set Indoor Bike Simulation
+Parameters` / `MSG_SET_TRAINER_SIM`) is scaled by `trainerDifficultyPct / 100`
+in `TrainerClient` (`scaleSimGradePct`), then clamped to the existing ±20% limit
+by `quantizeSimGradeCentiPct`. Route grade, HUD/ERG SIM status elsewhere, game
+physics, progress, distance/elevation, manual ERG and workout targets stay
+unscaled; expected-grade confirmation, throttling and ≤1 Hz retry compare
+against the scaled centi-percent actually sent. The ERG pod reports the
+backend-confirmed applied SIM grade and appends `(N% difficulty)` when not 100%
+so the label stays honest about what the trainer receives. Scaling is Free
+Ride trail resistance only; workout SIM steps remain authored/backend-driven.
+No protocol or desktop IPC changes were required.
+
 ## UI & accessibility
 
 The Graphics panel (`clients/renderer/src/screens/settings.ts`) contains:
@@ -132,8 +155,8 @@ notifies consumers when either changes.
 - `clients/renderer/tests/app/graphics.test.ts` — theme/density/motion catalog,
   id guards and `applyGraphicsPreferences` dataset writes.
 - `clients/renderer/tests/app/preferences.test.ts` — new defaults, normalisation
-  of theme/density/CRT/motion, known-field filtering, legacy backward
-  compatibility, localStorage + HUD JSON round-trip.
+  of theme/density/CRT/motion/trainer difficulty, known-field filtering, legacy
+  backward compatibility, localStorage + HUD JSON round-trip.
 - `clients/renderer/tests/app/motion.test.ts` — OR resolution of system
   reduced motion vs manual override, live system/preference change events,
   HUD-style `getMotion` + `refresh()` path, listener disposal, CSS override
@@ -142,8 +165,18 @@ notifies consumers when either changes.
 - `clients/renderer/tests/app/settings-graphics.test.ts` — jsdom Settings tests:
   Graphics default tab, Rider controls absent, ARIA/keyboard tabs, theme cards
   apply/persist/sync to the HUD bridge, density + CRT + Motion persistence and
-  live application, stored preferences hydrated on mount, external preference
-  updates synced live, Ride controls still working.
+  live application, Trainer difficulty slider attributes/live percent readout
+  and persistence/hydration, stored preferences hydrated on mount, external
+  preference updates synced live, Ride controls still working.
+- `clients/renderer/tests/app/trainer-client.test.ts` — difficulty clamping,
+  post-scale ±20% grade clamping, send/throttle/retry/confirmation against the
+  scaled grade, live difficulty-change throttling, and ERG/workout takeover and
+  release priority with scaled grades.
+- `clients/renderer/tests/app/erg-pod-view.test.ts` — plain `SIM · +x.x%` at
+  100% and honest backend-confirmed label with `(N% difficulty)` when scaled.
+- `clients/renderer/tests/app/ride-trainer-difficulty.test.ts` — RideScreen
+  integration for live difficulty changes, post-scale clamp, ERG pod status,
+  workout/ERG takeover/release without leaking scaled SIM frames.
 - `clients/renderer/tests/app/hud-graphics.test.ts` — HUD preferences JSON
   application path, shared helper wiring in `screens/hud.ts` and `settings.ts`,
   motion watcher refresh wiring, and theme/density/CRT/motion CSS presence.
@@ -171,6 +204,27 @@ notifies consumers when either changes.
   functional; no real BLE trainer/HR hardware was tested (mock only).
 - Integration note: the Home **Settings** card subtitle was updated to
   “Graphics, ride & sensors” to match the new Graphics/Ride/Sensors tabs.
+
+### Trainer difficulty verification (2026-12-28)
+
+- Renderer: `npx tsc --noEmit`, full `npm test` (117 files / 1,270 tests,
+  including new `tests/app/erg-pod-view.test.ts` and
+  `tests/app/ride-trainer-difficulty.test.ts`), `npm run build`; root
+  `npm run protocol:check` — all passed. No protocol, backend or desktop-shell
+  source changed.
+- Isolated dev Electron/Chromium runtime check against Vite `:5174` and a mock
+  backend `:9002` with temp HOME/XDG/workouts/DB/`--user-data-dir` and CDP
+  `:9333` (real `~/.caferide` untouched; local Electron launched with
+  `--no-sandbox`): **14/14 checks passed** — Settings → Ride slider
+  range/step/default, percent `<output>`/`aria-valuetext`/label/hint/scale
+  wiring, live `input` persistence to `caferide.preferences.v1`, native keyboard
+  `ArrowRight` adjustment (50→55), Free Ride start with mock backend reporting
+  `SIM · +x.x% (50% difficulty)` while the route Grade HUD stayed unscaled,
+  reload persistence/rehydration, `150%` suffix scaling, restoring `100%` plain
+  `SIM · +x.x%` label, and clean renderer console.
+- Not exercised: packaged app rebuild/runtime, macOS/Windows, and real BLE
+  trainer hardware (mock backend only; real trainer `0x11` acceptance/range not
+  physically validated).
 
 ### Manual Reduce motion override verification (2026-12-28)
 

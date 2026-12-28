@@ -160,6 +160,14 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   releases the trainer back to neutral. Speed and progress still come from the in-app
   power versus rolling/aero/gravity model. (Verified with unit, mock and Electron
   checks; real trainer hardware has not been validated.)
+- **Trainer difficulty** — **Settings → Ride** now has a **Trainer difficulty** slider
+  (50–150%, default 100%) with a live percent readout. It scales only the grade sent
+  to a smart trainer's FTMS simulation resistance, clamped to ±20% after scaling, so
+  climbs and descents feel softer or harder while route grade, HUD, speed,
+  distance/elevation and ERG/workout targets stay true to the trail and workout. The
+  ERG pod shows the applied SIM grade (with the active percentage when scaled),
+  changes apply live during a Free Ride and persist between launches. (Verified with
+  unit and mock checks; real trainer hardware has not been validated.)
 - **Trainer cadence fallback + Linux Wayland fix** — a connected dedicated cadence
   sensor exclusively owns cadence and stays live if the trainer link drops; otherwise
   the trainer's built-in FTMS/CPS/CSC cadence takes over automatically with

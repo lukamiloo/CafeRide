@@ -24,6 +24,30 @@ const SIM_MIN_GRADE_PCT = -20;
 const SIM_MAX_GRADE_PCT = 20;
 const SIM_MAX_CENTI_PCT = 2000;
 
+export const TRAINER_DIFFICULTY_MIN_PCT = 50;
+export const TRAINER_DIFFICULTY_MAX_PCT = 150;
+export const TRAINER_DIFFICULTY_STEP_PCT = 5;
+export const TRAINER_DIFFICULTY_DEFAULT_PCT = 100;
+
+// Normalizes a trainer difficulty percentage to a whole 50..150 value.
+export function clampTrainerDifficultyPct(pct: number): number {
+  if (!Number.isFinite(pct)) return TRAINER_DIFFICULTY_DEFAULT_PCT;
+  return Math.round(
+    Math.max(TRAINER_DIFFICULTY_MIN_PCT, Math.min(TRAINER_DIFFICULTY_MAX_PCT, pct)),
+  );
+}
+
+// Scales ONLY the grade sent to FTMS simulation mode. Route grade, HUD labels,
+// game physics, distance/elevation and workout targets stay unscaled;
+// quantizeSimGradeCentiPct clamps the scaled result to ±20 % afterward.
+export function scaleSimGradePct(
+  gradePct: number,
+  difficultyPct = TRAINER_DIFFICULTY_DEFAULT_PCT,
+): number {
+  if (!Number.isFinite(gradePct)) return 0;
+  return (gradePct * clampTrainerDifficultyPct(difficultyPct)) / 100;
+}
+
 // Quantize a grade in percent to signed integer centi-percent clamped to
 // ±20 % (±2000), matching the FTMS 0x11 / SET_TRAINER_SIM wire range.
 export function quantizeSimGradeCentiPct(gradePct: number): number {
@@ -36,15 +60,19 @@ export function quantizeSimGradeCentiPct(gradePct: number): number {
 }
 
 // Eligibility + live data snapshot pushed by RideScreen whenever the trail
-// grade, lifecycle state, connection, trainer state or workout state changes.
+// grade, lifecycle state, connection, trainer state, trainer difficulty or
+// workout state changes.
 export interface SimulationGradeSync {
-  // Current live trail grade in percent (e.g. 3.9 for +3.9 %).
+  // Current live trail grade in percent (e.g. 3.9 for +3.9 %), unscaled.
   gradePct: number;
   // True only while Free Ride is riding and visible, connected, trainer
   // controllable, ERG is off and no workout owns the trainer.
   eligible: boolean;
   // Latest TRAINER_STATE observed by the orchestrator (null while offline).
   trainerState: TrainerState | null;
+  // Trainer difficulty percentage (50..150, default 100) applied only to the
+  // grade sent to simulation mode; expected-grade tracking uses the scaled value.
+  difficultyPct?: number;
 }
 
 export class TrainerClient {
@@ -139,7 +167,9 @@ export class TrainerClient {
     const prevEligible = this.simEligible;
     const prevControlState = this.simControlState;
 
-    this.simGradeCenti = quantizeSimGradeCentiPct(sync.gradePct);
+    this.simGradeCenti = quantizeSimGradeCentiPct(
+      scaleSimGradePct(sync.gradePct, sync.difficultyPct),
+    );
     this.simTrainerState = trainerState;
 
     if (!eligible) {
