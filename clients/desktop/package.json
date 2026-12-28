@@ -15,10 +15,11 @@
   "scripts": {
     "build": "tsc -p tsconfig.electron.json",
     "start": "electron .",
-    "package:dir": "electron-builder --dir",
-    "package:linux": "electron-builder --linux",
-    "package:mac": "electron-builder --mac",
-    "package:win": "electron-builder --win"
+    "package:backend": "node ../../scripts/build_packaged_backend.mjs",
+    "package:dir": "npm run package:backend && electron-builder --dir",
+    "package:linux": "npm run package:backend && electron-builder --linux",
+    "package:mac": "npm run package:backend && electron-builder --mac",
+    "package:win": "npm run package:backend && electron-builder --win"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
@@ -44,6 +45,18 @@
       {
         "from": "../renderer/dist",
         "to": "renderer/dist"
+      },
+      {
+        "from": "staging/backend",
+        "to": "backend"
+      },
+      {
+        "from": "staging/lib",
+        "to": "lib"
+      },
+      {
+        "from": "resources/THIRD_PARTY_NOTICES.txt",
+        "to": "THIRD_PARTY_NOTICES.txt"
       }
     ],
     "linux": {

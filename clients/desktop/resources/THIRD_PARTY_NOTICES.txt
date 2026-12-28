@@ -1,0 +1,218 @@
+CafeRide — Third-Party Notices and Licenses
+===========================================
+
+CafeRide itself is Copyright (C) 2026 Luka Milosevic. All rights reserved.
+The CafeRide application source is not distributed under an open-source
+license (package.json "license": "UNLICENSED").
+
+This file covers third-party software included in the packaged CafeRide
+desktop app and its bundled C++ backend. Electron/Chromium generated license
+files (LICENSE.electron.txt and LICENSES.chromium.html) are placed alongside
+the Electron runtime by electron-builder.
+
+The packaged backend links SimpleBLE 1.4.0 when SimpleBLE was available at
+build time (the default packaged build on a machine with SimpleBLE installed).
+If the backend was built mock-only because SimpleBLE was absent, the SimpleBLE
+sections below are not applicable to that binary.
+
+-------------------------------------------------------------------------------
+SimpleBLE 1.4.0 (BUSL-1.1)
+-------------------------------------------------------------------------------
+
+Source: https://github.com/simpleble/simpleble (tag v1.4.0, commit
+53625c90ff922256baf1a1081b9dcee263390298).
+SimpleBLE is linked into caferide-backend (statically in the Linux package
+built from libsimpleble.a), together with its companion SimpleBluez and
+SimpleDBus code and vendored dependencies listed below.
+
+The following LICENSE.md is reproduced from SimpleBLE v1.4.0:
+
+# Business Source License 1.1
+
+## Parameters
+
+**Licensor:** The California Open Source Company LLC
+
+**Licensed Work:** SimpleBLE and the companion libraries, language bindings and tools that the
+Licensor distributes under this License, in source or binary form and however obtained, including
+from https://github.com/simpleble/simpleble, from the Licensor's other repositories, or from package
+registries. The Licensed Work is (c) The California Open Source Company LLC. Third-party components
+distributed with the Licensed Work remain under the licenses stated in their own files.
+
+**Additional Use Grant:** You may make production use of the Licensed Work, provided your use is
+Non-Commercial.
+
+"Non-Commercial" means use that does not contribute, directly or indirectly, to financial gain.
+Examples of Non-Commercial use are personal and hobby projects of individuals, and use by educational
+institutions and by open-source projects that generate no revenue. Use is not Non-Commercial if it
+involves, among other things, incorporating the Licensed Work or its derivatives into commercial
+software products, using it in the development of services offered for a fee, or deploying it within
+internal tools or software in a for-profit organization where it adds business value.
+
+Non-Commercial Perpetual Use Grant: after the Change Date, you may continue to use and distribute that
+version of the Licensed Work under the terms of this License for as long as your use remains
+Non-Commercial, notwithstanding its conversion to the Change License.
+
+**Change Date:** The fourth anniversary of the first publicly available distribution of a specific
+version of SimpleBLE under this License.
+
+**Change License:** GNU General Public License version 3.0 (GPL-3.0)
+
+For information about alternative licensing arrangements for the Licensed Work, please
+[email us](mailto:contact@simpleble.org) or [leave us a message on our website](https://www.simpleble.org/contact?utm_source=github&utm_medium=referral&utm_campaign=simpleble_license).
+
+## Notice
+
+The Business Source License (this document, or the "License") is not an Open Source license. However,
+the Licensed Work will eventually be made available under an Open Source License, as stated in this
+License.
+
+License text copyright © 2017 MariaDB Corporation Ab, All Rights Reserved. "Business Source License"
+is a trademark of MariaDB Corporation Ab.
+
+-------------------------------------------------------------------------------
+
+## Terms
+
+The Licensor hereby grants you the right to copy, modify, create derivative works, redistribute, and
+make non-production use of the Licensed Work. The Licensor may make an Additional Use Grant, above,
+permitting limited production use.
+
+Effective on the Change Date, or the fourth anniversary of the first publicly available distribution
+of a specific version of the Licensed Work under this License, whichever comes first, the Licensor
+hereby grants you rights under the terms of the Change License, and the rights granted in the
+paragraph above terminate.
+
+If your use of the Licensed Work does not comply with the requirements currently in effect as
+described in this License, you must purchase a commercial license from the Licensor, its affiliated
+entities, or authorized resellers, or you must refrain from using the Licensed Work.
+
+All copies of the original and modified Licensed Work, and derivative works of the Licensed Work, are
+subject to this License. This License applies separately for each version of the Licensed Work and
+the Change Date may vary for each version of the Licensed Work released by Licensor.
+
+You must conspicuously display this License on each original or modified copy of the Licensed Work.
+If you receive the Licensed Work in original or modified form from a third party, the terms and
+conditions set forth in this License apply to your use of that work.
+
+Any use of the Licensed Work in violation of this License will automatically terminate your rights
+under this License for the current and all other versions of the Licensed Work.
+
+This License does not grant you any right in any trademark or logo of Licensor or its affiliates
+(provided that you may use a trademark or logo of Licensor as expressly required by this License).
+
+TO THE EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSED WORK IS PROVIDED ON AN "AS IS" BASIS. LICENSOR
+HEREBY DISCLAIMS ALL WARRANTIES AND CONDITIONS, EXPRESS OR IMPLIED, INCLUDING (WITHOUT LIMITATION)
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, AND TITLE.
+
+MariaDB hereby grants you permission to use this License's text to license your works, and to refer
+to it using the trademark "Business Source License", as long as you comply with the Covenants of
+Licensor below.
+
+## Covenants of Licensor
+
+In consideration of the right to use this License's text and the "Business Source License" name and
+trademark, Licensor covenants to MariaDB, and to all other recipients of the licensed work to be
+provided by Licensor:
+
+1. To specify as the Change License the GPL Version 2.0 or any later version, or a license that is
+   compatible with GPL Version 2.0 or a later version, where "compatible" means that software provided
+   under the Change License can be included in a program with software provided under GPL Version 2.0
+   or a later version. Licensor may specify additional Change Licenses without limitation.
+
+2. To either: (a) specify an additional grant of rights to use that does not impose any additional
+   restriction on the right granted by this License, as the Additional Use Grant; or (b) insert the
+   text "None".
+
+3. To specify a Change Date.
+
+4. Not to modify this License in any other way.
+
+-------------------------------------------------------------------------------
+
+Licensing FAQ and a plain-language summary: https://docs.simpleble.org/licensing
+
+-------------------------------------------------------------------------------
+{fmt} (vendored in SimpleBLE 1.4.0; MIT)
+-------------------------------------------------------------------------------
+
+Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+kvn utility headers (vendored in SimpleBLE 1.4.0; MIT)
+-------------------------------------------------------------------------------
+
+SPDX-FileCopyrightText: 2022 Kevin Dewald <kevin@dewald.me>
+SPDX-License-Identifier: MIT
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+Nanopb (vendored in SimpleBLE 1.4.0 for Dongl protocol support; zlib license)
+-------------------------------------------------------------------------------
+
+Copyright (c) 2011 Petteri Aimonen <jpa at nanopb.mail.kapsi.fi>
+
+This software is provided 'as-is', without any express or
+implied warranty. In no event will the authors be held liable
+for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any
+purpose, including commercial applications, and to alter it and
+redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you
+   must not claim that you wrote the original software. If you use
+   this software in a product, an acknowledgment in the product
+   documentation would be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and
+   must not be misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source
+   distribution.
+
+-------------------------------------------------------------------------------
+System runtime dependencies (not redistributed in this package)
+-------------------------------------------------------------------------------
+
+The Linux backend dynamically links system-provided libraries, including
+OpenSSL libcrypto (WebSocket handshake) and D-Bus libdbus-1 (SimpleBLE/BlueZ).
+These libraries are supplied by the operating system and are not bundled in
+resources/ by CafeRide. Electron and Chromium include their own license files
+next to the packaged executable.

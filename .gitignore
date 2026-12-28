@@ -47,6 +47,7 @@ dist/
 dist-ssr/
 dist-electron/
 clients/desktop/release/
+clients/desktop/staging/
 .vite/
 *.local
 *.tsbuildinfo

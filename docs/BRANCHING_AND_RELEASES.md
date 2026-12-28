@@ -117,7 +117,10 @@ rollback notes for PRs targeting `release`/`main`.
   `npm run protocol:check`, CMake configure/build of the mock-only backend (no
   SimpleBLE, `libssl-dev` installed via apt), `ctest`, isolated mock protocol smoke
   test (temp `HOME`, temp `CAFERIDE_WORKOUTS_FILE`, dynamic free port, cleanup trap),
-  renderer `npx tsc --noEmit`, `npm test`, `npm run build`, desktop `npm run build`.
+  renderer `npx tsc --noEmit`, `npm test`, `npm run build`, desktop `npm run build`,
+  and unpacked packaging smoke (`npm run package:dir`) asserting the mock-only
+  `resources/backend/linux/caferide-backend`, renderer pages, `app.asar` and
+  `resources/THIRD_PARTY_NOTICES.txt`.
 - **`TypeScript & desktop (macOS)`**: `npm ci`, `npm run protocol:check`, renderer
   typecheck/tests/build and desktop build. Backend C++ runs on Ubuntu; real
   BLE/SimpleBLE hardware is never required in CI.

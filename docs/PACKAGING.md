@@ -1,10 +1,11 @@
 # CafeRide Desktop Packaging
 
-This document covers the desktop packaging foundation and Electron backend
-lifecycle in `clients/desktop`. The longer-term product and update roadmap lives in
+This document covers the desktop packaging foundation, Electron backend lifecycle
+and bundled backend/SimpleBLE staging in `clients/desktop`. The longer-term product
+and update roadmap lives in
 [`plans/LOCAL_ONLY_INSTALLABLE_BETA.md`](plans/LOCAL_ONLY_INSTALLABLE_BETA.md).
 
-## Current scope (Steps 1–2 — packaging foundation + backend lifecycle)
+## Current scope (Steps 1–3 — packaging foundation, backend lifecycle, bundled backend)
 
 Implemented in **Step 1**:
 
@@ -75,15 +76,53 @@ Implemented in **Step 2**:
   `SIGTERM`, escalates to `SIGKILL` after 3 s, and has synchronous exit/signal
   fallbacks so no orphan backend remains.
 
+Implemented in **Step 3**:
+
+- **Packaged backend build/staging:** `scripts/build_packaged_backend.mjs` configures
+  and builds `caferide-backend` in a separate Release tree
+  (`build/packaged-backend/`), runs `--help` to verify the binary reports its real
+  BLE support, and stages it at the gitignored
+  `clients/desktop/staging/backend/<process.platform>/caferide-backend[.exe]`.
+  electron-builder copies `staging/backend` to `resources/backend` via
+  `extraResources`. Root `package:prepare` and root/desktop `package:dir` /
+  `package:linux` / `package:mac` / `package:win` run the staging step
+  (`npm run package:backend` exposes it directly).
+- **SimpleBLE reproducibility:** the build uses the installed SimpleBLE config
+  package when present (`SimpleBLE 1.4.0` is installed under `/usr/local` on this
+  machine as a static `libsimpleble.a`; see below) or a local prefix supplied with
+  `SIMPLEBLE_PREFIX`. `scripts/bootstrap_simpleble.sh` builds/installs pinned
+  upstream `v1.4.0` (commit `53625c90ff922256baf1a1081b9dcee263390298`) into a
+  local prefix without touching `/usr/local`. When SimpleBLE is absent, staging
+  prints an explicit warning and builds a mock-only backend (CI relies on this);
+  `CAFERIDE_REQUIRE_SIMPLEBLE=1` makes absence a hard failure instead.
+  `CAFERIDE_DISABLE_SIMPLEBLE=1` opts into mock-only locally to reproduce CI.
+- **Relative linking / runtime libraries:** the packaged backend is linked with
+  Linux `RUNPATH` `$ORIGIN/../../lib` (macOS `@loader_path/../../lib`; Windows uses
+  sibling DLL resolution plus the `resources/lib` entry that Electron main
+  prepends to `PATH`). That resolves `resources/lib` two levels above
+  `resources/backend/<platform>`. `extraResources` copies `staging/lib` to
+  `resources/lib`; the staging script only populates it with shared SimpleBLE-family
+  libraries actually present in the binary's dynamic dependencies (`ldd` on Linux,
+  `otool -L` on macOS), so it never stages placeholder libs.
+- **Static SimpleBLE today:** the local SimpleBLE 1.4.0 install is static
+  (`libsimpleble.a`, no `.so` files or plugins), so the current Linux package
+  deliberately ships **no** SimpleBLE runtime libraries and `resources/lib` is
+  absent/empty. The backend's remaining dynamic dependencies are system libraries
+  (`libdbus-1.so.3` used by SimpleBLE/BlueZ, `libcrypto.so.3` for the WebSocket
+  handshake, plus C/C++ runtime and transitive dbus libs). `ldd` on the packaged
+  binary shows no missing entries on the build host.
+- **Third-party notices:** `clients/desktop/resources/THIRD_PARTY_NOTICES.txt`
+  includes SimpleBLE 1.4.0's BUSL-1.1 license text plus the vendored `{fmt}`,
+  `kvn` and Nanopb notices, and is copied to `resources/THIRD_PARTY_NOTICES.txt`
+  by `extraResources`. Electron/Chromium notices remain generated beside the
+  executable by electron-builder.
+
 Not implemented in this step (owned by later plan steps):
 
-- Bundling `caferide-backend` and SimpleBLE runtime libraries into `extraResources`,
-  third-party notices/licensing, and installing/linking SimpleBLE reproducibly.
-  Until Step 3 adds the `extraResources` entry and builds the bundled binary, an
-  unpacked packaged app intentionally shows the clear missing-backend error banner.
 - Packaged runtime configuration / local-only feature flags (Step 4).
 - `electron-updater`, release feed, signing/notarization, or installer publishing.
-- Windows/macOS runtime verification; those targets are config-only stubs so far.
+- Clean-machine Linux runtime validation, real BLE hardware validation, and
+  Windows/macOS runtime verification; those targets are config-only stubs so far.
 
 ## Prerequisites
 
@@ -98,6 +137,20 @@ Not implemented in this step (owned by later plan steps):
   Electron is pinned to an exact version (`45.7.0`) in `clients/desktop/package.json`
   because `electron-builder` requires an exact Electron version.
 - `npm install` from the repository root has been run (workspace layout).
+- Building the backend requires CMake ≥ 3.20, a C++23 compiler and OpenSSL
+  development headers (`libssl-dev` on Debian/Ubuntu).
+- SimpleBLE is optional at build time. When present (CMake config package), the
+  packaged backend enables real BLE; when absent, staging warns and packages a
+  mock-only backend. The checked-in reproducible setup is pinned to **SimpleBLE
+  1.4.0**: either install it (the local machine has static `libsimpleble.a` under
+  `/usr/local`) or run `./scripts/bootstrap_simpleble.sh`, which clones tag
+  `v1.4.0`, verifies commit `53625c90ff922256baf1a1081b9dcee263390298`, builds a
+  static Release install into `.cache/simpleble/1.4.0` (gitignored) and requires
+  network only when cloning. The bootstrap needs `git`, CMake ≥ 3.21, `pkg-config`
+  and D-Bus headers (`libdbus-1-dev` on Debian/Ubuntu); pass the result with
+  `SIMPLEBLE_PREFIX="$PWD/.cache/simpleble/1.4.0" npm run package:prepare`.
+  (The docs previously said 1.4.1; the actual local install and `simpleble.pc`
+  report 1.4.0.)
 - Building AppImage/`.deb` installers (not just `--dir`) may require additional
   system packaging tools/libraries depending on the distro; `package:dir` needs no
   installer tooling.
@@ -107,7 +160,13 @@ Not implemented in this step (owned by later plan steps):
 Run from the repository root unless noted:
 
 ```sh
-# Build renderer + desktop only (no packaging)
+# Optional: build/install pinned SimpleBLE 1.4.0 into .cache/simpleble/1.4.0
+./scripts/bootstrap_simpleble.sh
+
+# Stage only the packaged backend (Release build -> clients/desktop/staging)
+npm run package:backend
+
+# Build staged backend + renderer + desktop (no packaging)
 npm run package:prepare
 
 # Unpacked packaged app for the current platform (fast development spike)
@@ -119,18 +178,30 @@ npm run package:mac     # dmg (macOS host; config stub for now)
 npm run package:win     # NSIS (Windows host; config stub for now)
 ```
 
-The root scripts build `clients/renderer/dist` and `clients/desktop/dist-electron`,
+The root scripts stage the backend (`clients/desktop/staging/backend` and optional
+`staging/lib`), build `clients/renderer/dist` and `clients/desktop/dist-electron`,
 then invoke `electron-builder` in `clients/desktop`. Workspace equivalents are also
-available:
+available and include the backend staging step:
 
 ```sh
 cd clients/desktop
 npm run build
+npm run package:backend
 npm run package:dir
 npm run package:linux
 npm run package:mac
 npm run package:win
 ```
+
+### Staging & SimpleBLE environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `SIMPLEBLE_PREFIX` | Point CMake at a local SimpleBLE prefix (e.g. `.cache/simpleble/1.4.0`). |
+| `CAFERIDE_REQUIRE_SIMPLEBLE=1` | Fail the packaged backend build instead of falling back to mock-only when SimpleBLE is missing. |
+| `CAFERIDE_DISABLE_SIMPLEBLE=1` | Force a mock-only packaged build (useful for reproducing CI on a SimpleBLE host). |
+| `CAFERIDE_PACKAGED_BACKEND_BUILD_DIR` | Override the Release CMake build directory (default `build/packaged-backend`). |
+| `CAFERIDE_BUILD_JOBS` | Parallel build jobs for the staged backend. |
 
 ### Runtime env overrides
 
@@ -151,24 +222,31 @@ npm run package:win
 ```text
 clients/desktop/release/linux-unpacked/
 ├── caferide                       # Electron executable (executableName)
+├── LICENSE.electron.txt           # generated by electron-builder
+├── LICENSES.chromium.html         # generated by electron-builder
 ├── resources/
 │   ├── app.asar                   # dist-electron/main.js, preloads, package.json, prod deps
+│   ├── THIRD_PARTY_NOTICES.txt    # CafeRide backend/SimpleBLE notices (Step 3)
 │   ├── renderer/
 │   │   └── dist/
 │   │       ├── index.html         # dashboard
 │   │       ├── hud.html           # pop-out HUD
 │   │       └── assets/            # hashed JS/CSS referenced with relative ./ paths
-│   └── backend/                   # populated by Step 3 packaging (not yet bundled)
-│       └── linux/
-│           └── caferide-backend   # process.platform subfolder: linux / darwin / win32
+│   ├── backend/
+│   │   └── linux/
+│   │       └── caferide-backend   # staged Release binary (process.platform: linux / darwin / win32)
+│   └── lib/                       # only when shared SimpleBLE-family libs are needed
 └── ...
 ```
 
-Step 3 will bundle `caferide-backend` into
-`resources/backend/<process.platform>/caferide-backend[.exe]` and SimpleBLE runtime
-libraries into `resources/lib`. The backend manager already resolves that layout and
-the library path seam; it does not yet add the electron-builder `extraResources`
-entries.
+The current local SimpleBLE install is static, so `resources/lib` is not created in
+the Linux package; the backend's `RUNPATH` (`$ORIGIN/../../lib`) is ready if a future
+shared SimpleBLE build stages libraries there. When a shared SimpleBLE build is
+used, `staging/lib` copies those `.so`/`.dylib` files (matching the names from
+`ldd`/`otool -L`) into `resources/lib` and Electron's backend manager also prepends
+that directory to the loader path as a belt-and-braces measure. On Windows, DLLs
+would sit in `resources/lib` as well (adjacent to the backend or on the prepended
+`PATH`); that path is documented for the later Windows beta and not yet tested.
 
 `clients/renderer/dist` is built by Vite with `base: "./"` so the `file://` load in
 packaged Electron resolves relative assets correctly.
@@ -183,9 +261,11 @@ packaged Electron resolves relative assets correctly.
   server / local `clients/renderer/dist` paths as before. Without an env override
   Electron points at `ws://localhost:9002` (the historical browser default).
 - In packaged builds (`package:dir`), the dashboard and HUD load from
-  `resources/renderer/dist`; Electron starts the bundled backend automatically when
-  Step 3 provides it. Without a bundled binary, the app still loads its full UI and
-  shows a clear “sensor service is missing” banner instead of a blank window.
+  `resources/renderer/dist`; Electron starts the bundled backend automatically from
+  `resources/backend/<process.platform>/caferide-backend[.exe]` (real BLE when
+  SimpleBLE was available at build time, mock-only otherwise). If the binary is
+  missing, the app still loads its full UI and shows a clear “sensor service is
+  missing” banner instead of a blank window.
 
 ## Verification
 
@@ -198,15 +278,24 @@ npm run build
 
 cd ../..
 npm run package:prepare && npm run package:dir
-# Check resources/renderer/dist/{index.html,hud.html}, resources/app.asar and
-# dist-electron/backend-*.js inside app.asar
+# Check resources/renderer/dist/{index.html,hud.html}, resources/app.asar,
+# resources/backend/<platform>/caferide-backend, resources/THIRD_PARTY_NOTICES.txt
+# and dist-electron/backend-*.js inside app.asar.
+clients/desktop/release/linux-unpacked/resources/backend/linux/caferide-backend --help
+#     should report "BLE support: SimpleBLE (real BLE enabled)" when built with
+#     SimpleBLE, or "mock-only" for a mock-only package.
+ldd clients/desktop/release/linux-unpacked/resources/backend/linux/caferide-backend
+readelf -d clients/desktop/release/linux-unpacked/resources/backend/linux/caferide-backend | grep -E 'RPATH|RUNPATH'
 ```
 
-CI (`.github/workflows/ci.yml`, Ubuntu job) runs `npm run package:dir` and checks the
-unpacked output contains the executable, renderer entry pages and `app.asar`.
-Backend lifecycle/pure logic is covered by renderer Vitest specs
-(`backend-config.test.ts`, `backend-log.test.ts`, `backend-url.test.ts`,
-`backend-status.test.ts`) that CI runs without Electron or BLE hardware.
+CI (`.github/workflows/ci.yml`, Ubuntu job) has no SimpleBLE, so staging logs the
+mock-only warning and packages a mock-only backend; CI runs `npm run package:dir` and
+checks the unpacked output contains the executable, renderer entry pages, `app.asar`,
+`resources/backend/linux/caferide-backend` (executable, `--help` reports mock-only),
+and `resources/THIRD_PARTY_NOTICES.txt`. Backend lifecycle/pure logic is covered by
+renderer Vitest specs (`backend-config.test.ts`, `backend-log.test.ts`,
+`backend-url.test.ts`, `backend-status.test.ts`) that CI runs without Electron or BLE
+hardware.
 
 ### Verification notes (Steps 1–2, 2026-12-27)
 
@@ -231,3 +320,35 @@ Backend lifecycle/pure logic is covered by renderer Vitest specs
 - Not verified in Step 2: real backend/SimpleBLE libraries bundled in the package
   (Step 3), macOS/Windows runtime, AppImage/.deb runtime on a clean machine, and
   real BLE trainer/HR hardware.
+
+### Verification notes (Step 3, 2026-12-27)
+
+- Local SimpleBLE state verified: `/usr/local` provides SimpleBLE 1.4.0 (CMake
+  config version and `simpleble.pc` both 1.4.0) as a **static** `libsimpleble.a`
+  built for Linux + Dongl with `DBus1`/`Threads` link dependencies; there are no
+  SimpleBLE `.so` files or plugins to bundle.
+- `npm run package:backend` built the Release backend with
+  `SimpleBLE found: real BLE source enabled`; the staged/packaged binary reports
+  `BLE support: SimpleBLE (real BLE enabled)`, is executable, has `RUNPATH`
+  `$ORIGIN/../../lib`, and `ldd` resolves all dependencies on this host
+  (`libcrypto.so.3`, `libdbus-1.so.3`, C/C++ runtime, transitive dbus libs). No
+  `resources/lib` directory is emitted because none is required for static
+  SimpleBLE.
+- `./scripts/bootstrap_simpleble.sh` was run end-to-end: it cloned `v1.4.0` at
+  the pinned commit, built/installed static `libsimpleble.a` into
+  `.cache/simpleble/1.4.0`, and staging with `SIMPLEBLE_PREFIX=.cache/simpleble/1.4.0`
+  produced a SimpleBLE-enabled backend.
+- Mock-only fallback verified with `CAFERIDE_DISABLE_SIMPLEBLE=1`: staging warns,
+  builds a backend reporting `BLE support: mock-only (SimpleBLE not found at build
+  time)`, emits no runtime libs, and `CAFERIDE_REQUIRE_SIMPLEBLE=1` fails clearly
+  with setup guidance. Real staging was restored afterward for the final package.
+- `npm run package:dir` and `npm run package:linux` unpacked layout contains
+  `resources/backend/linux/caferide-backend` and
+  `resources/THIRD_PARTY_NOTICES.txt`; direct invocation of the packaged backend
+  with temp `HOME`/`CAFERIDE_WORKOUTS_FILE` passes the protocol smoke test, and the
+  packaged Electron launcher starts the bundled backend successfully.
+- Not verified in Step 3: clean-machine Linux installs without system
+  `libdbus-1`/`libcrypto`, real BLE trainer/HR hardware (mock only in this
+  environment), AppImage/.deb runtime smoke on a clean machine, and macOS/Windows
+  runtime (config stubs only; `@loader_path` and DLL notes are documented but not
+  exercised).

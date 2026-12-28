@@ -62,7 +62,10 @@ Use explicit labels while this is still being designed:
   Only one CafeRide instance runs at a time (a second launch focuses the existing
   window), and quitting closes the backend cleanly. Plain browser dev and
   `./scripts/dev.sh` keep connecting to the dev backend without spawning a second one.
-  Details live in `docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.7.
+  The package bundles the compiled `caferide-backend` (SimpleBLE-enabled when
+  SimpleBLE 1.4.0 was available at build time, explicit mock-only fallback
+  otherwise) plus its third-party notices in `resources/`. Details live in
+  `docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.7–§3.8.
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
@@ -306,6 +309,10 @@ Use explicit labels while this is still being designed:
 - Workouts and preferences remain local line-based/shared-preference storage
   (`~/.caferide/workouts`, `localStorage`); rides/gear live in the Electron-main SQLite
   DB and sync to the self-hosted Supabase account when signed in.
+- Packaged Linux beta builds now bundle the backend binary and SimpleBLE 1.4.0
+  notices (static SimpleBLE locally, so no runtime SimpleBLE libraries need staging);
+  clean-machine install verification, real BLE hardware tests and macOS/Windows
+  packaging runtime remain pending.
 
 ---
 
@@ -1929,6 +1936,7 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-27 | **Packaged backend + SimpleBLE staging & notices (packaging Step 3):** `scripts/build_packaged_backend.mjs` builds a Release `caferide-backend`, verifies `--help` BLE support, sets Linux `RUNPATH` `$ORIGIN/../../lib` (macOS `@loader_path/../../lib`), stages `backend/<process.platform>/caferide-backend[.exe]` for electron-builder `extraResources`, and bundles `THIRD_PARTY_NOTICES.txt` (SimpleBLE 1.4.0 BUSL-1.1 + `{fmt}`/`kvn`/Nanopb notices). Local SimpleBLE is static 1.4.0 (`libsimpleble.a`, correcting the earlier 1.4.1 note), so no SimpleBLE runtime `.so`/plugins are bundled and `resources/lib` stays absent; `scripts/bootstrap_simpleble.sh` reproduces SimpleBLE 1.4.0 from pinned tag/commit, `SIMPLEBLE_PREFIX` selects a local prefix, missing SimpleBLE falls back to mock-only with a warning unless `CAFERIDE_REQUIRE_SIMPLEBLE=1`, and CI packages/asserts the mock-only binary + notices | Implemented (`scripts/{build_packaged_backend.mjs,bootstrap_simpleble.sh}`, `clients/desktop/{package.json,resources/THIRD_PARTY_NOTICES.txt}`, `server/src/cli.cpp`, root `package.json`, `.gitignore`, `.github/workflows/ci.yml`, docs); verified Linux `package:dir`/`package:linux` staged binary reports SimpleBLE enabled, bootstrap `SIMPLEBLE_PREFIX` build, mock-only fallback/require failure, `ldd`/RUNPATH, notices in package/deb and packaged app/direct backend smoke; real BLE hardware and clean-machine/macOS/Windows runtime not verified |
 | 2026-12-27 | **Electron backend lifecycle + runtime connection seam (packaging Step 2):** packaged Electron manages `resources/backend/<process.platform>/caferide-backend[.exe]` on a dynamic loopback port with readiness wait, rotating `<userData>/logs/backend.log`, capped exponential crash restarts (500 ms/1 s/2 s, max 3, 30 s stable reset), fatal missing-binary/library/port errors mapped to clear dashboard banners, single-instance focus/no double backend, and clean quit termination; runtime `ws://` URL flows through the validated preload `backend` bridge to dashboard/HUD `TelemetryClient` with plain-browser `hostname:9002` fallback. `scripts/dev.sh` passes `CAFERIDE_BACKEND_WS_URL` so dev Electron attaches externally without double-spawning; Step 3 still bundles the actual backend/SimpleBLE libraries | Implemented (`clients/desktop/electron/{backend-process,backend-config,backend-contract,backend-log,main,main-window,preload,preload-hud,hud-contract,window}.ts`, `clients/renderer/src/app/{backend-url,backend-status,telemetry}.ts`, `styles/backend-status.css`, `main.ts`, `scripts/dev.sh`, tests, docs); verified unpacked packaged lifecycle on Linux with temporary mock backend and missing-binary banner; real bundled backend/SimpleBLE/macOS/Windows not yet verified |
 | 2026-12-27 | **Linux/Windows custom Electron window controls:** `MainWindow` is frameless on non-macOS and the renderer mounts a sticky draggable titlebar with Minimize / Maximize-or-Restore / Close wired through `window:minimize`, `window:toggle-maximize`, `window:close`, `window:get-state` and `window:state-changed`; maximize/fullscreen state syncs the icon/label and hides the bar in fullscreen. macOS keeps its native traffic lights and plain browser dev stays unchanged | Implemented (`clients/desktop/electron/{window-contract,window,main-window,main,preload,hud-contract}.ts`, `clients/renderer/src/app/window-chrome.ts`, `styles/window-titlebar.css`, `main.ts`, tests, docs) |
 | 2026-12-27 | **Linux/Wayland external-monitor restore freeze fix:** reproduced on mixed-DPI dual-display Wayland (primary 1.6667× panel + 1× external monitor): restoring a maximized frameless window on the external display left the renderer sized at the maximized window minus CSD insets (e.g. 1888×1038 instead of 1280×800) and stalled rAF/input until maximized again; `main.ts` appends Chromium `WaylandFractionalScaleV1` to `disable-features` on `linux` only through pure `window-platform.ts` (existing switches preserved, macOS/Windows untouched). macOS keeps its native frame; Electron 45/Chromium 156's separate upstream external-display drag/zoom regression (`electron/electron#55518`, absent in Electron 44/Chromium 152) is documented as external to app code | Implemented (`clients/desktop/electron/{main,window-platform}.ts`, `clients/renderer/tests/app/window-platform.test.ts`, docs); verified with real-pointer maximize/restore cycles on both Linux displays; macOS hardware/runtime not verified |
