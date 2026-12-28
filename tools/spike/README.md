@@ -10,12 +10,16 @@ Throwaway probe used to de-risk the real BLE path before Phase 2b. It answers:
 
 ## Build
 
+From the repository root:
+
 ```sh
-cmake -S spike -B cmake-build-spike
+cmake -S tools/spike -B cmake-build-spike
 cmake --build cmake-build-spike -j
 ```
 
 ## Use
+
+From the repository root:
 
 ```sh
 # 1. See what's around

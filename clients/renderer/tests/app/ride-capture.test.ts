@@ -323,6 +323,84 @@ describe("RideCaptureController Free Ride sessions", () => {
     });
   });
 
+  it("End & Save ignores late old-game signals until a fresh trail starts", () => {
+    const { capture, saved } = makeCapture();
+    capture.onFreeRideState(freeRideState({ trailId: "brew-bay", trailName: "Brew Bay", distanceM: 0, elapsedS: 0 }));
+    capture.onSamples([sample(METRIC_POWER, 190)]);
+    capture.onFreeRideState(
+      freeRideState({ trailId: "brew-bay", trailName: "Brew Bay", distanceM: 900, elapsedS: 120, elevationGainM: 8 }),
+    );
+
+    expect(capture.saveActiveFreeRide()).toBe(true);
+    const firstId = saved[0].id;
+    expect(saved).toHaveLength(1);
+    expect(capture.hasSavableFreeRide).toBe(false);
+
+    // Idle/riding/finished frames from closing the old game must neither
+    // discard the saved state nor start/auto-save a replacement capture.
+    capture.onFreeRideState(freeRideState({ status: "idle" }));
+    capture.onFreeRideState(
+      freeRideState({ trailId: "brew-bay", trailName: "Brew Bay", distanceM: 900, elapsedS: 120, elevationGainM: 8 }),
+    );
+    capture.onFreeRideState(
+      freeRideState({ status: "finished", trailId: "brew-bay", trailName: "Brew Bay", distanceM: 6000, elapsedS: 600, elevationGainM: 38 }),
+    );
+    expect(saved).toHaveLength(1);
+    expect(capture.saveActiveFreeRide()).toBe(false);
+    expect(capture.hasSavableFreeRide).toBe(false);
+
+    // Picking a new trail starts a brand-new activity after the save.
+    capture.onFreeRideStart();
+    capture.onFreeRideState(
+      freeRideState({ trailId: "city-trail", trailName: "City Trail", distanceM: 0, elapsedS: 0, elevationGainM: 0 }),
+    );
+    expect(capture.hasSavableFreeRide).toBe(true);
+    capture.onFreeRideState(
+      freeRideState({ trailId: "city-trail", trailName: "City Trail", distanceM: 1200, elapsedS: 180, elevationGainM: 14 }),
+    );
+    capture.onFreeRideState(
+      freeRideState({ status: "finished", trailId: "city-trail", trailName: "City Trail", distanceM: 8000, elapsedS: 800, elevationGainM: 75 }),
+    );
+    expect(saved).toHaveLength(2);
+    expect(saved[1].id).not.toBe(firstId);
+    expect(saved[1]).toMatchObject({
+      routeId: "city-trail",
+      routeName: "City Trail",
+      summary: { kind: "free-ride", completed: true },
+    });
+  });
+
+  it("discard suppresses stale signals until a fresh trail starts", () => {
+    const { capture, saved } = makeCapture();
+    capture.onFreeRideState(freeRideState({ trailId: "brew-bay", trailName: "Brew Bay", distanceM: 400, elapsedS: 60 }));
+    capture.discardActiveRide();
+    expect(capture.hasSavableFreeRide).toBe(false);
+
+    // Stale riding/finished/idle from the closing game cannot re-create or
+    // auto-save the discarded session.
+    capture.onFreeRideState(freeRideState({ trailId: "brew-bay", trailName: "Brew Bay", distanceM: 900, elapsedS: 120 }));
+    capture.onFreeRideState(
+      freeRideState({ status: "finished", trailId: "brew-bay", trailName: "Brew Bay", distanceM: 6000, elapsedS: 600, elevationGainM: 38 }),
+    );
+    capture.onFreeRideState(freeRideState({ status: "idle" }));
+    expect(saved).toHaveLength(0);
+    expect(capture.hasSavableFreeRide).toBe(false);
+
+    capture.onFreeRideStart();
+    capture.onFreeRideState(
+      freeRideState({ trailId: "alpine-route", trailName: "Alpine Route", distanceM: 0, elapsedS: 0, elevationGainM: 0 }),
+    );
+    expect(capture.hasSavableFreeRide).toBe(true);
+    capture.onFreeRideState(
+      freeRideState({ trailId: "alpine-route", trailName: "Alpine Route", distanceM: 500, elapsedS: 90, elevationGainM: 10 }),
+    );
+    capture.onFreeRideState(
+      freeRideState({ status: "finished", trailId: "alpine-route", trailName: "Alpine Route", distanceM: 12000, elapsedS: 1000, elevationGainM: 242 }),
+    );
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ routeId: "alpine-route", summary: { completed: true } });
+  });
+
   it("Loop forever resumes the same activity so the saved ride is extended, not duplicated", () => {
     const { capture, saved, advance } = makeCapture();
     capture.onFreeRideState(freeRideState({ status: "riding", distanceM: 0, elapsedS: 0, elevationGainM: 0 }));

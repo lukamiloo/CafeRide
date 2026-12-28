@@ -1,0 +1,734 @@
+/* Settings → Graphics themes and display effects.
+   Coffee is the default palette (tokens.css + component CSS). Daylight and
+   High Contrast override the shared tokens and the remaining hard-coded dark
+   surfaces so the dashboard, modals and pop-out HUD stay readable. */
+
+:root {
+  /* Semantic surfaces/effects used by the non-default themes below. */
+  --surface-chrome: rgba(9, 12, 20, 0.72);
+  --surface-chrome-soft: rgba(9, 12, 20, 0.66);
+  --surface-soft: rgba(255, 255, 255, 0.04);
+  --surface-soft-2: rgba(255, 255, 255, 0.03);
+  --surface-soft-3: rgba(255, 255, 255, 0.05);
+  --surface-nested: rgba(7, 10, 18, 0.45);
+  --surface-nested-2: rgba(7, 10, 18, 0.55);
+  --surface-nested-3: rgba(7, 10, 18, 0.62);
+  --surface-solid: #0b111e;
+  --surface-overlay: rgba(4, 7, 12, 0.68);
+  --placeholder-ink: #5d6880;
+  --body-grad-a: #0f1626;
+  --body-grad-b: #0a0f1a;
+  --body-grad-c: #070a12;
+  --body-glow-1: rgba(79, 209, 197, 0.15);
+  --body-glow-2: rgba(246, 200, 95, 0.1);
+  --body-glow-3: rgba(242, 181, 107, 0.11);
+  --selection-bg: rgba(79, 209, 197, 0.35);
+  --selection-ink: #fff;
+  --backdrop-a: rgba(16, 26, 44, 0.72);
+  --backdrop-b: rgba(4, 7, 12, 0.86);
+  --amber-ink: #14101d;
+  --on-danger-ink: #fff;
+  --hud-bg-a: #182238;
+  --hud-bg-b: #0c1220;
+  --hud-border: rgba(246, 200, 95, 0.35);
+  --hud-card-a: rgba(7, 10, 18, 0.78);
+  --hud-card-b: rgba(7, 10, 18, 0.5);
+  --hud-screen-bg: #0b101b;
+  --hud-ended-a: rgba(246, 200, 95, 0.16);
+  --hud-ended-b: rgba(7, 10, 18, 0.55);
+  --hud-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45), 0 14px 34px rgba(0, 0, 0, 0.45);
+  --hud-status-off: #4b5563;
+  --home-card-a: rgba(20, 31, 52, 0.94);
+  --home-card-b: rgba(9, 14, 25, 0.97);
+  --home-card-hover-a: rgba(26, 40, 66, 0.96);
+  --home-card-hover-b: rgba(11, 18, 31, 0.98);
+  --home-card-border: rgba(232, 236, 244, 0.16);
+  --home-card-shadow:
+    5px 5px 0 rgba(3, 5, 10, 0.58), 0 1rem 1.8rem rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --home-card-hover-shadow:
+    7px 7px 0 rgba(3, 5, 10, 0.6), 0 1.2rem 2rem rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --card-sub-ink: #b4bece;
+  --home-head-amber: var(--amber);
+  --home-head-accent: var(--accent);
+  --home-head-ink: #f4ecdd;
+  --warn-ink: #ffe7a3;
+  --danger-ink: #ffb3bf;
+  --blue-ink: #8fb6ff;
+  --purple-ink: #c4b5fd;
+  --success-ink: #86d9a8;
+  --lift-shadow: 0 0.8rem 1.6rem rgba(0, 0, 0, 0.34), 4px 5px 0 rgba(0, 0, 0, 0.42);
+  --lift-shadow-hover: 0 1.2rem 2rem rgba(0, 0, 0, 0.38), 6px 7px 0 rgba(0, 0, 0, 0.46);
+  --crt-line: rgba(0, 0, 0, 0.2);
+  --crt-vignette: rgba(0, 0, 0, 0.24);
+  --crt-opacity: 0.55;
+}
+
+/* ---- Daylight (light) ------------------------------------------------------ */
+:root[data-theme="daylight"] {
+  color-scheme: light;
+
+  --bg: #f4efe4;
+  --bg-glow: #ffe9c7;
+  --panel: #fffdf8;
+  --panel-2: #f8f2e7;
+  --panel-3: #ece3d3;
+  --panel-grad-a: #fffdf8;
+  --panel-grad-b: #f2ebdc;
+  --surface-grad-a: #fffdf8;
+  --surface-grad-b: #f3ecdf;
+
+  --accent: #0f766e;
+  --accent-ink: #f8fafc;
+  --text: #1f2937;
+  --muted: #566070;
+  --cream: #1f2937;
+  --line: rgba(31, 41, 55, 0.16);
+  --line-strong: rgba(31, 41, 55, 0.32);
+  --danger: #b91c1c;
+  --danger-soft: #991b1b;
+  --amber: #8a4b00;
+  --blue: #1d4ed8;
+
+  --effort-easy: #1d4ed8;
+  --effort-steady: #0f766e;
+  --effort-tempo: #8a4b00;
+  --effort-hard: #b91c1c;
+  --panel-border: rgba(31, 41, 55, 0.22);
+  --shadow-pixel-sm: 2px 2px 0 rgba(31, 41, 55, 0.16);
+  --shadow-pixel: 3px 3px 0 rgba(31, 41, 55, 0.18);
+  --shadow-pixel-lg: 5px 5px 0 rgba(31, 41, 55, 0.2);
+
+  --surface-chrome: rgba(255, 253, 248, 0.92);
+  --surface-chrome-soft: rgba(255, 253, 248, 0.88);
+  --surface-soft: rgba(31, 41, 55, 0.045);
+  --surface-soft-2: rgba(31, 41, 55, 0.03);
+  --surface-soft-3: rgba(31, 41, 55, 0.055);
+  --surface-nested: rgba(31, 41, 55, 0.055);
+  --surface-nested-2: rgba(31, 41, 55, 0.075);
+  --surface-nested-3: rgba(31, 41, 55, 0.095);
+  --surface-solid: #fffdf8;
+  --surface-overlay: rgba(31, 41, 55, 0.38);
+  --placeholder-ink: #6b7280;
+  --body-grad-a: #fbf7ee;
+  --body-grad-b: #f4eee1;
+  --body-grad-c: #ece4d3;
+  --body-glow-1: rgba(15, 118, 110, 0.1);
+  --body-glow-2: rgba(217, 119, 6, 0.1);
+  --body-glow-3: rgba(234, 179, 8, 0.12);
+  --selection-bg: rgba(15, 118, 110, 0.24);
+  --selection-ink: #0b1f1d;
+  --backdrop-a: rgba(250, 246, 236, 0.88);
+  --backdrop-b: rgba(226, 216, 198, 0.94);
+  --amber-ink: #fffdf8;
+  --on-danger-ink: #fff;
+  --hud-bg-a: #fffdf8;
+  --hud-bg-b: #efe6d5;
+  --hud-border: rgba(138, 75, 0, 0.55);
+  --hud-card-a: rgba(255, 255, 255, 0.92);
+  --hud-card-b: rgba(246, 239, 226, 0.9);
+  --hud-screen-bg: #e7dfcf;
+  --hud-ended-a: rgba(246, 200, 95, 0.24);
+  --hud-ended-b: rgba(255, 253, 248, 0.92);
+  --hud-shadow: 3px 3px 0 rgba(31, 41, 55, 0.16), 0 10px 24px rgba(31, 41, 55, 0.18);
+  --hud-status-off: #7b8494;
+  --home-card-a: rgba(255, 253, 248, 0.94);
+  --home-card-b: rgba(244, 237, 224, 0.97);
+  --home-card-hover-a: #fffdf8;
+  --home-card-hover-b: #f0e7d7;
+  --home-card-border: rgba(31, 41, 55, 0.24);
+  --home-card-shadow:
+    4px 4px 0 rgba(31, 41, 55, 0.16), 0 0.8rem 1.4rem rgba(31, 41, 55, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --home-card-hover-shadow:
+    6px 6px 0 rgba(31, 41, 55, 0.18), 0 1rem 1.6rem rgba(31, 41, 55, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --card-sub-ink: #4b5563;
+  --home-head-amber: #ffe7a3;
+  --home-head-accent: #7ee6dc;
+  --home-head-ink: #f4ecdd;
+  --warn-ink: #8a4b00;
+  --danger-ink: #b91c1c;
+  --blue-ink: #1d4ed8;
+  --purple-ink: #6d28d9;
+  --success-ink: #166534;
+  --lift-shadow: 0 0.6rem 1.2rem rgba(31, 41, 55, 0.16), 3px 4px 0 rgba(31, 41, 55, 0.18);
+  --lift-shadow-hover:
+    0 0.9rem 1.5rem rgba(31, 41, 55, 0.2), 5px 6px 0 rgba(31, 41, 55, 0.24);
+  --crt-line: rgba(31, 41, 55, 0.12);
+  --crt-vignette: rgba(31, 41, 55, 0.12);
+  --crt-opacity: 0.65;
+}
+
+/* ---- High Contrast --------------------------------------------------------- */
+:root[data-theme="contrast"] {
+  color-scheme: dark;
+
+  --bg: #000;
+  --bg-glow: #000;
+  --panel: #0a0a0a;
+  --panel-2: #111;
+  --panel-3: #1a1a1a;
+  --panel-grad-a: #111;
+  --panel-grad-b: #000;
+  --surface-grad-a: #111;
+  --surface-grad-b: #000;
+
+  --accent: #7df9ff;
+  --accent-ink: #000;
+  --text: #fff;
+  --muted: #d1d5db;
+  --cream: #fff;
+  --line: rgba(255, 255, 255, 0.35);
+  --line-strong: rgba(255, 255, 255, 0.65);
+  --danger: #ff8a9b;
+  --danger-soft: #ffd0d6;
+  --amber: #ffe066;
+  --blue: #8ab4ff;
+
+  --effort-easy: #8ab4ff;
+  --effort-steady: #7df9ff;
+  --effort-tempo: #ffe066;
+  --effort-hard: #ff8a9b;
+  --panel-border: rgba(255, 255, 255, 0.45);
+  --shadow-pixel-sm: 2px 2px 0 #000;
+  --shadow-pixel: 3px 3px 0 #000;
+  --shadow-pixel-lg: 5px 5px 0 #000;
+
+  --surface-chrome: #000;
+  --surface-chrome-soft: #000;
+  --surface-soft: rgba(255, 255, 255, 0.08);
+  --surface-soft-2: rgba(255, 255, 255, 0.06);
+  --surface-soft-3: rgba(255, 255, 255, 0.1);
+  --surface-nested: #0a0a0a;
+  --surface-nested-2: #111;
+  --surface-nested-3: #161616;
+  --surface-solid: #000;
+  --surface-overlay: rgba(0, 0, 0, 0.82);
+  --placeholder-ink: #cbd5e1;
+  --body-grad-a: #000;
+  --body-grad-b: #000;
+  --body-grad-c: #000;
+  --body-glow-1: transparent;
+  --body-glow-2: transparent;
+  --body-glow-3: transparent;
+  --selection-bg: #ffe066;
+  --selection-ink: #000;
+  --backdrop-a: rgba(0, 0, 0, 0.9);
+  --backdrop-b: rgba(0, 0, 0, 0.96);
+  --amber-ink: #000;
+  --on-danger-ink: #000;
+  --hud-bg-a: #000;
+  --hud-bg-b: #000;
+  --hud-border: #ffe066;
+  --hud-card-a: #0a0a0a;
+  --hud-card-b: #000;
+  --hud-screen-bg: #000;
+  --hud-ended-a: #111;
+  --hud-ended-b: #000;
+  --hud-shadow: 3px 3px 0 #000;
+  --hud-status-off: #9ca3af;
+  --home-card-a: #0a0a0a;
+  --home-card-b: #000;
+  --home-card-hover-a: #1a1a1a;
+  --home-card-hover-b: #111;
+  --home-card-border: rgba(255, 255, 255, 0.55);
+  --home-card-shadow: 4px 4px 0 #000, inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --home-card-hover-shadow: 6px 6px 0 #000, inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  --card-sub-ink: #e5e7eb;
+  --home-head-amber: #ffe066;
+  --home-head-accent: #7df9ff;
+  --home-head-ink: #fff;
+  --warn-ink: #ffe066;
+  --danger-ink: #ff8a9b;
+  --blue-ink: #8ab4ff;
+  --purple-ink: #e9d5ff;
+  --success-ink: #86efac;
+  --lift-shadow: 4px 4px 0 #000;
+  --lift-shadow-hover: 6px 6px 0 #000;
+  --crt-line: rgba(255, 255, 255, 0.08);
+  --crt-vignette: rgba(0, 0, 0, 0.4);
+  --crt-opacity: 0.55;
+}
+
+/* ---- Shared overrides for non-default themes ------------------------------- */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(70rem 40rem at 50% -14%, var(--body-glow-1), transparent 64%),
+    radial-gradient(52rem 34rem at 88% 4%, var(--body-glow-2), transparent 64%),
+    radial-gradient(60rem 38rem at 8% 104%, var(--body-glow-3), transparent 64%),
+    linear-gradient(180deg, var(--body-grad-a) 0%, var(--body-grad-b) 54%, var(--body-grad-c) 100%);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body ::selection {
+  background: var(--selection-bg);
+  color: var(--selection-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body #status,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body #home-status {
+  background: var(--surface-chrome);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .badge {
+  background: var(--surface-soft-3);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .workout-actions button,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .step-row button,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .editor-card button,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-controls button,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .device-list button,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .scan,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .modal-actions button {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .bar,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .window-titlebar,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .backend-status {
+  background: var(--surface-chrome);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .modal-overlay {
+  background: var(--surface-overlay);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body input:not([type="checkbox"]):not(
+    [type="radio"]
+  ):not([type="range"]),
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body select,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body textarea {
+  background-color: var(--surface-solid);
+  color: var(--text);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body ::placeholder {
+  color: var(--placeholder-ink);
+  opacity: 1;
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .window-control:hover {
+  background: var(--surface-soft);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .backend-status[data-tone="error"] {
+  background: color-mix(in srgb, var(--danger) 18%, var(--panel));
+}
+
+/* Settings */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .settings-nav {
+  background: var(--surface-chrome-soft);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .settings-tab:hover {
+  background: var(--surface-soft);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .segmented {
+  background: var(--surface-solid);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .switch-track {
+  background: var(--surface-solid);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .sensor-group {
+  background: var(--surface-nested);
+}
+
+/* Pop-out HUD */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .hud {
+  background: linear-gradient(165deg, var(--hud-bg-a) 0%, var(--hud-bg-b) 100%);
+  border-color: var(--hud-border);
+  box-shadow: var(--hud-shadow);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .hud-card,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .metric,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .progress {
+  background: linear-gradient(160deg, var(--hud-card-a), var(--hud-card-b));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .hud-cade-screen {
+  background: var(--hud-screen-bg);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .hud-ended {
+  background: linear-gradient(165deg, var(--hud-ended-a), var(--hud-ended-b));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .hw-paused,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-target-mode,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-mode-body::after {
+  color: var(--amber-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body #status-dot {
+  background: var(--hud-status-off);
+}
+
+/* Home */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-greeting {
+  color: var(--home-head-amber);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-kicker {
+  color: var(--home-head-accent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-tagline {
+  color: var(--home-head-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-card {
+  background: linear-gradient(180deg, var(--home-card-a) 0%, var(--home-card-b) 100%);
+  border-color: var(--home-card-border);
+  box-shadow: var(--home-card-shadow);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-card:hover {
+  background: linear-gradient(180deg, var(--home-card-hover-a) 0%, var(--home-card-hover-b) 100%);
+  box-shadow: var(--home-card-hover-shadow);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-card::after {
+  color: var(--card-tint);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .card-icon,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .card-arrow {
+  background: var(--surface-nested-2);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-card:hover .card-icon {
+  background: color-mix(in srgb, var(--card-tint) 15%, var(--surface-solid));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .home-card:hover .card-arrow {
+  background: color-mix(in srgb, var(--card-tint) 18%, var(--surface-solid));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .card-sub {
+  color: var(--card-sub-ink);
+}
+
+/* Bike Locker / Friends / Strava */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .locker-nav,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .friends-tabs {
+  background: var(--surface-chrome-soft);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .locker-tab:hover,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .friends-tab:hover {
+  background: var(--surface-soft);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .locker-btn,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .strava-chip {
+  background: var(--surface-soft);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .locker-seg {
+  background: var(--surface-solid);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .locker-head-icon,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .locker-state-art,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .history-empty-art,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .friends-head-icon {
+  background: var(--surface-nested-2);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .history-sync,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .account-pending,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .account-sync,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .summary-tile,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .chart-empty,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .ride-chevron,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .ride-detail,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-badge,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-check,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-swatch-btn--none {
+  background: var(--surface-nested);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .locker-mode,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .leaderboard-notice,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .strava-chip[data-strava-tone="warn"],
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .strava-status-note,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-kind[data-kind="shoes"] {
+  color: var(--warn-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .history-sync[data-sync-tone="error"],
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .friend-actions
+  .friend-danger,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .friend-confirm-text,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-action--danger,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-kind[data-kind="bike"] {
+  color: var(--danger-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .friend-actions
+  .friend-danger:hover:not(:disabled) {
+  color: var(--danger-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .ride-badge--ride,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-kind[data-kind="other"],
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .friends-head-icon,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .friends-tab.active
+  .friends-tab-title {
+  color: var(--purple-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-kind[data-kind="trainer"] {
+  color: var(--blue-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .summary-value.is-empty,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .ride-metric.is-empty
+  .ride-metric-value,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .detail-stat.is-empty
+  .detail-stat-value,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .gear-optional {
+  color: var(--placeholder-ink);
+}
+
+/* Workouts library + editor */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-search-input {
+  background: var(--surface-nested);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-cat:hover:not(:disabled):not(.active),
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-sub,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-sub:hover:not(:disabled):not(.active),
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-select,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .editor-tabs,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .summary-chip,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .palette-item,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .selected-bar,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .badge.difficulty-badge {
+  background: var(--surface-soft-2);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-count,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .step-index {
+  background: var(--surface-soft-3);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-select-input option {
+  background: var(--surface-solid);
+  color: var(--text);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .library-empty,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .editor-profile-wrap,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .step-table-wrap,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .template-palette,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .timeline-panel {
+  background: var(--surface-nested);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .tl-block {
+  background: linear-gradient(165deg, rgba(246, 200, 95, 0.2), var(--panel-2));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .tl-block.sim {
+  background: linear-gradient(165deg, rgba(79, 209, 197, 0.2), var(--panel-2));
+}
+
+/* Ride / workout panels */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body #screen-ride.free-ride,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  #screen-ride.free-ride
+  > .trail-card {
+  background: var(--bg);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-bar,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .workout-panel.wp-cockpit
+  .wp-bar,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-bar,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-stat-bar {
+  background: var(--surface-solid);
+  border-color: var(--line-strong);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-live {
+  background: var(--surface-nested-3);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-next,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-chip,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-complete-stats > div,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .workout-panel.wp-cockpit
+  .wp-next {
+  background: var(--surface-nested);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-graph-card,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .workout-panel.wp-cockpit
+  .wp-live {
+  background: linear-gradient(180deg, var(--surface-nested-2) 0%, var(--surface-nested) 100%);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .workout-panel.wp-cockpit
+  .wp-live.off {
+  background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-live-graph {
+  background: linear-gradient(180deg, var(--surface-nested-2), var(--surface-soft));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-graph-paused {
+  background: var(--panel);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wp-zone-legend-label,
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .workout-panel.wp-cockpit
+  .wp-live-target {
+  color: var(--muted);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .workout-panel.wp-cockpit
+  .wp-metrics
+  .wp-grad-card {
+  background: var(--surface-soft-2);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .workout-panel.wp-cockpit
+  .wp-metrics
+  > .wp-stat {
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .workout-panel.wp-cockpit {
+  --wp-surface: var(--surface-nested);
+  --wp-surface-2: var(--panel-2);
+}
+
+/* Trail picker */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-picker {
+  background:
+    radial-gradient(70% 46% at 50% 108%, var(--body-glow-3), transparent 66%),
+    radial-gradient(52% 40% at 84% 0%, var(--body-glow-1), transparent 62%),
+    linear-gradient(180deg, var(--body-grad-a) 0%, var(--body-grad-c) 100%);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-picker-head p,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-choice-tagline {
+  color: var(--muted);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-choice {
+  background: linear-gradient(165deg, var(--panel-grad-a) 0%, var(--panel-grad-b) 100%);
+  border-color: var(--line-strong);
+  box-shadow: var(--lift-shadow);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-choice:hover {
+  background: linear-gradient(165deg, var(--panel-3) 0%, var(--panel-2) 100%);
+  box-shadow: var(--lift-shadow-hover);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-choice-profile {
+  background: var(--surface-nested-3);
+}
+
+/* Workout launch + game-mode overlays */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-overlay,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-complete {
+  background: radial-gradient(70% 60% at 50% 38%, var(--backdrop-a), var(--backdrop-b));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-dialog {
+  background:
+    radial-gradient(80% 50% at 50% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 65%),
+    linear-gradient(165deg, var(--surface-grad-a), var(--surface-grad-b));
+  border-color: var(--line-strong);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-mode-body {
+  background: linear-gradient(165deg, var(--panel-2), var(--panel));
+  border-color: var(--line-strong);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .wl-mode:has(input:checked)
+  .wl-mode-body {
+  background: linear-gradient(165deg, var(--panel-3), var(--panel-2));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-mode-desc {
+  color: var(--muted);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-map {
+  background: linear-gradient(165deg, var(--panel-2), var(--panel));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-map-grid::-webkit-scrollbar-track,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-foot {
+  background: var(--surface-nested);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-cancel {
+  background: var(--surface-soft);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg {
+  background: var(--bg);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-complete-card {
+  background: linear-gradient(165deg, var(--panel-2), var(--panel));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-complete-stats div,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-target,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-profile {
+  background: var(--surface-nested-3);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-target[data-mode="sim"] .wg-target-value {
+  color: var(--accent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-next,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-step-chip {
+  background: var(--surface-soft-2);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-banner,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-telemetry,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .wg-btn {
+  background: var(--surface-chrome);
+}
+
+/* ---- Daylight-only contrast adjustments for inline effort colours ---------- */
+:root[data-theme="daylight"] body .hud .hud-step-card .hud-card-kicker,
+:root[data-theme="daylight"] body .hud .hw-target-range,
+:root[data-theme="daylight"] body .hud .hw-target-sub b,
+:root[data-theme="daylight"] body .wp-chip,
+:root[data-theme="daylight"] body .wp-live-target b,
+:root[data-theme="daylight"] body .workout-panel.wp-cockpit .wp-chip,
+:root[data-theme="daylight"] body .workout-panel.wp-cockpit .wp-live-target b {
+  color: color-mix(in srgb, var(--effort, var(--accent)) 55%, #111827);
+}
+:root[data-theme="daylight"] body .home-card:nth-child(4) {
+  --card-tint: var(--blue-ink);
+}
+:root[data-theme="daylight"] body .home-card:nth-child(5) {
+  --card-tint: var(--purple-ink);
+}
+:root[data-theme="daylight"] body .workout-panel.wp-cockpit {
+  --wp-power: #8a4b00;
+  --wp-hr: #b91c4a;
+  --wp-hr-line: #a21caf;
+  --wp-violet: #6d28d9;
+  --wp-zone-0: #1d4ed8;
+  --wp-zone-1: #0f766e;
+  --wp-zone-2: #8a4b00;
+  --wp-zone-3: #c2410c;
+  --wp-zone-4: #b91c1c;
+  --wp-zone-ramp: linear-gradient(
+    90deg,
+    var(--wp-zone-0) 0%,
+    var(--wp-zone-1) 25%,
+    var(--wp-zone-2) 50%,
+    var(--wp-zone-3) 75%,
+    var(--wp-zone-4) 100%
+  );
+}
+:root[data-theme="contrast"] body .workout-panel.wp-cockpit {
+  --wp-surface: #0a0a0a;
+  --wp-surface-2: #111;
+}
+:root[data-theme="contrast"] body .home-scrim {
+  background:
+    radial-gradient(58% 52% at 50% 44%, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0.65) 54%, rgba(0, 0, 0, 0.86) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.5) 22%, rgba(0, 0, 0, 0.58) 58%, rgba(0, 0, 0, 0.92) 100%);
+}
+
+/* ---- Interface density (Settings → Graphics) ------------------------------- */
+html[data-density="compact"] {
+  font-size: clamp(12.5px, 1.12vw, 29px);
+}
+
+/* ---- CRT scanline overlay (Settings → Graphics) ---------------------------- */
+html[data-crt="on"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(180deg, var(--crt-line) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at center, transparent 55%, var(--crt-vignette) 100%);
+  opacity: var(--crt-opacity);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-crt="on"] body::after { opacity: var(--crt-opacity); }
+}

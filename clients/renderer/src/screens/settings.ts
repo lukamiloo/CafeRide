@@ -3,15 +3,12 @@ import {
   DEVICE_KIND_HR,
   DEVICE_KIND_TRAINER,
 } from "@caferide/core";
+import { THEMES, applyGraphicsPreferences } from "../app/graphics";
 import {
   loadPreferences,
   onPreferencesChange,
   updatePreferences,
-  weightFromKg,
-  weightToKg,
-  weightUnitLabel,
   type HudSize,
-  type Units,
   type UserPreferences,
 } from "../app/preferences";
 import type { AppStore } from "../app/store";
@@ -46,8 +43,8 @@ const SENSOR_KINDS: { kind: number; title: string; hint: string }[] = [
   },
 ];
 
-type TabId = "rider" | "ride" | "sensors";
-const TAB_ORDER: TabId[] = ["rider", "ride", "sensors"];
+type TabId = "graphics" | "ride" | "sensors";
+const TAB_ORDER: TabId[] = ["graphics", "ride", "sensors"];
 
 export class SettingsScreen {
   readonly el: HTMLElement;
@@ -55,11 +52,9 @@ export class SettingsScreen {
   private readonly tabBtns: HTMLButtonElement[] = [];
   private readonly panels: HTMLElement[] = [];
 
-  private readonly nameInput: HTMLInputElement;
-  private readonly unitsButtons: HTMLButtonElement[];
-  private readonly weightInput: HTMLInputElement;
-  private readonly weightUnitEl: HTMLElement;
-  private readonly ftpInput: HTMLInputElement;
+  private readonly themeButtons: HTMLButtonElement[] = [];
+  private readonly densityButtons: HTMLButtonElement[];
+  private readonly crtInput: HTMLInputElement;
   private readonly hudSizeButtons: HTMLButtonElement[];
   private readonly hudGradientInput: HTMLInputElement;
   private readonly hudCadeInput: HTMLInputElement;
@@ -67,7 +62,7 @@ export class SettingsScreen {
   private readonly hudMetricsInput: HTMLInputElement;
 
   private prefs: UserPreferences = loadPreferences();
-  private activeTab: TabId = "rider";
+  private activeTab: TabId = "graphics";
   private readonly disposers: Array<() => void> = [];
   private disposed = false;
 
@@ -87,10 +82,10 @@ export class SettingsScreen {
       </div>
       <div class="settings-shell">
         <nav class="settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
-          <button class="settings-tab" type="button" role="tab" id="settings-tab-rider"
-            aria-controls="settings-panel-rider" aria-selected="true" data-tab="rider">
-            <span class="settings-tab-title">Rider</span>
-            <small>Profile &amp; units</small>
+          <button class="settings-tab" type="button" role="tab" id="settings-tab-graphics"
+            aria-controls="settings-panel-graphics" aria-selected="true" data-tab="graphics">
+            <span class="settings-tab-title">Graphics</span>
+            <small>Theme &amp; display</small>
           </button>
           <button class="settings-tab" type="button" role="tab" id="settings-tab-ride"
             aria-controls="settings-panel-ride" aria-selected="false" data-tab="ride" tabindex="-1">
@@ -105,50 +100,40 @@ export class SettingsScreen {
         </nav>
 
         <div class="settings-panels">
-          <section class="settings-panel" id="settings-panel-rider" role="tabpanel"
-            aria-labelledby="settings-tab-rider" data-panel="rider">
+          <section class="settings-panel" id="settings-panel-graphics" role="tabpanel"
+            aria-labelledby="settings-tab-graphics" data-panel="graphics">
             <div class="settings-card">
               <header class="settings-card-head">
-                <h2>Rider profile</h2>
-                <p>Your rider card and the units used across the app.</p>
+                <h2>Graphics</h2>
+                <p>Theme and display options for the dashboard and pop-out HUD. Changes apply live.</p>
               </header>
-              <div class="settings-row">
+              <div class="settings-row settings-row--stack">
                 <div class="settings-row-label">
-                  <label for="set-name">Name</label>
-                  <span>Shown as your rider name</span>
+                  <span id="set-theme-label" class="settings-row-title">Theme</span>
+                  <span>Palette used across screens, dialogs and the pop-out HUD</span>
                 </div>
-                <input id="set-name" class="settings-text" type="text" maxlength="32"
-                  placeholder="Your name" autocomplete="off" spellcheck="false" />
+                <div class="theme-grid" id="set-theme" role="group" aria-labelledby="set-theme-label"></div>
               </div>
               <div class="settings-row">
                 <div class="settings-row-label">
-                  <label>Units</label>
-                  <span>Speed, distance and weight</span>
+                  <span id="set-density-label" class="settings-row-title">Interface density</span>
+                  <span>Compact tightens the interface scale for smaller windows</span>
                 </div>
-                <div class="segmented" id="set-units" role="group" aria-label="Units">
-                  <button type="button" data-units="metric">Metric</button>
-                  <button type="button" data-units="imperial">Imperial</button>
-                </div>
-              </div>
-              <div class="settings-row">
-                <div class="settings-row-label">
-                  <label for="set-weight">Weight</label>
-                  <span>Used for calorie estimates</span>
-                </div>
-                <div class="settings-input-unit">
-                  <input id="set-weight" type="number" inputmode="decimal" step="0.5" />
-                  <span id="set-weight-unit">kg</span>
+                <div class="segmented" id="set-density" role="group"
+                  aria-labelledby="set-density-label">
+                  <button type="button" data-density="comfortable" aria-pressed="true">Comfortable</button>
+                  <button type="button" data-density="compact" aria-pressed="false">Compact</button>
                 </div>
               </div>
               <div class="settings-row">
                 <div class="settings-row-label">
-                  <label for="set-ftp">FTP</label>
-                  <span>Functional threshold power</span>
+                  <label for="set-crt">CRT scanlines</label>
+                  <span>Overlay subtle arcade scanlines on the dashboard and pop-out HUD</span>
                 </div>
-                <div class="settings-input-unit">
-                  <input id="set-ftp" type="number" inputmode="numeric" min="50" max="600" step="5" />
-                  <span>W</span>
-                </div>
+                <label class="switch">
+                  <input id="set-crt" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
               </div>
             </div>
           </section>
@@ -232,11 +217,8 @@ export class SettingsScreen {
     `;
 
     const q = (sel: string): HTMLElement => this.el.querySelector(sel) as HTMLElement;
-    this.nameInput = q("#set-name") as HTMLInputElement;
-    this.unitsButtons = [...this.el.querySelectorAll<HTMLButtonElement>("[data-units]")];
-    this.weightInput = q("#set-weight") as HTMLInputElement;
-    this.weightUnitEl = q("#set-weight-unit");
-    this.ftpInput = q("#set-ftp") as HTMLInputElement;
+    this.densityButtons = [...this.el.querySelectorAll<HTMLButtonElement>("[data-density]")];
+    this.crtInput = q("#set-crt") as HTMLInputElement;
     this.hudSizeButtons = [
       ...this.el.querySelectorAll<HTMLButtonElement>("[data-hud-size]"),
     ];
@@ -245,18 +227,22 @@ export class SettingsScreen {
     this.hudNextInput = q("#set-hud-next") as HTMLInputElement;
     this.hudMetricsInput = q("#set-hud-metrics") as HTMLInputElement;
 
+    this.buildThemeOptions(q("#set-theme"));
     this.buildTabs();
+    this.setTab(this.activeTab);
     this.buildGroups(q(".sensors"));
     this.bindPreferences();
+    applyGraphicsPreferences(this.prefs);
 
     this.disposers.push(
       store.watch(["connected", "devices"], () => this.renderSensors()),
       onPreferencesChange((prefs) => {
         this.prefs = prefs;
+        applyGraphicsPreferences(prefs);
         this.syncFromPrefs();
       }),
     );
-    this.syncFromPrefs(true);
+    this.syncFromPrefs();
     this.renderSensors();
   }
 
@@ -310,52 +296,67 @@ export class SettingsScreen {
     }
   }
 
+  // ---- Graphics -------------------------------------------------------------
+
+  private buildThemeOptions(container: HTMLElement): void {
+    for (const theme of THEMES) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "theme-card";
+      btn.dataset.themeOption = theme.id;
+      btn.setAttribute("aria-pressed", "false");
+
+      const swatches = document.createElement("span");
+      swatches.className = "theme-swatches";
+      swatches.setAttribute("aria-hidden", "true");
+      for (const color of theme.swatches) {
+        const swatch = document.createElement("span");
+        swatch.style.background = color;
+        swatches.appendChild(swatch);
+      }
+
+      const name = document.createElement("span");
+      name.className = "theme-card-name";
+      name.textContent = theme.name;
+
+      const desc = document.createElement("span");
+      desc.className = "theme-card-desc";
+      desc.textContent = theme.description;
+
+      btn.append(swatches, name, desc);
+      container.appendChild(btn);
+      this.themeButtons.push(btn);
+    }
+  }
+
   // ---- Preferences ----------------------------------------------------------
 
   private bindPreferences(): void {
-    const onNameInput = (): void => {
-      const name = this.nameInput.value.replace(/[\r\n]/g, " ").slice(0, 32);
-      this.prefs = updatePreferences({ riderName: name });
-    };
-    this.nameInput.addEventListener("input", onNameInput);
-    this.disposers.push(() => this.nameInput.removeEventListener("input", onNameInput));
-
-    for (const btn of this.unitsButtons) {
-      const onUnitsClick = (): void => {
-        const units = btn.dataset.units as Units;
-        this.changeUnits(units);
+    for (const btn of this.themeButtons) {
+      const onThemeClick = (): void => {
+        const theme = btn.dataset.themeOption as UserPreferences["theme"];
+        if (theme === this.prefs.theme) return;
+        this.prefs = updatePreferences({ theme });
       };
-      btn.addEventListener("click", onUnitsClick);
-      this.disposers.push(() => btn.removeEventListener("click", onUnitsClick));
+      btn.addEventListener("click", onThemeClick);
+      this.disposers.push(() => btn.removeEventListener("click", onThemeClick));
     }
 
-    const onWeightInput = (): void => {
-      const typed = Number(this.weightInput.value);
-      if (!Number.isFinite(typed) || this.weightInput.value.trim() === "") return;
-      const kg = Math.max(30, Math.min(250, weightToKg(typed, this.prefs.units)));
-      this.prefs = updatePreferences({ weightKg: Math.round(kg * 10) / 10 });
-    };
-    const onWeightChange = (): void => this.syncFromPrefs(true);
-    this.weightInput.addEventListener("input", onWeightInput);
-    this.weightInput.addEventListener("change", onWeightChange);
-    this.disposers.push(() => {
-      this.weightInput.removeEventListener("input", onWeightInput);
-      this.weightInput.removeEventListener("change", onWeightChange);
-    });
+    for (const btn of this.densityButtons) {
+      const onDensityClick = (): void => {
+        const density = btn.dataset.density as UserPreferences["density"];
+        if (density === this.prefs.density) return;
+        this.prefs = updatePreferences({ density });
+      };
+      btn.addEventListener("click", onDensityClick);
+      this.disposers.push(() => btn.removeEventListener("click", onDensityClick));
+    }
 
-    const onFtpInput = (): void => {
-      const typed = Number(this.ftpInput.value);
-      if (!Number.isFinite(typed) || this.ftpInput.value.trim() === "") return;
-      const ftp = Math.round(Math.max(50, Math.min(600, typed)));
-      this.prefs = updatePreferences({ ftpW: ftp });
+    const onCrtChange = (): void => {
+      this.prefs = updatePreferences({ crtEffect: this.crtInput.checked });
     };
-    const onFtpChange = (): void => this.syncFromPrefs(true);
-    this.ftpInput.addEventListener("input", onFtpInput);
-    this.ftpInput.addEventListener("change", onFtpChange);
-    this.disposers.push(() => {
-      this.ftpInput.removeEventListener("input", onFtpInput);
-      this.ftpInput.removeEventListener("change", onFtpChange);
-    });
+    this.crtInput.addEventListener("change", onCrtChange);
+    this.disposers.push(() => this.crtInput.removeEventListener("change", onCrtChange));
 
     for (const btn of this.hudSizeButtons) {
       const onHudSizeClick = (): void => {
@@ -400,29 +401,20 @@ export class SettingsScreen {
     );
   }
 
-  private changeUnits(units: Units): void {
-    if (units === this.prefs.units) return;
-    let weightKg = this.prefs.weightKg;
-    const typed = Number(this.weightInput.value);
-    if (Number.isFinite(typed) && this.weightInput.value.trim() !== "") {
-      weightKg = weightToKg(typed, this.prefs.units);
-    }
-    this.prefs = updatePreferences({
-      units,
-      weightKg: Math.round(Math.max(30, Math.min(250, weightKg)) * 10) / 10,
-    });
-    this.syncFromPrefs(true);
-  }
-
-  private syncFromPrefs(forceWeight = false): void {
+  private syncFromPrefs(): void {
     const prefs = this.prefs;
-    if (document.activeElement !== this.nameInput) this.nameInput.value = prefs.riderName;
-
-    for (const btn of this.unitsButtons) {
-      const active = btn.dataset.units === prefs.units;
+    for (const btn of this.themeButtons) {
+      const active = btn.dataset.themeOption === prefs.theme;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     }
+    for (const btn of this.densityButtons) {
+      const active = btn.dataset.density === prefs.density;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    this.crtInput.checked = prefs.crtEffect;
+
     for (const btn of this.hudSizeButtons) {
       const active = btn.dataset.hudSize === prefs.hudSize;
       btn.classList.toggle("active", active);
@@ -432,19 +424,6 @@ export class SettingsScreen {
     this.hudCadeInput.checked = prefs.hudCadeCam;
     this.hudNextInput.checked = prefs.hudNextSet;
     this.hudMetricsInput.checked = prefs.hudMetrics;
-
-    const imperial = prefs.units === "imperial";
-    this.weightUnitEl.textContent = weightUnitLabel(prefs.units);
-    this.weightInput.min = imperial ? "66" : "30";
-    this.weightInput.max = imperial ? "551" : "250";
-    this.weightInput.step = imperial ? "1" : "0.5";
-    if (forceWeight || document.activeElement !== this.weightInput) {
-      const shown = Math.round(weightFromKg(prefs.weightKg, prefs.units) * 10) / 10;
-      this.weightInput.value = String(shown);
-    }
-    if (document.activeElement !== this.ftpInput) {
-      this.ftpInput.value = String(prefs.ftpW);
-    }
   }
 
   // ---- Sensors --------------------------------------------------------------

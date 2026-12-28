@@ -1,9 +1,16 @@
-# Strava upload Edge Functions (Step 9 scaffold)
+# Strava upload Edge Functions (scaffold)
 
-Server-side Strava OAuth/upload worker for CafeRide's **upload-only** integration.
-Tokens never exist on the desktop: these functions exchange the one-time OAuth code,
-encrypt tokens at rest with an app-level key, refresh tokens and call Strava's
-`POST /activities` (summary only — no GPX/TCX/streams/import).
+Server-side Strava OAuth/upload worker for CafeRide's **upload-only** integration,
+part of the self-hosted accounts stack. Tokens never exist on the desktop: these
+functions exchange the one-time OAuth code, encrypt tokens at rest with an app-level
+key, refresh tokens and call Strava's `POST /activities` (summary only — no
+GPX/TCX/streams/import).
+
+Related docs: [`docs/ACCOUNTS_AND_BIKE_LOCKER.md`](../../docs/ACCOUNTS_AND_BIKE_LOCKER.md)
+(§9 Strava upload-only), [`docs/SUPABASE_SELF_HOSTING.md`](../../docs/SUPABASE_SELF_HOSTING.md)
+(self-hosted stack and auth setup), and
+[`docs/plans/SUPABASE_ACCOUNTS_HOSTING.md`](../../docs/plans/SUPABASE_ACCOUNTS_HOSTING.md)
+(hosted accounts hosting options/recommendation; decision still pending).
 
 | Function | Auth | Purpose |
 |---|---|---|
@@ -31,17 +38,23 @@ STRAVA_REDIRECT_URI=https://api.example/strava/callback
 STRAVA_WORKER_SECRET=<random secret for the worker endpoint>
 ```
 
-`SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` are supplied by the
-Supabase Edge Functions runtime. The desktop build only needs the public
+`SUPABASE_URL` and the runtime's anon/service credentials (`SUPABASE_ANON_KEY` or
+`SB_PUBLISHABLE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` or `SB_SECRET_KEY`) are supplied
+by the Supabase Edge Functions runtime. The desktop build only needs the public
 `CAFERIDE_STRAVA_CLIENT_ID` (and optional loopback `CAFERIDE_STRAVA_REDIRECT_URL`).
 
 ## Local / production status
 
+- **Hosted deployment is pending.** No hosted Supabase project/domain is provisioned
+  yet; the hosting decision (Supabase Cloud Pro vs Oracle Always Free vs a paid VPS
+  running the repo compose stack) is tracked in
+  [`docs/plans/SUPABASE_ACCOUNTS_HOSTING.md`](../../docs/plans/SUPABASE_ACCOUNTS_HOSTING.md).
+  No real Strava credentials or network calls have been exercised, and these functions
+  have not been deployed or live-verified.
 - Local `supabase/config.toml` currently keeps `[edge_runtime] enabled = false`, and
   the production compose stack (`infra/supabase/docker-compose.yml`) omits Edge
   Functions. This scaffold is **not provisioned** in the local stack; the desktop flow
-  and worker core were verified with unit/fake-server tests, not a live Edge runtime or
-  real Strava credentials.
+  and worker core were verified with unit/fake-server tests only.
 - To enable locally: set `[edge_runtime] enabled = true` (or remove the block), restart
   the stack, set the secrets with `npx supabase@latest secrets set ...`, serve with
   `npx supabase@latest functions serve --no-verify-jwt` only if you also handle JWT
@@ -52,6 +65,9 @@ Supabase Edge Functions runtime. The desktop build only needs the public
   the Postgres service-role API, schedule `strava-worker` every few minutes (or when
   queued jobs exist), and configure the Strava API app redirect allow-list to match the
   loopback pattern (`http://127.0.0.1/...`) or the exact `STRAVA_REDIRECT_URI`.
+  Supabase Cloud projects include Edge Functions; the self-hosted compose stack omits
+  them, so that path needs separate function/worker deployment. In either case the
+  anon/service credentials come from the functions runtime, not from the desktop.
 - No cloud migration is needed: `external_connections`, `external_activity_links`,
   `external_sync_jobs` and RPC `list_external_connections()` already exist in
   `0001_init.sql`/`0003_rpcs.sql`.

@@ -1,6 +1,6 @@
 # CafeRide — User Workout Experience
 
-> **Status:** Living design document · **Updated:** 2026-12-27  
+> **Status:** Living design document · **Updated:** 2026-12-28  
 > Related: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`protocol.md`](protocol.md)
 
 This document tracks the design of the rider's workout journey: creating workouts,
@@ -75,14 +75,20 @@ Use explicit labels while this is still being designed:
   orphan-free quit for unpacked/extracted `.deb`/AppImage layouts. Details live in
   `docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.7–§3.10.
 - **Settings** — organized into three sections in a sidebar tab layout:
-  - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
-    the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
+  - **Graphics** (default): themes **Coffee** (default), **Daylight** and **High
+    Contrast**, interface density (**Comfortable** / **Compact**) and a **CRT scanlines**
+    toggle. Theme/density/CRT apply live via `<html data-theme/data-density/data-crt>`
+    across the dashboard, modals and pop-out HUD; details in `docs/GRAPHICS_SETTINGS.md`.
+    Rider name, units, weight and FTP live in **Bike Locker → Rider**.
   - **Ride:** **Pop-out HUD** customization — HUD size segmented control (Compact /
     Standard / Large) plus toggles for **Gradient map**, **Cade live cam**, **Next set**
     card and **Live metrics**. Changes save locally and live-apply to an already-open HUD.
   - **Sensors:** trainer/power, heart-rate and cadence device groups with Scan/Select.
   Preferences auto-save to `localStorage` (`caferide.preferences.v1`) and are mirrored
   to the pop-out HUD via Electron IPC; sensor selections remain in backend prefs.
+  Normal UI text in the dashboard and HUD is non-selectable (`body` `user-select: none`
+  in `base.css`/`hud.css`); inputs, textareas, contenteditable fields and `.selectable`
+  remain selectable/editable (`docs/TEXT_SELECTION.md`).
 - **Bike Locker** — personal hub opened from the third Home card. The sidebar renders
   implemented sections **History** (default), **Rider**, **Gear**, **Appearance** and
   **Account** from one registry (no dead tabs). History reads local ride history through
@@ -136,7 +142,7 @@ Use explicit labels while this is still being designed:
   enforce profile visibility, per-activity visibility, opt-out and block exclusions.
   Privacy edits default visibility (Friends/Private/Public) and leaderboard opt-out,
   auto-saves through the Step 7 profile store + cloud `profiles` sync (live in
-  Settings/Rider/Account/header), and surfaces blocked riders with Unblock. Everything
+  Bike Locker/Rider/Account/header), and surfaces blocked riders with Unblock. Everything
   stays account-scoped; signed out shows local privacy controls plus sign-in messaging
   and hides cached social data on sign-out/account switch. Details live in
   `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17 Step 8.
@@ -147,7 +153,7 @@ Use explicit labels while this is still being designed:
   fixed-watt ERG sessions (with ramps), SIM-gradient climbs/hills, or mixed ERG+SIM
   (`Mixed Race Sim`, `Low-Cadence Grind`, `Power Climbs`); see the [preset catalog table](#46-classification-metadata--seeded-preset-catalog-implemented).
   **Difficulty labels are FTP-aware and stricter:** every card computes an effective
-  tier from its step targets relative to the rider's FTP preference (Settings → Rider,
+  tier from its step targets relative to the rider's FTP preference (Bike Locker → Rider,
   default 200 W), so the same threshold session reads Hard at 200 W, Extreme at 150 W
   and Moderate at 250 W. The library is a **split-pane Explorer**: a dark sidebar holds
   a live **Search workouts…** box (case-insensitive word-prefix matching over workout
@@ -258,9 +264,12 @@ Use explicit labels while this is still being designed:
   both modes.
 - **Completion card** — Repeat / Back to Home.
 - **Leave guard** — Cancel / Exit without saving / End & Save for unfinished workouts
-  and in-progress Free Rides. Completed workouts are auto-saved when they finish, so
-  their modal only offers Cancel / Leave. Leaving without saving discards the local
-  capture; saved summaries go to the main-process SQLite store (Step 1, §3.4).
+  and in-progress Free Rides, both when leaving the Ride screen and when a mid-ride
+  Free Ride requests the trail picker/trail switch (in-game **Trails** and completed
+  **Choose trail**). Completed workouts are auto-saved when they finish, so their modal
+  only offers Cancel / Leave; a naturally completed trail opens the picker directly.
+  Leaving without saving discards the local capture; saved summaries go to the
+  main-process SQLite store (Step 1, §3.4).
 - **HUD** — wide, short, always-on-top cockpit strip (Compact 920px / Standard 1120px
   / Large 1280px wide; active-workout height ~165 / ~195 / ~239 px, shrink-wrapping to
   measured content) built from one aligned card system: equal-height cards in a row
@@ -314,6 +323,9 @@ Use explicit labels while this is still being designed:
 - Re-entering the Ride screen mid-workout restarts the game-mode map scenery from the
   start (backend workout progress is unaffected); map elevation is cosmetic in game
   mode while the workout runner owns the ERG/SIM targets.
+- Multi-trail single-activity rides are not supported yet: switching trails mid-ride
+  uses the leave guard to End & Save (`completed: false`) or discard the current Free
+  Ride and then starts a fresh activity on the newly selected trail.
 - Workouts and preferences remain local line-based/shared-preference storage
   (`~/.caferide/workouts`, `localStorage`); rides/gear live in the Electron-main SQLite
   DB and sync to the self-hosted Supabase account when signed in.
@@ -451,8 +463,16 @@ Ride saving (Step 1 implementation, local summaries only — see
   (no write/switched-off session and no Strava prompt); late runner state frames for
   that stopping session are suppressed and never auto-save.
 - Cancel returns to the active ride.
-- Choosing **Trails** from the Free Ride menubar mid-ride still opens the trail picker
-  and discards the in-progress Free Ride (existing picker behavior; no save prompt yet).
+- Choosing **Trails** from the Free Ride menubar mid-ride (or **Choose trail** after a
+  natural finish) runs the same guard as leaving: an in-progress savable Free Ride
+  prompts **Cancel** / **Exit without saving** / **End & Save**; Cancel keeps riding
+  and leaves the picker closed, Exit without saving discards the capture then opens
+  the picker, and End & Save writes the summary once (`completed: false`) then opens
+  the picker without navigating away. A naturally completed (already saved) trail, a
+  ride with no savable capture, or a picker already open never prompts; choosing a
+  new trail starts a fresh ride/activity after the save, and stale signals from the
+  closing game cannot overwrite or re-save the closed ride. Multi-trail single
+  activities remain unsupported.
 - If sensor disconnects during a workout: trainer loss auto-pauses and shows "Sensor
   disconnected" (Dismiss / Scan); companion HR/cadence loss does not pause the workout.
 
@@ -864,7 +884,9 @@ stable internal biome id `city`.
   (`trail-preview.ts`), difficulty badge, estimated time, distance/climb/max grade in the
   rider's units, and the whole-route elevation profile with section ticks
   (`trail-profile.ts`). Choosing a card starts the ride; a Home button returns to the
-  menu; the in-game `Trails` button returns to the picker mid-ride (and turns ERG off).
+  menu; the in-game `Trails` button returns to the picker mid-ride (and turns ERG
+  off), first prompting Cancel / Exit without saving / End & Save when the ride has a
+  savable capture; completed trails and empty/picker states return directly.
 - **Finite route, finish line & completion:** each lap is a single trail, clamped at
   `trail.distanceM`; `worldInfo(trail, distanceM)` reports lap progress `p`,
   `remainingM`, next 1 km postcard/finish, elevation, grade, current section and next
@@ -1949,6 +1971,9 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-28 | **Free Ride trail-switch leave guard:** mid-ride Trails/Choose trail requests and Home/navigation share a pure `decideRideLeave`/`decideTrailPickerRequest` policy and `RideLeaveController` modal flow (Cancel keeps riding, Exit without saving discards then opens picker, End & Save writes one `completed: false` Free Ride summary then opens picker without navigation); completed/no-savable/picker-open states skip the prompt, stale post-close riding/finished/idle Free Ride signals are suppressed until a new trail starts, and trainer SIM release/HUD clearing/Strava post-save ordering are preserved. Does not implement multi-trail single-activity rides: switching trails ends or discards the current ride and the next selection starts a new activity. Verified with renderer `npx tsc --noEmit`, full `npm test` (108 files / 1,219 tests), `npm run build`, root `npm run protocol:check`, and packaged Linux Electron E2E with isolated temp data/mock backend (19/19 checks: Trails prompt/Cancel/Exit/End & Save no-navigation/one save, fresh new-trail activity, Home prompt/Cancel/End & Save, reduced motion, clean console, screenshots inspected) | Implemented (`clients/renderer/src/app/{ride-leave,ride-capture}.ts`, `screens/ride.ts`, `screens/ride/free-ride-flow.ts`, `main.ts`, `tests/app/{ride-leave,ride-trail-switch,ride-capture}.test.ts`, docs) |
+| 2026-12-28 | **Settings → Graphics themes + graphics preferences:** replaced the Settings Rider profile panel (rider name/units/weight/FTP remain in Bike Locker → Rider) with a default **Graphics** tab offering **Coffee** (current dark default), **Daylight** and **High Contrast** themes via `<html data-theme>`, **Interface density** (Comfortable / Compact) and a **CRT scanlines** overlay toggle persisted in `caferide.preferences.v1` with backward-compatible normalization; theme/density/CRT apply live across dashboard, modals/overlays and pop-out HUD, HUD stays transparent, and system reduced-motion rules remain intact. Verified with renderer `npx tsc --noEmit`, full `npm test`, `npm run build`, desktop build, `npm run protocol:check`, and a headless browser WebDriver runtime/visual check (themes live/persisted, HUD hydration + live re-theme, 390px no overflow, CRT/density, reduced motion, clean console); Electron pop-out window IPC, macOS/Windows and real BLE hardware were not exercised in this environment. Docs: `docs/GRAPHICS_SETTINGS.md` | Implemented (`clients/renderer/src/screens/settings.ts`, `app/graphics.ts`, `app/preferences.ts`, `screens/hud.ts`, `styles/{themes,tokens,settings,hud}.css`, `screens/bike-locker/{rider-model,rider-view}.ts`, `tests/app/{preferences,graphics,settings-graphics,hud-graphics}.test.ts`, docs/README) |
+| 2026-12-28 | **Non-selectable desktop UI text:** normal UI text in the dashboard and pop-out HUD is non-selectable (`user-select: none` / `-webkit-user-select: none` on `body` in `base.css`/`hud.css`) while `input`, `textarea`, `[contenteditable="true"]` and `.selectable` keep `user-select: text` for editing/copying. Verified with renderer `npx tsc --noEmit`, full `npm test`, `npm run build`, `npm run protocol:check`, and an isolated Electron runtime check confirming computed styles and working input/textarea/contenteditable/select/button interactions with clean consoles in both windows. Docs: `docs/TEXT_SELECTION.md` | Implemented (`clients/renderer/src/styles/{base,hud}.css`, `tests/app/text-selection.test.ts`, `docs/TEXT_SELECTION.md`, docs) |
 | 2026-12-27 | **Runtime app config + local-only feature flags (packaging Step 4):** `clients/desktop/electron/app-config.ts` resolves one Electron-main config (`features.accounts/friends/strava`, `supabaseUrl`, `supabaseAnonKey`, `googleEnabled`, `stravaClientId`, optional redirects) with precedence built-in local-only defaults → bundled `resources/app-config.json` (packaged; shipped all features false with null Supabase/Strava values via `extraResources`) → env overrides (`CAFERIDE_SUPABASE_*`/`CAFERIDE_STRAVA_*` preserved for dev/E2E, including `WITH_SUPABASE=1`; env Supabase credentials enable accounts+friends, Strava client id enables Strava; explicit `CAFERIDE_FEATURE_*` flags win last). Reuses `classifyAnonKey`/`normalizeAuthUrl`/`parseRedirectOverride`/`normalizeStravaClientId`; rejects/logs reason codes only for service-role/secret values, secret-shaped config fields and secret env vars; effective env gates auth/sync/social/Strava services cleanly (friends gated by `featureEnabled`, typed `disabled` result + honest local-only UI copy), local SQLite/preferences/`~/.caferide` paths unchanged, future cloud enablement is config/build-only | Implemented (`clients/desktop/electron/{app-config,auth-config,strava-config,social-runtime,social-service,social-contract,main}.ts`, `clients/desktop/resources/app-config.json`, `clients/desktop/package.json`, renderer Friends/Leaderboard/Privacy/Strava view states, `.github/workflows/ci.yml`, tests, docs); verified protocol check, renderer tsc + 1,175 tests + build, desktop build, `package:prepare`/`package:dir`, packaged `resources/app-config.json` defaults/no secrets, and packaged Linux CDP checks for local-only, env override, and `CAFERIDE_FEATURE_FRIENDS=0`; live hosted Supabase/Strava, macOS/Windows runtime and real BLE hardware not verified |
 | 2026-12-27 | **Packaged backend + SimpleBLE staging & notices (packaging Step 3):** `scripts/build_packaged_backend.mjs` builds a Release `caferide-backend`, verifies `--help` BLE support, sets Linux `RUNPATH` `$ORIGIN/../../lib` (macOS `@loader_path/../../lib`), stages `backend/<process.platform>/caferide-backend[.exe]` for electron-builder `extraResources`, and bundles `THIRD_PARTY_NOTICES.txt` (SimpleBLE 1.4.0 BUSL-1.1 + `{fmt}`/`kvn`/Nanopb notices). Local SimpleBLE is static 1.4.0 (`libsimpleble.a`, correcting the earlier 1.4.1 note), so no SimpleBLE runtime `.so`/plugins are bundled and `resources/lib` stays absent; `scripts/bootstrap_simpleble.sh` reproduces SimpleBLE 1.4.0 from pinned tag/commit, `SIMPLEBLE_PREFIX` selects a local prefix, missing SimpleBLE falls back to mock-only with a warning unless `CAFERIDE_REQUIRE_SIMPLEBLE=1`, and CI packages/asserts the mock-only binary + notices | Implemented (`scripts/{build_packaged_backend.mjs,bootstrap_simpleble.sh}`, `clients/desktop/{package.json,resources/THIRD_PARTY_NOTICES.txt}`, `server/src/cli.cpp`, root `package.json`, `.gitignore`, `.github/workflows/ci.yml`, docs); verified Linux `package:dir`/`package:linux` staged binary reports SimpleBLE enabled, bootstrap `SIMPLEBLE_PREFIX` build, mock-only fallback/require failure, `ldd`/RUNPATH, notices in package/deb and packaged app/direct backend smoke; real BLE hardware and clean-machine/macOS/Windows runtime not verified |
 | 2026-12-27 | **Electron backend lifecycle + runtime connection seam (packaging Step 2):** packaged Electron manages `resources/backend/<process.platform>/caferide-backend[.exe]` on a dynamic loopback port with readiness wait, rotating `<userData>/logs/backend.log`, capped exponential crash restarts (500 ms/1 s/2 s, max 3, 30 s stable reset), fatal missing-binary/library/port errors mapped to clear dashboard banners, single-instance focus/no double backend, and clean quit termination; runtime `ws://` URL flows through the validated preload `backend` bridge to dashboard/HUD `TelemetryClient` with plain-browser `hostname:9002` fallback. `scripts/dev.sh` passes `CAFERIDE_BACKEND_WS_URL` so dev Electron attaches externally without double-spawning; Step 3 still bundles the actual backend/SimpleBLE libraries | Implemented (`clients/desktop/electron/{backend-process,backend-config,backend-contract,backend-log,main,main-window,preload,preload-hud,hud-contract,window}.ts`, `clients/renderer/src/app/{backend-url,backend-status,telemetry}.ts`, `styles/backend-status.css`, `main.ts`, `scripts/dev.sh`, tests, docs); verified unpacked packaged lifecycle on Linux with temporary mock backend and missing-binary banner; real bundled backend/SimpleBLE/macOS/Windows not yet verified |

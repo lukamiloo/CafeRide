@@ -1,5 +1,5 @@
 // Effort and heart-rate zone helpers for the live Power × Heart Rate graph.
-// Power zones are fractions of the rider's FTP preference (Settings → Rider)
+// Power zones are fractions of the rider's FTP preference (Bike Locker → Rider)
 // and colour the filled power volumes (five-colour effort ramp, explained by
 // the zone chips under the graph). Heart rate is deliberately a different
 // colour family and shape — one bold continuous magenta line — so the two

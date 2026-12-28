@@ -158,7 +158,7 @@ export class WorkoutsScreen {
   private cardsEl: HTMLElement | null = null;
   /** Selector of the rebuilt Explorer control to re-focus after a render. */
   private pendingExplorerFocus: string | null = null;
-  /** Rider FTP used for effective difficulty labels (Settings → Rider). */
+  /** Rider FTP used for effective difficulty labels (Bike Locker → Rider). */
   private ftpW: number = DEFAULT_RIDER_FTP_W;
 
   private editor: EditorEls | null = null;

@@ -72,7 +72,7 @@ export class RiderView {
       <form class="locker-card rider-card" novalidate>
         <header class="locker-card-head">
           <h2>Rider details</h2>
-          <p>Powers workout targets, calorie estimates and units across CafeRide. Saving here also updates Settings and the pop-out HUD.</p>
+          <p>Powers workout targets, calorie estimates and units across CafeRide. Saving here also updates your profile across the app and the pop-out HUD.</p>
         </header>
 
         <div class="locker-row">
