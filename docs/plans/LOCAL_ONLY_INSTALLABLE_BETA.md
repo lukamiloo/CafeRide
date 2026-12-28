@@ -1,12 +1,15 @@
 # Local-only installable beta & update infrastructure — implementation plan
 
 **Status:** **In progress** — saved 2026-12-27; packaging execution steps 1–5 are
-implemented and verified locally on Linux on branch `electronPackaging`, and step 6
+implemented and verified locally on Linux on branch `electronPackaging`, step 6
 macOS bundle/dmg configuration, Bluetooth permissions, staging/CI checks and docs are
-implemented with Linux-host verification (see `docs/PACKAGING.md` and
-`docs/ARCHITECTURE.md` §3.6–§3.11). macOS runtime/clean-machine/real-BLE/TCC/DMG and
-hardware validation, clean-machine Linux/real-BLE acceptance, Windows work and the
-update/signing addendum remain planned/unverified.
+implemented with Linux-host verification, and step 7 Windows NSIS configuration, host
+guard, `icon.ico` and backend/DLL staging seam are implemented and unit-tested with
+Linux-host verification (see `docs/PACKAGING.md` and `docs/ARCHITECTURE.md`
+§3.6–§3.12). macOS runtime/clean-machine/real-BLE/TCC/DMG validation, clean-machine
+Linux/real-BLE acceptance, the Windows C++ Winsock port/actual `.exe`/NSIS
+installer/runtime/CI validation and the update/signing addendum remain
+planned/unverified.
 **Scope:** Package CafeRide as a double-clickable local-only beta installer with a
 cloud-upgradeable configuration seam, then add an `electron-updater` release feed
 and update pipeline. Includes the original packaging plan and the update
@@ -189,6 +192,15 @@ resolved in main and injected as needed:
 
 ### Windows (follow-up beta)
 
+> **Status (2026-12-27):** Windows configuration/DLL staging seam is implemented
+> (Step 7): NSIS assisted per-user config + `CafeRide-Setup-<version>.exe`, real
+> multi-size `icon.ico`, host guard for `package:win`, PE import parsing/copying of
+> non-system DLLs into `resources/lib` (with the existing `PATH` discovery seam),
+> firewall-prompt/SmartScreen docs and cross-platform unit tests. Building/running
+> on Windows is still blocked by the C++ backend's POSIX sockets; the actual Windows
+> `.exe`, NSIS installer, clean-machine DLL/runtime checks, firewall prompt, WinRT
+> BLE and a Windows CI packaging job remain unverified/follow-up.
+
 - NSIS installer, backend `.exe`, SimpleBLE/WinRT DLLs, firewall prompt behavior
   for local WebSocket.
 - Defer code signing/SmartScreen until release.
@@ -258,7 +270,12 @@ When ready to enable cloud later:
    `package:mac[:arm64|x64]`, Electron/backend Bluetooth Info.plist keys, relocatable
    `@loader_path`/`@rpath` dylib staging, macOS CI unpacked `.app` validation and docs;
    actual Mac `.app`/DMG/Gatekeeper/TCC/clean-machine/real-BLE checks remain open.
-7. **Windows installer later.**
+7. **Windows installer — config/staging implemented locally on Linux (2026-12-27):**
+   NSIS per-user assisted installer config/artifact naming, real `icon.ico`, host
+   guard, Windows `.exe`/PE DLL staging seam with `resources/lib`/`PATH` discovery,
+   firewall/SmartScreen docs and pure unit tests; actual Windows `.exe`/NSIS build,
+   installer/runtime/clean-machine/firewall/WinRT checks, Windows CI packaging and
+   code signing remain open (the C++ backend still needs its Winsock port).
 8. **Post-beta:** signing, CI, auto-update, hosted Supabase/Strava enablement.
 
 ### Rough effort

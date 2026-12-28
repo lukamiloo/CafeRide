@@ -21,7 +21,7 @@
     "package:mac": "npm run package:backend && electron-builder --mac",
     "package:mac:arm64": "npm run package:backend && electron-builder --mac --arm64",
     "package:mac:x64": "npm run package:backend && electron-builder --mac --x64",
-    "package:win": "npm run package:backend && electron-builder --win"
+    "package:win": "node ../../scripts/check_packaging_host.mjs win32 && npm run package:backend && electron-builder --win"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
@@ -35,6 +35,7 @@
   "build": {
     "appId": "app.caferide.desktop",
     "productName": "CafeRide",
+    "copyright": "Copyright (C) 2026 Luka Milosevic. All rights reserved.",
     "directories": {
       "buildResources": "resources",
       "output": "release"
@@ -92,7 +93,28 @@
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "icon.ico",
+      "executableName": "CafeRide",
+      "requestedExecutionLevel": "asInvoker",
+      "signAndEditExecutable": true,
+      "signExecutable": false,
+      "forceCodeSigning": false
+    },
+    "nsis": {
+      "artifactName": "CafeRide-Setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "selectPerMachineByDefault": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CafeRide",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
     }
   }
 }

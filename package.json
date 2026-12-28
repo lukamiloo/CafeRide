@@ -20,6 +20,6 @@
     "package:mac": "npm run package:prepare && npm run package:mac -w caferide-desktop",
     "package:mac:arm64": "npm run package:prepare && npm run package:mac:arm64 -w caferide-desktop",
     "package:mac:x64": "npm run package:prepare && npm run package:mac:x64 -w caferide-desktop",
-    "package:win": "npm run package:prepare && npm run package:win -w caferide-desktop"
+    "package:win": "node scripts/check_packaging_host.mjs win32 && npm run package:prepare && npm run package:win -w caferide-desktop"
   }
 }

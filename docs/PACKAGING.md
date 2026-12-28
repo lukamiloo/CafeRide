@@ -1,18 +1,20 @@
 # CafeRide Desktop Packaging
 
 This document covers the desktop packaging foundation, Electron backend lifecycle,
-bundled backend/SimpleBLE staging, macOS bundle/dmg configuration and packaged smoke
-verification in `clients/desktop`. The longer-term product and update roadmap lives
-in [`plans/LOCAL_ONLY_INSTALLABLE_BETA.md`](plans/LOCAL_ONLY_INSTALLABLE_BETA.md).
+bundled backend/SimpleBLE staging, macOS bundle/dmg configuration, Windows NSIS
+configuration/DLL staging seam and packaged smoke verification in `clients/desktop`.
+The longer-term product and update roadmap lives in
+[`plans/LOCAL_ONLY_INSTALLABLE_BETA.md`](plans/LOCAL_ONLY_INSTALLABLE_BETA.md).
 
-## Current scope (Steps 1–6 — packaging foundation, backend lifecycle, bundled backend, runtime config, packaged smoke tests, macOS bundle/dmg configuration)
+## Current scope (Steps 1–7 — packaging foundation, backend lifecycle, bundled backend, runtime config, packaged smoke tests, macOS bundle/dmg configuration, Windows NSIS configuration)
 
 Implemented in **Step 1**:
 
 - `electron-builder` configuration in `clients/desktop/package.json` (`build` field).
 - Linux targets configured as **AppImage** and `deb`; macOS `dmg` was a placeholder in
-  Step 1 and is configured in Step 6 below; Windows `nsis` remains a placeholder for
-  later platform work.
+  Step 1 and is configured in Step 6 below; Windows `nsis` was a placeholder in Step 1
+  and is configured in Step 7 below (config/DLL staging only; the C++ backend still
+  needs its Windows socket port before a real Windows `.exe` can be built).
 - The built Electron main/preload scripts (`dist-electron/`) and production
   dependencies are packed into `resources/app.asar`.
 - The built renderer (`clients/renderer/dist`, dashboard + HUD) is copied to
@@ -267,14 +269,90 @@ Implemented in **Step 6** (macOS bundle/dmg configuration + Bluetooth permission
   Bluetooth prompt, `package:mac` DMG creation, and Developer ID signing/notarization.
   `docs/PACKAGING.md` and the plan status record these as open macOS validation items.
 
+Implemented in **Step 7** (Windows NSIS configuration + Windows backend/DLL staging
+seam — config/staging only on this Linux host):
+
+- **electron-builder Windows product config:** `clients/desktop` targets `nsis` with
+  `CafeRide-Setup-${version}.exe` (`nsis.artifactName`), executable `CafeRide.exe`,
+  app id/product name/copyright metadata from `package.json`, `requestedExecutionLevel:
+  "asInvoker"` (no admin/UAC prompt for normal use) and `signAndEditExecutable: true`
+  so icon/version metadata is embedded even though the beta is unsigned. The local
+  beta explicitly disables signing (`signExecutable: false`, `forceCodeSigning: false`);
+  code signing, timestamping and SmartScreen reputation stay deferred to the post-beta
+  release/signing work.
+- **Per-user assisted NSIS installer:** `nsis.oneClick: false`, `perMachine: false`,
+  `selectPerMachineByDefault: false`, `allowElevation: true`,
+  `allowToChangeInstallationDirectory: true`, desktop + Start Menu shortcuts
+  (`CafeRide`), `runAfterFinish: true`, `installerIcon`/`uninstallerIcon` `icon.ico`,
+  and `deleteAppDataOnUninstall: false` so uninstall/reinstall keeps the local profile
+  and `~/.caferide` ride data. The default per-user install (`%LocalAppData%\Programs`)
+  avoids UAC unless the user chooses the all-users mode; the uninstaller is registered
+  in Windows Settings → Apps.
+- **Real `.ico` icon:** `clients/desktop/resources/icon.ico` is a valid multi-size
+  Windows icon generated from the 512×512 `icon.png` (16/24/32/48/64/128 DIB frames +
+  256px PNG frame). Linux keeps `icon.png` and macOS keeps `icon.icns`. Regenerate the
+  `.ico` when `icon.png` changes; no build-time icon conversion is required.
+- **Host guard:** `scripts/check_packaging_host.mjs` makes root/desktop `package:win`
+  fail immediately on non-Windows hosts with a clear message instead of letting
+  electron-builder cross-package a Linux/macOS backend into a Windows app.
+- **Windows backend/DLL staging seam (`scripts/build_packaged_backend.mjs`):** the
+  `.exe` binary name/layout (`staging/backend/win32/caferide-backend.exe` →
+  `resources/backend/win32/`) and PE dependency staging are wired. On Windows the
+  script parses the PE import and delay-import tables directly in JS
+  (`parsePeImportDllNames`), skips Windows system DLLs/API sets, resolves non-system
+  DLLs (SimpleBLE/OpenSSL and MSVC runtime when found) from the binary directory,
+  `SIMPLEBLE_PREFIX`/`OPENSSL_ROOT_DIR` `bin`/`lib`, `VCToolsRedistDir`, `PATH` and
+  `CAFERIDE_PACKAGED_DLL_DIRS`, copies them flat into `staging/lib` →
+  `resources/lib`, fails on unresolved non-system dependencies or name collisions,
+  and verifies every staged import is present (MSVC runtime imports fall back to a
+  clear warning about the system VC++ redistributable). Electron's backend manager
+  already prepends `<resources>/lib` to `PATH` for `win32`; that is the DLL discovery
+  seam (Windows has no `$ORIGIN` RPATH). Pure helpers live in
+  `scripts/packaged_backend_deps.mjs` and are unit-tested in
+  `clients/renderer/tests/app/packaged-backend-deps.test.ts`.
+- **Known Windows backend blocker:** `server/src/ws_server.cpp` still uses POSIX
+  sockets/`unistd.h`/`poll()` (and `prefs.cpp` uses POSIX `stat`), so the C++ backend
+  has not been ported to Winsock yet. Accordingly `build_packaged_backend.mjs` fails
+  early on `win32` with an explicit “Windows backend build is not available yet …
+  POSIX sockets” message; the NSIS config and DLL staging seam are ready for that
+  follow-up port, but no Windows `.exe` or installer has been built or verified.
+- **Firewall prompt behavior (documented, unverified on Windows):** `ws_server.cpp`
+  currently binds `0.0.0.0:<port>`, so Windows Defender Firewall may show an inbound
+  security-alert prompt for `caferide-backend.exe` on first launch (allow on Private
+  networks only if prompted). Loopback traffic to `127.0.0.1` is not filtered by
+  Windows Firewall, so denying/cancelling the prompt does not break the local app; the
+  follow-up Windows backend port should bind the listen socket to loopback only to
+  avoid the prompt and LAN exposure. Electron itself talks only to
+  `ws://127.0.0.1:<port>`.
+- **Unsigned beta + SmartScreen:** because the installer/app are unsigned, Windows
+  SmartScreen may show “Windows protected your PC” on a downloaded installer
+  (`More info` → `Run anyway`) and Microsoft Defender may warn on an unrecognized
+  publisher; locally copied builds are not marked. Code signing/SmartScreen reputation
+  are deferred as documented; no certificate or secret is configured in the repo.
+- **CI & validation:** Windows packaging configuration/icon/scripts/PE-parsing/
+  dependency helpers are covered by cross-platform Vitest specs
+  (`windows-packaging-config.test.ts`, `packaged-backend-deps.test.ts`), so they run in
+  the existing Ubuntu/macOS jobs without changing required check names. A native
+  Windows build/NSIS CI job is intentionally not added in this step (it needs a
+  deterministic Visual Studio/OpenSSL/SimpleBLE setup and the backend port first);
+  Windows CI packaging validation remains a follow-up. Existing Ubuntu/macOS jobs
+  continue to package and smoke-test Linux/macOS unchanged.
+- **Unverified on the Linux implementation host:** building a Windows backend `.exe`
+  (blocked by the POSIX socket port), actual NSIS installer creation on Windows,
+  install/upgrade/uninstall behavior, shortcuts/Start Menu entries, DLL discovery via
+  `PATH` on a clean Windows machine, Windows Defender Firewall prompt behavior and
+  real BLE hardware/WinRT. `docs/PACKAGING.md` and the plan status record these as
+  open Windows validation items.
+
 Not implemented or fully verified in this step (owned by later plan steps):
 
-- `electron-updater`, release feed, Developer ID signing/notarization, or installer
+- `electron-updater`, release feed, Developer ID/Windows code signing or installer
   publishing.
 - Clean-machine Linux validation (no system dependencies, FUSE for direct AppImage
   launch, setuid sandbox without `--no-sandbox`), real BLE trainer/HR hardware
-  validation, macOS runtime/clean-machine/DMG validation and Windows packaging/runtime;
-  Windows remains a config-only stub.
+  validation, macOS runtime/clean-machine/DMG validation, and Windows runtime/installer
+  validation (the C++ backend still needs a Winsock port before a Windows `.exe` can
+  build).
 
 ## Prerequisites
 
@@ -320,6 +398,17 @@ Not implemented or fully verified in this step (owned by later plan steps):
   same architecture as the desired `.app`/`.dmg` (`package:mac:arm64` / `package:mac:x64`
   on that architecture; there is no universal backend build yet). DMG creation itself
   requires macOS (`package:dir` only unpacks the `.app`).
+- **Windows host prerequisites (follow-up; not yet runnable):** a Windows 10/11 x64
+  (or arm64 matching the target) host with Node 22+, npm 10+, CMake ≥ 3.20, Visual
+  Studio Build Tools with the MSVC C++ workload and Windows SDK, and OpenSSL
+  development files (`OPENSSL_ROOT_DIR`/`SIMPLEBLE_PREFIX` as needed). SimpleBLE
+  1.4.0 is optional exactly as on Linux/macOS (`CAFERIDE_DISABLE_SIMPLEBLE=1` gives
+  the mock-only build); `scripts/bootstrap_simpleble.sh` is a bash script and needs
+  Git Bash/WSL or a separate SimpleBLE install on native Windows. NSIS tooling is
+  downloaded by electron-builder, and `--win` output runs only on Windows because of
+  the host guard. The C++ backend's Winsock port is still outstanding
+  (`ws_server.cpp` is POSIX-only), so `package:win` will stop with a clear message
+  until that port lands.
 
 ## Commands
 
@@ -348,7 +437,7 @@ npm run package:linux        # AppImage + .deb (Linux host)
 npm run package:mac          # dmg for host arch (macOS host; ad-hoc signed beta)
 npm run package:mac:arm64    # arm64 dmg (needs matching arm64 backend build host)
 npm run package:mac:x64      # x64 dmg (needs matching x64 backend build host)
-npm run package:win          # NSIS (Windows host; config stub for now)
+npm run package:win          # NSIS CafeRide-Setup-<version>.exe (Windows host; see Windows notes)
 ```
 
 The root scripts stage the backend (`clients/desktop/staging/backend` and optional
@@ -389,6 +478,7 @@ clear setup guidance.
 | `CAFERIDE_DISABLE_SIMPLEBLE=1` | Force a mock-only packaged build (useful for reproducing CI on a SimpleBLE host). |
 | `CAFERIDE_PACKAGED_BACKEND_BUILD_DIR` | Override the Release CMake build directory (default `build/packaged-backend`). |
 | `CAFERIDE_BUILD_JOBS` | Parallel build jobs for the staged backend. |
+| `CAFERIDE_PACKAGED_DLL_DIRS` | (Windows staging) Extra `;`-separated directories searched for non-system DLLs before copying them to `resources/lib`. |
 
 ### Runtime env overrides
 
@@ -466,9 +556,55 @@ the Linux package; the backend's `RUNPATH` (`$ORIGIN/../../lib`) is ready if a f
 shared SimpleBLE build stages libraries there. When a shared SimpleBLE build is
 used, `staging/lib` copies those `.so` files (matching the names from `ldd`) into
 `resources/lib` and Electron's backend manager also prepends that directory to
-`LD_LIBRARY_PATH` as a belt-and-braces measure. On Windows, DLLs would sit in
-`resources/lib` as well (adjacent to the backend or on the prepended `PATH`); that
-path is documented for the later Windows beta and not yet tested.
+`LD_LIBRARY_PATH` as a belt-and-braces measure.
+
+### Windows layout, installer options and firewall behavior
+
+```text
+clients/desktop/release/win-unpacked/
+├── CafeRide.exe                   # Electron executable (executableName)
+├── resources/
+│   ├── app.asar
+│   ├── app-config.json
+│   ├── THIRD_PARTY_NOTICES.txt
+│   ├── renderer/dist/{index.html,hud.html,assets/}
+│   ├── backend/win32/caferide-backend.exe   # staged Release binary (once Winsock port lands)
+│   └── lib/                       # staged non-system DLLs (SimpleBLE/OpenSSL/MSVC runtime)
+└── ...
+
+clients/desktop/release/CafeRide-Setup-<version>.exe   # NSIS installer (Windows host)
+```
+
+- **Installer:** assisted per-user installer (`oneClick: false`, `perMachine: false`,
+  `selectPerMachineByDefault: false`, `allowElevation: true`,
+  `allowToChangeInstallationDirectory: true`), desktop + Start Menu shortcuts, uninstall
+  entry in Settings → Apps, `runAfterFinish: true`. `deleteAppDataOnUninstall: false`
+  preserves local profile/ride data; the C++ backend's `~/.caferide` data is never
+  modified by the installer. `requestedExecutionLevel: "asInvoker"` avoids UAC for
+  the installed app.
+- **DLL discovery:** when `resources/lib` exists, Electron main prepends it to `PATH`
+  for the backend child process (the Windows counterpart of `LD_LIBRARY_PATH` /
+  `DYLD_LIBRARY_PATH`); Windows has no RPATH equivalent, so all non-system DLLs are
+  copied flat into `staging/lib` → `resources/lib` and verified by re-parsing the
+  staged PE imports. Missing DLLs surface the same `library_missing` dashboard banner
+  (`DLL load failed` / missing entry point detection in `backend-config.ts`).
+- **Firewall prompt:** the backend currently listens on `0.0.0.0:<dynamic port>`
+  (`ws_server.cpp`), so the first launch on Windows may trigger a Windows Defender
+  Firewall inbound prompt for `caferide-backend.exe`. Allow Private networks if
+  prompted; cancelling/denying is also fine because the dashboard/HUD only connect
+  over loopback `ws://127.0.0.1:<port>` and Windows Firewall does not block loopback
+  traffic. This behavior is documented from the source binding and is **unverified**
+  on a real Windows machine; the follow-up Windows port should bind loopback only to
+  avoid the prompt and LAN exposure.
+- **Signing/SmartScreen:** the beta is unsigned (`signExecutable: false`,
+  `forceCodeSigning: false`) while keeping `signAndEditExecutable: true` for
+  icon/version metadata. SmartScreen may require **More info → Run anyway** on a
+  downloaded `CafeRide-Setup-<version>.exe`; code signing/timestamping is deferred.
+- **Current blocker:** the C++ backend still uses POSIX sockets/includes
+  (`server/src/ws_server.cpp`, `prefs.cpp`), so `build_packaged_backend.mjs` stops on
+  Windows with a clear “Windows backend build is not available yet … POSIX sockets”
+  error. The NSIS config and Windows staging seam are implemented and unit-tested,
+  but no Windows `.exe`/installer has been produced on this Linux host.
 
 ### macOS layout, ad-hoc signing and Bluetooth permissions
 
@@ -598,6 +734,14 @@ The new configuration/staging pure helpers are also checked on Linux via
 `clients/renderer/tests/app/macos-packaging-config.test.ts` and
 `packaged-backend-deps.test.ts`.
 
+Windows packaging configuration and the Windows dependency helpers are covered by
+`clients/renderer/tests/app/windows-packaging-config.test.ts` and the PE import
+parsing/classification tests in `packaged-backend-deps.test.ts`, which run as part of
+the existing Ubuntu/macOS `npm test` steps (job names unchanged). No native Windows
+packaging job is added in this step: hosted runners would need a deterministic
+Visual Studio/OpenSSL/SimpleBLE toolchain and the backend's Winsock port first, so
+Windows CI packaging validation remains a follow-up.
+
 Optional macOS verification on a Mac host:
 
 ```sh
@@ -609,6 +753,18 @@ otool -L "$APP/Contents/Resources/backend/darwin/caferide-backend"
 otool -l "$APP/Contents/Resources/backend/darwin/caferide-backend" \
   | grep -A3 "cmd LC_RPATH"
 codesign --verify --deep --strict "$APP"   # ad-hoc signature check
+```
+
+Optional Windows verification on a Windows host (after the Winsock backend port
+lands; none of this has been run on the Linux implementation host):
+
+```powershell
+npm run package:prepare && npm run package:dir   # win-unpacked, no installer
+Get-Item clients/desktop/release/CafeRide-Setup-*.exe
+# After install: %LOCALAPPDATA%\Programs\CafeRide\CafeRide.exe
+# Check resources\backend\win32\caferide-backend.exe --help and resources\lib\*.dll,
+# confirm shortcuts/Start Menu/uninstall entry, local history persistence across
+# upgrade/uninstall/reinstall, and the Windows Firewall prompt behavior above.
 ```
 
 ### Verification notes (Steps 1–2, 2026-12-27)
@@ -795,3 +951,40 @@ codesign --verify --deep --strict "$APP"   # ad-hoc signature check
   bundled `resources/lib` dylibs and `otool -L` verification; arm64/x64 cross-arch
   backend builds (requires matching-arch SimpleBLE/OpenSSL); and Developer ID
   signing/notarization (deferred).
+
+### Verification notes (Step 7, 2026-12-27 — Linux host; Windows runtime/installer unverified)
+
+- **Checks run on Linux:** YAML/JSON parse checks for `.github/workflows/ci.yml`,
+  root and desktop `package.json`; `node --check scripts/build_packaged_backend.mjs`,
+  `node --check scripts/packaged_backend_deps.mjs`,
+  `node --check scripts/check_packaging_host.mjs`; `node
+  scripts/check_packaging_host.mjs win32` fails on Linux with the clear host-guard
+  message; renderer `npx tsc --noEmit`, `npm test` (106 files / 1,198 tests passed,
+  including new Windows config, host-guard, PE-import parser and DLL classification/
+  search tests) and `npm run build`; desktop `npm run build`; root
+  `npm run protocol:check`,
+  `npm run package:dir` and `npm run package:smoke -- --skip-build` (Linux regression
+  still succeeds).
+- **Windows config checks available without Windows:** unit tests assert the NSIS
+  target/artifact name/assisted per-user options/shortcuts/icons/unsigned settings,
+  `.exe` metadata/copyright and app id, unchanged Linux/macOS target config, valid
+  multi-size `icon.ico` frames (DIB <256, PNG 256) generated from the 512×512 PNG,
+  root/desktop host guards, and the build script's Windows staging seam/blocker
+  wording. Pure tests cover PE32+ import + delay-import parsing, dumpbin/objdump
+  import-output parsers, Windows system/API-set/MSVC-runtime DLL classification (case-insensitive),
+  DLL resolution beside the referencing file then search dirs, and deduplicated
+  Windows search-dir construction from prefixes/PATH/extras. The PE parser was also
+  spot-checked against real PE files already present in `node_modules`
+  (`electron-winstaller/vendor/Setup.exe`, `wix.dll`, `7z-x64.exe`) and matched
+  `objdump -p` regular imports while also reading delay imports.
+- **Linux regression:** `npm run package:dir` still stages the SimpleBLE-enabled
+  Linux backend and emits the unpacked Linux app; `npm run package:smoke --
+  --skip-build` passed 29/29 checks.
+- **Unverified (must be done on a Windows host after the backend Winsock port):**
+  compiling `caferide-backend.exe` (blocked today by POSIX sockets in
+  `ws_server.cpp`/`prefs.cpp` and the explicit build guard), resolving/copying real
+  Windows SimpleBLE/OpenSSL DLLs and MSVC runtime on a clean machine, electron-builder
+  `--win`/NSIS installer creation, install/upgrade/uninstall/shortcut behavior,
+  `PATH`-based `resources/lib` DLL discovery at runtime, Windows Defender Firewall
+  prompt behavior, real BLE/WinRT hardware, Windows CI packaging job, and code
+  signing/SmartScreen reputation (deferred).

@@ -335,8 +335,8 @@ CafeRide/
 - **Linux packaging spike:** `npm run package:dir` builds renderer + desktop and emits
   an unpacked app at `clients/desktop/release/linux-unpacked/` (gitignored) with the
   executable `caferide`. `npm run package:linux` is configured for AppImage + `.deb`;
-  macOS (`dmg`) and Windows (`nsis`) targets are config-only placeholders until later
-  plan steps.
+  macOS (`dmg`) is configured in Step 6 (§3.11) and Windows (`nsis`) in Step 7
+  (§3.12).
 - **Contents & load paths:** `dist-electron/` + production dependencies go into
   `resources/app.asar`; `clients/renderer/dist` (dashboard `index.html` + `hud.html`)
   is copied to `resources/renderer/dist` via `extraResources`.
@@ -347,10 +347,11 @@ CafeRide/
 - **Scope:** this step is packaging foundation only; backend process management,
   bundled `caferide-backend`/SimpleBLE libraries (Steps 2–3, §3.7–3.8), packaged
   runtime config/feature flags (Step 4, §3.9), packaged smoke tests/Linux beta
-  acceptance (Step 5, §3.10) and macOS bundle/dmg configuration (Step 6, §3.11)
-  were added next, while updater, Developer ID signing/notarization and
-  Windows/macOS runtime verification remain subsequent plan steps. See
-  [`PACKAGING.md`](PACKAGING.md) for commands, prerequisites and output layout.
+  acceptance (Step 5, §3.10), macOS bundle/dmg configuration (Step 6, §3.11) and
+  Windows NSIS/DLL-staging configuration (Step 7, §3.12) were added next, while
+  updater, Developer ID/Windows signing and Windows/macOS runtime verification
+  remain subsequent plan steps. See [`PACKAGING.md`](PACKAGING.md) for commands,
+  prerequisites and output layout.
 
 ### 3.7 Electron backend lifecycle & runtime connection seam (2026-12-27)
 
@@ -557,6 +558,45 @@ CafeRide/
   `.app`/`.dmg` launch, Gatekeeper flow, clean-Mac runtime, real BLE/TCC prompts and
   DMG creation remain unverified on this Linux host; details in
   [`PACKAGING.md`](PACKAGING.md) and the plan document.
+
+### 3.12 Windows NSIS configuration & Windows backend/DLL staging seam (2026-12-27)
+
+- **NSIS config:** `clients/desktop/package.json` configures the `nsis` target for the
+  local-only beta: `CafeRide-Setup-${version}.exe`, executable `CafeRide.exe`, app
+  metadata/copyright, `requestedExecutionLevel: "asInvoker"`, and a real multi-size
+  `resources/icon.ico` (16–128 DIB frames + 256 PNG frame) generated from the 512×512
+  `icon.png`. The installer is assisted per-user by default (`oneClick: false`,
+  `perMachine: false`, `selectPerMachineByDefault: false`, `allowElevation: true`,
+  `allowToChangeInstallationDirectory: true`), creates desktop/Start Menu shortcuts,
+  registers an uninstaller and keeps app data on uninstall. Signing is explicitly
+  deferred (`signExecutable: false`, `forceCodeSigning: false`) while
+  `signAndEditExecutable: true` keeps icon/version metadata; SmartScreen friction is
+  documented. Linux (`AppImage`/`deb`) and macOS (`dmg`) config stays intact.
+- **Host guard:** `scripts/check_packaging_host.mjs` wraps root/desktop `package:win`
+  so non-Windows hosts fail clearly instead of cross-packaging a foreign backend.
+- **Windows staging seam:** `scripts/build_packaged_backend.mjs` names/stages
+  `staging/backend/win32/caferide-backend.exe` and (on Windows) parses PE import and
+  delay-import tables directly (`parsePeImportDllNames`), skips system/API-set DLLs,
+  resolves non-system DLLs from the binary dir, `SIMPLEBLE_PREFIX`/`OPENSSL_ROOT_DIR`
+  `bin`/`lib`, `VCToolsRedistDir`, `PATH` and `CAFERIDE_PACKAGED_DLL_DIRS`, copies
+  them flat into `staging/lib` → `resources/lib` and verifies the staged imports;
+  MSVC runtime imports that cannot be found produce an explicit warning. Electron's
+  backend manager already prepends `<resources>/lib` to `PATH` and maps DLL load
+  failures to `library_missing`. Pure PE parsing/classification/resolution/search-dir
+  helpers live in `scripts/packaged_backend_deps.mjs` and are tested in
+  `packaged-backend-deps.test.ts`; Windows config/host-guard/icon checks live in
+  `windows-packaging-config.test.ts` (run by existing Ubuntu/macOS CI jobs, names
+  unchanged).
+- **Known blocker & unverified items:** the C++ backend is still POSIX-only
+  (`server/src/ws_server.cpp` sockets/`unistd.h`/`poll`, `prefs.cpp` `sys/stat`), so
+  the build script fails early on `win32` with a clear “POSIX sockets” message and no
+  Windows `.exe`/installer has been built. Because the server currently binds
+  `0.0.0.0`, Windows Firewall may prompt on first launch; denying is harmless for
+  loopback `127.0.0.1` connections, and the follow-up port should bind loopback only.
+  Actual Windows build/NSIS install/upgrade/uninstall, DLL discovery on a clean
+  Windows machine, firewall prompt, real BLE/WinRT hardware, a Windows CI packaging
+  job and code signing/SmartScreen remain unverified/deferred; details in
+  [`PACKAGING.md`](PACKAGING.md) and the plan.
 
 ---
 
