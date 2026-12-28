@@ -43,6 +43,16 @@ jobs:
       - name: Protocol freshness check
         run: npm run protocol:check
 
+      - name: Verify release version metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            node scripts/release_version.mjs check --tag "$GITHUB_REF_NAME"
+          else
+            node scripts/release_version.mjs check
+          fi
+
       - name: Build SimpleBLE 1.4.0 (pinned)
         run: ./scripts/bootstrap_simpleble.sh
 
@@ -110,6 +120,16 @@ jobs:
 
       - name: Protocol freshness check
         run: npm run protocol:check
+
+      - name: Verify release version metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            node scripts/release_version.mjs check --tag "$GITHUB_REF_NAME"
+          else
+            node scripts/release_version.mjs check
+          fi
 
       - name: Build SimpleBLE 1.4.0 (pinned)
         run: ./scripts/bootstrap_simpleble.sh
