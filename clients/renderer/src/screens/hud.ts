@@ -18,6 +18,7 @@ import {
   type WorkoutState,
 } from "@caferide/core";
 import { formatClock, formatStepTargetWithMode } from "../app/format";
+import { applyGraphicsPreferences } from "../app/graphics";
 import {
   hudCadePedaling,
   resolveHudActivityPhase,
@@ -448,6 +449,7 @@ export class HudScreen {
 
   private applyPreferences(prefs: UserPreferences): void {
     this.prefs = prefs;
+    applyGraphicsPreferences(prefs);
     this.speedUnitEl.textContent = speedUnitLabel(prefs.units);
     this.distUnitEl.textContent = distanceUnitLabel(prefs.units);
     this.el.dataset.size = prefs.hudSize;

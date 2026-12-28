@@ -1,4 +1,4 @@
-// User preferences (rider profile, units, HUD options).
+// User preferences (rider profile, units, HUD options, graphics).
 // Stored in localStorage on this computer; the dashboard mirrors updates to the
 // pop-out HUD through Electron IPC so both windows stay in sync in dev and
 // packaged builds. Sensor selections remain owned by the backend prefs file.
@@ -12,6 +12,14 @@ import {
   type RiderAppearance,
 } from "../../../desktop/electron/appearance-contract";
 import type { ProfileVisibility } from "../../../desktop/electron/profile-contract";
+import {
+  DEFAULT_DENSITY,
+  DEFAULT_THEME,
+  isInterfaceDensity,
+  isThemeId,
+  type InterfaceDensity,
+  type ThemeId,
+} from "./graphics";
 
 export type Units = "metric" | "imperial";
 export type HudSize = "compact" | "standard" | "large";
@@ -31,6 +39,11 @@ export interface UserPreferences {
   hudNextSet: boolean;
   hudMetrics: boolean;
   hudGradientMap: boolean;
+  // Settings → Graphics: theme palette, interface density and CRT scanline
+  // overlay applied to both the dashboard and the pop-out HUD.
+  theme: ThemeId;
+  density: InterfaceDensity;
+  crtEffect: boolean;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -49,6 +62,9 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hudNextSet: true,
   hudMetrics: true,
   hudGradientMap: true,
+  theme: DEFAULT_THEME,
+  density: DEFAULT_DENSITY,
+  crtEffect: false,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -79,6 +95,10 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     r.visibility === "private" || r.visibility === "public"
       ? r.visibility
       : "friends";
+  const theme: ThemeId = isThemeId(r.theme) ? r.theme : DEFAULT_THEME;
+  const density: InterfaceDensity = isInterfaceDensity(r.density)
+    ? r.density
+    : DEFAULT_DENSITY;
   return {
     riderName: name,
     units: r.units === "imperial" ? "imperial" : "metric",
@@ -92,6 +112,9 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     hudNextSet: r.hudNextSet !== false,
     hudMetrics: r.hudMetrics !== false,
     hudGradientMap: r.hudGradientMap !== false,
+    theme,
+    density,
+    crtEffect: r.crtEffect === true,
   };
 }
 

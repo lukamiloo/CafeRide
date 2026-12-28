@@ -83,6 +83,9 @@ describe("preference defaults", () => {
       hudNextSet: true,
       hudMetrics: true,
       hudGradientMap: true,
+      theme: "coffee",
+      density: "comfortable",
+      crtEffect: false,
     });
   });
 });
@@ -163,6 +166,27 @@ describe("normalizePreferences", () => {
     }
   });
 
+  it("normalizes graphics theme, density and CRT toggle with safe defaults", () => {
+    expect(normalizePreferences({ theme: "coffee" }).theme).toBe("coffee");
+    expect(normalizePreferences({ theme: "daylight" }).theme).toBe("daylight");
+    expect(normalizePreferences({ theme: "contrast" }).theme).toBe("contrast");
+    for (const bad of ["neon", "Daylight", "", null, 1, undefined]) {
+      expect(normalizePreferences({ theme: bad }).theme).toBe("coffee");
+    }
+
+    expect(normalizePreferences({ density: "comfortable" }).density).toBe("comfortable");
+    expect(normalizePreferences({ density: "compact" }).density).toBe("compact");
+    for (const bad of ["dense", "Compact", "", null, true, undefined]) {
+      expect(normalizePreferences({ density: bad }).density).toBe("comfortable");
+    }
+
+    expect(normalizePreferences({ crtEffect: true }).crtEffect).toBe(true);
+    expect(normalizePreferences({ crtEffect: false }).crtEffect).toBe(false);
+    for (const bad of [undefined, 1, "true", null, {}]) {
+      expect(normalizePreferences({ crtEffect: bad }).crtEffect).toBe(false);
+    }
+  });
+
   it("keeps existing saved preferences backward compatible with HUD defaults", () => {
     const legacy = normalizePreferences({
       riderName: "Ada",
@@ -184,6 +208,9 @@ describe("normalizePreferences", () => {
       hudNextSet: true,
       hudMetrics: true,
       hudGradientMap: true,
+      theme: "coffee",
+      density: "comfortable",
+      crtEffect: false,
     });
   });
 
@@ -191,6 +218,8 @@ describe("normalizePreferences", () => {
     const normalized = normalizePreferences({ riderName: "Ada", extra: "drop me" });
     expect(Object.keys(normalized).sort()).toEqual([
       "appearance",
+      "crtEffect",
+      "density",
       "ftpW",
       "hudCadeCam",
       "hudGradientMap",
@@ -199,6 +228,7 @@ describe("normalizePreferences", () => {
       "hudSize",
       "leaderboardOptOut",
       "riderName",
+      "theme",
       "units",
       "visibility",
       "weightKg",
@@ -319,6 +349,36 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     const reenabled = updatePreferences({ hudGradientMap: true });
     expect(reenabled.hudGradientMap).toBe(true);
     expect(parsePreferencesJson(JSON.stringify(reenabled))?.hudGradientMap).toBe(true);
+  });
+
+  it("merges graphics patches, persists them and mirrors them in the HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({
+      theme: "daylight",
+      density: "compact",
+      crtEffect: true,
+    });
+    expect(updated.theme).toBe("daylight");
+    expect(updated.density).toBe("compact");
+    expect(updated.crtEffect).toBe(true);
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+
+    const hudParsed = parsePreferencesJson(JSON.stringify(updated));
+    expect(hudParsed).toEqual(updated);
+    expect(hudParsed?.theme).toBe("daylight");
+    expect(hudParsed?.density).toBe("compact");
+    expect(hudParsed?.crtEffect).toBe(true);
+
+    // Legacy HUD payloads without graphics keys still parse to defaults.
+    const legacyHud = parsePreferencesJson(
+      JSON.stringify({ hudSize: "large", hudCadeCam: false }),
+    );
+    expect(legacyHud?.hudSize).toBe("large");
+    expect(legacyHud?.hudCadeCam).toBe(false);
+    expect(legacyHud?.theme).toBe("coffee");
+    expect(legacyHud?.density).toBe("comfortable");
+    expect(legacyHud?.crtEffect).toBe(false);
   });
 });
 
