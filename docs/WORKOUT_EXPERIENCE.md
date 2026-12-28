@@ -64,8 +64,12 @@ Use explicit labels while this is still being designed:
   `./scripts/dev.sh` keep connecting to the dev backend without spawning a second one.
   The package bundles the compiled `caferide-backend` (SimpleBLE-enabled when
   SimpleBLE 1.4.0 was available at build time, explicit mock-only fallback
-  otherwise) plus its third-party notices in `resources/`. Details live in
-  `docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.7–§3.8.
+  otherwise) plus its third-party notices in `resources/`. Packaged builds default
+  to local-only runtime config (`resources/app-config.json`: accounts/friends/Strava
+  features off and no Supabase/Strava values) while dev stays env-driven and the
+  existing cloud env overrides still work for E2E; Account/Friends/Strava show
+  honest local-only states and never receive service-role/secret keys. Details live
+  in `docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.7–§3.9.
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Rider:** name, units (Metric / Imperial — drives speed/distance/weight display in
     the game HUD, pop-out HUD and workout metric cards), weight (kg/lb), FTP (W).
@@ -310,9 +314,11 @@ Use explicit labels while this is still being designed:
   (`~/.caferide/workouts`, `localStorage`); rides/gear live in the Electron-main SQLite
   DB and sync to the self-hosted Supabase account when signed in.
 - Packaged Linux beta builds now bundle the backend binary and SimpleBLE 1.4.0
-  notices (static SimpleBLE locally, so no runtime SimpleBLE libraries need staging);
-  clean-machine install verification, real BLE hardware tests and macOS/Windows
-  packaging runtime remain pending.
+  notices (static SimpleBLE locally, so no runtime SimpleBLE libraries need staging)
+  and run local-only by default via `resources/app-config.json` (cloud features can
+  be enabled later by config/build change or env overrides without refactoring
+  services); clean-machine install verification, real BLE hardware tests, live hosted
+  cloud validation and macOS/Windows packaging runtime remain pending.
 
 ---
 
@@ -1936,6 +1942,7 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-27 | **Runtime app config + local-only feature flags (packaging Step 4):** `clients/desktop/electron/app-config.ts` resolves one Electron-main config (`features.accounts/friends/strava`, `supabaseUrl`, `supabaseAnonKey`, `googleEnabled`, `stravaClientId`, optional redirects) with precedence built-in local-only defaults → bundled `resources/app-config.json` (packaged; shipped all features false with null Supabase/Strava values via `extraResources`) → env overrides (`CAFERIDE_SUPABASE_*`/`CAFERIDE_STRAVA_*` preserved for dev/E2E, including `WITH_SUPABASE=1`; env Supabase credentials enable accounts+friends, Strava client id enables Strava; explicit `CAFERIDE_FEATURE_*` flags win last). Reuses `classifyAnonKey`/`normalizeAuthUrl`/`parseRedirectOverride`/`normalizeStravaClientId`; rejects/logs reason codes only for service-role/secret values, secret-shaped config fields and secret env vars; effective env gates auth/sync/social/Strava services cleanly (friends gated by `featureEnabled`, typed `disabled` result + honest local-only UI copy), local SQLite/preferences/`~/.caferide` paths unchanged, future cloud enablement is config/build-only | Implemented (`clients/desktop/electron/{app-config,auth-config,strava-config,social-runtime,social-service,social-contract,main}.ts`, `clients/desktop/resources/app-config.json`, `clients/desktop/package.json`, renderer Friends/Leaderboard/Privacy/Strava view states, `.github/workflows/ci.yml`, tests, docs); verified protocol check, renderer tsc + 1,175 tests + build, desktop build, `package:prepare`/`package:dir`, packaged `resources/app-config.json` defaults/no secrets, and packaged Linux CDP checks for local-only, env override, and `CAFERIDE_FEATURE_FRIENDS=0`; live hosted Supabase/Strava, macOS/Windows runtime and real BLE hardware not verified |
 | 2026-12-27 | **Packaged backend + SimpleBLE staging & notices (packaging Step 3):** `scripts/build_packaged_backend.mjs` builds a Release `caferide-backend`, verifies `--help` BLE support, sets Linux `RUNPATH` `$ORIGIN/../../lib` (macOS `@loader_path/../../lib`), stages `backend/<process.platform>/caferide-backend[.exe]` for electron-builder `extraResources`, and bundles `THIRD_PARTY_NOTICES.txt` (SimpleBLE 1.4.0 BUSL-1.1 + `{fmt}`/`kvn`/Nanopb notices). Local SimpleBLE is static 1.4.0 (`libsimpleble.a`, correcting the earlier 1.4.1 note), so no SimpleBLE runtime `.so`/plugins are bundled and `resources/lib` stays absent; `scripts/bootstrap_simpleble.sh` reproduces SimpleBLE 1.4.0 from pinned tag/commit, `SIMPLEBLE_PREFIX` selects a local prefix, missing SimpleBLE falls back to mock-only with a warning unless `CAFERIDE_REQUIRE_SIMPLEBLE=1`, and CI packages/asserts the mock-only binary + notices | Implemented (`scripts/{build_packaged_backend.mjs,bootstrap_simpleble.sh}`, `clients/desktop/{package.json,resources/THIRD_PARTY_NOTICES.txt}`, `server/src/cli.cpp`, root `package.json`, `.gitignore`, `.github/workflows/ci.yml`, docs); verified Linux `package:dir`/`package:linux` staged binary reports SimpleBLE enabled, bootstrap `SIMPLEBLE_PREFIX` build, mock-only fallback/require failure, `ldd`/RUNPATH, notices in package/deb and packaged app/direct backend smoke; real BLE hardware and clean-machine/macOS/Windows runtime not verified |
 | 2026-12-27 | **Electron backend lifecycle + runtime connection seam (packaging Step 2):** packaged Electron manages `resources/backend/<process.platform>/caferide-backend[.exe]` on a dynamic loopback port with readiness wait, rotating `<userData>/logs/backend.log`, capped exponential crash restarts (500 ms/1 s/2 s, max 3, 30 s stable reset), fatal missing-binary/library/port errors mapped to clear dashboard banners, single-instance focus/no double backend, and clean quit termination; runtime `ws://` URL flows through the validated preload `backend` bridge to dashboard/HUD `TelemetryClient` with plain-browser `hostname:9002` fallback. `scripts/dev.sh` passes `CAFERIDE_BACKEND_WS_URL` so dev Electron attaches externally without double-spawning; Step 3 still bundles the actual backend/SimpleBLE libraries | Implemented (`clients/desktop/electron/{backend-process,backend-config,backend-contract,backend-log,main,main-window,preload,preload-hud,hud-contract,window}.ts`, `clients/renderer/src/app/{backend-url,backend-status,telemetry}.ts`, `styles/backend-status.css`, `main.ts`, `scripts/dev.sh`, tests, docs); verified unpacked packaged lifecycle on Linux with temporary mock backend and missing-binary banner; real bundled backend/SimpleBLE/macOS/Windows not yet verified |
 | 2026-12-27 | **Linux/Windows custom Electron window controls:** `MainWindow` is frameless on non-macOS and the renderer mounts a sticky draggable titlebar with Minimize / Maximize-or-Restore / Close wired through `window:minimize`, `window:toggle-maximize`, `window:close`, `window:get-state` and `window:state-changed`; maximize/fullscreen state syncs the icon/label and hides the bar in fullscreen. macOS keeps its native traffic lights and plain browser dev stays unchanged | Implemented (`clients/desktop/electron/{window-contract,window,main-window,main,preload,hud-contract}.ts`, `clients/renderer/src/app/window-chrome.ts`, `styles/window-titlebar.css`, `main.ts`, tests, docs) |

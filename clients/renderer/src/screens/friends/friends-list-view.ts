@@ -19,6 +19,7 @@ import { localAuthBridge } from "../../app/auth-bridge";
 import { localSocialBridge } from "../../app/social-bridge";
 import {
   FRIENDS_SIGNED_OUT_COPY,
+  FRIENDS_UNAVAILABLE_DISABLED,
   FRIENDS_UNAVAILABLE_NO_BRIDGE,
   FRIENDS_UNAVAILABLE_NOT_CONFIGURED,
   friendHandle,
@@ -417,6 +418,14 @@ export class FriendsListView {
 
   private handleSocialChange(state: SocialSnapshot | null): void {
     if (this.disposed || !state || typeof state !== "object") return;
+    if (!state.configured) {
+      this.snapshot = null;
+      this.loaded = false;
+      this.state = "unavailable";
+      this.unavailableCopyEl.textContent = FRIENDS_UNAVAILABLE_DISABLED;
+      this.render();
+      return;
+    }
     if (!state.signedIn) return;
     if (this.authState?.status !== "signed_in") return;
     // Ignore snapshots that arrive while we are still loading another scope.
@@ -439,6 +448,14 @@ export class FriendsListView {
           ? socialErrorMessage(result.error, "Couldn't load Friends. Try again.")
           : "Couldn't load Friends. Try again.";
         this.state = "error";
+        this.render();
+        return;
+      }
+      if (!result.state.configured) {
+        this.snapshot = null;
+        this.loaded = false;
+        this.state = "unavailable";
+        this.unavailableCopyEl.textContent = FRIENDS_UNAVAILABLE_DISABLED;
         this.render();
         return;
       }
@@ -474,7 +491,12 @@ export class FriendsListView {
       const result = await Promise.resolve(bridge.refresh());
       if (this.disposed || token !== this.sessionToken) return;
       if (result.ok) {
-        if (!result.state.signedIn) {
+        if (!result.state.configured) {
+          this.snapshot = null;
+          this.loaded = false;
+          this.state = "unavailable";
+          this.unavailableCopyEl.textContent = FRIENDS_UNAVAILABLE_DISABLED;
+        } else if (!result.state.signedIn) {
           this.snapshot = null;
           this.loaded = false;
           this.state = "signed_out";

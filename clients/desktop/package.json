@@ -57,6 +57,10 @@
       {
         "from": "resources/THIRD_PARTY_NOTICES.txt",
         "to": "THIRD_PARTY_NOTICES.txt"
+      },
+      {
+        "from": "resources/app-config.json",
+        "to": "app-config.json"
       }
     ],
     "linux": {

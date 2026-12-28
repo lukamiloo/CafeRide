@@ -72,6 +72,8 @@ export const FRIENDS_UNAVAILABLE_NO_BRIDGE =
   "Friends and leaderboards are available in the desktop app when it's connected to an account server.";
 export const FRIENDS_UNAVAILABLE_NOT_CONFIGURED =
   "This build isn't connected to a CafeRide account server, so friends and leaderboards are turned off. Everything in Bike Locker still works locally.";
+export const FRIENDS_UNAVAILABLE_DISABLED =
+  "Friends and leaderboards are turned off in this build. Everything in Bike Locker still works locally.";
 export const FRIENDS_SIGNED_OUT_COPY =
   "Sign in to send friend requests, share rides with accepted friends and join friends-only leaderboards.";
 

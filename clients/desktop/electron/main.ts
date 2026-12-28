@@ -41,6 +41,7 @@ import {
   type WindowControlState,
 } from "./window-contract";
 import { linuxDisabledFeatures } from "./window-platform";
+import { appConfigDiagnostics, loadAppConfig } from "./app-config";
 
 // Work around Chromium's mixed-DPI Wayland maximize/unmaximize bug on Linux
 // while keeping the native Wayland backend and macOS/Windows switches untouched.
@@ -50,6 +51,18 @@ const linuxDisabled = linuxDisabledFeatures(
 );
 if (linuxDisabled !== null) {
   app.commandLine.appendSwitch("disable-features", linuxDisabled);
+}
+
+// Single runtime configuration: packaged builds read resources/app-config.json
+// (default local-only) while dev/E2E env overrides stay supported. Feature flags
+// gate accounts/friends/Strava cleanly; diagnostics are reason codes only.
+const appConfig = loadAppConfig({
+  isPackaged: app.isPackaged,
+  resourcesPath: process.resourcesPath,
+  env: process.env,
+});
+for (const diagnostic of appConfigDiagnostics(appConfig)) {
+  console.warn(`[caferide] config: ${diagnostic}`);
 }
 
 let mainWindow: MainWindow | null = null;
@@ -294,6 +307,7 @@ function syncAuthProfileProjection(): void {
   });
 }
 const authRuntime = registerAuthIpc({
+  env: appConfig.effectiveEnv,
   onStateChange: (state) => {
     // Sync reacts synchronously (claim guest rides, update the History viewer
     // scope, start/stop timers) before the window hears about the new state.
@@ -327,6 +341,7 @@ syncRuntime = registerSyncIpc({
 // an account-scoped local cache; renderer gets projected snapshots only.
 socialRuntime = registerSocialIpc({
   authService: authRuntime.service,
+  friendsEnabled: appConfig.features.friends,
   onChange: broadcastSocialChange,
 });
 // Optional Strava upload: connection metadata + local upload states are
@@ -334,6 +349,7 @@ socialRuntime = registerSocialIpc({
 // server-side Edge Functions (no tokens/service keys in Electron).
 stravaRuntime = registerStravaIpc({
   authService: authRuntime.service,
+  env: appConfig.effectiveEnv,
   syncNow: () => syncRuntime?.syncNow() ?? Promise.resolve(),
   onChange: broadcastStravaState,
 });

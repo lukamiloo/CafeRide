@@ -5,7 +5,7 @@ and bundled backend/SimpleBLE staging in `clients/desktop`. The longer-term prod
 and update roadmap lives in
 [`plans/LOCAL_ONLY_INSTALLABLE_BETA.md`](plans/LOCAL_ONLY_INSTALLABLE_BETA.md).
 
-## Current scope (Steps 1–3 — packaging foundation, backend lifecycle, bundled backend)
+## Current scope (Steps 1–4 — packaging foundation, backend lifecycle, bundled backend, runtime config)
 
 Implemented in **Step 1**:
 
@@ -117,9 +117,54 @@ Implemented in **Step 3**:
   by `extraResources`. Electron/Chromium notices remain generated beside the
   executable by electron-builder.
 
+Implemented in **Step 4**:
+
+- **Single runtime config module:** `clients/desktop/electron/app-config.ts`
+  (Electron-free; Node `fs`/`path` only for reading the bundled JSON resource) is
+  the one config seam for the main process. Packaged builds read
+  `<process.resourcesPath>/app-config.json`; the shipped
+  `clients/desktop/resources/app-config.json` is copied to `resources/app-config.json`
+  via electron-builder `extraResources`. Its defaults are local-only:
+  `features: { accounts: false, friends: false, strava: false }`, `supabaseUrl: null`,
+  `supabaseAnonKey: null`, `googleEnabled: false`, `stravaClientId: null`. Optional
+  `supabaseRedirectUrl` / `stravaRedirectUrl` fields are supported and normalized.
+- **Precedence:** built-in local-only defaults → bundled `app-config.json`
+  (packaged builds, or an explicit `CAFERIDE_APP_CONFIG_FILE` override for
+  dev/E2E) → environment overrides. Dev without `CAFERIDE_APP_CONFIG_FILE` remains
+  env-driven exactly as before (`WITH_SUPABASE=1` / manual `CAFERIDE_SUPABASE_*`
+  still configure accounts). Setting Supabase credentials via env enables
+  `accounts` + `friends`; setting `CAFERIDE_STRAVA_CLIENT_ID` enables `strava`
+  (so packaged E2E exports keep working). Explicit `CAFERIDE_FEATURE_ACCOUNTS`,
+  `CAFERIDE_FEATURE_FRIENDS` and `CAFERIDE_FEATURE_STRAVA` flags are applied last
+  and win. Friends and Strava depend on accounts and are forced off when accounts
+  is disabled.
+- **Validation & secrets:** URL, anon-key, Strava client-id and redirect values are
+  validated by the existing `auth-config.ts` / `strava-config.ts` helpers
+  (`normalizeAuthUrl`, `classifyAnonKey`, `parseRedirectOverride`,
+  `normalizeStravaClientId`). `service_role` JWTs, `sb_secret_…` keys, secret-shaped
+  config fields and unrelated secret-shaped env vars (`*SERVICE_ROLE*`, `*SECRET*`,
+  `*PASSWORD*`, `*TOKEN*`) are rejected/ignored and never copied into the resolved
+  config or `effectiveEnv`. Diagnostics only log reason codes/phrases (e.g.
+  `service_role_key`, `invalid_url`) — never values. A missing/malformed file falls
+  back safely to local-only env/default resolution.
+- **Service gating:** main passes the resolved `effectiveEnv` to the auth and Strava
+  runtimes; disabled features omit their credentials/client id from that env so
+  `AuthService`, sync/profile/gear cloud sync, `SocialService` and `StravaService`
+  stay safely unavailable over IPC without refactoring their logic. `SocialService` /
+  `social-runtime.ts` take a `featureEnabled`/`friendsEnabled` gate (main passes
+  `appConfig.features.friends`); disabled friends return a typed `disabled` result and
+  the Friends/Leaderboard/Privacy views show an honest “turned off in this build”
+  state. Packaged default startup shows the existing honest local-only Account,
+  Friends and Strava states; local SQLite, preferences, workout files and
+  `~/.caferide` paths are untouched.
+- **Future cloud enablement:** flip `features` and fill validated values in
+  `resources/app-config.json` (or supply the documented env overrides) for a hosted
+  Supabase/Strava deployment — no service/refactor code changes. Never place a
+  service-role key or Strava client secret in `app-config.json`; those stay on the
+  server/Edge Functions.
+
 Not implemented in this step (owned by later plan steps):
 
-- Packaged runtime configuration / local-only feature flags (Step 4).
 - `electron-updater`, release feed, signing/notarization, or installer publishing.
 - Clean-machine Linux runtime validation, real BLE hardware validation, and
   Windows/macOS runtime verification; those targets are config-only stubs so far.
@@ -217,6 +262,40 @@ npm run package:win
 | `CAFERIDE_BACKEND_LOG_FILE` | Override the rotating backend log path. |
 | `CAFERIDE_DASHBOARD_URL` / `CAFERIDE_HUD_URL` | Existing dev renderer URL overrides. |
 
+### App config & cloud env overrides
+
+Packaged builds read `<resources>/app-config.json` (shipped local-only defaults). Dev
+stays env-driven; set `CAFERIDE_APP_CONFIG_FILE` to test a JSON config file in dev or
+to point packaged E2E at a temporary config file. Cloud env vars override bundled
+config values in both dev and packaged builds; setting Supabase credentials via env
+implicitly enables `accounts` + `friends`, and a Strava client id enables `strava`.
+Explicit feature flags are applied last.
+
+| Variable | Purpose |
+| --- | --- |
+| `CAFERIDE_APP_CONFIG_FILE` | Optional path to an app-config JSON file (dev/E2E override; packaged default is `<resources>/app-config.json`). |
+| `CAFERIDE_SUPABASE_URL` | Account server origin (`https://…` or loopback `http://127.0.0.1:…`/`http://localhost:…`). |
+| `CAFERIDE_SUPABASE_ANON_KEY` | Publishable `sb_publishable_…` key or legacy `role: "anon"` JWT; `service_role`/`sb_secret_…` values are rejected. |
+| `CAFERIDE_SUPABASE_GOOGLE_ENABLED` | `1`/`true` enables **Continue with Google** (server provider must also be enabled). |
+| `CAFERIDE_SUPABASE_REDIRECT_URL` | Optional pinned loopback auth redirect (`http://127.0.0.1:<port>/callback`). |
+| `CAFERIDE_STRAVA_CLIENT_ID` | Public numeric Strava app id; enables Strava upload when accounts are configured. |
+| `CAFERIDE_STRAVA_REDIRECT_URL` | Optional pinned loopback Strava callback. |
+| `CAFERIDE_FEATURE_ACCOUNTS` | Explicit `1`/`0` override for the accounts feature flag (wins over file/config/env credentials). |
+| `CAFERIDE_FEATURE_FRIENDS` | Explicit `1`/`0` override for Friends/leaderboards (requires accounts). |
+| `CAFERIDE_FEATURE_STRAVA` | Explicit `1`/`0` override for Strava upload (requires accounts). |
+
+Future hosted cloud enablement example (`resources/app-config.json`):
+
+```json
+{
+  "features": { "accounts": true, "friends": true, "strava": true },
+  "supabaseUrl": "https://api.caferide.example",
+  "supabaseAnonKey": "sb_publishable_…",
+  "googleEnabled": false,
+  "stravaClientId": "12345"
+}
+```
+
 ## Unpacked output layout (Linux, `package:dir`)
 
 ```text
@@ -225,7 +304,8 @@ clients/desktop/release/linux-unpacked/
 ├── LICENSE.electron.txt           # generated by electron-builder
 ├── LICENSES.chromium.html         # generated by electron-builder
 ├── resources/
-│   ├── app.asar                   # dist-electron/main.js, preloads, package.json, prod deps
+│   ├── app.asar                   # dist-electron/main.js, preloads, app-config.js, package.json, prod deps
+│   ├── app-config.json            # runtime config (local-only defaults; validated by app-config.ts)
 │   ├── THIRD_PARTY_NOTICES.txt    # CafeRide backend/SimpleBLE notices (Step 3)
 │   ├── renderer/
 │   │   └── dist/
@@ -266,6 +346,11 @@ packaged Electron resolves relative assets correctly.
   SimpleBLE was available at build time, mock-only otherwise). If the binary is
   missing, the app still loads its full UI and shows a clear “sensor service is
   missing” banner instead of a blank window.
+- Runtime config stays local-only in packaged builds unless `resources/app-config.json`
+  is customized or cloud env overrides are supplied. Dev is env-driven; the shipped
+  `resources/app-config.json` is not read in development unless
+  `CAFERIDE_APP_CONFIG_FILE` points at a file. In both modes local SQLite, preferences
+  and `~/.caferide` data paths are unchanged.
 
 ## Verification
 
@@ -279,8 +364,10 @@ npm run build
 cd ../..
 npm run package:prepare && npm run package:dir
 # Check resources/renderer/dist/{index.html,hud.html}, resources/app.asar,
-# resources/backend/<platform>/caferide-backend, resources/THIRD_PARTY_NOTICES.txt
-# and dist-electron/backend-*.js inside app.asar.
+# resources/app-config.json, resources/backend/<platform>/caferide-backend,
+# resources/THIRD_PARTY_NOTICES.txt and dist-electron/{app-config,backend-*}.js
+# inside app.asar.
+cat clients/desktop/release/linux-unpacked/resources/app-config.json
 clients/desktop/release/linux-unpacked/resources/backend/linux/caferide-backend --help
 #     should report "BLE support: SimpleBLE (real BLE enabled)" when built with
 #     SimpleBLE, or "mock-only" for a mock-only package.
@@ -290,11 +377,13 @@ readelf -d clients/desktop/release/linux-unpacked/resources/backend/linux/caferi
 
 CI (`.github/workflows/ci.yml`, Ubuntu job) has no SimpleBLE, so staging logs the
 mock-only warning and packages a mock-only backend; CI runs `npm run package:dir` and
-checks the unpacked output contains the executable, renderer entry pages, `app.asar`,
-`resources/backend/linux/caferide-backend` (executable, `--help` reports mock-only),
-and `resources/THIRD_PARTY_NOTICES.txt`. Backend lifecycle/pure logic is covered by
-renderer Vitest specs (`backend-config.test.ts`, `backend-log.test.ts`,
-`backend-url.test.ts`, `backend-status.test.ts`) that CI runs without Electron or BLE
+checks the unpacked output contains the executable, renderer entry pages, `app.asar`
+(including `app-config.js`), `resources/app-config.json` with the local-only defaults
+and no secret material, `resources/backend/linux/caferide-backend` (executable,
+`--help` reports mock-only), and `resources/THIRD_PARTY_NOTICES.txt`. Backend
+lifecycle/pure logic and app-config parsing/gating are covered by renderer Vitest
+specs (`backend-config.test.ts`, `backend-log.test.ts`, `backend-url.test.ts`,
+`backend-status.test.ts`, `app-config.test.ts`) that CI runs without Electron or BLE
 hardware.
 
 ### Verification notes (Steps 1–2, 2026-12-27)
@@ -352,3 +441,46 @@ hardware.
   environment), AppImage/.deb runtime smoke on a clean machine, and macOS/Windows
   runtime (config stubs only; `@loader_path` and DLL notes are documented but not
   exercised).
+
+### Verification notes (Step 4, 2026-12-27)
+
+- Local verification: `npm run protocol:check`; renderer `npx tsc --noEmit`,
+  `npm test` (103 files / 1,175 tests), `npm run build`; desktop `npm run build`;
+  root `npm run package:prepare` and `npm run package:dir`.
+- Packaged layout verified: `release/linux-unpacked/resources/app-config.json`
+  contains the exact local-only defaults (all features false, Supabase/Strava fields
+  null/false, no `service_role`/`sb_secret_` text), and `app.asar` includes
+  `dist-electron/app-config.js`.
+- Packaged Electron runtime checks on Linux (`--no-sandbox`, isolated temp `HOME` /
+  `--user-data-dir`, `CAFERIDE_BACKEND_ARGS=--mock`, CDP bridge inspection):
+  - **Local-only defaults (no env):** `window.caferide.auth.getState()` →
+    `unavailable`/`configured:false` with all providers off; `social.getState()`
+    → `configured:false`; `strava.getState()` → `unavailable`/`configured:false`.
+    The Bike Locker Account tab shows the existing “Cloud accounts aren't configured
+    in this build” local-only panel and Friends shows the local-only unavailable
+    state, with only generic main-process logs.
+  - **Env override:** launching the packaged app with
+    `CAFERIDE_SUPABASE_URL=http://127.0.0.1:54321`, a publishable test key,
+    `CAFERIDE_SUPABASE_GOOGLE_ENABLED=1` and `CAFERIDE_STRAVA_CLIENT_ID=12345`
+    enabled the packaged services (`auth` `signed_out`/`configured:true`, providers
+    password/magic-link/Google on; `social` `configured:true`; `strava`
+    `signed_out`/`configured:true`), confirming env overrides work for packaged E2E
+    without editing the bundled file.
+  - **Feature gate:** adding `CAFERIDE_FEATURE_FRIENDS=0` kept accounts configured
+    while `social.getState()` stayed `configured:false` and main logged the generic
+    “friends are disabled in the app config” reason.
+  - **Config-file enablement:** launching the packaged app with
+    `CAFERIDE_APP_CONFIG_FILE` pointing at a local-only JSON file with all three
+    features on, a loopback URL, publishable key, `googleEnabled: true` and a numeric
+    Strava client id enabled `auth` (providers on), `social` and `strava` configured
+    without code changes.
+- Unit coverage: `clients/renderer/tests/app/app-config.test.ts` (packaged defaults,
+  file parsing/merging, dev/packaged env overrides, service-role/secret rejection,
+  secret-field/env stripping, feature gating, local path preservation, no-secret
+  diagnostics), plus `social-service.test.ts`/`friends-view.test.ts` disabled-state
+  tests.
+- Not verified in Step 4: a live sign-in/account flow against a running Supabase stack
+  from the packaged binary (services were verified as configured/unconfigured via
+  bridge state, and sign-in flows remain covered by existing renderer/Electron E2E
+  tests in dev), real hosted Supabase/Strava enablement, macOS/Windows packaged
+  runtime, and real BLE hardware.
