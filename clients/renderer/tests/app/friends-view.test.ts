@@ -428,6 +428,18 @@ describe("FriendsListView", () => {
     );
   });
 
+  it("shows an honest disabled state when accounts are on but the friends feature is off", async () => {
+    const auth = makeAuthBridge(signedInAuth());
+    const social = makeSocialBridge(socialSnapshot({ configured: false, signedIn: false }));
+    setBridges({ auth: auth.bridge, social: social.bridge });
+    const view = mount(new FriendsListView());
+    await until(() => view.el.dataset.friendsView === "unavailable");
+    expect(q(view.el, "[data-friends-unavailable-copy]").textContent).toContain(
+      "Friends and leaderboards are turned off in this build",
+    );
+    expect(social.refresh).not.toHaveBeenCalled();
+  });
+
   it("renders cached friends, requests and blocked riders, then refreshes on entry", async () => {
     const auth = makeAuthBridge(signedInAuth());
     const social = makeSocialBridge(
@@ -828,6 +840,29 @@ describe("LeaderboardView", () => {
     await until(() => view.el.dataset.leaderboardView === "signed_out");
     expect(view.el.textContent).toContain("Sign in to see friends leaderboards");
     expect(social.getLeaderboard).not.toHaveBeenCalled();
+  });
+
+  it("shows the disabled state when the friends feature is off", async () => {
+    const auth = makeAuthBridge(signedInAuth());
+    const social = makeSocialBridge(socialSnapshot({ configured: false, signedIn: false }));
+    social.getLeaderboard.mockResolvedValue({
+      ok: false,
+      error: { code: "disabled", message: "Friends and leaderboards are turned off in this build." },
+    });
+    social.refreshLeaderboard.mockResolvedValue({
+      ok: false,
+      error: { code: "disabled", message: "Friends and leaderboards are turned off in this build." },
+    });
+    setBridges({ auth: auth.bridge, social: social.bridge });
+    const view = mount(new LeaderboardView());
+    await buffer();
+    auth.emit(signedInAuth());
+    view.onShow();
+    await until(() => view.el.dataset.leaderboardView === "unavailable");
+    expect(q(view.el, "[data-leaderboard-unavailable-copy]").textContent).toContain(
+      "Friends and leaderboards are turned off in this build",
+    );
+    expect(social.refreshLeaderboard).not.toHaveBeenCalled();
   });
 });
 

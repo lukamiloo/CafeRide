@@ -81,6 +81,7 @@ export class PrivacyView {
   private status: string | null = null;
   private socialError: string | null = null;
   private socialLoading = false;
+  private socialDisabled = false;
   private sessionToken = 0;
   private readonly disposers: Array<() => void> = [];
   private disposed = false;
@@ -326,8 +327,19 @@ export class PrivacyView {
         ? await Promise.resolve(bridge.refresh())
         : await Promise.resolve(bridge.getState());
       if (this.disposed || token !== this.sessionToken) return;
-      if (result.ok && result.state.signedIn) {
+      if (result.ok && !result.state.configured) {
+        this.socialDisabled = true;
+        this.snapshot = null;
+        this.socialError = null;
+      } else if (result.ok && result.state.signedIn) {
+        this.socialDisabled = false;
         this.snapshot = result.state;
+      } else if (result.ok) {
+        this.socialDisabled = false;
+      } else if (result.error.code === "disabled") {
+        this.socialDisabled = true;
+        this.snapshot = null;
+        this.socialError = null;
       } else if (!result.ok) {
         if (result.error.code === "not_signed_in") this.snapshot = null;
         else this.socialError = socialErrorMessage(result.error, "Couldn't load blocked riders.");
@@ -474,6 +486,12 @@ export class PrivacyView {
       this.blockedNoteEl.hidden = false;
       this.blockedNoteEl.textContent =
         "Blocked riders are available in the desktop app when it's connected to an account server.";
+      return;
+    }
+    if (this.socialDisabled) {
+      this.blockedNoteEl.hidden = false;
+      this.blockedNoteEl.textContent =
+        "Friends and leaderboards are turned off in this build, so there are no blocked riders to show.";
       return;
     }
     if (this.socialLoading && !this.snapshot) {

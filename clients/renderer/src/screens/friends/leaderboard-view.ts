@@ -23,6 +23,7 @@ import {
 import { localSocialBridge } from "../../app/social-bridge";
 import {
   FRIENDS_SIGNED_OUT_COPY,
+  FRIENDS_UNAVAILABLE_DISABLED,
   FRIENDS_UNAVAILABLE_NO_BRIDGE,
   FRIENDS_UNAVAILABLE_NOT_CONFIGURED,
   LEADERBOARD_METRIC_OPTIONS,
@@ -446,6 +447,14 @@ export class LeaderboardView {
         this.leaderboard = cached.leaderboard;
         this.loading = false;
         this.render();
+      } else if (!cached.ok && cached.error.code === "disabled") {
+        this.loading = false;
+        this.refreshing = false;
+        this.leaderboard = null;
+        this.state = "unavailable";
+        this.unavailableCopyEl.textContent = FRIENDS_UNAVAILABLE_DISABLED;
+        this.render();
+        return;
       } else if (!cached.ok && cached.error.code === "not_signed_in") {
         this.loading = false;
         this.refreshing = false;
@@ -463,7 +472,11 @@ export class LeaderboardView {
         this.state = "ready";
       } else {
         const message = socialErrorMessage(fresh.error, "Couldn't refresh the leaderboard. Try again.");
-        if (fresh.error.code === "not_signed_in") {
+        if (fresh.error.code === "disabled") {
+          this.state = "unavailable";
+          this.leaderboard = null;
+          this.unavailableCopyEl.textContent = FRIENDS_UNAVAILABLE_DISABLED;
+        } else if (fresh.error.code === "not_signed_in") {
           this.state = "signed_out";
           this.leaderboard = null;
         } else if (this.leaderboard && this.leaderboard.fetchedAt !== null) {

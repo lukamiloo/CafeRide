@@ -1,12 +1,21 @@
 import { TelemetryClient } from "@caferide/core";
 import type { AppState, AppStore } from "./store";
+import { resolveBackendWsUrl } from "./backend-url";
 
-const WS_URL = `ws://${location.hostname || "localhost"}:9002`;
+// Runtime backend address supplied by Electron main through the narrow preload
+// bridge; plain browser dev falls back to the local default.
+export function runtimeBackendWsUrl(): string {
+  const bridgeUrl =
+    window.caferide?.backend?.initialState?.wsUrl ??
+    window.caferideHud?.backend?.initialState?.wsUrl;
+  const hostname = typeof location !== "undefined" ? location.hostname : undefined;
+  return resolveBackendWsUrl(bridgeUrl, hostname);
+}
 
 // Creates a TelemetryClient wired to the AppStore. The caller starts it after
 // screens/subscriptions are set up.
 export function createTelemetryClient(store: AppStore): TelemetryClient {
-  return new TelemetryClient(WS_URL, {
+  return new TelemetryClient(runtimeBackendWsUrl(), {
     onStatus(wsConnected, srcConnected) {
       const patch: Partial<AppState> = {
         connected: wsConnected,

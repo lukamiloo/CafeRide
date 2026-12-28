@@ -1,0 +1,11 @@
+{
+  "features": {
+    "accounts": false,
+    "friends": false,
+    "strava": false
+  },
+  "supabaseUrl": null,
+  "supabaseAnonKey": null,
+  "googleEnabled": false,
+  "stravaClientId": null
+}

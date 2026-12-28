@@ -61,11 +61,13 @@ tiny on-the-wire footprint.
 
 ```
 CafeRide/
-├── docs/                    ← ARCHITECTURE.md (this file) + protocol.md (wire payload reference)
+├── docs/                    ← ARCHITECTURE.md (this file), protocol.md, PACKAGING.md, plans/
 ├── protocol/
 │   └── spec.json            ← canonical machine-readable wire constants (source for codegen)
 ├── README.md
 ├── CMakeLists.txt           ← top-level build + test registration
+├── bin/
+│   └── release/             ← generated electron-builder output (gitignored)
 ├── server/                  ← C++ backend (the single service)
 │   ├── CMakeLists.txt
 │   ├── Info.plist           ← macOS Bluetooth usage description
@@ -100,6 +102,8 @@ CafeRide/
 │   │       ├── screens/       ← home, ride, workouts, settings, bike-locker, hud
 │   │       └── styles/        ← tokens (theme) + per-screen CSS
 │   └── desktop/             ← Electron shell (main process, preloads, windows)
+│       ├── electron/          ← TS main/preload/window modules (incl. app-config.ts)
+│       └── resources/         ← packaging build resources (icon, app-config.json, notices)
 ├── packages/
 │   └── core/                ← @caferide/core (protocol, TelemetryClient, effort palette)
 │       └── src/
@@ -113,7 +117,11 @@ CafeRide/
 └── scripts/
     ├── gen_protocol.mjs     ← generates C++/TS constants from protocol/spec.json
     ├── dev.sh               ← protocol check + build + test + run the whole stack
-    └── protocol_smoke.mjs   ← end-to-end protocol smoke test (loads protocol/spec.json)
+    ├── build.sh             ← interactive packaging build menu
+    ├── protocol_smoke.mjs   ← end-to-end protocol smoke test (loads protocol/spec.json)
+    ├── package_smoke.mjs    ← isolated Linux packaged-app runtime smoke (CDP + mock backend)
+    ├── build_packaged_backend.mjs ← Release backend build + electron-builder staging
+    └── bootstrap_simpleble.sh ← pinned SimpleBLE 1.4.0 local install for packaging
 ```
 
 ---
@@ -320,6 +328,278 @@ CafeRide/
   signed-out/unavailable states never fake social actions. Explicit Step 8 details/tests
   live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
 
+### 3.6 Desktop packaging foundation (2026-12-27)
+
+- **Tooling:** `clients/desktop` uses `electron-builder` (configured in the
+  `package.json` `build` field) with `productName` `CafeRide`, app id
+  `app.caferide.desktop`, and an icon in `clients/desktop/resources/icon.png`.
+  Electron is pinned to exact version `45.7.0` for reproducible packaging.
+- **Linux packaging spike:** `npm run package:dir` builds renderer + desktop and emits
+  an unpacked app at `bin/release/linux-unpacked/` (gitignored) with the
+  executable `caferide`. `npm run package:linux` is configured for AppImage + `.deb`;
+  macOS (`dmg`) is configured in Step 6 (§3.11) and Windows (`nsis`) in Step 7
+  (§3.12).
+- **Contents & load paths:** `dist-electron/` + production dependencies go into
+  `resources/app.asar`; `clients/renderer/dist` (dashboard `index.html` + `hud.html`)
+  is copied to `resources/renderer/dist` via `extraResources`.
+  `clients/desktop/electron/renderer-assets.ts` resolves renderer assets from
+  `process.resourcesPath` when `app.isPackaged` and from the source-tree relative path
+  in development, so packaged windows load files via `file://` without touching the
+  dev server flow.
+- **Scope:** this step is packaging foundation only; backend process management,
+  bundled `caferide-backend`/SimpleBLE libraries (Steps 2–3, §3.7–3.8), packaged
+  runtime config/feature flags (Step 4, §3.9), packaged smoke tests/Linux beta
+  acceptance (Step 5, §3.10), macOS bundle/dmg configuration (Step 6, §3.11) and
+  Windows NSIS/DLL-staging configuration (Step 7, §3.12) were added next, while
+  updater, Developer ID/Windows signing and Windows/macOS runtime verification
+  remain subsequent plan steps. See [`PACKAGING.md`](PACKAGING.md) for commands,
+  prerequisites and output layout.
+
+### 3.7 Electron backend lifecycle & runtime connection seam (2026-12-27)
+
+- **Manager & pure helpers:** `clients/desktop/electron/backend-process.ts` owns the
+  managed C++ backend child process; `backend-config.ts` holds pure path/config/port/
+  env/backoff/classification helpers, `backend-contract.ts` the typed preload bridge
+  and state guards, and `backend-log.ts` a rotating log under
+  `<userData>/logs/backend.log` (1 MiB × 3 backups, override
+  `CAFERIDE_BACKEND_LOG_FILE`). None of these modules import Electron, so the pure
+  logic is unit-tested from `clients/renderer/tests/app/backend-*.test.ts`.
+- **Packaged vs dev resolution:** packaged builds resolve
+  `<process.resourcesPath>/backend/<process.platform>/caferide-backend` (`.exe` on
+  Windows) and prepend an existing `<process.resourcesPath>/lib` (or
+  `CAFERIDE_BACKEND_LIB_DIR`) to `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`/`PATH` for the
+  Step 3 SimpleBLE runtime libraries. `CAFERIDE_BACKEND_BIN`, `CAFERIDE_BACKEND_ARGS`,
+  `CAFERIDE_WORKOUTS_FILE` and `HOME` are passed explicitly to the child. Packaged
+  managed backends pick a free `127.0.0.1` port (or pinned `CAFERIDE_BACKEND_PORT`
+  with preflight conflict detection); dev defaults to attaching to an external
+  `ws://localhost:9002` (`CAFERIDE_BACKEND_WS_URL`/`CAFERIDE_BACKEND_PORT` overrides)
+  so `./scripts/dev.sh` keeps starting the backend itself without double-spawning;
+  `CAFERIDE_BACKEND_SPAWN=1` opts into managing the repo `build/bin/caferide-backend`.
+- **Readiness, status & errors:** main waits for the managed backend's WebSocket port,
+  broadcasts `starting`/`ready`/`restarting`/`error` snapshots over
+  `backend:get-state`, `backend:get-state-sync` and `backend:state-changed`, and emits
+  only generic error codes to the renderer. `clients/desktop/electron/preload.ts`
+  and `clients/desktop/electron/preload-hud.ts` expose `backend`
+  (`CaferideBackendBridge`) on
+  `window.caferide` / `window.caferideHud`; `app/backend-url.ts` resolves the runtime
+  URL (plain browser fallback `ws://<location.hostname>:9002`) for both dashboard and
+  HUD `TelemetryClient`s, and `app/backend-status.ts` + `styles/backend-status.css`
+  show startup/restarting feedback and clear user-facing error banners (missing
+  binary, non-executable, missing library, port conflict, crashed repeatedly) with no
+  raw stderr/stack traces. `scripts/dev.sh` passes
+  `CAFERIDE_BACKEND_WS_URL="ws://localhost:$BACKEND_PORT"` to Electron.
+- **Restart & shutdown:** unexpected crashes restart with capped exponential backoff
+  (500 ms → 1 s → 2 s, max 3 attempts, reset after 30 s ready); fatal missing
+  binary/library failures do not retry. `app.requestSingleInstanceLock()` makes a
+  second launch focus the first window without spawning another backend; `before-quit`
+  stops the backend (`SIGTERM`, 3 s `SIGKILL` fallback) with synchronous exit/signal
+  fallbacks and a guarded service-disposal path. See
+  [`PACKAGING.md`](PACKAGING.md) for layout, env overrides and verification; Step 3
+  now bundles the backend binary and notices as described in §3.8.
+
+### 3.8 Packaged backend bundling, SimpleBLE reproducibility & notices (2026-12-27)
+
+- **Build/stage pipeline:** `scripts/build_packaged_backend.mjs` configures
+  `build/packaged-backend` with `CMAKE_BUILD_TYPE=Release`, builds only
+  `caferide-backend`, runs `<binary> --help` to confirm the compiled BLE support
+  line, and stages it to gitignored
+  `clients/desktop/staging/backend/<process.platform>/caferide-backend[.exe]`.
+  electron-builder `extraResources` copies `staging/backend` to
+  `<resources>/backend`, optional shared SimpleBLE-family libraries from
+  `staging/lib` to `<resources>/lib`, and
+  `clients/desktop/resources/THIRD_PARTY_NOTICES.txt` to
+  `<resources>/THIRD_PARTY_NOTICES.txt`. Root `package:prepare` / `package:*` and the
+  workspace desktop scripts run the stage step (`npm run package:backend`).
+- **SimpleBLE pin / bootstrap:** the plan pins SimpleBLE 1.4.0.
+  `scripts/bootstrap_simpleble.sh` clones upstream tag `v1.4.0`, verifies commit
+  `53625c90ff922256baf1a1081b9dcee263390298`, builds a static Release install and
+  installs it into `.cache/simpleble/1.4.0` (use `SIMPLEBLE_PREFIX` when running the
+  packaged backend build). The local machine has SimpleBLE 1.4.0 under `/usr/local`
+  (CMake config + `simpleble.pc` report 1.4.0, correcting the earlier 1.4.1 note) as
+  a static `libsimpleble.a` built for Linux + Dongl.
+- **Runtime libraries & RPATH:** packaged backend builds set Linux `RUNPATH`
+  `$ORIGIN/../../lib` (macOS `@loader_path/../../lib`) so future shared SimpleBLE
+  libs in `<resources>/lib` resolve relative to the executable; Windows will use
+  DLLs in `resources/lib` via the prepended `PATH` (documented, later step). Because
+  SimpleBLE 1.4.0 is static here, no SimpleBLE `.so`/plugins exist to bundle, so the
+  script stages none and the Linux package has no `resources/lib`. Its remaining
+  dynamic links are system libs: `libdbus-1.so.3` (SimpleBLE/BlueZ),
+  `libcrypto.so.3` (WebSocket handshake) and the C/C++ runtime.
+- **Fallback & CI:** when SimpleBLE is absent at configure time, the stage script
+  prints a clear warning and packages a mock-only backend (its `--help` reports
+  `BLE support: mock-only`); `CAFERIDE_REQUIRE_SIMPLEBLE=1` makes that a hard
+  failure and `CAFERIDE_DISABLE_SIMPLEBLE=1` reproduces the mock-only path locally.
+  CI intentionally has no SimpleBLE, runs `package:dir`, and asserts the unpacked
+  app contains the executable mock-only backend plus third-party notices.
+- **Notices:** `clients/desktop/resources/THIRD_PARTY_NOTICES.txt` carries the
+  SimpleBLE 1.4.0 BUSL-1.1 license text and its vendored `{fmt}`, `kvn` and Nanopb
+  notices, plus the OpenSSL 3 Apache-2.0 notice for macOS-bundled `libcrypto`;
+  Electron/Chromium notices remain generated by electron-builder.
+  `server/src/cli.cpp` prints the compiled BLE support in `--help` for packaging
+  verification. Details and verification live in [`PACKAGING.md`](PACKAGING.md).
+
+### 3.9 Runtime app configuration & local-only feature flags (2026-12-27)
+
+- **Single config seam:** `clients/desktop/electron/app-config.ts` (Electron-free;
+  only Node `fs`/`path` for loading the JSON resource) resolves `features`
+  (`accounts`, `friends`, `strava`), `supabaseUrl`, `supabaseAnonKey`,
+  `googleEnabled`, `stravaClientId` and optional loopback redirect URLs. Packaged
+  builds read `<process.resourcesPath>/app-config.json`, shipped from
+  `clients/desktop/resources/app-config.json` via electron-builder `extraResources`
+  with local-only defaults (all features false, Supabase/Strava null/false). Dev is
+  env-driven as before; `CAFERIDE_APP_CONFIG_FILE` opts into a config file in dev/E2E.
+- **Precedence & compatibility:** built-in local-only defaults → bundled config file
+  (packaged/explicit override) → env overrides. Existing
+  `CAFERIDE_SUPABASE_URL`, `CAFERIDE_SUPABASE_ANON_KEY`,
+  `CAFERIDE_SUPABASE_GOOGLE_ENABLED`, `CAFERIDE_SUPABASE_REDIRECT_URL`,
+  `CAFERIDE_STRAVA_CLIENT_ID` and `CAFERIDE_STRAVA_REDIRECT_URL` keep working in dev
+  and can override packaged configs (`WITH_SUPABASE=1` unchanged). Env Supabase
+  credentials implicitly enable accounts + friends; a Strava client id enables Strava.
+  Explicit `CAFERIDE_FEATURE_ACCOUNTS|FRIENDS|STRAVA` flags apply last; friends and
+  Strava depend on accounts and are forced off when accounts is disabled. Future
+  hosted cloud enablement is a config/build change, not a service refactor.
+- **Validation & secrets:** URL/anon-key/redirect/client-id rules reuse
+  `auth-config.ts` and `strava-config.ts` (`classifyAnonKey`, `normalizeAuthUrl`,
+  `parseRedirectOverride`, `normalizeStravaClientId`). `service_role` JWTs,
+  `sb_secret_…` keys, secret-shaped config fields and unrelated secret env vars are
+  rejected/ignored and never copied into the resolved config or effective env; startup
+  diagnostics carry reason codes only (no URLs, keys or raw file contents).
+  Missing/malformed config files fall back safely to local-only resolution.
+- **Service gating & UI honesty:** main passes the resolved `effectiveEnv` to
+  `registerAuthIpc`/`registerStravaIpc`; disabled features omit their credentials so
+  auth, sync/profile/gear cloud sync, social and Strava services remain safely
+  unavailable over IPC. `SocialService`/`social-runtime.ts` support a
+  `featureEnabled`/`friendsEnabled` gate (`features.friends`), returning a typed
+  `disabled` result and driving honest “turned off in this build” copy in the
+  Friends/Leaderboard/Privacy views; Account/Friends/Strava keep their existing
+  local-only unavailable panels when their features are off. Local SQLite, preferences
+  and `~/.caferide` paths are unchanged. Tests live in
+  `clients/renderer/tests/app/app-config.test.ts` plus disabled-state cases in
+  `social-service.test.ts`/`friends-view.test.ts`; details are in
+  [`PACKAGING.md`](PACKAGING.md) and `docs/SUPABASE_SELF_HOSTING.md`.
+
+### 3.10 Packaged smoke test & Linux beta acceptance (2026-12-27)
+
+- **Smoke test script:** `scripts/package_smoke.mjs` (root `npm run package:smoke`,
+  `--skip-build`, `--app <executable>`) launches the packaged Linux app with fully
+  isolated temp data: temp `HOME`, `XDG_*`, `TMPDIR`, `--user-data-dir`,
+  `CAFERIDE_DB_FILE`, `CAFERIDE_WORKOUTS_FILE`, `CAFERIDE_BACKEND_LOG_FILE` and
+  `CAFERIDE_BACKEND_ARGS=--mock`, stripping inherited `CAFERIDE_*`/Supabase overrides so
+  the bundled local-only config runs. On headless Linux it starts a private `Xvfb`
+  automatically when no `DISPLAY`/`WAYLAND_DISPLAY` exists. It passes
+  `--no-sandbox --disable-gpu --disable-dev-shm-usage` for ad-hoc/headless runs and
+  never touches the real `~/.caferide` or user Electron profile.
+- **CDP checks (29):** attaches to the dashboard and HUD targets with renderer console
+  error collection, reloads once to capture startup console output (guarded by a
+  document marker), and evaluates the preload bridges/DOM. It verifies packaged
+  `resources/renderer/dist/{index,hud}.html` `file:` loads, the bundled backend on a
+  dynamic loopback port with `--mock` reaching `Ready · 5 sensors`, backend log and
+  isolated process identity, absence of backend error banner, dashboard/HUD
+  reduced-motion CSS, local SQLite history record/list/stats + History UI + persistence
+  across a relaunch, pop-out HUD snapshot replay + live IPC
+  preferences/incline/ride-state updates + backend bridge + clean hide, clean
+  window-close quit with zero orphan isolated processes, and two clean managed backend
+  lifecycles. The HUD's rAF-driven canvas loop may be throttled after a CDP reload in
+  the non-focused test window, so live IPC updates are asserted via callback-driven DOM
+  fields (size, progress line, elapsed, gradient map title) while the initial snapshot
+  check also covers incline display.
+- **Cleanup & CI:** `finally` plus SIGINT/SIGTERM handling closes CDP sockets, kills
+  leftover isolated processes/process groups, stops private Xvfb and removes the temp
+  tree even on failure. The Ubuntu CI job (`Build & test (Ubuntu)`, required check names
+  unchanged) installs `xvfb` + Electron runtime libraries and runs
+  `npm run package:smoke -- --skip-build` after the unpacked packaging smoke against
+  CI's mock-only backend package.
+- **Linux beta acceptance scope:** unpacked, extracted `.deb` and extracted AppImage
+  layouts/runtime smoke passed 29/29 checks locally with the packaged SimpleBLE-enabled
+  backend answering mock data and local-only config. Direct AppImage launch (missing
+  `libfuse.so.2` on this host), launching without `--no-sandbox` (unpacked/extracted
+  `chrome-sandbox` not setuid root), clean-machine installs without system libraries,
+  real BLE hardware, Windows runtime, signing/notarization and auto-update remain
+  unverified. Exact commands/results live in [`PACKAGING.md`](PACKAGING.md).
+
+### 3.11 macOS bundle/dmg configuration, Bluetooth permissions & staging seam (2026-12-27)
+
+- **Bundle/dmg config:** `clients/desktop/package.json` builds a `dmg` target
+  (`target: ["dmg"]`, category `public.app-category.healthcare-fitness`) with a
+  committed multi-size `clients/desktop/resources/icon.icns` generated from the
+  512×512 `icon.png`. The local-only beta is ad-hoc signed (`mac.identity: "-"`,
+  `hardenedRuntime: false`, `notarize: false`); Developer ID signing/notarization are
+  deferred. Root/desktop `package:mac`, `package:mac:arm64` and `package:mac:x64`
+  scripts pass `--arm64`/`--x64` to electron-builder and build the backend for the
+  current host architecture (matching-arch Mac required).
+- **Bluetooth permissions:** electron-builder `mac.extendInfo` adds
+  `NSBluetoothAlwaysUsageDescription` and `NSBluetoothPeripheralUsageDescription` to
+  the Electron app `Info.plist`; the backend keeps its own embedded
+  `server/Info.plist` (`CFBundleIdentifier com.caferide.backend`, same two keys),
+  now linked via `-sectcreate __TEXT __info_plist` on every Apple build including
+  mock-only packages (`server/CMakeLists.txt`). No sandbox/Bluetooth entitlement is
+  used for the unsandboxed beta.
+- **Relocatable backend/lib seam:** `scripts/build_packaged_backend.mjs` stages
+  `staging/backend/darwin/caferide-backend` and uses `scripts/packaged_backend_deps.mjs`
+  (`otool -L`/`-l`/`-D` parsing + `@loader_path`/`@executable_path`/`@rpath`
+  resolution, unit-tested in `clients/renderer/tests/app/packaged-backend-deps.test.ts`)
+  to copy all non-Apple dynamic dependencies (SimpleBLE-family dylibs, Homebrew
+  OpenSSL `libcrypto`) into `staging/lib` and rewrite them to
+  `@loader_path/../../lib/<lib>` (backend) / `@loader_path/<lib>` (sibling dylibs),
+  IDs `@rpath/<lib>`, ensuring the `@loader_path/../../lib` LC_RPATH and verifying no
+  absolute non-system dependency remains. Electron's backend manager resolves
+  `<resources>/backend/darwin/caferide-backend`, prepends `<resources>/lib` to
+  `DYLD_LIBRARY_PATH` when present and maps dyld load failures to `library_missing`.
+  `scripts/bootstrap_simpleble.sh` documents macOS Xcode Command Line Tools/framework
+  prerequisites (no D-Bus/pkg-config needed) alongside the pinned SimpleBLE 1.4.0
+  build; `THIRD_PARTY_NOTICES.txt` gains the OpenSSL 3 Apache-2.0 notice for bundled
+  macOS `libcrypto`.
+- **CI & docs:** the required `TypeScript & desktop (macOS)` job (name unchanged)
+  runs `npm run package:dir` with `CAFERIDE_DISABLE_SIMPLEBLE=1`, Homebrew OpenSSL and
+  ad-hoc signing allowed on PRs (`CSC_FOR_PULL_REQUEST=true`, no secrets), asserting
+  the `.app` executable, `app.asar` entries, renderer/assets, local-only app-config,
+  notices, `icon.icns`, app and backend Bluetooth plist keys, mock-only `--help`,
+  relative `/opt/homebrew`/`/usr/local`-free `otool -L`, LC_RPATH and asar contents.
+  Linux tests cover the macOS config/plist/icon and dependency parsing/resolution
+  (`macos-packaging-config.test.ts`, `packaged-backend-deps.test.ts`). Actual macOS
+  `.app`/`.dmg` launch, Gatekeeper flow, clean-Mac runtime, real BLE/TCC prompts and
+  DMG creation remain unverified on this Linux host; details in
+  [`PACKAGING.md`](PACKAGING.md) and the plan document.
+
+### 3.12 Windows NSIS configuration & Windows backend/DLL staging seam (2026-12-27)
+
+- **NSIS config:** `clients/desktop/package.json` configures the `nsis` target for the
+  local-only beta: `CafeRide-Setup-${version}.exe`, executable `CafeRide.exe`, app
+  metadata/copyright, `requestedExecutionLevel: "asInvoker"`, and a real multi-size
+  `resources/icon.ico` (16–128 DIB frames + 256 PNG frame) generated from the 512×512
+  `icon.png`. The installer is assisted per-user by default (`oneClick: false`,
+  `perMachine: false`, `selectPerMachineByDefault: false`, `allowElevation: true`,
+  `allowToChangeInstallationDirectory: true`), creates desktop/Start Menu shortcuts,
+  registers an uninstaller and keeps app data on uninstall. Signing is explicitly
+  deferred (`signExecutable: false`, `forceCodeSigning: false`) while
+  `signAndEditExecutable: true` keeps icon/version metadata; SmartScreen friction is
+  documented. Linux (`AppImage`/`deb`) and macOS (`dmg`) config stays intact.
+- **Host guard:** `scripts/check_packaging_host.mjs` wraps root/desktop `package:win`
+  so non-Windows hosts fail clearly instead of cross-packaging a foreign backend.
+- **Windows staging seam:** `scripts/build_packaged_backend.mjs` names/stages
+  `staging/backend/win32/caferide-backend.exe` and (on Windows) parses PE import and
+  delay-import tables directly (`parsePeImportDllNames`), skips system/API-set DLLs,
+  resolves non-system DLLs from the binary dir, `SIMPLEBLE_PREFIX`/`OPENSSL_ROOT_DIR`
+  `bin`/`lib`, `VCToolsRedistDir`, `PATH` and `CAFERIDE_PACKAGED_DLL_DIRS`, copies
+  them flat into `staging/lib` → `resources/lib` and verifies the staged imports;
+  MSVC runtime imports that cannot be found produce an explicit warning. Electron's
+  backend manager already prepends `<resources>/lib` to `PATH` and maps DLL load
+  failures to `library_missing`. Pure PE parsing/classification/resolution/search-dir
+  helpers live in `scripts/packaged_backend_deps.mjs` and are tested in
+  `packaged-backend-deps.test.ts`; Windows config/host-guard/icon checks live in
+  `windows-packaging-config.test.ts` (run by existing Ubuntu/macOS CI jobs, names
+  unchanged).
+- **Known blocker & unverified items:** the C++ backend is still POSIX-only
+  (`server/src/ws_server.cpp` sockets/`unistd.h`/`poll`, `prefs.cpp` `sys/stat`), so
+  the build script fails early on `win32` with a clear “POSIX sockets” message and no
+  Windows `.exe`/installer has been built. Because the server currently binds
+  `0.0.0.0`, Windows Firewall may prompt on first launch; denying is harmless for
+  loopback `127.0.0.1` connections, and the follow-up port should bind loopback only.
+  Actual Windows build/NSIS install/upgrade/uninstall, DLL discovery on a clean
+  Windows machine, firewall prompt, real BLE/WinRT hardware, a Windows CI packaging
+  job and code signing/SmartScreen remain unverified/deferred; details in
+  [`PACKAGING.md`](PACKAGING.md) and the plan.
+
 ---
 
 ## 4. Binary wire protocol (v2)
@@ -372,14 +652,19 @@ Trade-offs accepted:
 
 - **New external dependency.** Detected with `find_package(simpleble CONFIG QUIET)`; the
   backend still builds everywhere via a `--mock` fallback when it is missing.
-- **License:** SimpleBLE is **BUSL-1.1** (source-available, not OSI open source). Fine for
-  local/personal use; revisit before distributing CafeRide.
+- **License:** SimpleBLE is **BUSL-1.1** (source-available, not OSI open source) with a
+  Non-Commercial Additional Use Grant. Packaged builds ship the SimpleBLE license and
+  vendored third-party notices in `THIRD_PARTY_NOTICES.txt`; commercial distribution
+  needs a SimpleBLE commercial license or compliance with the then-effective terms.
 - **Less control over vendor quirks.** If a trainer needs a proprietary control path, that
   parser can still live in-tree on top of SimpleBLE's generic read/write/notify API.
 
-SimpleBLE 1.4.1 is installed under `/usr/local`; its CMake target already links the
-Apple frameworks (`CoreBluetooth`, `IOBluetooth`, `IOKit`), so **no Objective-C++ files
-are needed** in CafeRide.
+SimpleBLE 1.4.0 is installed under `/usr/local` on the local build machine as a
+**static** `libsimpleble.a` (CMake config and `simpleble.pc` both report 1.4.0); its
+CMake target links `Threads` and D-Bus on Linux and the Apple frameworks
+(`CoreBluetooth`, `IOBluetooth`, `IOKit`) on macOS, so **no Objective-C++ files are
+needed** in CafeRide. `scripts/bootstrap_simpleble.sh` reproduces that install pinned
+to upstream tag `v1.4.0`.
 
 ### Interfaces
 
@@ -585,7 +870,10 @@ and no hardware.
 
   `HAVE_SIMPLEBLE` selects the real source in the factory; otherwise the backend falls
   back to the mock. SimpleBLE's imported target carries the platform frameworks, so the
-  main build stays plain C++ with no Objective-C++ sources.
+  main build stays plain C++ with no Objective-C++ sources. Packaging builds use
+  `scripts/build_packaged_backend.mjs` (Release tree, optional SimpleBLE, relative
+  `RUNPATH`, staged under `clients/desktop/staging`); `--help` prints the compiled BLE
+  support so packages can be verified as SimpleBLE-enabled or mock-only.
 - **macOS Info.plist (verified in the 2a spike):** a bare CLI has no bundle plist, and
   CoreBluetooth then reports *Bluetooth is not enabled* even when it is on. Embed a usage
   description into the binary:

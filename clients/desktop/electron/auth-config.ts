@@ -101,7 +101,7 @@ export function normalizeAuthUrl(raw: string): string | null {
   return parsed.origin;
 }
 
-function parseBooleanFlag(value: string | undefined): boolean {
+export function parseBooleanFlag(value: string | undefined): boolean {
   if (!value) return false;
   return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
 }

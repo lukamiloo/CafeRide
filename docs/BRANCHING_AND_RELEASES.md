@@ -1,9 +1,10 @@
 # Branching, CI, Labels & Release Promotion
 
-CafeRide uses three long-lived branches plus short-lived feature/fix branches.
-`staging` is the active integration branch; `release` holds release candidates;
-`main` is the production baseline. All current and future feature work targets
-`staging` until it is promoted.
+CafeRide uses three long-lived branches plus short-lived feature/fix and version
+release branches. `staging` is the **only active development branch**; `release`
+receives automatic promotions once `staging` builds are stable; `main` is the
+production baseline. Actual user releases are prepared on short-lived
+`release/vX.Y.Z` branches cut from `release`, then promoted to `main` and tagged.
 
 For the click-by-click GitHub setup and rollout checklist, see
 [`GITHUB_BRANCH_SETUP_STEPS.md`](GITHUB_BRANCH_SETUP_STEPS.md).
@@ -12,42 +13,65 @@ For the click-by-click GitHub setup and rollout checklist, see
 
 | Branch | Purpose | Who merges into it |
 | --- | --- | --- |
-| `staging` | Active integration branch; all feature, fix, docs and infra work lands here first. GitHub default branch recommended. | Feature/fix PRs from short-lived branches, back-merges from `main` hotfixes |
-| `release` | Release-candidate stabilization branch. | Promotion PR `staging -> release`; release-blocking fix PRs; hotfix back-merges |
-| `main` | Production baseline; tagged releases live here. | Promotion PR `release -> main`; urgent hotfix PRs branched from `main` |
+| `staging` | Only active development branch; all feature, fix, docs and infra PRs land here. GitHub default branch. | Feature/fix/docs PRs from short-lived branches, back-merges from `main` hotfixes |
+| `release` | Continuously receives automatic promotions from stable `staging` builds; version branches are cut from here. Direct pushes locked. | Automatic promotion PR `staging -> release`; release-blocking fix PRs; hotfix back-merges |
+| `main` | Production baseline; tagged user releases live here. Direct pushes locked. | Promotion PR from a `release/vX.Y.Z` version branch; urgent hotfix PRs branched from `main` |
 
 Short-lived branches use descriptive names such as `feature/hud-pause`,
-`fix/wayland-restore`, `docs/branching` or `hotfix/ble-crash`.
+`fix/wayland-restore`, `docs/branching`, `hotfix/ble-crash`, or
+`release/v0.2.0`. `release/vX.Y.Z` branches are cut from `release` for each actual
+user release.
 
 ## 2. Promotion cycle
 
 ```
 feature/fix branch ──PR──▶ staging
                               │
-                     promotion PR (full CI green)
-                              ▼
-                           release ── sign-off, tag, package ──▶ main
-                                                                    │
-                                              hotfix branch ──PR───┘
-                                                                    │
-                                         back-merge PR main -> staging (and release)
+                 CI green on staging ──▶ automatic promotion PR ──▶ release
+                                                                         │
+                                        cut release/vX.Y.Z ◀────────────┘
+                                              │
+                                 validate / build / package / tag plan
+                                              │
+                                         PR to main ──▶ main ──▶ tag vX.Y.Z
+                                                                            │
+                                                     hotfix branch ──PR─────┘
+                                                                            │
+                                             back-merge PR main -> staging / release
 ```
 
 1. **Daily work:** branch from `staging`, open a PR targeting `staging`. CI runs on
-   every push and PR. Squash/merge once required checks pass. Do not commit directly
-   to `staging`, `release` or `main`.
-2. **Periodic promotion to `release`:** when `staging` is stable and full CI is green,
-   open a PR `staging -> release` using the PR template. The body must list the scope
-   since the last promotion, verification results, limitations, and rollback notes.
-   CI must pass on the promotion PR before merge.
-3. **Release sign-off:** validate the `release` candidate (run the app, check
-   installer/package artifacts if producing them, run the mock protocol smoke test).
-   Record the approved commit. Merge `release -> main` via a promotion PR with the
-   same scope, verification and rollback notes.
-4. **Tag and publish:** tag the approved `main` commit with a semantic version
-   (`vMAJOR.MINOR.PATCH`, e.g. `v0.2.0`) and attach/package artifacts using the
-   release process. Pushing tags is done by the human maintainer, not agents.
-5. **Urgent hotfixes:** branch from `main` (`hotfix/<short-name>`), PR directly to
+   every push and PR. Merge once required checks pass. All development targets
+   `staging`; never develop directly on `release` or `main`.
+2. **Automatic promotion `staging -> release`:** `.github/workflows/promote.yml`
+   watches successful `CI` runs on pushes to `staging`. When both CI jobs pass, it
+   opens (or updates) a `staging -> release` promotion PR with the generated summary,
+   verification, limitations and rollback notes, and enables auto-merge. The PR
+   merges automatically once required PR checks pass. A stable build means the full
+   CI workflow passed on `staging`. Requires `PROMOTION_TOKEN` secret and repository
+   auto-merge enabled; without the token the workflow still opens/updates the PR but
+   leaves merging to a human. Direct pushes to `release`/`main` are blocked unless a
+   maintainer explicitly overrides branch protection.
+3. **Cut a version release branch:** when preparing an actual user release, branch
+   from `release`:
+   ```sh
+   git fetch origin
+   git switch release
+   git pull --ff-only origin release
+   git switch -c release/v0.2.0
+   git push -u origin release/v0.2.0
+   ```
+   Validate the release candidate on this branch (run the app, run full tests, build
+   packages/installers when packaging is ready, record version notes). Keep
+   version-specific fixes on the version branch and port them back to `staging`
+   (and `release`) when needed.
+4. **Promote to `main`:** open a PR from `release/vX.Y.Z` to `main` with scope,
+   verification, limitations and rollback notes. Once required checks pass and the
+   maintainer approves/merges, `main` holds the production baseline.
+5. **Tag and publish:** tag the approved `main` commit with the semantic version
+   (`vMAJOR.MINOR.PATCH`, e.g. `v0.2.0`; prereleases `v0.2.0-beta.1`) and attach
+   artifacts/build notes. Pushing tags is done by the human maintainer, not agents.
+6. **Urgent hotfixes:** branch from `main` (`hotfix/<short-name>`), PR directly to
    `main` with a rollback note, then open back-merge PRs `hotfix -> staging` and
    `hotfix -> release` (or `main -> staging` / `release`) so the fix is not lost in
    the next cycle. If the hotfix changes `protocol/spec.json`, regenerate generated
@@ -93,7 +117,10 @@ rollback notes for PRs targeting `release`/`main`.
   `npm run protocol:check`, CMake configure/build of the mock-only backend (no
   SimpleBLE, `libssl-dev` installed via apt), `ctest`, isolated mock protocol smoke
   test (temp `HOME`, temp `CAFERIDE_WORKOUTS_FILE`, dynamic free port, cleanup trap),
-  renderer `npx tsc --noEmit`, `npm test`, `npm run build`, desktop `npm run build`.
+  renderer `npx tsc --noEmit`, `npm test`, `npm run build`, desktop `npm run build`,
+  and unpacked packaging smoke (`npm run package:dir`) asserting the mock-only
+  `resources/backend/linux/caferide-backend`, renderer pages, `app.asar` and
+  `resources/THIRD_PARTY_NOTICES.txt`.
 - **`TypeScript & desktop (macOS)`**: `npm ci`, `npm run protocol:check`, renderer
   typecheck/tests/build and desktop build. Backend C++ runs on Ubuntu; real
   BLE/SimpleBLE hardware is never required in CI.
@@ -105,6 +132,39 @@ build only type-checks with `tsc`.
 Recommended required status checks for `staging`, `release` and `main`:
 `Build & test (Ubuntu)`, `TypeScript & desktop (macOS)`, `PR message check`
 (`Stage label` is advisory/automatic and should not be required).
+
+### Release build workflow
+
+`.github/workflows/release-build.yml` builds installers separately from CI:
+manual **Actions → Release Builds → Run workflow** or `v*` tag pushes build Linux
+(AppImage + `.deb`) and macOS (host-arch unsigned/ad-hoc `.dmg`) artifacts, upload
+them to the Actions run, and on tags publish them with SHA-256 checksums to a GitHub
+Release. Run it from `staging` (or an approved release commit) after the workflow is
+merged to the default branch. Windows packaging remains blocked on the backend
+Winsock port. See `docs/PACKAGING.md` for the job details and limitations.
+
+### Automatic promotion workflow
+
+`.github/workflows/promote.yml` runs after the `CI` workflow completes successfully
+for a **push to `staging`** (both Ubuntu and macOS jobs green). It:
+
+- Compares `release...staging` and skips when there is nothing to promote.
+- Creates or updates one open PR `staging -> release` with
+  `Promote staging to release (<short-sha>)` and a generated body containing Summary,
+  Verification, Limitations and Promotion/rollback notes; applies
+  `stage:release`/`type:infra` when available.
+- Enables auto-merge (merge commit) when the `PROMOTION_TOKEN` repository secret is
+  configured; required PR checks (CI + PR message check) must then pass before it
+  merges.
+- Without `PROMOTION_TOKEN`, the workflow uses `GITHUB_TOKEN`, opens/updates the PR,
+  skips auto-merge with a warning, and the maintainer merges manually after checks.
+
+To enable full automatic promotion: add a repository secret `PROMOTION_TOKEN` (a
+classic PAT with `repo`, or fine-grained token with Contents read, Pull requests
+read/write, Issues read/write, Metadata read), enable **Allow auto-merge** in
+**Settings -> General**, and ensure required checks are configured on `release`.
+Never commit the token. Promotion `release/vX.Y.Z -> main` remains a manual maintainer
+sign-off step.
 
 ## 5. Labels
 
@@ -179,7 +239,11 @@ UI steps for each branch: **Settings -> Branches -> Add branch protection rule**
   `TypeScript & desktop (macOS)`, `PR message check`; require branches to be up
   to date before merging.
 - Require conversation resolution before merging (optional but recommended).
-- Do not allow bypassing the above settings / include administrators.
+- Lock direct pushes: enable branch protection for all three branches. For strict
+  no-bypass lock set **Do not allow bypassing the above settings / include
+  administrators** (`enforce_admins: true`). To allow an explicit maintainer override
+  for `release`/`main`, leave administrators able to bypass
+  (`enforce_admins: false`) and use that only when overriding the lock deliberately.
 - Disallow force pushes and deletions.
 
 Optional `gh` command (after the three branches exist on `origin`; adjust
@@ -198,7 +262,7 @@ for branch in staging release main; do
       { "context": "PR message check" }
     ]
   },
-  "enforce_admins": true,
+  "enforce_admins": false,
   "required_pull_request_reviews": {
     "required_approving_review_count": 0,
     "dismiss_stale_reviews": true
@@ -216,11 +280,17 @@ Equivalent REST calls with curl need a token with admin repo scope (branch
 protection cannot be set with the default `GITHUB_TOKEN`). UI setup above is
 equivalent and does not require `gh`.
 
-### Actions and labels
+### Actions, auto-merge, labels and promotion token
 
 - **Settings -> Actions -> General -> Workflow permissions:** read-only default
   (the workflows declare the minimal write permissions they need themselves).
   Ensure Actions are enabled for the repository.
+- **Settings -> General -> Allow auto-merge:** enable so the automatic promotion PR
+  can merge once required checks pass.
+- **Settings -> Secrets and variables -> Actions:** add `PROMOTION_TOKEN` with a
+  classic PAT (`repo`) or fine-grained token (Contents read, Pull requests
+  read/write, Issues read/write, Metadata read). Without it the promotion workflow
+  only opens/updates the PR and a human merges it.
 - Create/sync labels: run `scripts/github-labels.sh` as shown in section 5, or
   create them manually from the table.
 - **Settings -> Branches**: add protection only after branches are pushed; required

@@ -1,19 +1,120 @@
 {
   "name": "caferide-desktop",
+  "productName": "CafeRide",
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
+  "description": "CafeRide desktop app",
+  "author": {
+    "name": "Luka Milosevic",
+    "email": "lukamiloo@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/lukamiloo/CafeRide",
+  "desktopName": "caferide.desktop",
   "main": "dist-electron/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.electron.json",
-    "start": "electron ."
+    "start": "electron .",
+    "package:backend": "node ../../scripts/build_packaged_backend.mjs",
+    "package:dir": "npm run package:backend && electron-builder --dir",
+    "package:linux": "npm run package:backend && electron-builder --linux",
+    "package:mac": "npm run package:backend && electron-builder --mac",
+    "package:mac:arm64": "npm run package:backend && electron-builder --mac --arm64",
+    "package:mac:x64": "npm run package:backend && electron-builder --mac --x64",
+    "package:win": "node ../../scripts/check_packaging_host.mjs win32 && npm run package:backend && electron-builder --win"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
-    "electron": "^45.0.0",
+    "electron": "45.7.0",
+    "electron-builder": "^26.18.1",
     "typescript": "^5.4.0"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0"
+  },
+  "build": {
+    "appId": "app.caferide.desktop",
+    "productName": "CafeRide",
+    "copyright": "Copyright (C) 2026 Luka Milosevic. All rights reserved.",
+    "directories": {
+      "buildResources": "resources",
+      "output": "../../bin/release"
+    },
+    "files": [
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../renderer/dist",
+        "to": "renderer/dist"
+      },
+      {
+        "from": "staging/backend",
+        "to": "backend"
+      },
+      {
+        "from": "staging/lib",
+        "to": "lib"
+      },
+      {
+        "from": "resources/THIRD_PARTY_NOTICES.txt",
+        "to": "THIRD_PARTY_NOTICES.txt"
+      },
+      {
+        "from": "resources/app-config.json",
+        "to": "app-config.json"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "executableName": "caferide",
+      "icon": "icon.png",
+      "syncDesktopName": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.healthcare-fitness",
+      "icon": "icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "CafeRide needs Bluetooth to connect to your cycling trainer and heart-rate strap.",
+        "NSBluetoothPeripheralUsageDescription": "CafeRide needs Bluetooth to connect to your cycling trainer and heart-rate strap."
+      }
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "icon.ico",
+      "executableName": "CafeRide",
+      "requestedExecutionLevel": "asInvoker",
+      "signAndEditExecutable": true,
+      "signExecutable": false,
+      "forceCodeSigning": false
+    },
+    "nsis": {
+      "artifactName": "CafeRide-Setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "selectPerMachineByDefault": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CafeRide",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

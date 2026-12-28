@@ -126,7 +126,12 @@ function createFakeCloud(): { client: SocialCloudClient; state: FakeState } {
   return { client, state };
 }
 
-function setup(options: { configured?: boolean; signedIn?: boolean; userId?: string | null } = {}) {
+function setup(options: {
+  configured?: boolean;
+  signedIn?: boolean;
+  userId?: string | null;
+  featureEnabled?: boolean;
+} = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "caferide-social-service-"));
   tempDirs.push(dir);
   const store = openLocalActivityStore(path.join(dir, "social.db"));
@@ -139,6 +144,7 @@ function setup(options: { configured?: boolean; signedIn?: boolean; userId?: str
   const service = new SocialService({
     store,
     getClient: () => client,
+    featureEnabled: options.featureEnabled,
     now: () => now,
     log: (message) => logs.push(message),
     onChange: (event) => events.push(event),
@@ -219,6 +225,50 @@ function lbRow(overrides: Record<string, unknown> = {}): Record<string, unknown>
 }
 
 describe("social service: states and stale-while-revalidate lists", () => {
+  it("disables all social reads/actions cleanly when the friends feature flag is off", async () => {
+    const h = setup({ featureEnabled: false });
+    expect(h.service.getState()).toEqual({
+      ok: true,
+      state: expect.objectContaining({
+        configured: false,
+        signedIn: false,
+        friends: [],
+        incomingRequests: [],
+        outgoingRequests: [],
+        blocked: [],
+      }),
+    });
+    await expect(h.service.refresh()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "disabled" },
+    });
+    await expect(h.service.sendRequest({ handle: "bob" })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "disabled" },
+    });
+    expect(
+      h.service.getLeaderboard({ metric: "distance_m", period: "weekly" }),
+    ).toMatchObject({ ok: false, error: { code: "disabled" } });
+    await expect(
+      h.service.refreshLeaderboard({ metric: "distance_m", period: "weekly" }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "disabled" } });
+    await expect(h.service.removeFriend({ friendshipId: FRIEND_ID })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "disabled" },
+    });
+    await expect(h.service.blockUser({ userId: FRIEND_USER })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "disabled" },
+    });
+    // Even a signed-in auth push cannot activate social calls when disabled.
+    h.service.applyAuthState({ configured: true, status: "signed_in", userId: USER_A });
+    expect(h.service.getState()).toEqual({
+      ok: true,
+      state: expect.objectContaining({ configured: false, signedIn: false }),
+    });
+    expect(h.state.calls).toEqual([]);
+  });
+
   it("reports unconfigured/signed-out snapshots and refuses cloud actions", async () => {
     const h = setup({ configured: false });
     expect(h.service.getState()).toEqual({
