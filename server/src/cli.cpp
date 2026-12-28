@@ -18,6 +18,11 @@ void print_usage(const char* argv0) {
         "  --hr <text>       heart-rate strap identifier/address substring\n"
         "  --cadence <text>  cadence sensor identifier/address substring\n"
         "  --scan <seconds>  BLE scan duration (default 5)\n"
+#ifdef HAVE_SIMPLEBLE
+        "  BLE support:      SimpleBLE (real BLE enabled)\n"
+#else
+        "  BLE support:      mock-only (SimpleBLE not found at build time)\n"
+#endif
         "  -h, --help        this message\n",
         argv0);
 }

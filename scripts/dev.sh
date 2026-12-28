@@ -34,9 +34,10 @@
 #
 # Ctrl+C, or closing the desktop app's main window, stops everything.
 #
-# Note: the renderer hardcodes the backend port (9002) in
-# clients/renderer/src/app/telemetry.ts. If you change BACKEND_PORT, update
-# WS_URL there too.
+# Note: the desktop app receives the backend address through
+# CAFERIDE_BACKEND_WS_URL (passed to Electron below) and does not spawn a
+# second backend. A plain browser dashboard still defaults to :9002, so keep
+# BACKEND_PORT=9002 if you open the Vite URL directly.
 
 set -euo pipefail
 
@@ -90,8 +91,7 @@ node "$ROOT/scripts/gen_protocol.mjs" --check
 # ---- 0. Preflight ---------------------------------------------------------
 
 if [[ "$BACKEND_PORT" != "9002" ]]; then
-    echo "warning: backend on :$BACKEND_PORT, but the renderer connects to :9002" >&2
-    echo "         (update WS_URL in clients/renderer/src/app/telemetry.ts to match)" >&2
+    echo "note: desktop app will use ws://localhost:$BACKEND_PORT; plain browser dev defaults to :9002" >&2
 fi
 
 if lsof -nP -iTCP:"$BACKEND_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -208,6 +208,7 @@ if [[ "$RUN_DESKTOP" == "1" ]]; then
         (
             cd "$ROOT/clients/desktop"
             exec env CAFERIDE_DASHBOARD_URL="http://localhost:$FRONTEND_PORT" \
+                CAFERIDE_BACKEND_WS_URL="ws://localhost:$BACKEND_PORT" \
                 npx electron .
         ) >"$DESKTOP_LOG" 2>&1 &
         DESKTOP_PID=$!

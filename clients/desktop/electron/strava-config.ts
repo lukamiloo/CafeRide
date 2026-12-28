@@ -32,6 +32,14 @@ export const DEFAULT_STRAVA_REDIRECT: LoopbackRedirectConfig = {
 
 const CLIENT_ID_RE = /^[0-9]{1,20}$/;
 
+// Validate/normalize the public Strava API app id (1-20 digits). Shared with
+// app-config.ts so bundled config and env overrides follow the same rules.
+export function normalizeStravaClientId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  return CLIENT_ID_RE.test(value) ? value : null;
+}
+
 export function resolveStravaConfig(
   env: Record<string, string | undefined>,
   accountsConfigured: boolean,
@@ -49,10 +57,11 @@ export function resolveStravaConfig(
   if (!accountsConfigured) return base;
   const raw = (env.CAFERIDE_STRAVA_CLIENT_ID ?? "").trim();
   if (raw.length === 0) return { ...base, reason: "missing_client_id" };
-  if (!CLIENT_ID_RE.test(raw)) return { ...base, reason: "invalid_client_id" };
+  const clientId = normalizeStravaClientId(raw);
+  if (!clientId) return { ...base, reason: "invalid_client_id" };
   return {
     configured: true,
-    clientId: raw,
+    clientId,
     redirect,
     reason: "ok",
   };

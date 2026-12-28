@@ -1,0 +1,36 @@
+/* Backend lifecycle banner (startup/restarting/error from the Electron main
+   process). Fixed below the custom titlebar so it never covers window controls
+   or modal content; plain browser dev never mounts it. */
+.backend-status {
+  position: fixed;
+  top: calc(var(--window-titlebar-height) + 0.55rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1100;
+  max-width: min(44rem, calc(100vw - 2rem));
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: rgba(9, 12, 20, 0.94);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  line-height: 1.45;
+  text-align: center;
+  box-shadow: var(--shadow-pixel-sm);
+  pointer-events: none;
+}
+.backend-status[data-tone="info"] {
+  border-color: rgba(79, 209, 197, 0.45);
+  color: var(--cream);
+}
+.backend-status[data-tone="error"] {
+  border-color: rgba(251, 113, 133, 0.65);
+  background: rgba(35, 12, 20, 0.96);
+  color: var(--danger-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  .backend-status {
+    transition: none;
+  }
+}

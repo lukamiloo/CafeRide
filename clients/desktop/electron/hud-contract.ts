@@ -5,6 +5,7 @@
 
 import type { CaferideActivitiesBridge } from "./activity-contract";
 import type { CaferideAuthBridge } from "./auth-contract";
+import type { CaferideBackendBridge } from "./backend-contract";
 import type { CaferideGearBridge } from "./gear-contract";
 import type { CaferideProfileBridge } from "./profile-contract";
 import type { CaferideSocialBridge } from "./social-contract";
@@ -85,6 +86,8 @@ export interface CaferideBridge {
   setHudRideState(stateJson: HudRideStateJson | null): void;
   toggleFullscreen(): void;
   exitFullscreen(): void;
+  // Runtime backend connection address + managed-process status from main.
+  backend: CaferideBackendBridge;
   // Local ride-history operations (promise-based; plain browser dev has no bridge).
   activities: CaferideActivitiesBridge;
   // Cloud account operations (main keeps all tokens; renderer only sees state).
@@ -102,6 +105,8 @@ export interface CaferideBridge {
 }
 
 export interface CaferideHudBridge {
+  // Runtime backend connection address + managed-process status from main.
+  backend: CaferideBackendBridge;
   setHeight(height: number): void;
   onPreferences(callback: (preferencesJson: HudPreferencesJson) => void): () => void;
   onIncline(callback: (pct: number | null, trailId: string | null) => void): () => void;

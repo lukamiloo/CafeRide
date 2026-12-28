@@ -100,6 +100,14 @@ export abstract class Window {
     if (!this.win.isDestroyed()) this.win.show();
   }
 
+  // Restore, show and focus the window (used by the second-instance handler).
+  focus(): void {
+    if (this.win.isDestroyed()) return;
+    if (this.win.isMinimized()) this.win.restore();
+    if (!this.win.isVisible()) this.win.show();
+    this.win.focus();
+  }
+
   // Show without activating/focusing the window.
   showInactive(): void {
     if (!this.win.isDestroyed()) this.win.showInactive();

@@ -117,7 +117,10 @@ rollback notes for PRs targeting `release`/`main`.
   `npm run protocol:check`, CMake configure/build of the mock-only backend (no
   SimpleBLE, `libssl-dev` installed via apt), `ctest`, isolated mock protocol smoke
   test (temp `HOME`, temp `CAFERIDE_WORKOUTS_FILE`, dynamic free port, cleanup trap),
-  renderer `npx tsc --noEmit`, `npm test`, `npm run build`, desktop `npm run build`.
+  renderer `npx tsc --noEmit`, `npm test`, `npm run build`, desktop `npm run build`,
+  and unpacked packaging smoke (`npm run package:dir`) asserting the mock-only
+  `resources/backend/linux/caferide-backend`, renderer pages, `app.asar` and
+  `resources/THIRD_PARTY_NOTICES.txt`.
 - **`TypeScript & desktop (macOS)`**: `npm ci`, `npm run protocol:check`, renderer
   typecheck/tests/build and desktop build. Backend C++ runs on Ubuntu; real
   BLE/SimpleBLE hardware is never required in CI.
@@ -129,6 +132,16 @@ build only type-checks with `tsc`.
 Recommended required status checks for `staging`, `release` and `main`:
 `Build & test (Ubuntu)`, `TypeScript & desktop (macOS)`, `PR message check`
 (`Stage label` is advisory/automatic and should not be required).
+
+### Release build workflow
+
+`.github/workflows/release-build.yml` builds installers separately from CI:
+manual **Actions → Release Builds → Run workflow** or `v*` tag pushes build Linux
+(AppImage + `.deb`) and macOS (host-arch unsigned/ad-hoc `.dmg`) artifacts, upload
+them to the Actions run, and on tags publish them with SHA-256 checksums to a GitHub
+Release. Run it from `staging` (or an approved release commit) after the workflow is
+merged to the default branch. Windows packaging remains blocked on the backend
+Winsock port. See `docs/PACKAGING.md` for the job details and limitations.
 
 ### Automatic promotion workflow
 

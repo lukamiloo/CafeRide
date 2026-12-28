@@ -30,6 +30,8 @@ import {
 export interface RegisterSocialIpcOptions {
   authService: AuthService;
   dbPath?: string;
+  // App-config `features.friends` gate (defaults true for existing callers).
+  friendsEnabled?: boolean;
   onChange?: (event: SocialChangeEvent) => void;
   log?: (message: string) => void;
 }
@@ -59,7 +61,9 @@ export function registerSocialIpc(options: RegisterSocialIpcOptions): SocialRunt
   const log =
     options.log ??
     ((message: string) => console.warn(`[caferide] social: ${message}`));
-  const configured = options.authService.config.configured;
+  const friendsEnabled = options.friendsEnabled !== false;
+  if (!friendsEnabled) log("friends are disabled in the app config; staying local-only");
+  const configured = friendsEnabled && options.authService.config.configured;
 
   let store: LocalActivityStore | null = null;
   try {
@@ -77,6 +81,7 @@ export function registerSocialIpc(options: RegisterSocialIpcOptions): SocialRunt
   const service = new SocialService({
     store,
     getClient,
+    featureEnabled: friendsEnabled,
     log,
     onChange: (event) => options.onChange?.(event),
   });

@@ -67,6 +67,9 @@ export interface SocialAuthState {
 export interface SocialServiceOptions {
   store: LocalActivityStore | null;
   getClient: () => SocialCloudClient | null;
+  // App-config feature gate (`features.friends`). When false the service stays
+  // safely unavailable/disabled without changing accounts or local data.
+  featureEnabled?: boolean;
   now?: () => number;
   log?: (message: string) => void;
   onChange?: (event: SocialChangeEvent) => void;
@@ -373,6 +376,7 @@ export function mapSocialCloudError(error: unknown, context: ActionContext | "re
 export class SocialService {
   private readonly store: LocalActivityStore | null;
   private readonly getClient: () => SocialCloudClient | null;
+  private readonly featureEnabled: boolean;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private readonly onChange?: (event: SocialChangeEvent) => void;
@@ -385,6 +389,7 @@ export class SocialService {
   constructor(options: SocialServiceOptions) {
     this.store = options.store;
     this.getClient = options.getClient;
+    this.featureEnabled = options.featureEnabled !== false;
     this.now = options.now ?? (() => Date.now());
     this.log = options.log ?? ((message) => console.warn(`[caferide] social: ${message}`));
     this.onChange = options.onChange;
@@ -402,6 +407,13 @@ export class SocialService {
     return { ok: false, error: socialError(code, message) };
   }
 
+  private notConfigured(): { ok: false; error: SocialError } {
+    if (!this.featureEnabled) {
+      return this.fail("disabled", "Friends and leaderboards are turned off in this build.");
+    }
+    return this.fail("unavailable", "Cloud accounts aren't configured in this build.");
+  }
+
   private broadcast(state: SocialSnapshot, leaderboardInvalidated: boolean): void {
     try {
       this.onChange?.({ state, leaderboardInvalidated });
@@ -413,7 +425,8 @@ export class SocialService {
   // Called synchronously from main's auth state callback (and once at startup).
   applyAuthState(state: SocialAuthState): void {
     if (this.disposed) return;
-    const configured = state.configured === true && state.status !== "unavailable";
+    const configured =
+      this.featureEnabled && state.configured === true && state.status !== "unavailable";
     const userId =
       state.status === "signed_in" ? normalizeUuid(state.userId ?? "") : null;
     const signedIn = configured && userId !== null;
@@ -450,7 +463,7 @@ export class SocialService {
 
   async refresh(): Promise<SocialStateResult> {
     if (!this.configured) {
-      return this.fail("unavailable", "Cloud accounts aren't configured in this build.");
+      return this.notConfigured();
     }
     if (!this.signedIn || !this.userId) {
       return this.fail("not_signed_in", SIGN_IN_MESSAGE);
@@ -533,7 +546,7 @@ export class SocialService {
     const normalized = normalizeLeaderboardInput(payload);
     if (!normalized.ok) return this.fail("invalid_input", normalized.error);
     if (!this.configured) {
-      return this.fail("unavailable", "Cloud accounts aren't configured in this build.");
+      return this.notConfigured();
     }
     if (!this.signedIn || !this.userId) {
       return this.fail("not_signed_in", SIGN_IN_MESSAGE);
@@ -560,7 +573,7 @@ export class SocialService {
     const normalized = normalizeLeaderboardInput(payload);
     if (!normalized.ok) return this.fail("invalid_input", normalized.error);
     if (!this.configured) {
-      return this.fail("unavailable", "Cloud accounts aren't configured in this build.");
+      return this.notConfigured();
     }
     if (!this.signedIn || !this.userId) {
       return this.fail("not_signed_in", SIGN_IN_MESSAGE);
@@ -642,7 +655,7 @@ export class SocialService {
     call: (client: SocialCloudClient) => Promise<SocialRpcResponse>,
   ): Promise<SocialActionResult> {
     if (!this.configured) {
-      return this.fail("unavailable", "Cloud accounts aren't configured in this build.");
+      return this.notConfigured();
     }
     if (!this.signedIn || !this.userId) {
       return this.fail("not_signed_in", SIGN_IN_MESSAGE);

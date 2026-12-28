@@ -16,7 +16,8 @@ concurrency:
 
 env:
   NODE_VERSION: "22"
-  # The desktop build only type-checks with tsc; skip the large Electron binary.
+  # Build/type-check steps skip npm's Electron binary postinstall; the Linux
+  # packaging smoke step still lets electron-builder fetch the pinned Electron.
   ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
 jobs:
@@ -35,7 +36,17 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev
+          # xvfb + Electron runtime libraries for the packaged runtime smoke.
+          # Ubuntu 24.04+ renamed several libraries with the t64 suffix; fall
+          # back to the pre-t64 names for older runners.
+          sudo apt-get install -y --no-install-recommends libssl-dev xvfb \
+            libnss3 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libxshmfence1 libx11-xcb1 libxss1 libxtst6 \
+            libgtk-3-0t64 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
+            || sudo apt-get install -y --no-install-recommends libssl-dev xvfb \
+            libnss3 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libxshmfence1 libx11-xcb1 libxss1 libxtst6 \
+            libgtk-3-0 libasound2 libatk1.0-0 libatk-bridge2.0-0 libcups2
 
       - name: Install JS dependencies
         run: npm ci
@@ -108,6 +119,26 @@ jobs:
         working-directory: clients/desktop
         run: npm run build
 
+      - name: Desktop packaging smoke (unpacked)
+        run: |
+          set -euo pipefail
+          npm run package:dir
+          test -x bin/release/linux-unpacked/caferide
+          test -f bin/release/linux-unpacked/resources/app.asar
+          test -f bin/release/linux-unpacked/resources/renderer/dist/index.html
+          test -f bin/release/linux-unpacked/resources/renderer/dist/hud.html
+          test -x bin/release/linux-unpacked/resources/backend/linux/caferide-backend
+          test -f bin/release/linux-unpacked/resources/THIRD_PARTY_NOTICES.txt
+          test -f bin/release/linux-unpacked/resources/app-config.json
+          node -e "const fs=require('fs');const raw=fs.readFileSync('bin/release/linux-unpacked/resources/app-config.json','utf8');const c=JSON.parse(raw);if(JSON.stringify(c.features)!==JSON.stringify({accounts:false,friends:false,strava:false})||c.supabaseUrl!==null||c.supabaseAnonKey!==null||c.googleEnabled!==false||c.stravaClientId!==null){console.error('unexpected packaged app-config defaults');process.exit(1)}if(/service_role|SERVICE_ROLE|sb_secret_/i.test(raw)){console.error('secret material in packaged app-config.json');process.exit(1)}"
+          # CI intentionally has no SimpleBLE: the staged backend must be the
+          # mock-only fallback and still run --help without missing libraries.
+          bin/release/linux-unpacked/resources/backend/linux/caferide-backend --help | grep -q "BLE support:.*mock-only"
+          node -e "const a=require('@electron/asar');const f=a.listPackage('bin/release/linux-unpacked/resources/app.asar');for(const p of ['/dist-electron/main.js','/dist-electron/preload.js','/dist-electron/preload-hud.js','/dist-electron/app-config.js','/dist-electron/backend-process.js','/dist-electron/backend-config.js','/dist-electron/backend-contract.js','/dist-electron/backend-log.js'])if(!f.includes(p)){console.error('missing '+p);process.exit(1)}"
+
+      - name: Desktop packaged runtime smoke (Linux)
+        run: npm run package:smoke -- --skip-build
+
   macos:
     name: TypeScript & desktop (macOS)
     runs-on: macos-latest
@@ -141,3 +172,53 @@ jobs:
       - name: Desktop build
         working-directory: clients/desktop
         run: npm run build
+
+      - name: Desktop packaging check (macOS unpacked)
+        env:
+          # CI has no SimpleBLE; build the mock-only backend. OpenSSL is
+          # provided by Homebrew on the runner (set below before packaging).
+          CAFERIDE_DISABLE_SIMPLEBLE: "1"
+          # The packaged beta uses ad-hoc signing (identity "-", no secrets).
+          # Allow it on pull-request builds too so the modified .app and
+          # bundled backend binary remain executable on Apple Silicon.
+          CSC_FOR_PULL_REQUEST: "true"
+        run: |
+          set -euo pipefail
+          OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || true)"
+          if [ ! -d "$OPENSSL_PREFIX" ]; then
+            brew install openssl@3
+            OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          fi
+          export OPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+          npm run package:dir
+          APP="$(find bin/release -maxdepth 2 -name 'CafeRide.app' -print -quit)"
+          test -n "$APP"
+          test -x "$APP/Contents/MacOS/CafeRide"
+          test -f "$APP/Contents/Resources/app.asar"
+          test -f "$APP/Contents/Resources/renderer/dist/index.html"
+          test -f "$APP/Contents/Resources/renderer/dist/hud.html"
+          test -x "$APP/Contents/Resources/backend/darwin/caferide-backend"
+          test -f "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+          test -f "$APP/Contents/Resources/app-config.json"
+          test -f "$APP/Contents/Resources/icon.icns"
+          test "$(head -c 4 "$APP/Contents/Resources/icon.icns")" = "icns"
+          node -e "const fs=require('fs');const raw=fs.readFileSync(process.argv[1],'utf8');const c=JSON.parse(raw);if(JSON.stringify(c.features)!==JSON.stringify({accounts:false,friends:false,strava:false})||c.supabaseUrl!==null||c.supabaseAnonKey!==null||c.googleEnabled!==false||c.stravaClientId!==null){console.error('unexpected packaged app-config defaults');process.exit(1)}if(/service_role|SERVICE_ROLE|sb_secret_/i.test(raw)){console.error('secret material in packaged app-config.json');process.exit(1)}" "$APP/Contents/Resources/app-config.json"
+          PLIST="$APP/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$PLIST")" = "app.caferide.desktop"
+          test "$(plutil -extract LSApplicationCategoryType raw "$PLIST")" = "public.app-category.healthcare-fitness"
+          test "$(plutil -extract NSBluetoothAlwaysUsageDescription raw "$PLIST")" = "CafeRide needs Bluetooth to connect to your cycling trainer and heart-rate strap."
+          test "$(plutil -extract NSBluetoothPeripheralUsageDescription raw "$PLIST")" = "CafeRide needs Bluetooth to connect to your cycling trainer and heart-rate strap."
+          BACKEND="$APP/Contents/Resources/backend/darwin/caferide-backend"
+          strings "$BACKEND" | grep -q "NSBluetoothAlwaysUsageDescription"
+          strings "$BACKEND" | grep -q "NSBluetoothPeripheralUsageDescription"
+          # CI intentionally has no SimpleBLE: the staged backend must be the
+          # mock-only fallback and still run --help via its bundled libraries.
+          "$BACKEND" --help | grep -q "BLE support:.*mock-only"
+          # Bundled non-system dylibs (e.g. Homebrew OpenSSL) must be staged and
+          # referenced through @loader_path, not an absolute build-machine path.
+          if otool -L "$BACKEND" | grep -E '/opt/homebrew|/usr/local'; then
+            echo "backend still references a build-machine library path" >&2
+            exit 1
+          fi
+          otool -l "$BACKEND" | grep -A3 "cmd LC_RPATH" | grep -q "@loader_path/../../lib"
+          node -e "const a=require('@electron/asar');const f=a.listPackage(process.argv[1]);for(const p of ['/dist-electron/main.js','/dist-electron/preload.js','/dist-electron/preload-hud.js','/dist-electron/app-config.js','/dist-electron/backend-process.js','/dist-electron/backend-config.js','/dist-electron/backend-contract.js','/dist-electron/backend-log.js'])if(!f.includes(p)){console.error('missing '+p);process.exit(1)}" "$APP/Contents/Resources/app.asar"
