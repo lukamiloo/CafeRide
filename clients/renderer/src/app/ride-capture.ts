@@ -64,6 +64,10 @@ export class RideCaptureController {
   // FINISHED frame for the same still-stopping workout must not start a new
   // capture or auto-save the old one.
   private suppressedWorkout: { id: string | null; elapsedS: number } | null = null;
+  // After an explicit Free Ride End & Save / discard (e.g. mid-ride trail
+  // switch), stale riding/finished/idle signals from the closing game must not
+  // resurrect or overwrite the saved capture until a new trail explicitly starts.
+  private freeRideSuppressed = false;
 
   constructor(private readonly options: RideCaptureOptions) {
     this.accumulator = new RideSummaryAccumulator(options);
@@ -163,9 +167,16 @@ export class RideCaptureController {
     this.accumulator.updateProgress({ distanceM, elevationGainM });
   }
 
+  // A fresh trail selection begins a new Free Ride capture; clears any stale
+  // suppression left by the previous ride's explicit End & Save / discard.
+  onFreeRideStart(): void {
+    this.freeRideSuppressed = false;
+  }
+
   // Free Ride lifecycle from FreeRideFlow: riding progress, natural finish or
   // idle (picker opened / screen left without saving => discard).
   onFreeRideState(state: FreeRideCaptureState): void {
+    if (this.freeRideSuppressed) return;
     if (state.status === "idle") {
       if (this.accumulator.kind === "free-ride") this.accumulator.discard();
       this.freeRideStatus = "idle";
@@ -233,9 +244,12 @@ export class RideCaptureController {
   // loop). A trail that already completed naturally was saved once and must
   // only be saved again if "Loop forever" resumed it.
   saveActiveFreeRide(): boolean {
+    if (this.freeRideSuppressed) return false;
     if (!(this.accumulator.isActive && this.accumulator.kind === "free-ride")) return false;
     const summary = this.accumulator.finish({ completed: false });
     if (!summary) return false;
+    this.freeRideSuppressed = true;
+    this.freeRideStatus = "idle";
     this.publish(summary);
     return true;
   }
@@ -248,8 +262,11 @@ export class RideCaptureController {
     if (kind === "workout" && this.accumulator.isActive) {
       this.suppressedWorkout = { id: this.workoutId, elapsedS: this.workoutElapsedS };
     }
+    if (kind === "free-ride") {
+      this.freeRideSuppressed = true;
+      this.freeRideStatus = "idle";
+    }
     this.accumulator.discard();
-    if (kind === "free-ride") this.freeRideStatus = "idle";
   }
 
   private isSuppressedWorkout(id: string | null, elapsed: number): boolean {
