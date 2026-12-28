@@ -133,6 +133,16 @@ Recommended required status checks for `staging`, `release` and `main`:
 `Build & test (Ubuntu)`, `TypeScript & desktop (macOS)`, `PR message check`
 (`Stage label` is advisory/automatic and should not be required).
 
+### Release build workflow
+
+`.github/workflows/release-build.yml` builds installers separately from CI:
+manual **Actions → Release Builds → Run workflow** or `v*` tag pushes build Linux
+(AppImage + `.deb`) and macOS (host-arch unsigned/ad-hoc `.dmg`) artifacts, upload
+them to the Actions run, and on tags publish them with SHA-256 checksums to a GitHub
+Release. Run it from `staging` (or an approved release commit) after the workflow is
+merged to the default branch. Windows packaging remains blocked on the backend
+Winsock port. See `docs/PACKAGING.md` for the job details and limitations.
+
 ### Automatic promotion workflow
 
 `.github/workflows/promote.yml` runs after the `CI` workflow completes successfully

@@ -762,6 +762,35 @@ packaging job is added in this step: hosted runners would need a deterministic
 Visual Studio/OpenSSL/SimpleBLE toolchain and the backend's Winsock port first, so
 Windows CI packaging validation remains a follow-up.
 
+### GitHub Actions release builds
+
+`.github/workflows/release-build.yml` builds downloadable installers on GitHub
+runners. It runs from **Actions → Release Builds → Run workflow** (manual) and on
+`v*` tag pushes. Workflow-dispatch builds upload artifacts to the Actions run; tag
+builds also publish the artifacts and SHA-256 checksums to a GitHub Release
+(prerelease when the tag contains `-`).
+
+- **Linux job (`ubuntu-latest`):** installs CMake/OpenSSL/D-Bus build deps, runs
+  `npm ci`, builds the pinned SimpleBLE 1.4.0 source with
+  `./scripts/bootstrap_simpleble.sh`, then runs `npm run package:linux` with
+  `SIMPLEBLE_PREFIX=.cache/simpleble/1.4.0` and
+  `CAFERIDE_REQUIRE_SIMPLEBLE=1`. Verifies the staged backend reports SimpleBLE,
+  writes `SHA256SUMS-linux.txt`, and uploads `.AppImage` + `.deb`.
+- **macOS job (`macos-latest`):** builds SimpleBLE from the same pinned source,
+  ensures Homebrew OpenSSL (`OPENSSL_ROOT_DIR`) is available, runs
+  `npm run package:mac` with `CAFERIDE_REQUIRE_SIMPLEBLE=1` and ad-hoc signing, and
+  uploads the host-architecture `.dmg` + `SHA256SUMS-macos.txt`. Apple Developer ID
+  signing/notarization and clean-Mac validation remain deferred.
+- **Windows:** not included yet; the C++ backend still needs its Winsock port and a
+  deterministic Windows build toolchain before a Windows job can produce an installer.
+- **Trigger requirements:** `workflow_dispatch` only works once this workflow file is
+  on the repository default branch (`staging`), so merge the workflow there first;
+  push a `v*` tag only after the release branch is approved. Artifact retention is
+  14 days; publish/tag builds create a GitHub Release.
+- **Unverified until first Actions run:** the first Linux/macOS workflow run has not
+  executed on GitHub-hosted runners from this Linux workspace; check its logs before
+  distributing artifacts more widely.
+
 Optional macOS verification on a Mac host:
 
 ```sh
