@@ -18,9 +18,21 @@ body {
     linear-gradient(180deg, #0f1626 0%, #0a0f1a 54%, #070a12 100%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
 }
 h1, h2, h3 { font-family: var(--font-display); }
 ::selection { background: rgba(79, 209, 197, 0.35); color: #fff; }
+
+/* Desktop-app chrome: UI text is not selectable, but editable controls and the
+   .selectable escape hatch stay selectable/copyable. */
+input,
+textarea,
+[contenteditable="true"],
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
 
 .muted { color: var(--muted); }
 [hidden] { display: none !important; }

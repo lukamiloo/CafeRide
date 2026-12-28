@@ -8,6 +8,15 @@ body {
   cursor: grab;
   -webkit-font-smoothing: antialiased;
 }
+/* Desktop-app chrome: keep HUD UI text non-selectable while leaving editable
+   controls and the .selectable escape hatch selectable/copyable. */
+input,
+textarea,
+[contenteditable="true"],
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
 [hidden] { display: none !important; }
 
 /* ---- HUD shell + size presets (Settings → Ride → Pop-out HUD) ----
