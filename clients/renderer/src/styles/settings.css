@@ -373,3 +373,6 @@
   .theme-card { transition: none; }
   .theme-card:hover { transform: none; }
 }
+html[data-motion="reduce"] .settings-panel { animation: none; }
+html[data-motion="reduce"] .theme-card { transition: none; }
+html[data-motion="reduce"] .theme-card:hover { transform: none; }

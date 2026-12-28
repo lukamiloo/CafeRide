@@ -749,3 +749,6 @@ html[data-crt="on"] .hud::after {
   .hud *::before,
   .hud *::after { transition: none !important; animation: none !important; }
 }
+html[data-motion="reduce"] .hud *,
+html[data-motion="reduce"] .hud *::before,
+html[data-motion="reduce"] .hud *::after { transition: none !important; animation: none !important; }

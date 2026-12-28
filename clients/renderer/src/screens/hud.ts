@@ -20,6 +20,11 @@ import {
 import { formatClock, formatStepTargetWithMode } from "../app/format";
 import { applyGraphicsPreferences } from "../app/graphics";
 import {
+  currentReducedMotion,
+  watchReducedMotion,
+  type ReducedMotionWatcher,
+} from "../app/motion";
+import {
   hudCadePedaling,
   resolveHudActivityPhase,
   resolveHudProgressLine,
@@ -154,8 +159,8 @@ export class HudScreen {
 
   // Animation state for the Cade cam. Telemetry smoothing/phases live in the
   // shared RiderTelemetry model (sensor-speed mode for the HUD).
-  private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private reducedMotion = this.reducedQuery.matches;
+  private reducedMotion = currentReducedMotion();
+  private motionWatch: ReducedMotionWatcher | null = null;
   private animTimeS = 0;
   private lastFrame = 0;
   private rafId = 0;
@@ -345,6 +350,16 @@ export class HudScreen {
     this.endedKickerEl = q("#hud-ended-kicker");
     this.endedTitleEl = q("#hud-ended-title");
     this.endedMetaEl = q("#hud-ended-meta");
+    // HUD preferences arrive over the IPC bridge (not localStorage events), so
+    // the watcher reads the applied preference and applyPreferences refreshes it.
+    this.motionWatch = watchReducedMotion(
+      (reduced) => {
+        this.reducedMotion = reduced;
+      },
+      { getMotion: () => this.prefs.motion, listenToPreferences: false },
+    );
+    this.reducedMotion = this.motionWatch.reduced;
+    this.disposers.push(() => this.motionWatch?.dispose());
     this.applyPreferences(this.prefs);
     const offPreferences = window.caferideHud?.onPreferences((json) => {
       const next = parsePreferencesJson(json);
@@ -377,13 +392,6 @@ export class HudScreen {
     });
     if (offRideState) this.disposers.push(offRideState);
 
-    const onReducedMotionChange = (ev: MediaQueryListEvent): void => {
-      this.reducedMotion = ev.matches;
-    };
-    this.reducedQuery.addEventListener("change", onReducedMotionChange);
-    this.disposers.push(() =>
-      this.reducedQuery.removeEventListener("change", onReducedMotionChange),
-    );
     const onVisibilityChange = (): void => {
       if (document.hidden) this.stopFrame();
       else this.startFrame();
@@ -450,6 +458,7 @@ export class HudScreen {
   private applyPreferences(prefs: UserPreferences): void {
     this.prefs = prefs;
     applyGraphicsPreferences(prefs);
+    this.motionWatch?.refresh();
     this.speedUnitEl.textContent = speedUnitLabel(prefs.units);
     this.distUnitEl.textContent = distanceUnitLabel(prefs.units);
     this.el.dataset.size = prefs.hudSize;

@@ -14,10 +14,13 @@ import {
 import type { ProfileVisibility } from "../../../desktop/electron/profile-contract";
 import {
   DEFAULT_DENSITY,
+  DEFAULT_MOTION,
   DEFAULT_THEME,
   isInterfaceDensity,
+  isMotionPreference,
   isThemeId,
   type InterfaceDensity,
+  type MotionPreference,
   type ThemeId,
 } from "./graphics";
 
@@ -39,11 +42,13 @@ export interface UserPreferences {
   hudNextSet: boolean;
   hudMetrics: boolean;
   hudGradientMap: boolean;
-  // Settings → Graphics: theme palette, interface density and CRT scanline
-  // overlay applied to both the dashboard and the pop-out HUD.
+  // Settings → Graphics: theme palette, interface density, CRT scanline
+  // overlay and reduced-motion override applied to both the dashboard and the
+  // pop-out HUD (plus canvas/scene consumers through app/motion).
   theme: ThemeId;
   density: InterfaceDensity;
   crtEffect: boolean;
+  motion: MotionPreference;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -65,6 +70,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   theme: DEFAULT_THEME,
   density: DEFAULT_DENSITY,
   crtEffect: false,
+  motion: DEFAULT_MOTION,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -99,6 +105,9 @@ export function normalizePreferences(raw: unknown): UserPreferences {
   const density: InterfaceDensity = isInterfaceDensity(r.density)
     ? r.density
     : DEFAULT_DENSITY;
+  const motion: MotionPreference = isMotionPreference(r.motion)
+    ? r.motion
+    : DEFAULT_MOTION;
   return {
     riderName: name,
     units: r.units === "imperial" ? "imperial" : "metric",
@@ -115,6 +124,7 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     theme,
     density,
     crtEffect: r.crtEffect === true,
+    motion,
   };
 }
 

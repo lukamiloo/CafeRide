@@ -60,7 +60,7 @@ High Contrast override later.
 
 ## Other graphics preferences
 
-Two additional real, persisted CSS-driven settings ship in the same Graphics tab:
+Three additional real, persisted settings ship in the same Graphics tab:
 
 - **Interface density** — `density: "comfortable" | "compact"` (default
   `comfortable`). Compact shrinks the root interface scale for smaller windows
@@ -69,6 +69,22 @@ Two additional real, persisted CSS-driven settings ship in the same Graphics tab
   scanline/vignette overlay (`html[data-crt="on"]`) to the dashboard and inside
   the HUD card (the HUD window stays transparent); the overlay is
   `pointer-events: none` and does not intercept input.
+- **Motion** — `motion: "system" | "reduce"` (default `system`, labelled
+  **System default** / **Reduce motion**). `System default` follows the OS
+  `prefers-reduced-motion` flag exactly as before. `Reduce motion` forces the
+  reduced-motion rest poses even when the OS flag is off, without fighting
+  explicit interaction: buttons still work, and in-game pedals/wheels and
+  workout progress still update as designed. The root receives
+  `html[data-motion="system|reduce"]`; every existing
+  `@media (prefers-reduced-motion: reduce)` block also has a matching
+  `html[data-motion="reduce"]` override (plus a global override in `themes.css`
+  that shortens any remaining dashboard/overlay transitions and animations),
+  and shared JS/canvas consumers route through `app/motion.ts`
+  (`resolveReducedMotion`, `currentReducedMotion`, `watchReducedMotion`) so
+  Home's Trail Reel, Free Ride Pixel Trail, the game-mode workout stage and the
+  pop-out HUD Cade cam freeze live when the setting changes. System preference
+  and manual override combine as OR; the pop-out HUD refreshes its watcher from
+  each `hud:preferences` payload and its media-query listener.
 
 No placeholder/fake controls are present: each control writes a preference that
 is applied live and covered by tests.
@@ -79,46 +95,58 @@ The Graphics panel (`clients/renderer/src/screens/settings.ts`) contains:
 
 - Theme cards generated from the `THEMES` catalog in `app/graphics.ts`, each
   with four preview swatches, name, short description and `aria-pressed` state.
-- Segmented control for interface density (`aria-pressed` buttons).
+- Segmented controls for interface density and **Motion** (**System default** /
+  **Reduce motion**, generated from `MOTION_OPTIONS`, `aria-pressed` buttons).
 - A labelled switch for CRT scanlines.
 
 Tabs keep `role="tablist"` / `role="tab"` / `role="tabpanel"` wiring with
 `aria-selected`, roving `tabindex`, `aria-controls`/`aria-labelledby`, and
 Arrow/Home/End keyboard navigation. Theme cards and controls are keyboard
-focusable with visible focus outlines; the panel uses `prefers-reduced-motion`
-to disable panel/theme-card transitions and the existing system reduced-motion
-rules for canvas/HUD animation remain intact.
+focusable with visible focus outlines; the panel disables panel/theme-card
+motion under `prefers-reduced-motion` or the manual `data-motion="reduce"`
+override, and the existing system reduced-motion rules for canvas/HUD animation
+remain intact and are mirrored by the override.
 
 ## Live application & HUD sync
 
 `clients/renderer/src/app/graphics.ts` holds the pure catalog, id guards,
-`ThemeId` / `InterfaceDensity` types and `applyGraphicsPreferences(prefs, root)`
-which writes `data-theme`, `data-density` and `data-crt` on `<html>`.
+`ThemeId` / `InterfaceDensity` / `MotionPreference` types and
+`applyGraphicsPreferences(prefs, root)` which writes `data-theme`,
+`data-density`, `data-crt` and `data-motion` on `<html>`.
+`clients/renderer/src/app/motion.ts` holds the JS/canvas reduced-motion resolver
+that combines `prefers-reduced-motion` with the stored `motion` preference and
+notifies consumers when either changes.
 
 - **Dashboard:** `SettingsScreen` applies the loaded preferences on construction
   and re-applies them from `onPreferencesChange`, so external/profile updates
-  or other consumers re-theme the dashboard live.
+  or other consumers re-theme/reduce motion on the dashboard live.
 - **Pop-out HUD:** `HudScreen.applyPreferences()` calls the same helper for its
-  own document. Preference saves are already mirrored to the HUD through the
-  existing `hud:preferences` JSON bridge / `window.caferideHud.onPreferences`
-  payload (no new IPC channels or desktop contract changes required), so the
-  HUD re-themes live and hydrates on startup.
+  own document and refreshes its motion watcher. Preference saves are already
+  mirrored to the HUD through the existing `hud:preferences` JSON bridge /
+  `window.caferideHud.onPreferences` payload (no new IPC channels or desktop
+  contract changes required), so the HUD re-themes/reduces motion live and
+  hydrates on startup.
 
 ## Tests
 
-- `clients/renderer/tests/app/graphics.test.ts` — theme/density catalog, id
-  guards and `applyGraphicsPreferences` dataset writes.
+- `clients/renderer/tests/app/graphics.test.ts` — theme/density/motion catalog,
+  id guards and `applyGraphicsPreferences` dataset writes.
 - `clients/renderer/tests/app/preferences.test.ts` — new defaults, normalisation
-  of theme/density/CRT, known-field filtering, legacy backward compatibility,
-  localStorage + HUD JSON round-trip.
+  of theme/density/CRT/motion, known-field filtering, legacy backward
+  compatibility, localStorage + HUD JSON round-trip.
+- `clients/renderer/tests/app/motion.test.ts` — OR resolution of system
+  reduced motion vs manual override, live system/preference change events,
+  HUD-style `getMotion` + `refresh()` path, listener disposal, CSS override
+  presence in every reduced-motion stylesheet, and static wiring of Home,
+  Pixel Trail, game-mode workouts and the HUD to the shared helper.
 - `clients/renderer/tests/app/settings-graphics.test.ts` — jsdom Settings tests:
   Graphics default tab, Rider controls absent, ARIA/keyboard tabs, theme cards
-  apply/persist/sync to the HUD bridge, density + CRT persistence, stored
-  preferences hydrated on mount, external preference updates synced live, Ride
-  controls still working.
+  apply/persist/sync to the HUD bridge, density + CRT + Motion persistence and
+  live application, stored preferences hydrated on mount, external preference
+  updates synced live, Ride controls still working.
 - `clients/renderer/tests/app/hud-graphics.test.ts` — HUD preferences JSON
   application path, shared helper wiring in `screens/hud.ts` and `settings.ts`,
-  and theme/density/CRT CSS presence.
+  motion watcher refresh wiring, and theme/density/CRT/motion CSS presence.
 - `clients/renderer/tests/app/free-ride-theme.test.ts` — jsdom High Contrast →
   Coffee/Daylight → open Free Ride (trail picker/start trail) theme state plus
   static checks that every Free Ride/Pixel Trail and trail-picker override in
@@ -143,6 +171,28 @@ which writes `data-theme`, `data-density` and `data-crt` on `<html>`.
   functional; no real BLE trainer/HR hardware was tested (mock only).
 - Integration note: the Home **Settings** card subtitle was updated to
   “Graphics, ride & sensors” to match the new Graphics/Ride/Sensors tabs.
+
+### Manual Reduce motion override verification (2026-12-28)
+
+- Renderer: `npx tsc --noEmit`, full `npm test` (115 files / 1,256 tests,
+  including new `tests/app/motion.test.ts`), `npm run build`; root
+  `npm run protocol:check` — all passed.
+- Isolated dev Electron/Chromium runtime check against Vite `:5173` and a mock
+  backend `:9002` with temp HOME/XDG/workouts/DB/`--user-data-dir` and CDP
+  `:9333` (real `~/.caferide` untouched; local Electron launched with
+  `--no-sandbox` because its bundled `chrome-sandbox` is not root-owned): **18/18
+  checks passed** — Graphics Motion control labels/default/help text, live
+  `Reduce motion` selection with system motion off (root `data-motion="reduce"`,
+  persisted preference, `aria-pressed`, Settings/Home CSS animation and
+  transition frozen), persistence/rehydration after reload, Home Trail Reel
+  frozen under manual override and under emulated system
+  `prefers-reduced-motion: reduce`, automatic resume when both are off, Free
+  Ride start under override with CSS toast animation off, pop-out HUD hydration
+  with `data-motion="reduce"` and Cade canvas, live HUD update through the
+  existing `syncHudPreferences`/`hud:preferences` path, HUD system-media
+  behavior with `System default`, and clean console in both windows.
+- Not exercised: packaged app rebuild/runtime for this check, macOS/Windows, and
+  real BLE trainer/heart-rate hardware (mock backend only).
 
 ### Free Ride map fix verification (2026-12-28)
 

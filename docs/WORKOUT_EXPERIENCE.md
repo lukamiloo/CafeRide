@@ -48,7 +48,7 @@ Use explicit labels while this is still being designed:
   with icon, pixel-mono title, one-line subtitle, arrow and a small connection status
   pill. At ≤760px the cards stack vertically in the same order. The reel pauses when
   Home or the window is hidden and freezes one representative frame under
-  `prefers-reduced-motion`.
+  `prefers-reduced-motion` or the manual **Reduce motion** override.
 - **Desktop window chrome** — on Linux and Windows the dashboard is frameless with a
   slim sticky **CafeRide** titlebar carrying Minimize, Maximize/Restore and Close
   controls (double-click the bar to maximize; fullscreen hides it). On Linux native
@@ -76,11 +76,15 @@ Use explicit labels while this is still being designed:
   `docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.7–§3.10.
 - **Settings** — organized into three sections in a sidebar tab layout:
   - **Graphics** (default): themes **Coffee** (default), **Daylight** and **High
-    Contrast**, interface density (**Comfortable** / **Compact**) and a **CRT scanlines**
-    toggle. Theme/density/CRT apply live via `<html data-theme/data-density/data-crt>`
+    Contrast**, interface density (**Comfortable** / **Compact**), a **CRT scanlines**
+    toggle and **Motion** (**System default** / **Reduce motion**). Theme/density/CRT/
+    motion apply live via `<html data-theme/data-density/data-crt/data-motion>`
     across the dashboard, modals, Free Ride trail picker/Pixel Trail map chrome and
-    pop-out HUD; details in `docs/GRAPHICS_SETTINGS.md`.
-    Rider name, units, weight and FTP live in **Bike Locker → Rider**.
+    pop-out HUD; `Reduce motion` forces frozen decorative CSS/canvas/HUD-cam motion even
+    when the OS flag is off while system `prefers-reduced-motion` remains the default,
+    and pedals/wheels plus live ride progress keep updating. Details in
+    `docs/GRAPHICS_SETTINGS.md`. Rider name, units, weight and FTP live in
+    **Bike Locker → Rider**.
   - **Ride:** **Pop-out HUD** customization — HUD size segmented control (Compact /
     Standard / Large) plus toggles for **Gradient map**, **Cade live cam**, **Next set**
     card and **Live metrics**. Changes save locally and live-apply to an already-open HUD.
@@ -327,6 +331,10 @@ Use explicit labels while this is still being designed:
 - Multi-trail single-activity rides are not supported yet: switching trails mid-ride
   uses the leave guard to End & Save (`completed: false`) or discard the current Free
   Ride and then starts a fresh activity on the newly selected trail.
+- Motion accessibility now covers system `prefers-reduced-motion` plus the manual
+  Graphics **Reduce motion** override across CSS chrome, Home Trail Reel, Pixel Trail,
+  game-mode workouts and the HUD Cade cam; finer-grained motion tiers (e.g. reducing
+  only scenery density or flash frequency) and audio cues remain future polish.
 - Workouts and preferences remain local line-based/shared-preference storage
   (`~/.caferide/workouts`, `localStorage`); rides/gear live in the Electron-main SQLite
   DB and sync to the self-hosted Supabase account when signed in.
@@ -783,7 +791,8 @@ but the main window itself should feel alive and motivating.
 - **Progress you can feel** — show where you are in the workout and how far you've come,
   not just raw watts.
 - **Cheap and smooth** — one lightweight canvas/DOM animation; pause when hidden; CSS
-  tokens/theme-aware; honor `prefers-reduced-motion`.
+  tokens/theme-aware; honor `prefers-reduced-motion` and the manual **Reduce motion**
+  override.
 - **Derived, not required** — starts using live state already on the client (workout
   progress, samples, elapsed time); no backend dependency to feel alive.
 - **Responsive** — scales from compact window to fullscreen using the same fluid layout;
@@ -1233,7 +1242,8 @@ stable internal biome id `city`.
   revolution, cadence eased quickly at 10/s so the legs never lag the HUD number),
   and wheels spin in proportion to road speed. Legs, crank arms and wheels always
   animate while online — even under
-  `prefers-reduced-motion` — because they are direct effort feedback (reduced motion
+  reduced motion (system `prefers-reduced-motion` or the manual **Reduce motion**
+  override) — because they are direct effort feedback (reduced motion
   only strips decorative bob, dust, steam, wind lines and the HR vignette). Prop/bean/dash spacing was widened to keep composition
   readable at the faster scroll. Network/trainer disconnect freezes progression and
   shows a `WAITING FOR TRAINER…` overlay.
@@ -1333,7 +1343,7 @@ narrower displays wrap cards into centred rows.
 | Cade live cam (`#hud-cade-canvas`) | Small equal-height card (124/150/178 px wide for Compact/Standard/Large → ~104×48 / ~126×58 / ~150×69 px canvas) with a `Cade live` header + current biome tag; 192×88 logical pixel canvas scaled with `image-rendering: pixelated`: Cade pedals 1:1 with cadence, wheels/ground/wind follow speed, road + rider tilt with live grade, backdrop is a biome-specific mini-scene (Brew lighthouse/sea, London Eye/Big Ben/Tower Bridge, pine ridges, aurora curtains + peaks, Toronto CN Tower/Rogers Centre, Vancouver sails/Lions Gate, Mount Royal cross/Oratory, redwoods, alpine peaks, prairie silos/turbines) using the resolved trail biome with fallback never hard-coded to Brew Bay; he only pedals while a workout is running or a Free Ride is riding with sensors online — paused/finished workouts, finished/closed Free Rides and offline sensors freeze him (crank/wheels/scroll/scene time frozen, no dust/wind/effort streaks) and he resumes on resume / `Ride again` / `Loop forever` / new ride |
 | Footer metrics + status (`#hud-footer`, `#hud-progress`) | Six equal compact tiles (Power, HR, Cadence, Speed, Dist, Incline) sharing the card border/radius/background, plus the status chip (trainer dot, Free Ride elapsed, `ready`/`ERG n W`/`free ride · trail`) aligned to the same height; footer disappears when metrics are off and the status line is hidden (active/finished workout), pausing/finishing shows `PAUSED` or the **WORKOUT/TRAIL COMPLETE** card |
 | Settings → Ride → Pop-out HUD | **HUD size** segmented control (`Compact` / `Standard` / `Large`) and **Gradient map**, **Cade live cam**, **Next set**, **Live metrics** toggles; persisted in `caferide.preferences.v1` and synced live to the open HUD |
-| Root layout hooks | `.hud[data-size]` (Compact 920px / Standard 1120px / Large 1280px target widths, scaled card padding, header height, type scale, canvas heights, cam width, metrics type), `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; hidden cards drop out of the flex row (no holes) and remaining cards grow up to proportional max-widths; `@media (max-width: 560px)` stacks metrics 3×2; reduced-motion disables HUD transitions and freezes time-driven cam/backdrop motion |
+| Root layout hooks | `.hud[data-size]` (Compact 920px / Standard 1120px / Large 1280px target widths, scaled card padding, header height, type scale, canvas heights, cam width, metrics type), `.hud.hide-cade`, `.hud.hide-next`, `.hud.hide-metrics`, `.hud.hide-gradient-map`; hidden cards drop out of the flex row (no holes) and remaining cards grow up to proportional max-widths; `@media (max-width: 560px)` stacks metrics 3×2; reduced motion (system `prefers-reduced-motion` or `html[data-motion="reduce"]` from Settings → Graphics → Motion) disables HUD transitions and freezes time-driven cam/backdrop motion |
 | Electron window sizing | Pure `hud-layout.ts` owns presets (920×nominal 165 / 1120×195 / 1280×239 with all sections visible), visibility-aware height estimates, `HUD_WINDOW_MARGIN = 16`, work-area clamps (min 420×120, max height 640), first-pop-out top-right anchoring, restore-by-size, live preset resize and content-size fit. `hud-window.ts` uses these for creation, `applyPreset` and `setContentHeight`; `hud-session.ts` parses preferences, applies presets on `hud:show`/`hud:preferences`, and caches bounds with their size; the renderer's `ResizeObserver` keeps `hud:height` in sync with measured content |
 - **Pop-out HUD gradient map + biome Cade cam [implemented]:** pure selection/formatting
   lives in `app/hud-gradient.ts` (`resolveHudGradientMap` → `workout` / `route` / `none`)
@@ -1392,9 +1402,9 @@ narrower displays wrap cards into centred rows.
   no nearest-neighbour block shimmer or fractional-transform blur. Scrolling props,
   beans, landmark and arches translate with subpixel precision; rotated/scaled sprites
   antialias at native resolution. HUD DOM updates at ~12 Hz; RAF animation stops when
-  the screen is hidden or document hidden; honors `prefers-reduced-motion` (reduced
-  ambient animation/static stars/clouds/pedal bob); compact HUD below 760px viewport and
-  stacked ERG/telemetry below 500px.
+  the screen is hidden or document hidden; honors `prefers-reduced-motion` and the manual
+  **Reduce motion** override (reduced ambient animation/static stars/clouds/pedal bob);
+  compact HUD below 760px viewport and stacked ERG/telemetry below 500px.
 - **Progress state** is session-only client-side for now (not persisted; SQL progress
   layer below comes later).
 
@@ -1433,9 +1443,9 @@ overlay shows the workout name, step n/N and label, interval countdown + total
 remaining, ERG watts or SIM grade target/ramp with live guidance, a mixed-mode workout
 map/profile with progress marker, next-interval preview, Pause/Resume + Stop controls,
 and live Power/HR/Cadence/Speed/Grade/Distance. The world freezes when paused/finished/
-offline, loops the map seamlessly for long workouts, honours reduced motion, and keeps
-the pop-out HUD slot working. No-nonsense mode remains the existing `WorkoutRideView`
-unchanged.
+offline, loops the map seamlessly for long workouts, honours system reduced motion and
+the manual **Reduce motion** override, and keeps the pop-out HUD slot working.
+No-nonsense mode remains the existing `WorkoutRideView` unchanged.
 
 - **Same model for presets and user-made workouts.** Workouts are edited in the Workouts
   screen and stored through the backend (`Workout` / `WorkoutStep`: label, durationS,
@@ -1563,8 +1573,9 @@ unchanged.
 - Scenes/props are deterministic from distance progress in the prototype (no image
   assets); production can keep procedural pixel art or swap in small sprite sheets.
 - Performance budget: target ≤1 lightweight canvas animation at display refresh with DOM
-  overlays updated ~10 Hz; pause when the window is hidden. For `prefers-reduced-motion`,
-  keep numerical progress/postcards but reduce scrolling/dust/aurora/cloud motion.
+  overlays updated ~10 Hz; pause when the window is hidden. For `prefers-reduced-motion`
+  or the manual **Reduce motion** override, keep numerical progress/postcards but reduce
+  scrolling/dust/aurora/cloud motion.
 - **No backend dependency for v1:** elapsed time/distance/speed/current effort already
   arrive via telemetry, so milestones/Trail Pass can be computed client-side. To persist
   Trail Pass/postcards/beans across rides, later store them through the progress-storage
@@ -1972,6 +1983,7 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-28 | **Manual Reduce motion override (Settings → Graphics):** added persisted `motion: "system" \| "reduce"` (default `system`; backward-compatible normalization) with **Motion** segmented control (**System default** / **Reduce motion**) and help text; `applyGraphicsPreferences` writes `<html data-motion>` for dashboard + pop-out HUD (synced over existing `hud:preferences`), every `@media (prefers-reduced-motion: reduce)` block gained matching `html[data-motion="reduce"]` rest-pose rules plus a global override shortening remaining dashboard/overlay transitions/animations; new shared `app/motion.ts` (`resolveReducedMotion` OR semantics, `currentReducedMotion`, `watchReducedMotion`) wires Home Trail Reel, Free Ride Pixel Trail, game-mode workout stage and HUD Cade cam to live system+override changes (HUD refreshes from IPC payloads) while keeping pedals/wheels and ride progress updating. Verified renderer `npx tsc --noEmit`, full `npm test` (115 files / 1,256 tests), `npm run build`, root `npm run protocol:check`, and isolated Electron/Chromium runtime checks for system motion on/off, live toggle, Free Ride/HUD and clean console; real BLE hardware not tested. Docs: `docs/GRAPHICS_SETTINGS.md` | Implemented (`clients/renderer/src/app/{motion,graphics,preferences}.ts`, `screens/{settings,home,hud}.ts`, `game/pixel-trail/{pixel-trail.ts,pixel-trail.css}`, `screens/ride/workout-game-view.ts`, `styles/*.css`, `tests/app/{motion,graphics,preferences,settings-graphics,hud-graphics,home-screen,free-ride-theme}.test.ts`, docs/README) |
 | 2026-12-28 | **Free Ride / Pixel Trail map theme-switch fix:** `themes.css` themed the trail picker and outer Free Ride frame but not the in-game Pixel Trail chrome, whose `pixel-trail.css` dark Coffee surfaces (menubar, chips, elevation panel, ERG pod frame, telemetry, caption, bars/stamps, toast/offline, finish card/buttons) had no Daylight/High Contrast overrides; switching from High Contrast to Daylight left dark map panels behind with dark Daylight ink, and High Contrast map surfaces were not truly high contrast. Added scoped `:root:is([data-theme="daylight"], [data-theme="contrast"])` token-based overrides for all map chrome plus trail-picker back/preview frame; Coffee remains the base component CSS so returning to Coffee restores it immediately. Verified `npx tsc --noEmit`, full `npm test` (114 files / 1,247 tests), `npm run build`, root `npm run protocol:check`, and isolated dev Electron/Vite/mock-backend runtime checks for High Contrast → Coffee/Daylight → trail picker + started trail, reduced motion and clean console (packaged app checked pre-fix; not rebuilt for this check; no real BLE hardware). Docs: `docs/GRAPHICS_SETTINGS.md` | Implemented (`clients/renderer/src/styles/themes.css`, `tests/app/free-ride-theme.test.ts`, docs/README) |
 | 2026-12-28 | **Free Ride trail-switch leave guard:** mid-ride Trails/Choose trail requests and Home/navigation share a pure `decideRideLeave`/`decideTrailPickerRequest` policy and `RideLeaveController` modal flow (Cancel keeps riding, Exit without saving discards then opens picker, End & Save writes one `completed: false` Free Ride summary then opens picker without navigation); completed/no-savable/picker-open states skip the prompt, stale post-close riding/finished/idle Free Ride signals are suppressed until a new trail starts, and trainer SIM release/HUD clearing/Strava post-save ordering are preserved. Does not implement multi-trail single-activity rides: switching trails ends or discards the current ride and the next selection starts a new activity. Verified with renderer `npx tsc --noEmit`, full `npm test` (108 files / 1,219 tests), `npm run build`, root `npm run protocol:check`, and packaged Linux Electron E2E with isolated temp data/mock backend (19/19 checks: Trails prompt/Cancel/Exit/End & Save no-navigation/one save, fresh new-trail activity, Home prompt/Cancel/End & Save, reduced motion, clean console, screenshots inspected) | Implemented (`clients/renderer/src/app/{ride-leave,ride-capture}.ts`, `screens/ride.ts`, `screens/ride/free-ride-flow.ts`, `main.ts`, `tests/app/{ride-leave,ride-trail-switch,ride-capture}.test.ts`, docs) |
 | 2026-12-28 | **Settings → Graphics themes + graphics preferences:** replaced the Settings Rider profile panel (rider name/units/weight/FTP remain in Bike Locker → Rider) with a default **Graphics** tab offering **Coffee** (current dark default), **Daylight** and **High Contrast** themes via `<html data-theme>`, **Interface density** (Comfortable / Compact) and a **CRT scanlines** overlay toggle persisted in `caferide.preferences.v1` with backward-compatible normalization; theme/density/CRT apply live across dashboard, modals/overlays and pop-out HUD, HUD stays transparent, and system reduced-motion rules remain intact. Verified with renderer `npx tsc --noEmit`, full `npm test`, `npm run build`, desktop build, `npm run protocol:check`, and a headless browser WebDriver runtime/visual check (themes live/persisted, HUD hydration + live re-theme, 390px no overflow, CRT/density, reduced motion, clean console); Electron pop-out window IPC, macOS/Windows and real BLE hardware were not exercised in this environment. Docs: `docs/GRAPHICS_SETTINGS.md` | Implemented (`clients/renderer/src/screens/settings.ts`, `app/graphics.ts`, `app/preferences.ts`, `screens/hud.ts`, `styles/{themes,tokens,settings,hud}.css`, `screens/bike-locker/{rider-model,rider-view}.ts`, `tests/app/{preferences,graphics,settings-graphics,hud-graphics}.test.ts`, docs/README) |

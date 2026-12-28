@@ -255,3 +255,8 @@
   .trail-choice:hover { transform: none; }
   .trail-choice:hover .trail-choice-cta b { transform: none; }
 }
+html[data-motion="reduce"] .trail-choice,
+html[data-motion="reduce"] .trail-choice-cta b,
+html[data-motion="reduce"] .trail-picker-top .back { transition: none; }
+html[data-motion="reduce"] .trail-choice:hover { transform: none; }
+html[data-motion="reduce"] .trail-choice:hover .trail-choice-cta b { transform: none; }

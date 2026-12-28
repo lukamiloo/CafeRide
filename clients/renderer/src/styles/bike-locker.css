@@ -1417,6 +1417,18 @@
   .gear-swatch-btn { transition: none; }
   .strava-upload-overlay .modal-actions button { transition: none; }
 }
+html[data-motion="reduce"] .locker-panel,
+html[data-motion="reduce"] .ride-detail { animation: none; }
+html[data-motion="reduce"] .locker-spinner,
+html[data-motion="reduce"] .history-refresh.is-loading .history-refresh-icon { animation: none; }
+html[data-motion="reduce"] .locker-tab,
+html[data-motion="reduce"] .locker-btn,
+html[data-motion="reduce"] .locker-seg button,
+html[data-motion="reduce"] .ride-item,
+html[data-motion="reduce"] .ride-chevron,
+html[data-motion="reduce"] .chart-bar-fill { transition: none; }
+html[data-motion="reduce"] .gear-swatch-btn { transition: none; }
+html[data-motion="reduce"] .strava-upload-overlay .modal-actions button { transition: none; }
 
 /* ---- Gear ------------------------------------------------------------------ */
 
@@ -1863,3 +1875,6 @@
   .appearance-actions .locker-btn,
   .appearance-actions .primary { transition: none; }
 }
+html[data-motion="reduce"] .appearance-swatch-btn,
+html[data-motion="reduce"] .appearance-actions .locker-btn,
+html[data-motion="reduce"] .appearance-actions .primary { transition: none; }

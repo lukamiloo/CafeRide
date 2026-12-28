@@ -3,7 +3,7 @@ import {
   DEVICE_KIND_HR,
   DEVICE_KIND_TRAINER,
 } from "@caferide/core";
-import { THEMES, applyGraphicsPreferences } from "../app/graphics";
+import { MOTION_OPTIONS, THEMES, applyGraphicsPreferences } from "../app/graphics";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -55,6 +55,7 @@ export class SettingsScreen {
   private readonly themeButtons: HTMLButtonElement[] = [];
   private readonly densityButtons: HTMLButtonElement[];
   private readonly crtInput: HTMLInputElement;
+  private readonly motionButtons: HTMLButtonElement[];
   private readonly hudSizeButtons: HTMLButtonElement[];
   private readonly hudGradientInput: HTMLInputElement;
   private readonly hudCadeInput: HTMLInputElement;
@@ -134,6 +135,19 @@ export class SettingsScreen {
                   <input id="set-crt" type="checkbox" />
                   <span class="switch-track" aria-hidden="true"></span>
                 </label>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <span id="set-motion-label" class="settings-row-title">Motion</span>
+                  <span>System default follows your computer's reduced-motion setting; Reduce motion freezes decorative animation everywhere</span>
+                </div>
+                <div class="segmented" id="set-motion" role="group"
+                  aria-labelledby="set-motion-label">
+                  ${MOTION_OPTIONS.map(
+                    (option) =>
+                      `<button type="button" data-motion-option="${option.id}" title="${option.description}" aria-pressed="false">${option.label}</button>`,
+                  ).join("")}
+                </div>
               </div>
             </div>
           </section>
@@ -219,6 +233,9 @@ export class SettingsScreen {
     const q = (sel: string): HTMLElement => this.el.querySelector(sel) as HTMLElement;
     this.densityButtons = [...this.el.querySelectorAll<HTMLButtonElement>("[data-density]")];
     this.crtInput = q("#set-crt") as HTMLInputElement;
+    this.motionButtons = [
+      ...this.el.querySelectorAll<HTMLButtonElement>("[data-motion-option]"),
+    ];
     this.hudSizeButtons = [
       ...this.el.querySelectorAll<HTMLButtonElement>("[data-hud-size]"),
     ];
@@ -358,6 +375,16 @@ export class SettingsScreen {
     this.crtInput.addEventListener("change", onCrtChange);
     this.disposers.push(() => this.crtInput.removeEventListener("change", onCrtChange));
 
+    for (const btn of this.motionButtons) {
+      const onMotionClick = (): void => {
+        const motion = btn.dataset.motionOption as UserPreferences["motion"];
+        if (motion === this.prefs.motion) return;
+        this.prefs = updatePreferences({ motion });
+      };
+      btn.addEventListener("click", onMotionClick);
+      this.disposers.push(() => btn.removeEventListener("click", onMotionClick));
+    }
+
     for (const btn of this.hudSizeButtons) {
       const onHudSizeClick = (): void => {
         const hudSize = btn.dataset.hudSize as HudSize;
@@ -414,6 +441,11 @@ export class SettingsScreen {
       btn.setAttribute("aria-pressed", String(active));
     }
     this.crtInput.checked = prefs.crtEffect;
+    for (const btn of this.motionButtons) {
+      const active = btn.dataset.motionOption === prefs.motion;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
 
     for (const btn of this.hudSizeButtons) {
       const active = btn.dataset.hudSize === prefs.hudSize;

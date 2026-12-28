@@ -171,9 +171,11 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
 - **Graphics settings & themes** — **Settings** now opens on a **Graphics** tab in
   place of the old Rider profile panel (rider details stay in **Bike Locker → Rider**).
   Pick **Coffee** (default), **Daylight** or **High Contrast** themes, choose
-  **Comfortable** or **Compact** interface density, and toggle a subtle **CRT scanlines**
-  effect; changes apply live across the dashboard, modals and pop-out HUD and persist
-  between launches.
+  **Comfortable** or **Compact** interface density, toggle a subtle **CRT scanlines**
+  effect, and set **Motion** to **System default** or **Reduce motion** to freeze
+  decorative animation across the dashboard, Pixel Trail, game-mode workouts and
+  pop-out HUD even when your OS flag is off; changes apply live and persist between
+  launches.
 - **Free Ride map theming fix** — switching from **High Contrast** back to **Coffee**
   or **Daylight** now re-themes the in-game Pixel Trail map chrome (chips, elevation
   panel, ERG frame, telemetry, caption and finish overlay) along with the trail

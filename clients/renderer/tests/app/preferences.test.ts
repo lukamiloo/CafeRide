@@ -86,6 +86,7 @@ describe("preference defaults", () => {
       theme: "coffee",
       density: "comfortable",
       crtEffect: false,
+      motion: "system",
     });
   });
 });
@@ -185,6 +186,12 @@ describe("normalizePreferences", () => {
     for (const bad of [undefined, 1, "true", null, {}]) {
       expect(normalizePreferences({ crtEffect: bad }).crtEffect).toBe(false);
     }
+
+    expect(normalizePreferences({ motion: "system" }).motion).toBe("system");
+    expect(normalizePreferences({ motion: "reduce" }).motion).toBe("reduce");
+    for (const bad of ["Reduce", "on", true, false, 1, null, undefined, {}]) {
+      expect(normalizePreferences({ motion: bad }).motion).toBe("system");
+    }
   });
 
   it("keeps existing saved preferences backward compatible with HUD defaults", () => {
@@ -211,6 +218,7 @@ describe("normalizePreferences", () => {
       theme: "coffee",
       density: "comfortable",
       crtEffect: false,
+      motion: "system",
     });
   });
 
@@ -227,6 +235,7 @@ describe("normalizePreferences", () => {
       "hudNextSet",
       "hudSize",
       "leaderboardOptOut",
+      "motion",
       "riderName",
       "theme",
       "units",
@@ -357,10 +366,12 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       theme: "daylight",
       density: "compact",
       crtEffect: true,
+      motion: "reduce",
     });
     expect(updated.theme).toBe("daylight");
     expect(updated.density).toBe("compact");
     expect(updated.crtEffect).toBe(true);
+    expect(updated.motion).toBe("reduce");
     expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
     expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
 
@@ -369,6 +380,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(hudParsed?.theme).toBe("daylight");
     expect(hudParsed?.density).toBe("compact");
     expect(hudParsed?.crtEffect).toBe(true);
+    expect(hudParsed?.motion).toBe("reduce");
 
     // Legacy HUD payloads without graphics keys still parse to defaults.
     const legacyHud = parsePreferencesJson(
@@ -379,6 +391,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(legacyHud?.theme).toBe("coffee");
     expect(legacyHud?.density).toBe("comfortable");
     expect(legacyHud?.crtEffect).toBe(false);
+    expect(legacyHud?.motion).toBe("system");
   });
 });
 

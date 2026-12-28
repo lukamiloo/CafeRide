@@ -1,5 +1,6 @@
 import { TRAINER_MODE_ERG } from "@caferide/core";
 import { serializeHudRideState, type HudRideState } from "../../app/hud-state";
+import { currentReducedMotion, watchReducedMotion } from "../../app/motion";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -53,9 +54,7 @@ export class PixelTrail {
   private lastHudTrailId: string | null = null;
 
   private prefs: UserPreferences = loadPreferences();
-
-  private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private reducedMotion = this.reducedQuery.matches;
+  private reducedMotion = currentReducedMotion();
 
   private sessionActive = false;
   private rideState: PixelTrailRideStatus = "idle";
@@ -122,10 +121,6 @@ export class PixelTrail {
     this.syncLoop();
   };
 
-  private readonly onReducedMotionChange = (ev: MediaQueryListEvent): void => {
-    this.reducedMotion = ev.matches;
-  };
-
   private readonly onWindowResize = (): void => {
     this.resizeCanvas();
   };
@@ -159,10 +154,11 @@ export class PixelTrail {
     this.prefs = loadPreferences();
     this.hud.applyUnits(this.prefs);
 
-    this.reducedQuery.addEventListener("change", this.onReducedMotionChange);
-    this.disposers.push(() =>
-      this.reducedQuery.removeEventListener("change", this.onReducedMotionChange),
-    );
+    const motionWatch = watchReducedMotion((reduced) => {
+      this.reducedMotion = reduced;
+    });
+    this.reducedMotion = motionWatch.reduced;
+    this.disposers.push(() => motionWatch.dispose());
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     this.disposers.push(() =>
       document.removeEventListener("visibilitychange", this.onVisibilityChange),

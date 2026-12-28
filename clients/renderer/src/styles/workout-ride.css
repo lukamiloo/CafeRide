@@ -1162,3 +1162,9 @@
     transition: none;
   }
 }
+html[data-motion="reduce"] .workout-panel.wp-cockpit .wp-live,
+html[data-motion="reduce"] .workout-panel.wp-cockpit #wp-bar-fill,
+html[data-motion="reduce"] .workout-panel.wp-cockpit .wp-controls button,
+html[data-motion="reduce"] .workout-panel.wp-cockpit .wp-legend-item b {
+  transition: none;
+}
