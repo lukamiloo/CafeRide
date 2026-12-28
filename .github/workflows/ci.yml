@@ -117,6 +117,7 @@ jobs:
           test -f clients/desktop/release/linux-unpacked/resources/app.asar
           test -f clients/desktop/release/linux-unpacked/resources/renderer/dist/index.html
           test -f clients/desktop/release/linux-unpacked/resources/renderer/dist/hud.html
+          node -e "const a=require('@electron/asar');const f=a.listPackage('clients/desktop/release/linux-unpacked/resources/app.asar');for(const p of ['/dist-electron/main.js','/dist-electron/preload.js','/dist-electron/preload-hud.js','/dist-electron/backend-process.js','/dist-electron/backend-config.js','/dist-electron/backend-contract.js','/dist-electron/backend-log.js'])if(!f.includes(p)){console.error('missing '+p);process.exit(1)}"
 
   macos:
     name: TypeScript & desktop (macOS)

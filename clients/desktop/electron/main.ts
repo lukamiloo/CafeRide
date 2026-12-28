@@ -1,4 +1,5 @@
 // Desktop app entry: creates the window set and manages the app lifecycle.
+import * as os from "node:os";
 import { app, BrowserWindow, ipcMain, Menu } from "electron";
 import type {
   IpcMainEvent,
@@ -12,6 +13,12 @@ import {
   asPreferencesJson,
   normalizeIncline,
 } from "./hud-contract";
+import {
+  BACKEND_CHANNELS,
+  defaultBackendState,
+  type BackendState,
+} from "./backend-contract";
+import { BackendProcessManager } from "./backend-process";
 import { HudSession } from "./hud-session";
 import { MainWindow } from "./main-window";
 import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
@@ -46,6 +53,17 @@ if (linuxDisabled !== null) {
 }
 
 let mainWindow: MainWindow | null = null;
+let backendManager: BackendProcessManager | null = null;
+// Only one CafeRide instance may own a backend and local DB writer. A second
+// launch exits immediately and focuses the existing dashboard instead.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    mainWindow?.focus();
+  });
+}
 // Local SQLite ride history and Bike Locker gear live only in the main
 // process; opened lazily so a storage failure never blocks window creation or
 // ride recording.
@@ -185,7 +203,24 @@ function registerActivityIpc(
   };
 }
 
+function registerBackendIpc(): () => void {
+  const getState = (): BackendState =>
+    backendManager?.getState() ?? defaultBackendState();
+  const onGetStateSync = (event: IpcMainEvent): void => {
+    event.returnValue = getState();
+  };
+  ipcMain.removeHandler(BACKEND_CHANNELS.getState);
+  ipcMain.handle(BACKEND_CHANNELS.getState, () => getState());
+  ipcMain.removeAllListeners(BACKEND_CHANNELS.getStateSync);
+  ipcMain.on(BACKEND_CHANNELS.getStateSync, onGetStateSync);
+  return () => {
+    ipcMain.removeHandler(BACKEND_CHANNELS.getState);
+    ipcMain.removeListener(BACKEND_CHANNELS.getStateSync, onGetStateSync);
+  };
+}
+
 const unregisterIpcHandlers = registerIpcHandlers();
+const unregisterBackendIpc = registerBackendIpc();
 let syncRuntime: SyncRuntime | null = null;
 let socialRuntime: SocialRuntime | null = null;
 let stravaRuntime: StravaRuntime | null = null;
@@ -236,6 +271,13 @@ function broadcastSocialChange(event: SocialChangeEvent): void {
 function broadcastStravaState(state: StravaState): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(STRAVA_CHANNELS.changed, state);
+  }
+}
+function broadcastBackendState(state: BackendState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(BACKEND_CHANNELS.stateChanged, state);
+    }
   }
 }
 // Keep the auth/Account projection aligned with the synced profile row without
@@ -368,10 +410,31 @@ function buildApplicationMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) return;
   // Restore + validate any saved session in the background; the window opens
   // immediately and the Account tab updates when restoration settles.
   void authRuntime.service.init();
+  // Resolve the backend runtime plan and spawn (packaged managed mode) before
+  // creating windows so the preload receives the chosen ws URL synchronously.
+  backendManager = new BackendProcessManager({
+    isPackaged: app.isPackaged,
+    env: process.env,
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+    userDataDir: app.getPath("userData"),
+    homeDir: os.homedir(),
+    onStateChange: broadcastBackendState,
+  });
+  try {
+    await backendManager.start();
+  } catch (error) {
+    console.error(
+      "[caferide] backend manager failed to start:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
   mainWindow = createMainWindow();
   buildApplicationMenu();
 
@@ -390,7 +453,13 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
+let quitCleanupStarted = false;
+let servicesDisposed = false;
+
+function disposeAppServices(): void {
+  if (servicesDisposed) return;
+  servicesDisposed = true;
+  unregisterBackendIpc();
   unregisterIpcHandlers();
   unregisterActivityIpc();
   unregisterGearIpc();
@@ -403,7 +472,34 @@ app.on("before-quit", () => {
   stravaRuntime = null;
   authRuntime.dispose();
   hudSession.dispose();
+}
+
+app.on("before-quit", (event) => {
+  if (quitCleanupStarted) return;
+  quitCleanupStarted = true;
+  const manager = backendManager;
+  if (manager) {
+    // Let the backend terminate cleanly before the app finishes quitting; the
+    // re-entrant app.quit() passes through because cleanup already ran.
+    event.preventDefault();
+    void manager.stop().finally(() => {
+      disposeAppServices();
+      app.quit();
+    });
+    return;
+  }
+  disposeAppServices();
 });
+
+process.on("exit", () => {
+  backendManager?.terminateSync();
+});
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    backendManager?.terminateSync();
+    app.quit();
+  });
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

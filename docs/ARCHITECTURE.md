@@ -346,6 +346,48 @@ CafeRide/
   signing and Windows/macOS runtime verification remain subsequent plan steps. See
   [`PACKAGING.md`](PACKAGING.md) for commands, prerequisites and output layout.
 
+### 3.7 Electron backend lifecycle & runtime connection seam (2026-12-27)
+
+- **Manager & pure helpers:** `clients/desktop/electron/backend-process.ts` owns the
+  managed C++ backend child process; `backend-config.ts` holds pure path/config/port/
+  env/backoff/classification helpers, `backend-contract.ts` the typed preload bridge
+  and state guards, and `backend-log.ts` a rotating log under
+  `<userData>/logs/backend.log` (1 MiB × 3 backups, override
+  `CAFERIDE_BACKEND_LOG_FILE`). None of these modules import Electron, so the pure
+  logic is unit-tested from `clients/renderer/tests/app/backend-*.test.ts`.
+- **Packaged vs dev resolution:** packaged builds resolve
+  `<process.resourcesPath>/backend/<process.platform>/caferide-backend` (`.exe` on
+  Windows) and prepend an existing `<process.resourcesPath>/lib` (or
+  `CAFERIDE_BACKEND_LIB_DIR`) to `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`/`PATH` for the
+  Step 3 SimpleBLE runtime libraries. `CAFERIDE_BACKEND_BIN`, `CAFERIDE_BACKEND_ARGS`,
+  `CAFERIDE_WORKOUTS_FILE` and `HOME` are passed explicitly to the child. Packaged
+  managed backends pick a free `127.0.0.1` port (or pinned `CAFERIDE_BACKEND_PORT`
+  with preflight conflict detection); dev defaults to attaching to an external
+  `ws://localhost:9002` (`CAFERIDE_BACKEND_WS_URL`/`CAFERIDE_BACKEND_PORT` overrides)
+  so `./scripts/dev.sh` keeps starting the backend itself without double-spawning;
+  `CAFERIDE_BACKEND_SPAWN=1` opts into managing the repo `build/bin/caferide-backend`.
+- **Readiness, status & errors:** main waits for the managed backend's WebSocket port,
+  broadcasts `starting`/`ready`/`restarting`/`error` snapshots over
+  `backend:get-state`, `backend:get-state-sync` and `backend:state-changed`, and emits
+  only generic error codes to the renderer. `clients/desktop/electron/preload.ts`
+  and `clients/desktop/electron/preload-hud.ts` expose `backend`
+  (`CaferideBackendBridge`) on
+  `window.caferide` / `window.caferideHud`; `app/backend-url.ts` resolves the runtime
+  URL (plain browser fallback `ws://<location.hostname>:9002`) for both dashboard and
+  HUD `TelemetryClient`s, and `app/backend-status.ts` + `styles/backend-status.css`
+  show startup/restarting feedback and clear user-facing error banners (missing
+  binary, non-executable, missing library, port conflict, crashed repeatedly) with no
+  raw stderr/stack traces. `scripts/dev.sh` passes
+  `CAFERIDE_BACKEND_WS_URL="ws://localhost:$BACKEND_PORT"` to Electron.
+- **Restart & shutdown:** unexpected crashes restart with capped exponential backoff
+  (500 ms → 1 s → 2 s, max 3 attempts, reset after 30 s ready); fatal missing
+  binary/library failures do not retry. `app.requestSingleInstanceLock()` makes a
+  second launch focus the first window without spawning another backend; `before-quit`
+  stops the backend (`SIGTERM`, 3 s `SIGKILL` fallback) with synchronous exit/signal
+  fallbacks and a guarded service-disposal path. See
+  [`PACKAGING.md`](PACKAGING.md) for layout, env overrides and verification; Step 3
+  still owns actually bundling the backend/SimpleBLE libraries.
+
 ---
 
 ## 4. Binary wire protocol (v2)
