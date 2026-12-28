@@ -1,5 +1,8 @@
 # Settings → Graphics
 
+Future settings ideas and the prioritized next-branch scope are tracked in
+[`plans/EXPANDED_SETTINGS_ROADMAP.md`](plans/EXPANDED_SETTINGS_ROADMAP.md).
+
 Settings now opens on **Graphics** as its first/default tab (Graphics → Ride →
 Sensors). The old Settings Rider profile panel was removed: rider name, units,
 weight and FTP are owned by **Bike Locker → Rider** (with profile sync intact).
