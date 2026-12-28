@@ -30,14 +30,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_APP = path.join(
-  root,
-  "clients",
-  "desktop",
-  "release",
-  "linux-unpacked",
-  "caferide",
-);
+const DEFAULT_APP = path.join(root, "bin", "release", "linux-unpacked", "caferide");
 const MAX_LOG_CAPTURE = 32_768;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

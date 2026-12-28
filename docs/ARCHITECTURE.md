@@ -66,6 +66,8 @@ CafeRide/
 │   └── spec.json            ← canonical machine-readable wire constants (source for codegen)
 ├── README.md
 ├── CMakeLists.txt           ← top-level build + test registration
+├── bin/
+│   └── release/             ← generated electron-builder output (gitignored)
 ├── server/                  ← C++ backend (the single service)
 │   ├── CMakeLists.txt
 │   ├── Info.plist           ← macOS Bluetooth usage description
@@ -101,8 +103,7 @@ CafeRide/
 │   │       └── styles/        ← tokens (theme) + per-screen CSS
 │   └── desktop/             ← Electron shell (main process, preloads, windows)
 │       ├── electron/          ← TS main/preload/window modules (incl. app-config.ts)
-│       ├── resources/         ← packaging build resources (icon, app-config.json, notices)
-│       └── release/           ← generated electron-builder output (gitignored)
+│       └── resources/         ← packaging build resources (icon, app-config.json, notices)
 ├── packages/
 │   └── core/                ← @caferide/core (protocol, TelemetryClient, effort palette)
 │       └── src/
@@ -116,6 +117,7 @@ CafeRide/
 └── scripts/
     ├── gen_protocol.mjs     ← generates C++/TS constants from protocol/spec.json
     ├── dev.sh               ← protocol check + build + test + run the whole stack
+    ├── build.sh             ← interactive packaging build menu
     ├── protocol_smoke.mjs   ← end-to-end protocol smoke test (loads protocol/spec.json)
     ├── package_smoke.mjs    ← isolated Linux packaged-app runtime smoke (CDP + mock backend)
     ├── build_packaged_backend.mjs ← Release backend build + electron-builder staging
@@ -333,7 +335,7 @@ CafeRide/
   `app.caferide.desktop`, and an icon in `clients/desktop/resources/icon.png`.
   Electron is pinned to exact version `45.7.0` for reproducible packaging.
 - **Linux packaging spike:** `npm run package:dir` builds renderer + desktop and emits
-  an unpacked app at `clients/desktop/release/linux-unpacked/` (gitignored) with the
+  an unpacked app at `bin/release/linux-unpacked/` (gitignored) with the
   executable `caferide`. `npm run package:linux` is configured for AppImage + `.deb`;
   macOS (`dmg`) is configured in Step 6 (§3.11) and Windows (`nsis`) in Step 7
   (§3.12).

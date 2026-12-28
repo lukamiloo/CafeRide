@@ -123,18 +123,18 @@ jobs:
         run: |
           set -euo pipefail
           npm run package:dir
-          test -x clients/desktop/release/linux-unpacked/caferide
-          test -f clients/desktop/release/linux-unpacked/resources/app.asar
-          test -f clients/desktop/release/linux-unpacked/resources/renderer/dist/index.html
-          test -f clients/desktop/release/linux-unpacked/resources/renderer/dist/hud.html
-          test -x clients/desktop/release/linux-unpacked/resources/backend/linux/caferide-backend
-          test -f clients/desktop/release/linux-unpacked/resources/THIRD_PARTY_NOTICES.txt
-          test -f clients/desktop/release/linux-unpacked/resources/app-config.json
-          node -e "const fs=require('fs');const raw=fs.readFileSync('clients/desktop/release/linux-unpacked/resources/app-config.json','utf8');const c=JSON.parse(raw);if(JSON.stringify(c.features)!==JSON.stringify({accounts:false,friends:false,strava:false})||c.supabaseUrl!==null||c.supabaseAnonKey!==null||c.googleEnabled!==false||c.stravaClientId!==null){console.error('unexpected packaged app-config defaults');process.exit(1)}if(/service_role|SERVICE_ROLE|sb_secret_/i.test(raw)){console.error('secret material in packaged app-config.json');process.exit(1)}"
+          test -x bin/release/linux-unpacked/caferide
+          test -f bin/release/linux-unpacked/resources/app.asar
+          test -f bin/release/linux-unpacked/resources/renderer/dist/index.html
+          test -f bin/release/linux-unpacked/resources/renderer/dist/hud.html
+          test -x bin/release/linux-unpacked/resources/backend/linux/caferide-backend
+          test -f bin/release/linux-unpacked/resources/THIRD_PARTY_NOTICES.txt
+          test -f bin/release/linux-unpacked/resources/app-config.json
+          node -e "const fs=require('fs');const raw=fs.readFileSync('bin/release/linux-unpacked/resources/app-config.json','utf8');const c=JSON.parse(raw);if(JSON.stringify(c.features)!==JSON.stringify({accounts:false,friends:false,strava:false})||c.supabaseUrl!==null||c.supabaseAnonKey!==null||c.googleEnabled!==false||c.stravaClientId!==null){console.error('unexpected packaged app-config defaults');process.exit(1)}if(/service_role|SERVICE_ROLE|sb_secret_/i.test(raw)){console.error('secret material in packaged app-config.json');process.exit(1)}"
           # CI intentionally has no SimpleBLE: the staged backend must be the
           # mock-only fallback and still run --help without missing libraries.
-          clients/desktop/release/linux-unpacked/resources/backend/linux/caferide-backend --help | grep -q "BLE support:.*mock-only"
-          node -e "const a=require('@electron/asar');const f=a.listPackage('clients/desktop/release/linux-unpacked/resources/app.asar');for(const p of ['/dist-electron/main.js','/dist-electron/preload.js','/dist-electron/preload-hud.js','/dist-electron/app-config.js','/dist-electron/backend-process.js','/dist-electron/backend-config.js','/dist-electron/backend-contract.js','/dist-electron/backend-log.js'])if(!f.includes(p)){console.error('missing '+p);process.exit(1)}"
+          bin/release/linux-unpacked/resources/backend/linux/caferide-backend --help | grep -q "BLE support:.*mock-only"
+          node -e "const a=require('@electron/asar');const f=a.listPackage('bin/release/linux-unpacked/resources/app.asar');for(const p of ['/dist-electron/main.js','/dist-electron/preload.js','/dist-electron/preload-hud.js','/dist-electron/app-config.js','/dist-electron/backend-process.js','/dist-electron/backend-config.js','/dist-electron/backend-contract.js','/dist-electron/backend-log.js'])if(!f.includes(p)){console.error('missing '+p);process.exit(1)}"
 
       - name: Desktop packaged runtime smoke (Linux)
         run: npm run package:smoke -- --skip-build
@@ -191,7 +191,7 @@ jobs:
           fi
           export OPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
           npm run package:dir
-          APP="$(find clients/desktop/release -maxdepth 2 -name 'CafeRide.app' -print -quit)"
+          APP="$(find bin/release -maxdepth 2 -name 'CafeRide.app' -print -quit)"
           test -n "$APP"
           test -x "$APP/Contents/MacOS/CafeRide"
           test -f "$APP/Contents/Resources/app.asar"

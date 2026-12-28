@@ -119,7 +119,7 @@ fi
 
 if [[ "$kind" == "clean" ]]; then
     targets=(
-        "clients/desktop/release"
+        "bin/release"
         "clients/desktop/staging"
         "build/packaged-backend"
     )
@@ -172,17 +172,17 @@ case "$kind" in
     package)
         echo
         echo "==> Build complete."
-        if [[ -d "$ROOT/clients/desktop/release" ]]; then
-            echo "Output directory: $ROOT/clients/desktop/release"
-            find "$ROOT/clients/desktop/release" -maxdepth 2 -mindepth 1 \
+        if [[ -d "$ROOT/bin/release" ]]; then
+            echo "Output directory: $ROOT/bin/release"
+            find "$ROOT/bin/release" -maxdepth 2 -mindepth 1 \
                 \( -type f -o -type d \) -printf '  %p\n' 2>/dev/null | head -40 || true
         fi
         if [[ "$PLATFORM" == "linux" ]]; then
             echo
             echo "Install the .deb with:"
-            echo "  sudo apt install ./clients/desktop/release/caferide-desktop_<version>_amd64.deb"
+            echo "  sudo apt install ./bin/release/caferide-desktop_<version>_amd64.deb"
             echo "Run the .AppImage with:"
-            echo "  chmod +x clients/desktop/release/CafeRide-<version>.AppImage && ./clients/desktop/release/CafeRide-<version>.AppImage"
+            echo "  chmod +x bin/release/CafeRide-<version>.AppImage && ./bin/release/CafeRide-<version>.AppImage"
         fi
         ;;
     smoke-only)

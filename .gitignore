@@ -46,6 +46,8 @@ node_modules/
 dist/
 dist-ssr/
 dist-electron/
+/bin/
+# Legacy packaging output directory before builds moved to /bin/release.
 clients/desktop/release/
 clients/desktop/staging/
 .vite/

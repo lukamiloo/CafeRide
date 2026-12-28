@@ -38,7 +38,7 @@
     "copyright": "Copyright (C) 2026 Luka Milosevic. All rights reserved.",
     "directories": {
       "buildResources": "resources",
-      "output": "release"
+      "output": "../../bin/release"
     },
     "files": [
       "dist-electron/**/*",
