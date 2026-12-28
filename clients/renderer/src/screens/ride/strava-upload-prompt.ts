@@ -1,8 +1,9 @@
 // In-app post-ride Strava upload prompt. Opens only after a ride was saved
-// successfully AND a Strava account is connected; shows Upload/Skip once per
-// saved activity UUID, renders honest uploading/outcome states, never fakes a
-// connection and never touches tokens. The dialog lives at document.body level
-// above completion overlays so it works for natural finishes and End & Save.
+// successfully AND a Strava account is connected; follows the local device
+// preference (ask/auto/skip) once per saved activity UUID, renders honest
+// uploading/outcome states, never fakes a connection and never touches tokens.
+// The dialog lives at document.body level above completion overlays so it works
+// for natural finishes and End & Save.
 import type { LocalActivity } from "../../../../desktop/electron/activity-contract";
 import type {
   CaferideStravaBridge,
@@ -10,6 +11,11 @@ import type {
   StravaState,
 } from "../../../../desktop/electron/strava-contract";
 import { normalizeStravaActivityId } from "../../../../desktop/electron/strava-contract";
+import { loadPreferences, onPreferencesChange, type UserPreferences } from "../../app/preferences";
+import {
+  normalizeStravaPromptMode,
+  type StravaPromptMode,
+} from "../../app/strava-prompt-mode";
 import { Modal, type ModalButton } from "../../components/modal";
 import { rideTitle } from "../bike-locker/history-model";
 import {
@@ -17,7 +23,14 @@ import {
   stravaPromptRideLine,
 } from "../bike-locker/strava-model";
 
-export type StravaPromptPhase = "closed" | "ask" | "uploading" | "uploaded" | "pending" | "failed";
+export type StravaPromptPhase =
+  | "closed"
+  | "auto"
+  | "ask"
+  | "uploading"
+  | "uploaded"
+  | "pending"
+  | "failed";
 
 interface PromptFailure {
   message: string;
@@ -46,6 +59,8 @@ export class StravaUploadPrompt {
   private phase: StravaPromptPhase = "closed";
   private failure: PromptFailure | null = null;
   private disposed = false;
+  private promptMode: StravaPromptMode = loadPreferences().stravaPromptMode;
+  private unsubscribePrefs: (() => void) | null = null;
   private readonly bridge: CaferideStravaBridge | null;
 
   constructor(bridge: CaferideStravaBridge | null) {
@@ -71,12 +86,20 @@ export class StravaUploadPrompt {
       }
       void this.ensureState();
     }
+    try {
+      const unsubscribe = onPreferencesChange((prefs) => this.handlePreferences(prefs));
+      if (typeof unsubscribe === "function") this.unsubscribePrefs = unsubscribe;
+    } catch {
+      // Preference changes are non-fatal; the latest stored mode is read per save.
+    }
   }
 
   private unsubscribe: (() => void) | null = null;
 
+  // A prompt dialog is only open for ask/uploading/result phases; "auto" is a
+  // silent background upload with no dialog.
   get isOpen(): boolean {
-    return this.phase !== "closed";
+    return this.phase !== "closed" && this.phase !== "auto";
   }
 
   get currentPhase(): StravaPromptPhase {
@@ -87,20 +110,26 @@ export class StravaUploadPrompt {
     return this.current?.id ?? null;
   }
 
-  // Called after activities:record succeeded. Prompts at most once per saved
-  // ride and only while a Strava connection is active.
+  // Called after activities:record succeeded. Processes each saved ride at
+  // most once and only while a Strava connection is active: "ask" opens the
+  // Upload/Skip dialog, "auto" uploads silently (surfacing failures), and
+  // "skip" leaves the ride untouched for manual upload from History/Account.
   async onRideSaved(activity: LocalActivity | null | undefined): Promise<void> {
     if (this.disposed || !this.bridge || !activity) return;
     const id = normalizeStravaActivityId(activity.id);
     if (!id) return;
+    if (this.promptMode === "skip") return;
     if (this.prompted.has(id)) return;
     await this.ensureState();
     if (this.disposed || !this.bridge) return;
     if (this.prompted.has(id)) return;
     if (!this.isConnected()) return;
+    const mode = this.promptMode as StravaPromptMode;
+    if (mode === "skip") return;
     this.prompted.add(id);
+    if (mode === "auto" && this.isAlreadyUploadedOrPending(id)) return;
     this.queue.push({ ...activity, id });
-    if (this.phase === "closed") this.showNext();
+    this.processQueue();
   }
 
   handleState(state: StravaState): void {
@@ -116,6 +145,7 @@ export class StravaUploadPrompt {
     if (
       this.phase !== "closed" &&
       this.phase !== "uploading" &&
+      this.phase !== "auto" &&
       this.phase !== "ask" &&
       !this.isConnected()
     ) {
@@ -124,7 +154,7 @@ export class StravaUploadPrompt {
       return;
     }
     if (this.phase === "closed" && this.queue.length > 0 && this.isConnected()) {
-      this.showNext();
+      this.processQueue();
     }
   }
 
@@ -132,6 +162,7 @@ export class StravaUploadPrompt {
   // fullscreen or close another modal).
   handleEscape(): boolean {
     if (this.phase === "closed") return false;
+    if (this.phase === "auto") return false;
     if (this.phase === "ask") {
       this.skipCurrent();
       return true;
@@ -150,6 +181,12 @@ export class StravaUploadPrompt {
       // ignore
     }
     this.unsubscribe = null;
+    try {
+      this.unsubscribePrefs?.();
+    } catch {
+      // ignore
+    }
+    this.unsubscribePrefs = null;
     this.queue = [];
     this.current = null;
     this.phase = "closed";
@@ -192,18 +229,66 @@ export class StravaUploadPrompt {
     );
   }
 
+  private isAlreadyUploadedOrPending(id: string): boolean {
+    const uploads = this.state?.uploads ?? [];
+    return uploads.some((upload) => {
+      if (upload.provider !== "strava") return false;
+      if (normalizeStravaActivityId(upload.activityId) !== id) return false;
+      return upload.status === "uploaded" || upload.status === "pending";
+    });
+  }
+
+  private handlePreferences(prefs: UserPreferences): void {
+    if (this.disposed) return;
+    const next = normalizeStravaPromptMode(prefs.stravaPromptMode);
+    if (next === this.promptMode) return;
+    this.promptMode = next;
+    if (next === "skip") {
+      this.queue = [];
+      if (this.phase === "ask") this.closeCurrent();
+      return;
+    }
+    if (next === "auto" && this.phase === "ask") {
+      const current = this.current;
+      if (current) {
+        this.beginAutoUpload(current);
+      } else {
+        this.phase = "closed";
+        this.modal.close();
+        this.processQueue();
+      }
+      return;
+    }
+    if (next === "ask" && this.phase === "closed" && this.queue.length > 0) {
+      this.processQueue();
+    }
+  }
+
   private get rideTitle(): string {
     return this.current ? rideTitle(this.current) : "this ride";
   }
 
-  private showNext(): void {
+  private processQueue(): void {
     if (this.disposed) return;
+    if (this.current !== null) return;
     while (this.queue.length > 0) {
       const next = this.queue.shift();
       if (!next) continue;
       if (!this.isConnected()) {
         this.queue = [];
         break;
+      }
+      const mode = this.promptMode;
+      if (mode === "skip") {
+        this.queue = [];
+        break;
+      }
+      if (mode === "auto") {
+        if (this.isAlreadyUploadedOrPending(next.id)) continue;
+        this.current = next;
+        this.failure = null;
+        this.beginAutoUpload(next);
+        return;
       }
       this.current = next;
       this.failure = null;
@@ -212,6 +297,7 @@ export class StravaUploadPrompt {
       return;
     }
     this.current = null;
+    this.failure = null;
     this.phase = "closed";
     this.modal.close();
   }
@@ -221,7 +307,28 @@ export class StravaUploadPrompt {
     this.failure = null;
     this.phase = "closed";
     this.modal.close();
-    if (this.queue.length > 0 && this.isConnected()) this.showNext();
+    if (this.queue.length > 0 && this.isConnected()) this.processQueue();
+  }
+
+  private finishAuto(): void {
+    this.current = null;
+    this.failure = null;
+    this.phase = "closed";
+    this.modal.close();
+    if (this.queue.length > 0 && this.isConnected()) this.processQueue();
+  }
+
+  private beginAutoUpload(activity: LocalActivity): void {
+    const bridge = this.bridge;
+    if (!bridge || !this.isConnected()) {
+      this.finishAuto();
+      return;
+    }
+    this.current = activity;
+    this.failure = null;
+    this.phase = "auto";
+    this.modal.close();
+    void this.performUpload(bridge, activity, "auto");
   }
 
   private done(): void {
@@ -295,7 +402,9 @@ export class StravaUploadPrompt {
   private async performUpload(
     bridge: CaferideStravaBridge,
     activity: LocalActivity,
+    origin: "manual" | "auto" = "manual",
   ): Promise<void> {
+    const silent = origin === "auto";
     let result: StravaActionResult | null = null;
     try {
       result = await Promise.resolve(bridge.upload(activity.id));
@@ -327,12 +436,20 @@ export class StravaUploadPrompt {
     const upload = result.upload;
     if (upload?.status === "uploaded") {
       this.failure = null;
+      if (silent) {
+        this.finishAuto();
+        return;
+      }
       this.phase = "uploaded";
       this.renderUploaded();
       return;
     }
     if (upload?.status === "pending") {
       this.failure = null;
+      if (silent) {
+        this.finishAuto();
+        return;
+      }
       this.phase = "pending";
       this.renderPending();
       return;
@@ -348,6 +465,10 @@ export class StravaUploadPrompt {
     }
     if (typeof result.message === "string" && /already uploaded/i.test(result.message)) {
       this.failure = null;
+      if (silent) {
+        this.finishAuto();
+        return;
+      }
       this.phase = "uploaded";
       this.renderUploaded();
       return;

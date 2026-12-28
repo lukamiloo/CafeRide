@@ -94,6 +94,7 @@ beforeEach(() => {
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-density");
   document.documentElement.removeAttribute("data-crt");
+  document.documentElement.removeAttribute("data-motion");
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: vi.fn((query: string) => ({
@@ -138,6 +139,7 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-density");
   document.documentElement.removeAttribute("data-crt");
+  document.documentElement.removeAttribute("data-motion");
   window.localStorage.clear();
   delete (window as unknown as { caferide?: unknown }).caferide;
   vi.restoreAllMocks();

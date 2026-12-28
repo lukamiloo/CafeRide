@@ -1,7 +1,8 @@
 // Pure resolution of what the pop-out HUD is currently doing: active/paused/
 // finished workout vs riding/finished/idle Free Ride, whether the Cade live cam
-// should pedal, and the idle/Free Ride progress line (ride elapsed vs neutral
-// status). No DOM/WebSocket/Electron imports so the rules stay unit-tested.
+// should pedal or be shown, and the idle/Free Ride progress line (ride elapsed
+// vs neutral status). No DOM/WebSocket/Electron imports so the rules stay
+// unit-tested.
 import {
   TRAINER_CONTROL_ACQUIRED,
   TRAINER_MODE_ERG,
@@ -53,6 +54,35 @@ export function resolveHudActivityPhase(
 export function hudCadePedaling(phase: HudActivityPhase, online: boolean): boolean {
   if (!online) return false;
   return phase === "workout-running" || phase === "free-ride-riding";
+}
+
+// Classic / No-nonsense workouts have no map route of their own, so the
+// dashboard pushes only a fallback biome trail id with a null grade
+// (`setHudIncline(null, trailId)`). Free Ride and game-mode workouts always
+// push a finite grade, and clearing the route sends `(null, null)`. That keeps
+// classic-mode detection explicit, snapshot-replayable and independent of DOM
+// guesses (the same payload survives running, paused and completion states).
+export function isHudClassicWorkoutContext(
+  inclinePct: number | null,
+  trailId: string | null,
+): boolean {
+  return inclinePct === null && typeof trailId === "string" && trailId.length > 0;
+}
+
+export interface HudCadeVisibilityInput {
+  // The rider's existing Settings → Ride → Cade live cam preference.
+  cadeCam: boolean;
+  // Latest hud:incline route context received by the HUD window.
+  inclinePct: number | null;
+  trailId: string | null;
+}
+
+// The Cade live cam card is shown for Free Ride, game-mode workouts and idle
+// HUD states, subject to the rider preference. It is always hidden while a
+// classic / No-nonsense workout owns the HUD and whenever the preference is off.
+export function resolveHudCadeVisible(input: HudCadeVisibilityInput): boolean {
+  if (!input.cadeCam) return false;
+  return !isHudClassicWorkoutContext(input.inclinePct, input.trailId);
 }
 
 export interface HudProgressLineInput {

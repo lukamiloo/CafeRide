@@ -31,6 +31,14 @@ export class MainWindow extends Window {
     }
   }
 
+  // Renderer reload/crash/teardown: listeners that depend on live renderer
+  // state (e.g. active ride reporting) must be cleared rather than left stale.
+  onRendererReset(callback: () => void): void {
+    this.win.webContents.on("did-start-loading", callback);
+    this.win.webContents.on("render-process-gone", callback);
+    this.win.webContents.on("destroyed", callback);
+  }
+
   // Native fullscreen (green button, View menu, Escape) with the standard
   // macOS Space, auto-revealed menu bar and native window controls.
   toggleFullScreen(): void {

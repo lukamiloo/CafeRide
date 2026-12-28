@@ -45,6 +45,9 @@ export interface HudRideState {
 }
 
 export interface HudIncline {
+  // `pct` is the live route grade for Free Ride / game-mode workouts;
+  // `{ pct: null, trailId }` is the classic/no-nonsense workout fallback biome
+  // context (hides the HUD Cade cam); `{ pct: null, trailId: null }` clears it.
   pct: number | null;
   trailId: string | null;
 }
@@ -84,6 +87,9 @@ export interface CaferideBridge {
   syncHudPreferences(preferencesJson: HudPreferencesJson): void;
   setHudIncline(pct: number | null, trailId: string | null): void;
   setHudRideState(stateJson: HudRideStateJson | null): void;
+  // Narrow active ride/workout signal for main-process display-sleep control
+  // (combined there with the preventSleepDuringRides preference).
+  setRideActive(active: boolean): void;
   toggleFullscreen(): void;
   exitFullscreen(): void;
   // Runtime backend connection address + managed-process status from main.

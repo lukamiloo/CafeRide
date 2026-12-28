@@ -9,7 +9,11 @@ import {
   TRAINER_MODE_SIM,
 } from "@caferide/core";
 import type { AppState } from "../../app/store";
-import type { TrainerClient } from "../../app/trainer-client";
+import {
+  TRAINER_DIFFICULTY_DEFAULT_PCT,
+  clampTrainerDifficultyPct,
+  type TrainerClient,
+} from "../../app/trainer-client";
 
 type ErgUiState = Pick<AppState, "connected" | "sourceConnected" | "trainerState">;
 
@@ -20,6 +24,20 @@ export function formatSimGrade(centiPct: number): string {
   const abs = Math.abs(grade).toFixed(1);
   const sign = grade > 0.05 ? "+" : grade < -0.05 ? "-" : "";
   return `${sign}${abs}%`;
+}
+
+// The pod reports the backend-confirmed SIM grade actually applied to the
+// trainer. When trainer difficulty scales it away from the route grade, append
+// the active percentage so riders can tell why the two differ.
+export function formatSimStatus(
+  centiPct: number,
+  difficultyPct = TRAINER_DIFFICULTY_DEFAULT_PCT,
+): string {
+  const grade = formatSimGrade(centiPct);
+  const pct = clampTrainerDifficultyPct(difficultyPct);
+  return pct === TRAINER_DIFFICULTY_DEFAULT_PCT
+    ? `SIM · ${grade}`
+    : `SIM · ${grade} (${pct}% difficulty)`;
 }
 
 export class ErgPodView {
@@ -37,6 +55,7 @@ export class ErgPodView {
   };
   private trainerOn = false;
   private sliderDragging = false;
+  private trainerDifficultyPct = TRAINER_DIFFICULTY_DEFAULT_PCT;
 
   private readonly onToggleClick = (): void => {
     this.setErgEnabled(!this.trainerOn);
@@ -108,6 +127,13 @@ export class ErgPodView {
     this.updateErgUi();
   }
 
+  setTrainerDifficultyPct(pct: number): void {
+    const next = clampTrainerDifficultyPct(pct);
+    if (next === this.trainerDifficultyPct) return;
+    this.trainerDifficultyPct = next;
+    this.updateErgUi();
+  }
+
   private updateErgUi(): void {
     const { connected, sourceConnected, trainerState } = this.state;
     const on = this.trainerOn;
@@ -141,7 +167,7 @@ export class ErgPodView {
           this.statusEl.textContent = on
             ? `ERG on · ${trainerState.targetW} W`
             : sim
-              ? `SIM · ${formatSimGrade(trainerState.simGradeCentiPct)}`
+              ? formatSimStatus(trainerState.simGradeCentiPct, this.trainerDifficultyPct)
               : "ERG off";
           break;
         case TRAINER_CONTROL_AVAILABLE:

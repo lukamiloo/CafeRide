@@ -37,6 +37,12 @@ Landed:
   smoke (39/39), and mock-backend Electron E2E covering UI + `TRAINER_STATE`.
 - Docs updated in `docs/WORKOUT_EXPERIENCE.md` and `docs/protocol.md`.
 
+Follow-up (2026-12-28): Settings → Ride **Trainer difficulty**
+(`trainerDifficultyPct`, 50–150%, default 100%) now scales only the FTMS `0x11`
+grade sent from the renderer (`TrainerClient`), clamped ±20% after scaling;
+route grade/HUD/physics/workout targets stay unscaled. See
+`docs/WORKOUT_EXPERIENCE.md` decision log for details.
+
 Remaining real-hardware validation (not verifiable with the mock backend):
 - Confirm the trainer advertises FTMS Feature bit 13 and accepts `0x11`
   (`80 11 01`); check rejection paths (`02` op not supported, `03` invalid
@@ -62,8 +68,8 @@ Remaining real-hardware validation (not verifiable with the mock backend):
 - **Only grade is dynamic.** Grade is sent in signed `0.01 %` steps, clamped to
   `[-20 %, +20 %]` (`[-2000, +2000]` centi-percent) before encoding.
 - ERG and simulation are mutually exclusive; ERG always wins while active.
-- No dynamic surface changes, no wind simulation, no trainer-difficulty scaling
-  in this pass, and no ANT+ FE-C implementation.
+- No dynamic surface changes, no wind simulation, no ANT+ FE-C implementation.
+  (Trainer-difficulty scaling of the sent grade was added later as a follow-up.)
 - FTMS `0x11` carries no rider weight; trainers use their own configured/default
   weight. No weight-compensation scaling in v1 (documented limitation).
 
@@ -229,7 +235,8 @@ guides and virtual-cycling physics notes (see links at end).
 ## Out of scope (future)
 
 - Dynamic rolling resistance per surface, wind/weather, altitude air density.
-- Trainer difficulty slider / grade scaling.
+- Trainer difficulty slider / grade scaling (implemented 2026-12-28 as a
+  renderer-only follow-up; backend/protocol unchanged).
 - Weight transfer to trainer where vendor protocols allow it.
 - ANT+ FE-C track resistance fallback; resistance-level fallback for legacy
   trainers.

@@ -14,7 +14,9 @@ import {
 } from "@caferide/core";
 import {
   hudCadePedaling,
+  isHudClassicWorkoutContext,
   resolveHudActivityPhase,
+  resolveHudCadeVisible,
   resolveHudProgressLine,
   resolveHudRidePhase,
   type HudProgressLineInput,
@@ -113,6 +115,49 @@ describe("hudCadePedaling", () => {
       "idle",
     ] as const) {
       expect(hudCadePedaling(phase, true)).toBe(false);
+    }
+  });
+});
+
+describe("classic / No-nonsense HUD Cade visibility", () => {
+  it("detects the null-grade + trail-id classic workout context", () => {
+    expect(isHudClassicWorkoutContext(null, "city-trail")).toBe(true);
+    // Free Ride and game-mode workouts push a finite grade, including flat 0%.
+    expect(isHudClassicWorkoutContext(0, "pinewood-pump")).toBe(false);
+    expect(isHudClassicWorkoutContext(4.2, "city-trail")).toBe(false);
+    expect(isHudClassicWorkoutContext(-1.5, "aurora-ascent")).toBe(false);
+    // Cleared route context (idle/left ride) is never classic mode.
+    expect(isHudClassicWorkoutContext(null, null)).toBe(false);
+    expect(isHudClassicWorkoutContext(null, "")).toBe(false);
+  });
+
+  it("hides Cade during classic workouts even with the preference on", () => {
+    expect(
+      resolveHudCadeVisible({ cadeCam: true, inclinePct: null, trailId: "city-trail" }),
+    ).toBe(false);
+  });
+
+  it("shows Cade for Free Ride, game-mode workouts and idle when preference is on", () => {
+    expect(resolveHudCadeVisible({ cadeCam: true, inclinePct: 3.4, trailId: "brew-bay" })).toBe(
+      true,
+    );
+    expect(resolveHudCadeVisible({ cadeCam: true, inclinePct: 0, trailId: "flatlands-of-bore" })).toBe(
+      true,
+    );
+    expect(resolveHudCadeVisible({ cadeCam: true, inclinePct: -2.1, trailId: "city-trail" })).toBe(
+      true,
+    );
+    expect(resolveHudCadeVisible({ cadeCam: true, inclinePct: null, trailId: null })).toBe(true);
+  });
+
+  it("always hides Cade whenever the rider preference is off", () => {
+    for (const context of [
+      { inclinePct: null, trailId: null },
+      { inclinePct: 3.4, trailId: "brew-bay" },
+      { inclinePct: 0, trailId: "pinewood-pump" },
+      { inclinePct: null, trailId: "city-trail" },
+    ]) {
+      expect(resolveHudCadeVisible({ cadeCam: false, ...context })).toBe(false);
     }
   });
 });

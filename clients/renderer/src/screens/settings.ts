@@ -3,7 +3,14 @@ import {
   DEVICE_KIND_HR,
   DEVICE_KIND_TRAINER,
 } from "@caferide/core";
-import { THEMES, applyGraphicsPreferences } from "../app/graphics";
+import { MOTION_OPTIONS, THEMES, applyGraphicsPreferences } from "../app/graphics";
+import {
+  HUD_OPACITY_DEFAULT_PCT,
+  HUD_OPACITY_MAX_PCT,
+  HUD_OPACITY_MIN_PCT,
+  HUD_OPACITY_STEP_PCT,
+  applyHudOverlayPreferences,
+} from "../app/hud-overlay";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -11,6 +18,12 @@ import {
   type HudSize,
   type UserPreferences,
 } from "../app/preferences";
+import {
+  TRAINER_DIFFICULTY_DEFAULT_PCT,
+  TRAINER_DIFFICULTY_MAX_PCT,
+  TRAINER_DIFFICULTY_MIN_PCT,
+  TRAINER_DIFFICULTY_STEP_PCT,
+} from "../app/trainer-client";
 import type { AppStore } from "../app/store";
 
 export interface SettingsCallbacks {
@@ -55,11 +68,19 @@ export class SettingsScreen {
   private readonly themeButtons: HTMLButtonElement[] = [];
   private readonly densityButtons: HTMLButtonElement[];
   private readonly crtInput: HTMLInputElement;
+  private readonly motionButtons: HTMLButtonElement[];
   private readonly hudSizeButtons: HTMLButtonElement[];
   private readonly hudGradientInput: HTMLInputElement;
   private readonly hudCadeInput: HTMLInputElement;
   private readonly hudNextInput: HTMLInputElement;
   private readonly hudMetricsInput: HTMLInputElement;
+  private readonly hudOpacityInput: HTMLInputElement;
+  private readonly hudOpacityValue: HTMLElement;
+  private readonly hudAutoOpenInput: HTMLInputElement;
+  private readonly hudClickThroughInput: HTMLInputElement;
+  private readonly trainerDifficultyInput: HTMLInputElement;
+  private readonly trainerDifficultyValue: HTMLElement;
+  private readonly preventSleepInput: HTMLInputElement;
 
   private prefs: UserPreferences = loadPreferences();
   private activeTab: TabId = "graphics";
@@ -90,7 +111,7 @@ export class SettingsScreen {
           <button class="settings-tab" type="button" role="tab" id="settings-tab-ride"
             aria-controls="settings-panel-ride" aria-selected="false" data-tab="ride" tabindex="-1">
             <span class="settings-tab-title">Ride</span>
-            <small>HUD options</small>
+            <small>HUD &amp; trainer</small>
           </button>
           <button class="settings-tab" type="button" role="tab" id="settings-tab-sensors"
             aria-controls="settings-panel-sensors" aria-selected="false" data-tab="sensors" tabindex="-1">
@@ -135,6 +156,19 @@ export class SettingsScreen {
                   <span class="switch-track" aria-hidden="true"></span>
                 </label>
               </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <span id="set-motion-label" class="settings-row-title">Motion</span>
+                  <span>System default follows your computer's reduced-motion setting; Reduce motion freezes decorative animation everywhere</span>
+                </div>
+                <div class="segmented" id="set-motion" role="group"
+                  aria-labelledby="set-motion-label">
+                  ${MOTION_OPTIONS.map(
+                    (option) =>
+                      `<button type="button" data-motion-option="${option.id}" title="${option.description}" aria-pressed="false">${option.label}</button>`,
+                  ).join("")}
+                </div>
+              </div>
             </div>
           </section>
 
@@ -157,6 +191,44 @@ export class SettingsScreen {
                   <button type="button" data-hud-size="large" aria-pressed="false">Large</button>
                 </div>
               </div>
+              <div class="settings-row settings-row--stack">
+                <div class="settings-row-label">
+                  <label for="set-hud-opacity">HUD opacity</label>
+                  <span id="set-hud-opacity-hint">Fade the whole floating HUD over videos; the HUD window body stays transparent and the layout does not move</span>
+                </div>
+                <div class="difficulty-control">
+                  <input id="set-hud-opacity" type="range"
+                    min="${HUD_OPACITY_MIN_PCT}" max="${HUD_OPACITY_MAX_PCT}"
+                    step="${HUD_OPACITY_STEP_PCT}" value="${HUD_OPACITY_DEFAULT_PCT}"
+                    aria-describedby="set-hud-opacity-hint set-hud-opacity-scale"
+                    aria-valuetext="${HUD_OPACITY_DEFAULT_PCT}%" />
+                  <output id="set-hud-opacity-value" for="set-hud-opacity" aria-live="polite">${HUD_OPACITY_DEFAULT_PCT}%</output>
+                </div>
+                <div class="difficulty-scale" id="set-hud-opacity-scale" aria-hidden="true">
+                  <span>${HUD_OPACITY_MIN_PCT}% · Translucent</span>
+                  <span>${HUD_OPACITY_MAX_PCT}% · Solid</span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-auto-open">Auto-open when a ride starts</label>
+                  <span>Pop out the HUD automatically when a Free Ride or workout starts, without stealing focus. If you hide it during that ride it stays hidden until the next ride or workout</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-auto-open" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-click-through">Click-through overlay</label>
+                  <span id="set-hud-click-through-hint">HUD ignores mouse clicks and dragging so it floats over videos. Turn this off here in Settings to regain control and use the HUD controls again</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-click-through" type="checkbox" aria-describedby="set-hud-click-through-hint" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
               <div class="settings-row">
                 <div class="settings-row-label">
                   <label for="set-hud-gradient">Gradient map</label>
@@ -170,7 +242,7 @@ export class SettingsScreen {
               <div class="settings-row">
                 <div class="settings-row-label">
                   <label for="set-hud-cade">Cade live cam</label>
-                  <span>Animated Cade cam beside the HUD stats</span>
+                  <span>Animated Cade cam beside the HUD stats (hidden during No-nonsense mode workouts)</span>
                 </div>
                 <label class="switch">
                   <input id="set-hud-cade" type="checkbox" />
@@ -198,6 +270,47 @@ export class SettingsScreen {
                 </label>
               </div>
             </div>
+            <div class="settings-card">
+              <header class="settings-card-head">
+                <h2>Trainer difficulty</h2>
+                <p>Scale how strongly Free Ride trail grades resist on a smart trainer. Route grade, HUD, distance and elevation stay true to the trail. Changes apply live.</p>
+              </header>
+              <div class="settings-row settings-row--stack">
+                <div class="settings-row-label">
+                  <label for="set-trainer-difficulty">Trainer difficulty</label>
+                  <span id="set-trainer-difficulty-hint">50% softens climbs and descents, 100% matches the route, 150% amplifies them. Only the grade sent to FTMS simulation mode is scaled and clamped to ±20%.</span>
+                </div>
+                <div class="difficulty-control">
+                  <input id="set-trainer-difficulty" type="range"
+                    min="${TRAINER_DIFFICULTY_MIN_PCT}" max="${TRAINER_DIFFICULTY_MAX_PCT}"
+                    step="${TRAINER_DIFFICULTY_STEP_PCT}" value="${TRAINER_DIFFICULTY_DEFAULT_PCT}"
+                    aria-describedby="set-trainer-difficulty-hint set-trainer-difficulty-scale"
+                    aria-valuetext="${TRAINER_DIFFICULTY_DEFAULT_PCT}%" />
+                  <output id="set-trainer-difficulty-value" for="set-trainer-difficulty" aria-live="polite">${TRAINER_DIFFICULTY_DEFAULT_PCT}%</output>
+                </div>
+                <div class="difficulty-scale" id="set-trainer-difficulty-scale" aria-hidden="true">
+                  <span>50% · Soften</span>
+                  <span>100% · Standard</span>
+                  <span>150% · Amplify</span>
+                </div>
+              </div>
+            </div>
+            <div class="settings-card">
+              <header class="settings-card-head">
+                <h2>Display</h2>
+                <p>Keep your screen on while you ride. Changes apply live, including mid-ride in the desktop app.</p>
+              </header>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-prevent-sleep">Keep display awake during rides</label>
+                  <span id="set-prevent-sleep-hint">Prevents your computer's display from sleeping while a Free Ride is riding or a workout is running or paused. Released when the ride finishes, goes idle, you leave, or quit CafeRide. Desktop app only.</span>
+                </div>
+                <label class="switch">
+                  <input id="set-prevent-sleep" type="checkbox" aria-describedby="set-prevent-sleep-hint" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
           </section>
 
           <section class="settings-panel" id="settings-panel-sensors" role="tabpanel"
@@ -219,6 +332,9 @@ export class SettingsScreen {
     const q = (sel: string): HTMLElement => this.el.querySelector(sel) as HTMLElement;
     this.densityButtons = [...this.el.querySelectorAll<HTMLButtonElement>("[data-density]")];
     this.crtInput = q("#set-crt") as HTMLInputElement;
+    this.motionButtons = [
+      ...this.el.querySelectorAll<HTMLButtonElement>("[data-motion-option]"),
+    ];
     this.hudSizeButtons = [
       ...this.el.querySelectorAll<HTMLButtonElement>("[data-hud-size]"),
     ];
@@ -226,6 +342,13 @@ export class SettingsScreen {
     this.hudCadeInput = q("#set-hud-cade") as HTMLInputElement;
     this.hudNextInput = q("#set-hud-next") as HTMLInputElement;
     this.hudMetricsInput = q("#set-hud-metrics") as HTMLInputElement;
+    this.hudOpacityInput = q("#set-hud-opacity") as HTMLInputElement;
+    this.hudOpacityValue = q("#set-hud-opacity-value") as HTMLElement;
+    this.hudAutoOpenInput = q("#set-hud-auto-open") as HTMLInputElement;
+    this.hudClickThroughInput = q("#set-hud-click-through") as HTMLInputElement;
+    this.trainerDifficultyInput = q("#set-trainer-difficulty") as HTMLInputElement;
+    this.trainerDifficultyValue = q("#set-trainer-difficulty-value") as HTMLElement;
+    this.preventSleepInput = q("#set-prevent-sleep") as HTMLInputElement;
 
     this.buildThemeOptions(q("#set-theme"));
     this.buildTabs();
@@ -233,12 +356,14 @@ export class SettingsScreen {
     this.buildGroups(q(".sensors"));
     this.bindPreferences();
     applyGraphicsPreferences(this.prefs);
+    applyHudOverlayPreferences(this.prefs);
 
     this.disposers.push(
       store.watch(["connected", "devices"], () => this.renderSensors()),
       onPreferencesChange((prefs) => {
         this.prefs = prefs;
         applyGraphicsPreferences(prefs);
+        applyHudOverlayPreferences(prefs);
         this.syncFromPrefs();
       }),
     );
@@ -358,6 +483,16 @@ export class SettingsScreen {
     this.crtInput.addEventListener("change", onCrtChange);
     this.disposers.push(() => this.crtInput.removeEventListener("change", onCrtChange));
 
+    for (const btn of this.motionButtons) {
+      const onMotionClick = (): void => {
+        const motion = btn.dataset.motionOption as UserPreferences["motion"];
+        if (motion === this.prefs.motion) return;
+        this.prefs = updatePreferences({ motion });
+      };
+      btn.addEventListener("click", onMotionClick);
+      this.disposers.push(() => btn.removeEventListener("click", onMotionClick));
+    }
+
     for (const btn of this.hudSizeButtons) {
       const onHudSizeClick = (): void => {
         const hudSize = btn.dataset.hudSize as HudSize;
@@ -399,6 +534,64 @@ export class SettingsScreen {
     this.disposers.push(() =>
       this.hudMetricsInput.removeEventListener("change", onHudMetricsChange),
     );
+
+    const onHudOpacityInput = (): void => {
+      const hudOpacityPct = Number(this.hudOpacityInput.value);
+      if (
+        !Number.isFinite(hudOpacityPct) ||
+        hudOpacityPct === this.prefs.hudOpacityPct
+      ) {
+        return;
+      }
+      this.prefs = updatePreferences({ hudOpacityPct });
+    };
+    this.hudOpacityInput.addEventListener("input", onHudOpacityInput);
+    this.disposers.push(() =>
+      this.hudOpacityInput.removeEventListener("input", onHudOpacityInput),
+    );
+
+    const onHudAutoOpenChange = (): void => {
+      this.prefs = updatePreferences({ hudAutoOpen: this.hudAutoOpenInput.checked });
+    };
+    this.hudAutoOpenInput.addEventListener("change", onHudAutoOpenChange);
+    this.disposers.push(() =>
+      this.hudAutoOpenInput.removeEventListener("change", onHudAutoOpenChange),
+    );
+
+    const onHudClickThroughChange = (): void => {
+      this.prefs = updatePreferences({
+        hudClickThrough: this.hudClickThroughInput.checked,
+      });
+    };
+    this.hudClickThroughInput.addEventListener("change", onHudClickThroughChange);
+    this.disposers.push(() =>
+      this.hudClickThroughInput.removeEventListener("change", onHudClickThroughChange),
+    );
+
+    const onTrainerDifficultyInput = (): void => {
+      const trainerDifficultyPct = Number(this.trainerDifficultyInput.value);
+      if (
+        !Number.isFinite(trainerDifficultyPct) ||
+        trainerDifficultyPct === this.prefs.trainerDifficultyPct
+      ) {
+        return;
+      }
+      this.prefs = updatePreferences({ trainerDifficultyPct });
+    };
+    this.trainerDifficultyInput.addEventListener("input", onTrainerDifficultyInput);
+    this.disposers.push(() =>
+      this.trainerDifficultyInput.removeEventListener("input", onTrainerDifficultyInput),
+    );
+
+    const onPreventSleepChange = (): void => {
+      this.prefs = updatePreferences({
+        preventSleepDuringRides: this.preventSleepInput.checked,
+      });
+    };
+    this.preventSleepInput.addEventListener("change", onPreventSleepChange);
+    this.disposers.push(() =>
+      this.preventSleepInput.removeEventListener("change", onPreventSleepChange),
+    );
   }
 
   private syncFromPrefs(): void {
@@ -414,6 +607,11 @@ export class SettingsScreen {
       btn.setAttribute("aria-pressed", String(active));
     }
     this.crtInput.checked = prefs.crtEffect;
+    for (const btn of this.motionButtons) {
+      const active = btn.dataset.motionOption === prefs.motion;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
 
     for (const btn of this.hudSizeButtons) {
       const active = btn.dataset.hudSize === prefs.hudSize;
@@ -424,6 +622,18 @@ export class SettingsScreen {
     this.hudCadeInput.checked = prefs.hudCadeCam;
     this.hudNextInput.checked = prefs.hudNextSet;
     this.hudMetricsInput.checked = prefs.hudMetrics;
+    this.hudOpacityInput.value = String(prefs.hudOpacityPct);
+    this.hudOpacityInput.setAttribute("aria-valuetext", `${prefs.hudOpacityPct}%`);
+    this.hudOpacityValue.textContent = `${prefs.hudOpacityPct}%`;
+    this.hudAutoOpenInput.checked = prefs.hudAutoOpen;
+    this.hudClickThroughInput.checked = prefs.hudClickThrough;
+    this.trainerDifficultyInput.value = String(prefs.trainerDifficultyPct);
+    this.trainerDifficultyInput.setAttribute(
+      "aria-valuetext",
+      `${prefs.trainerDifficultyPct}%`,
+    );
+    this.trainerDifficultyValue.textContent = `${prefs.trainerDifficultyPct}%`;
+    this.preventSleepInput.checked = prefs.preventSleepDuringRides;
   }
 
   // ---- Sensors --------------------------------------------------------------

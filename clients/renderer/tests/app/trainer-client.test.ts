@@ -9,7 +9,12 @@ import {
   type TelemetryClient,
   type TrainerState,
 } from "@caferide/core";
-import { TrainerClient, quantizeSimGradeCentiPct } from "../../src/app/trainer-client";
+import {
+  TrainerClient,
+  clampTrainerDifficultyPct,
+  quantizeSimGradeCentiPct,
+  scaleSimGradePct,
+} from "../../src/app/trainer-client";
 
 function makeTelemetry() {
   const sendSetTargetPower = vi.fn((_mode: number, _watts: number) => {});
@@ -70,6 +75,116 @@ describe("grade quantization", () => {
     expect(quantizeSimGradeCentiPct(-99)).toBe(-2000);
     expect(quantizeSimGradeCentiPct(Number.NaN)).toBe(0);
     expect(quantizeSimGradeCentiPct(Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe("trainer difficulty grade scaling", () => {
+  it("clamps and rounds difficulty percentages to 50..150 with default 100", () => {
+    expect(clampTrainerDifficultyPct(50)).toBe(50);
+    expect(clampTrainerDifficultyPct(100)).toBe(100);
+    expect(clampTrainerDifficultyPct(150)).toBe(150);
+    expect(clampTrainerDifficultyPct(124.6)).toBe(125);
+    expect(clampTrainerDifficultyPct(-10)).toBe(50);
+    expect(clampTrainerDifficultyPct(999)).toBe(150);
+    expect(clampTrainerDifficultyPct(Number.NaN)).toBe(100);
+    expect(clampTrainerDifficultyPct(Number.POSITIVE_INFINITY)).toBe(100);
+  });
+
+  it("scales only the sent grade and clamps after scaling to ±20 %", () => {
+    expect(scaleSimGradePct(4, 100)).toBeCloseTo(4, 10);
+    expect(scaleSimGradePct(4, 50)).toBeCloseTo(2, 10);
+    expect(scaleSimGradePct(4, 150)).toBeCloseTo(6, 10);
+    expect(scaleSimGradePct(-4, 150)).toBeCloseTo(-6, 10);
+    expect(scaleSimGradePct(3.9, 125)).toBeCloseTo(4.875, 10);
+    expect(scaleSimGradePct(4, 10)).toBeCloseTo(2, 10);
+    expect(scaleSimGradePct(4, 999)).toBeCloseTo(6, 10);
+    expect(scaleSimGradePct(Number.NaN, 150)).toBe(0);
+    expect(scaleSimGradePct(4, Number.NaN)).toBeCloseTo(4, 10);
+
+    // 13.7 % * 150 % = 20.55 %, clamped after scaling to +20.00 %.
+    expect(scaleSimGradePct(13.7, 150)).toBeCloseTo(20.55, 10);
+    expect(quantizeSimGradeCentiPct(scaleSimGradePct(13.7, 150))).toBe(2000);
+    expect(quantizeSimGradeCentiPct(scaleSimGradePct(-13.7, 150))).toBe(-2000);
+    // 25 % at 50 % = 12.5 %, below the ±20 % clamp after scaling.
+    expect(quantizeSimGradeCentiPct(scaleSimGradePct(25, 50))).toBe(1250);
+    expect(quantizeSimGradeCentiPct(scaleSimGradePct(3.9, 50))).toBe(195);
+    expect(quantizeSimGradeCentiPct(scaleSimGradePct(3.9, 150))).toBe(585);
+  });
+
+  it("sends, throttles, retries and confirms against the scaled grade actually sent", () => {
+    const { client, sendSetTrainerSimGrade } = makeTelemetry();
+    const tc = new TrainerClient(client);
+    const sync = (gradePct: number, state: TrainerState, difficultyPct?: number) =>
+      tc.syncSimulationGrade({
+        gradePct,
+        eligible: true,
+        trainerState: state,
+        ...(difficultyPct === undefined ? {} : { difficultyPct }),
+      });
+
+    // 50 % difficulty sends +1.95 % for a +3.90 % route grade.
+    sync(3.9, trainerState(), 50);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195]);
+
+    // An echo of the unscaled route grade does not confirm the scaled target;
+    // the bounded 1 Hz retry still fires.
+    vi.advanceTimersByTime(100);
+    sync(3.9, simState(390), 50);
+    vi.advanceTimersByTime(900);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195, 195]);
+
+    // Backend echo of the scaled grade confirms and stops retries.
+    sync(3.9, simState(195), 50);
+    vi.advanceTimersByTime(5000);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195, 195]);
+
+    // Changing difficulty while confirmed updates the target with the normal
+    // 500 ms throttle, then confirms against the new scaled grade.
+    vi.advanceTimersByTime(100);
+    sync(3.9, simState(195), 100);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195, 195, 390]);
+    sync(3.9, simState(390), 100);
+    vi.advanceTimersByTime(5000);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195, 195, 390]);
+
+    // 150 % difficulty scales and clamps after scaling: 16 % -> 24 % -> +20 %.
+    sync(16, simState(390), 150);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195, 195, 390, 2000]);
+    sync(16, simState(2000), 150);
+    vi.advanceTimersByTime(5000);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195, 195, 390, 2000]);
+
+    // 50 % difficulty on a steep route stays below the clamp: 25 % -> 12.5 %.
+    sync(25, trainerState(), 50);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([195, 195, 390, 2000, 1250]);
+  });
+
+  it("throttles a live difficulty change while the route grade is unchanged", () => {
+    const { client, sendSetTrainerSimGrade } = makeTelemetry();
+    const tc = new TrainerClient(client);
+    const sync = (gradePct: number, state: TrainerState, difficultyPct: number) =>
+      tc.syncSimulationGrade({
+        gradePct,
+        eligible: true,
+        trainerState: state,
+        difficultyPct,
+      });
+
+    sync(4, trainerState(), 100);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([400]);
+    sync(4, simState(400), 100);
+
+    vi.advanceTimersByTime(100);
+    sync(4, simState(400), 50);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([400]);
+    vi.advanceTimersByTime(399);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([400]);
+    vi.advanceTimersByTime(1);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([400, 200]);
+
+    sync(4, simState(200), 50);
+    vi.advanceTimersByTime(5000);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([400, 200]);
   });
 });
 
@@ -471,6 +586,51 @@ describe("ERG <-> SIM precedence and release", () => {
     vi.advanceTimersByTime(5000);
     expect(sendSetTargetPower).not.toHaveBeenCalled();
     expect(simCalls(sendSetTrainerSimGrade)).toEqual([390]);
+  });
+
+  it("keeps ERG/workout takeover and release priority while scaling SIM grades", () => {
+    const { client, sendSetTargetPower, sendSetTrainerSimGrade } = makeTelemetry();
+    const tc = new TrainerClient(client);
+    const sync = (gradePct: number, eligible: boolean, state: TrainerState) =>
+      tc.syncSimulationGrade({
+        gradePct,
+        eligible,
+        trainerState: state,
+        difficultyPct: 50,
+      });
+
+    sync(10, true, trainerState());
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([500]);
+
+    // Manual ERG takes over synchronously; pending scaled SIM frames stop and
+    // later eligible syncs cannot leak a scaled grade while ERG owns control.
+    tc.setErgEnabled(true, 180);
+    expect(sendSetTargetPower).toHaveBeenLastCalledWith(TRAINER_MODE_ERG, 180);
+    sync(12, true, simState(500));
+    sync(14, true, simState(500));
+    vi.advanceTimersByTime(5000);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([500]);
+
+    // ERG off -> OFF, then returning to SIM sends the scaled current grade.
+    tc.setErgEnabled(false, 0);
+    expect(sendSetTargetPower).toHaveBeenLastCalledWith(TRAINER_MODE_OFF, 0);
+    sync(12, true, trainerState());
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([500, 600]);
+
+    // A workout takeover releases without sending OFF or leaking SIM frames.
+    const offCallsBefore = sendSetTargetPower.mock.calls.length;
+    sync(14, true, simState(600));
+    tc.release(false, false);
+    sync(16, false, simState(600));
+    vi.advanceTimersByTime(5000);
+    expect(sendSetTargetPower).toHaveBeenCalledTimes(offCallsBefore);
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([500, 600]);
+
+    // Explicit release after an active scaled SIM sends one OFF frame.
+    sync(16, true, trainerState());
+    expect(simCalls(sendSetTrainerSimGrade)).toEqual([500, 600, 800]);
+    tc.release(true);
+    expect(sendSetTargetPower).toHaveBeenLastCalledWith(TRAINER_MODE_OFF, 0);
   });
 
   it("starting manual ERG via a queued slider target also cancels simulation", () => {

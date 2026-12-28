@@ -17,7 +17,17 @@ import type {
   SyncStatus,
 } from "../../../../desktop/electron/sync-contract";
 import { localAuthBridge } from "../../app/auth-bridge";
+import {
+  loadPreferences,
+  onPreferencesChange,
+  updatePreferences,
+} from "../../app/preferences";
 import { localStravaBridge } from "../../app/strava-bridge";
+import {
+  STRAVA_PROMPT_MODE_OPTIONS,
+  isStravaPromptMode,
+  type StravaPromptMode,
+} from "../../app/strava-prompt-mode";
 import { localSyncBridge } from "../../app/sync-bridge";
 import { stravaAccountModel, type StravaRequestBusy } from "./strava-model";
 import { accountSyncModel } from "./sync-model";
@@ -115,6 +125,9 @@ export class AccountView {
   private readonly stravaCancelBtn: HTMLButtonElement;
   private readonly stravaRetryBtn: HTMLButtonElement;
   private readonly stravaDisconnectBtn: HTMLButtonElement;
+  private readonly stravaPromptButtons: HTMLButtonElement[];
+  private readonly stravaPromptHintEl: HTMLElement;
+  private stravaPromptMode: StravaPromptMode = loadPreferences().stravaPromptMode;
 
   private syncStatus: SyncStatus | null = null;
   private syncBusy = false;
@@ -292,6 +305,22 @@ export class AccountView {
           <p class="account-banner is-info" data-strava-info role="status" aria-live="polite" hidden></p>
           <p class="account-hint strava-status-note" data-strava-status-note hidden></p>
 
+          <div class="strava-preference" data-strava-preference>
+            <div class="strava-preference-head">
+              <span class="strava-preference-label" id="locker-strava-prompt-label">After each saved ride</span>
+              <span class="strava-preference-device">Saved on this device</span>
+            </div>
+            <div class="locker-seg strava-prompt-modes" role="group"
+              aria-labelledby="locker-strava-prompt-label"
+              aria-describedby="locker-strava-prompt-hint">
+              ${STRAVA_PROMPT_MODE_OPTIONS.map(
+                (option) =>
+                  `<button type="button" data-strava-prompt-mode="${option.id}" aria-pressed="false">${option.label}</button>`,
+              ).join("")}
+            </div>
+            <p class="account-hint strava-preference-hint" id="locker-strava-prompt-hint" data-strava-prompt-hint></p>
+          </div>
+
           <dl class="account-details strava-details" data-strava-details hidden>
             <div class="account-detail-row">
               <dt>Uploads</dt>
@@ -305,7 +334,7 @@ export class AccountView {
             <button class="locker-btn" type="button" data-strava-action="retry" hidden>Retry uploads</button>
             <button class="locker-btn strava-disconnect" type="button" data-strava-action="disconnect" hidden>Disconnect</button>
           </div>
-          <p class="account-hint strava-note">Uploads are opt-in: after each saved ride you choose Upload or Skip. Only your own rides are sent; Strava tokens stay encrypted on the CafeRide server, never in this app.</p>
+          <p class="account-hint strava-note">Strava upload follows the saved-ride setting above. Only your own saved rides are sent; discarded rides are never uploaded. Strava tokens stay encrypted on the CafeRide server, never in this app.</p>
         </div>
       </div>
     `;
@@ -368,6 +397,10 @@ export class AccountView {
     this.stravaCancelBtn = q<HTMLButtonElement>('[data-strava-action="cancel"]');
     this.stravaRetryBtn = q<HTMLButtonElement>('[data-strava-action="retry"]');
     this.stravaDisconnectBtn = q<HTMLButtonElement>('[data-strava-action="disconnect"]');
+    this.stravaPromptButtons = [
+      ...this.el.querySelectorAll<HTMLButtonElement>("[data-strava-prompt-mode]"),
+    ];
+    this.stravaPromptHintEl = q("[data-strava-prompt-hint]");
 
     const onSubmit = (ev: SubmitEvent): void => {
       ev.preventDefault();
@@ -440,6 +473,27 @@ export class AccountView {
       btn.addEventListener("click", onModeClick);
       this.disposers.push(() => btn.removeEventListener("click", onModeClick));
     }
+
+    for (const btn of this.stravaPromptButtons) {
+      const onPromptModeClick = (): void => {
+        const mode = btn.dataset.stravaPromptMode;
+        if (!isStravaPromptMode(mode) || this.stravaPromptMode === mode) return;
+        const updated = updatePreferences({ stravaPromptMode: mode });
+        this.stravaPromptMode = updated.stravaPromptMode;
+        if (this.state?.status === "signed_in") this.render();
+      };
+      btn.addEventListener("click", onPromptModeClick);
+      this.disposers.push(() => btn.removeEventListener("click", onPromptModeClick));
+    }
+
+    const unsubscribePrefs = onPreferencesChange((prefs) => {
+      if (this.disposed) return;
+      if (prefs.stravaPromptMode !== this.stravaPromptMode) {
+        this.stravaPromptMode = prefs.stravaPromptMode;
+        if (this.state?.status === "signed_in") this.render();
+      }
+    });
+    if (typeof unsubscribePrefs === "function") this.disposers.push(unsubscribePrefs);
 
     this.bridge = localAuthBridge();
     if (this.bridge) {
@@ -896,6 +950,7 @@ export class AccountView {
       authStatus: state.status,
       requestBusy: this.stravaBusy,
       nowMs: Date.now(),
+      promptMode: this.stravaPromptMode,
     });
     this.stravaChipEl.dataset.stravaTone = model.tone;
     this.stravaHeadlineEl.textContent = model.headline;
@@ -925,6 +980,15 @@ export class AccountView {
       ? "Disconnecting…"
       : "Disconnect";
     this.stravaDisconnectBtn.setAttribute("aria-busy", String(model.disconnectBusy));
+    for (const btn of this.stravaPromptButtons) {
+      const active = btn.dataset.stravaPromptMode === model.promptMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.disabled = model.promptModeDisabled;
+      if (model.promptModeDisabled) btn.title = model.promptHint;
+      else btn.removeAttribute("title");
+    }
+    this.stravaPromptHintEl.textContent = model.promptHint;
 
     const errorMessage =
       this.stravaRequestError ?? this.stravaState?.flowError?.message ?? "";

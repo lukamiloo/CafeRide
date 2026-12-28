@@ -19,6 +19,10 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-density");
   document.documentElement.removeAttribute("data-crt");
+  document.documentElement.removeAttribute("data-motion");
+  document.documentElement.removeAttribute("data-hud-opacity");
+  document.documentElement.removeAttribute("data-hud-click-through");
+  document.documentElement.style.removeProperty("--hud-opacity");
   window.localStorage.clear();
   delete (window as unknown as { caferide?: unknown }).caferide;
   syncHudPreferences.mockReset();
@@ -82,6 +86,7 @@ describe("Settings → Graphics tab shell", () => {
     expect(document.documentElement.dataset.theme).toBe("coffee");
     expect(document.documentElement.dataset.density).toBe("comfortable");
     expect(document.documentElement.dataset.crt).toBe("off");
+    expect(document.documentElement.dataset.motion).toBe("system");
   });
 
   it("keeps arrow/Home/End keyboard tab navigation", () => {
@@ -124,6 +129,66 @@ describe("Settings → Graphics tab shell", () => {
     gradient.checked = false;
     gradient.dispatchEvent(new Event("change", { bubbles: true }));
     expect(loadPreferences().hudGradientMap).toBe(false);
+  });
+
+  it("renders an accessible trainer difficulty slider with live readout and persistence", () => {
+    (window as unknown as { caferide: unknown }).caferide = { syncHudPreferences };
+    const screen = mount();
+    tabs(screen)[1]?.click();
+
+    const slider = screen.el.querySelector("#set-trainer-difficulty") as HTMLInputElement;
+    const output = screen.el.querySelector("#set-trainer-difficulty-value") as HTMLOutputElement;
+    const label = screen.el.querySelector('label[for="set-trainer-difficulty"]') as HTMLLabelElement;
+    expect(slider.type).toBe("range");
+    expect(slider.min).toBe("50");
+    expect(slider.max).toBe("150");
+    expect(slider.step).toBe("5");
+    expect(slider.value).toBe("100");
+    expect(slider.getAttribute("aria-valuetext")).toBe("100%");
+    expect(slider.getAttribute("aria-describedby")).toBe(
+      "set-trainer-difficulty-hint set-trainer-difficulty-scale",
+    );
+    expect(label.textContent).toBe("Trainer difficulty");
+    expect(output.textContent).toBe("100%");
+    expect(screen.el.querySelector("#set-trainer-difficulty-hint")?.textContent).toContain(
+      "50%",
+    );
+    expect(screen.el.querySelector("#set-trainer-difficulty-scale")?.textContent).toContain(
+      "150% · Amplify",
+    );
+
+    slider.value = "75";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(loadPreferences().trainerDifficultyPct).toBe(75);
+    expect(slider.getAttribute("aria-valuetext")).toBe("75%");
+    expect(output.textContent).toBe("75%");
+    expect(JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? "null").trainerDifficultyPct).toBe(75);
+    expect(syncHudPreferences).toHaveBeenCalledTimes(1);
+    expect(syncHudPreferences.mock.calls[0]?.[0]).toContain('"trainerDifficultyPct":75');
+
+    // Re-dispatching the same slider value is a no-op (no redundant write/sync).
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(syncHudPreferences).toHaveBeenCalledTimes(1);
+
+    // External preference updates (e.g. profile hydration/another window) sync live.
+    updatePreferences({ trainerDifficultyPct: 130 });
+    expect(slider.value).toBe("130");
+    expect(slider.getAttribute("aria-valuetext")).toBe("130%");
+    expect(output.textContent).toBe("130%");
+  });
+
+  it("hydrates a stored trainer difficulty value on mount", () => {
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ trainerDifficultyPct: 125 }),
+    );
+    const screen = mount();
+    const slider = screen.el.querySelector("#set-trainer-difficulty") as HTMLInputElement;
+    const output = screen.el.querySelector("#set-trainer-difficulty-value") as HTMLOutputElement;
+    expect(loadPreferences().trainerDifficultyPct).toBe(125);
+    expect(slider.value).toBe("125");
+    expect(slider.getAttribute("aria-valuetext")).toBe("125%");
+    expect(output.textContent).toBe("125%");
   });
 });
 
@@ -208,33 +273,92 @@ describe("Settings → Graphics controls", () => {
     expect(loadPreferences().crtEffect).toBe(false);
   });
 
+  it("applies, persists and HUD-syncs the Manual Reduce motion override", () => {
+    (window as unknown as { caferide: unknown }).caferide = { syncHudPreferences };
+    const screen = mount();
+
+    const motionButtons = [
+      ...screen.el.querySelectorAll<HTMLButtonElement>("[data-motion-option]"),
+    ];
+    expect(motionButtons.map((btn) => btn.dataset.motionOption)).toEqual([
+      "system",
+      "reduce",
+    ]);
+    expect(motionButtons.map((btn) => btn.textContent)).toEqual([
+      "System default",
+      "Reduce motion",
+    ]);
+    expect(
+      screen.el.querySelector("#set-motion")?.getAttribute("aria-labelledby"),
+    ).toBe("set-motion-label");
+    expect(motionButtons[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(motionButtons[1]?.getAttribute("aria-pressed")).toBe("false");
+    expect(document.documentElement.dataset.motion).toBe("system");
+
+    motionButtons[1]!.click();
+    expect(document.documentElement.dataset.motion).toBe("reduce");
+    expect(loadPreferences().motion).toBe("reduce");
+    expect(motionButtons[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(motionButtons[0]!.getAttribute("aria-pressed")).toBe("false");
+    expect(motionButtons[1]!.classList.contains("active")).toBe(true);
+    expect(syncHudPreferences.mock.calls.at(-1)?.[0]).toContain('"motion":"reduce"');
+
+    // Re-selecting the active option is a no-op (no redundant write/sync).
+    const syncCount = syncHudPreferences.mock.calls.length;
+    motionButtons[1]!.click();
+    expect(syncHudPreferences.mock.calls.length).toBe(syncCount);
+
+    motionButtons[0]!.click();
+    expect(document.documentElement.dataset.motion).toBe("system");
+    expect(loadPreferences().motion).toBe("system");
+    expect(motionButtons[0]!.getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("loads stored graphics preferences on mount and syncs external changes live", () => {
     window.localStorage.setItem(
       PREFERENCES_STORAGE_KEY,
-      JSON.stringify({ theme: "contrast", density: "compact", crtEffect: true }),
+      JSON.stringify({
+        theme: "contrast",
+        density: "compact",
+        crtEffect: true,
+        motion: "reduce",
+      }),
     );
     const screen = mount();
 
     expect(document.documentElement.dataset.theme).toBe("contrast");
     expect(document.documentElement.dataset.density).toBe("compact");
     expect(document.documentElement.dataset.crt).toBe("on");
+    expect(document.documentElement.dataset.motion).toBe("reduce");
     expect(themeCard(screen, "contrast").getAttribute("aria-pressed")).toBe("true");
     expect(
       screen.el.querySelector('[data-density="compact"]')?.getAttribute("aria-pressed"),
     ).toBe("true");
     expect((screen.el.querySelector("#set-crt") as HTMLInputElement).checked).toBe(true);
+    expect(
+      screen.el.querySelector('[data-motion-option="reduce"]')?.getAttribute("aria-pressed"),
+    ).toBe("true");
 
     // A profile/cloud hydration or another consumer updating preferences
     // re-themes the dashboard and updates the Graphics controls.
-    updatePreferences({ theme: "daylight", density: "comfortable", crtEffect: false });
+    updatePreferences({
+      theme: "daylight",
+      density: "comfortable",
+      crtEffect: false,
+      motion: "system",
+    });
     expect(document.documentElement.dataset.theme).toBe("daylight");
     expect(document.documentElement.dataset.density).toBe("comfortable");
     expect(document.documentElement.dataset.crt).toBe("off");
+    expect(document.documentElement.dataset.motion).toBe("system");
     expect(themeCard(screen, "daylight").getAttribute("aria-pressed")).toBe("true");
     expect(themeCard(screen, "contrast").getAttribute("aria-pressed")).toBe("false");
     expect(
       screen.el.querySelector('[data-density="comfortable"]')?.getAttribute("aria-pressed"),
     ).toBe("true");
     expect((screen.el.querySelector("#set-crt") as HTMLInputElement).checked).toBe(false);
+    expect(
+      screen.el.querySelector('[data-motion-option="system"]')?.getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 });

@@ -34,3 +34,6 @@
     transition: none;
   }
 }
+html[data-motion="reduce"] .backend-status {
+  transition: none;
+}

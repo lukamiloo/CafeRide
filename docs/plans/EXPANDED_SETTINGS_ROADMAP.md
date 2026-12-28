@@ -1,9 +1,42 @@
 # Expanded settings roadmap — implementation plan
 
-**Status:** **Planned** — saved 2026-12-28 for implementation on a future branch.
+**Status:** **Implemented (Steps 1–5)** — 2026-12-28 on branch
+`feature/expanded-settings`; later/audio/accessibility candidates remain planned.
 **Scope:** Additional rider-facing settings common in cycling/trainer games and
 desktop overlays, prioritized for value versus effort. Builds on the Settings →
 Graphics/Ride/Sensors and Bike Locker profile settings now shipped.
+
+## Implementation status (2026-12-28)
+
+Landed on `feature/expanded-settings`:
+
+1. **Manual Reduce motion override** — Graphics **Motion** (`System default` /
+   `Reduce motion`), live CSS/canvas/HUD freeze with system preference default.
+2. **Trainer difficulty / grade scale** — Ride **Trainer difficulty** 50–150%
+   (default 100%), scales only FTMS SIM grade sent to the trainer, clamped ±20%.
+3. **Pop-out HUD overlay controls** — HUD opacity 60–100%, auto-open on ride start
+   with manual-hide suppression, and click-through overlay mode with regain-control
+   from Settings; no separate lock-position toggle (click-through disables HUD
+   interaction/dragging).
+4. **Prevent display sleep during rides** — Display toggle (default on) using
+   Electron main `powerSaveBlocker` for active Free Ride/workouts, released on
+   finish/idle/leave/toggle-off/reload/quit.
+5. **Strava prompt behaviour** — Account → Strava **After each saved ride**:
+   Ask / Always upload / Always skip (device-local preference), idempotent and
+   connection-gated.
+
+Also folded into the branch: hide HUD Cade cam during No-nonsense/classic workouts
+and swap the HUD card order (Next set before Gradient map).
+
+Remaining candidates below (audio engine settings, UI scale, colourblind effort
+palette, FPS/effects cap, keyboard shortcuts, custom UI accent, startup/update,
+data/account controls, advanced trainer/sensor preferences) are still future work.
+Verification on the consolidated branch: renderer `npx tsc --noEmit`, full
+`npm test` (127 files / 1,347 tests), `npm run build`; desktop `npm run build`;
+`npm run protocol:check`; `npm run release:version:check`; `npm run package:dir`
+and `npm run package:smoke -- --skip-build` (29/29). Real BLE hardware, real
+Strava network/Edge Functions, macOS/Windows and packaged-app rebuild runtime for
+every setting remain unverified as noted in individual decision-log rows.
 
 ## Current settings baseline
 

@@ -1296,6 +1296,40 @@
 .strava-actions .locker-btn { padding: 0.4rem 0.8rem; font-size: 0.62rem; }
 .strava-disconnect { color: var(--danger-soft); border-color: rgba(251, 113, 133, 0.4); }
 .strava-disconnect:hover { border-color: var(--danger); background: rgba(251, 113, 133, 0.1); }
+.strava-preference {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+.strava-preference-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.3rem;
+}
+.strava-preference-label {
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text);
+}
+.strava-preference-device {
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  color: var(--muted);
+}
+.strava-prompt-modes { width: fit-content; max-width: 100%; }
+.strava-prompt-modes button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.strava-prompt-modes button:disabled:hover { color: var(--muted); }
+.strava-preference-hint { margin: 0; }
 .strava-note { margin-top: 0.65rem; }
 
 .ride-strava { margin-top: 0.6rem; }
@@ -1375,6 +1409,8 @@
   .account-sync-btn { width: 100%; }
   .strava-actions { flex-direction: column; align-items: stretch; }
   .strava-actions .locker-btn { width: 100%; }
+  .strava-prompt-modes { width: 100%; }
+  .strava-prompt-modes button { flex: 1 1 auto; }
   .ride-strava-value { align-items: flex-start; flex-direction: column; }
   .ride-strava-btn { width: 100%; }
   .gear-form-grid { grid-template-columns: 1fr; }
@@ -1417,6 +1453,18 @@
   .gear-swatch-btn { transition: none; }
   .strava-upload-overlay .modal-actions button { transition: none; }
 }
+html[data-motion="reduce"] .locker-panel,
+html[data-motion="reduce"] .ride-detail { animation: none; }
+html[data-motion="reduce"] .locker-spinner,
+html[data-motion="reduce"] .history-refresh.is-loading .history-refresh-icon { animation: none; }
+html[data-motion="reduce"] .locker-tab,
+html[data-motion="reduce"] .locker-btn,
+html[data-motion="reduce"] .locker-seg button,
+html[data-motion="reduce"] .ride-item,
+html[data-motion="reduce"] .ride-chevron,
+html[data-motion="reduce"] .chart-bar-fill { transition: none; }
+html[data-motion="reduce"] .gear-swatch-btn { transition: none; }
+html[data-motion="reduce"] .strava-upload-overlay .modal-actions button { transition: none; }
 
 /* ---- Gear ------------------------------------------------------------------ */
 
@@ -1863,3 +1911,6 @@
   .appearance-actions .locker-btn,
   .appearance-actions .primary { transition: none; }
 }
+html[data-motion="reduce"] .appearance-swatch-btn,
+html[data-motion="reduce"] .appearance-actions .locker-btn,
+html[data-motion="reduce"] .appearance-actions .primary { transition: none; }

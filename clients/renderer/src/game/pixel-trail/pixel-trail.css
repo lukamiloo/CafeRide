@@ -906,3 +906,10 @@
   .trail-mug-fill,
   .trail-stat-bar > span:first-child { transition: none; }
 }
+html[data-motion="reduce"] .trail-toast { animation: none; }
+html[data-motion="reduce"] .trail-mug-steam { animation: none; }
+html[data-motion="reduce"] .trail-telemetry.has-hr .trail-heart { animation: none; }
+html[data-motion="reduce"] #trail-xp-fill,
+html[data-motion="reduce"] #trail-biome-fill,
+html[data-motion="reduce"] .trail-mug-fill,
+html[data-motion="reduce"] .trail-stat-bar > span:first-child { transition: none; }

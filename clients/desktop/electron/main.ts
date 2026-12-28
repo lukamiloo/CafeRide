@@ -1,6 +1,6 @@
 // Desktop app entry: creates the window set and manages the app lifecycle.
 import * as os from "node:os";
-import { app, BrowserWindow, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, powerSaveBlocker } from "electron";
 import type {
   IpcMainEvent,
   IpcMainInvokeEvent,
@@ -21,6 +21,7 @@ import {
 import { BackendProcessManager } from "./backend-process";
 import { HudSession } from "./hud-session";
 import { MainWindow } from "./main-window";
+import { createPowerRuntime } from "./power-runtime";
 import { ACTIVITY_CHANNELS, type ActivityChannel } from "./activity-contract";
 import { ActivityService } from "./activity-service";
 import { AUTH_CHANNELS, type AuthState } from "./auth-contract";
@@ -88,11 +89,24 @@ const profileService = new ProfileService();
 const hudSession = new HudSession({
   anchorBounds: () => mainWindow?.getBounds() ?? null,
 });
+// Display sleep prevention lives in the main process so it works even when the
+// pop-out HUD is closed. The dashboard forwards its preference in the existing
+// `hud:preferences` JSON and reports whether a ride/workout is active over the
+// narrow `power:ride-active` channel; the controller starts at most one
+// `prevent-display-sleep` blocker and releases it on finish/idle/toggle-off/
+// reload/quit.
+const powerRuntime = createPowerRuntime({
+  blocker: powerSaveBlocker,
+  ipc: ipcMain,
+  logger: console,
+});
 
 function createMainWindow(): MainWindow {
   const main = new MainWindow();
+  main.onRendererReset(() => powerRuntime.resetRideActivity());
   main.load();
   main.onClosed(() => {
+    powerRuntime.resetRideActivity();
     if (mainWindow === main) mainWindow = null;
     app.quit();
   });
@@ -101,14 +115,19 @@ function createMainWindow(): MainWindow {
 
 function registerIpcHandlers(): () => void {
   const onHudShow = (_event: IpcMainEvent, preferencesJson: unknown): void => {
-    hudSession.show(asPreferencesJson(preferencesJson));
+    const prefs = asPreferencesJson(preferencesJson);
+    hudSession.show(prefs);
+    if (prefs !== null) powerRuntime.applyPreferencesJson(prefs);
   };
   const onHudHide = (_event: IpcMainEvent): void => {
     hudSession.hide();
   };
   const onHudPreferences = (_event: IpcMainEvent, preferencesJson: unknown): void => {
     const prefs = asPreferencesJson(preferencesJson);
-    if (prefs !== null) hudSession.setPreferences(prefs);
+    if (prefs !== null) {
+      hudSession.setPreferences(prefs);
+      powerRuntime.applyPreferencesJson(prefs);
+    }
   };
   const onHudIncline = (_event: IpcMainEvent, pct: unknown, trailId: unknown): void => {
     hudSession.setIncline(normalizeIncline(pct, trailId));
@@ -488,9 +507,13 @@ function disposeAppServices(): void {
   stravaRuntime = null;
   authRuntime.dispose();
   hudSession.dispose();
+  powerRuntime.dispose();
 }
 
 app.on("before-quit", (event) => {
+  // Release display-sleep prevention immediately, before any async backend
+  // shutdown delay, then make sure cleanup runs once.
+  powerRuntime.dispose();
   if (quitCleanupStarted) return;
   quitCleanupStarted = true;
   const manager = backendManager;

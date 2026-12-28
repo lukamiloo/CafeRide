@@ -4,7 +4,14 @@
 // from store state on every sync so it can't drift if a workout starts/stops
 // while the HUD is already open.
 import { WORKOUT_STATUS_IDLE } from "@caferide/core";
-import { preferencesJson } from "../../app/preferences";
+import {
+  INITIAL_HUD_AUTO_OPEN_STATE,
+  markHudAutoOpenUserHidden,
+  resolveHudAutoOpen,
+  resolveHudAutoOpenSessionKey,
+  type HudAutoOpenState,
+} from "../../app/hud-auto-open";
+import { loadPreferences, preferencesJson } from "../../app/preferences";
 import type { AppStore } from "../../app/store";
 
 type HudContext = "workout" | "freeride" | null;
@@ -18,7 +25,12 @@ export class HudLauncher {
   // Free Ride riding/finished payload. Lets syncWorkout drop it when a workout
   // takes over without re-sending null on every store update.
   private freeRideStateActive = false;
+  private freeRideRiding = false;
+  private screenVisible = false;
+  private autoOpenEnabled: boolean;
+  private autoOpenState: HudAutoOpenState = INITIAL_HUD_AUTO_OPEN_STATE;
   private bound = false;
+  private disposed = false;
 
   private readonly onToggleClick = (): void => {
     this.show(!this.hudVisible);
@@ -28,7 +40,9 @@ export class HudLauncher {
     private readonly store: AppStore,
     barEl: HTMLElement,
     hudSlot: HTMLElement,
+    prefs: { hudAutoOpen: boolean } = loadPreferences(),
   ) {
+    this.autoOpenEnabled = prefs.hudAutoOpen;
     this.topBtn = document.createElement("button");
     this.topBtn.id = "hud-btn";
     this.topBtn.type = "button";
@@ -63,17 +77,40 @@ export class HudLauncher {
     return this.trailBtn;
   }
 
+  // The Ride screen tells the launcher when it is visible so auto-open only
+  // pops the HUD while the rider is actually looking at the ride screen.
+  setScreenVisible(visible: boolean): void {
+    this.screenVisible = visible;
+    if (visible) this.syncAutoOpen();
+  }
+
+  // Settings → Ride → Auto-open HUD applies from the next ride/workout start;
+  // toggling it mid-session never force-opens or closes an already-open HUD.
+  setAutoOpenEnabled(enabled: boolean): void {
+    this.autoOpenEnabled = enabled;
+  }
+
   // Open/close the pop-out HUD. Opening snapshots the current context; later
   // store updates keep it fresh via syncLifecycle().
   show(visible: boolean): void {
     if (visible === this.hudVisible) return;
     if (!visible) {
+      this.autoOpenState = markHudAutoOpenUserHidden(
+        this.autoOpenState,
+        this.currentAutoOpenSessionKey(),
+      );
       this.hideHud();
       return;
     }
     if (!window.caferide) return;
     this.hudVisible = true;
     this.hudContext = this.currentContext();
+    this.autoOpenState = resolveHudAutoOpen(this.autoOpenState, {
+      sessionKey: this.currentAutoOpenSessionKey(),
+      preference: this.autoOpenEnabled,
+      visible: true,
+      allowOpen: this.screenVisible,
+    }).state;
     window.caferide.showHud(preferencesJson());
     this.syncHudButtons();
   }
@@ -83,18 +120,25 @@ export class HudLauncher {
   // COMPLETE until the rider leaves the ride. Also tracks freeride -> workout
   // transitions while the HUD is already open.
   syncLifecycle(): void {
-    if (!this.hudVisible) return;
-    const activeWorkout = this.isWorkoutActive();
-    if (this.hudContext === "workout" && !activeWorkout) {
-      this.hideHud();
-      return;
+    if (this.hudVisible) {
+      const activeWorkout = this.isWorkoutActive();
+      if (this.hudContext === "workout" && !activeWorkout) {
+        this.hideHud();
+      } else {
+        this.hudContext = activeWorkout ? "workout" : "freeride";
+      }
     }
-    this.hudContext = activeWorkout ? "workout" : "freeride";
+    this.syncAutoOpen();
   }
 
   // Free Ride reporter: the game pushes a riding/finished ride state over IPC.
-  markFreeRideRideState(active: boolean): void {
+  // `riding` is separate from active/finished so auto-open only triggers for
+  // an actually riding Free Ride, never its finished overlay.
+  markFreeRideRideState(active: boolean, riding: boolean = active): void {
+    const ridingChanged = this.freeRideRiding !== riding;
     this.freeRideStateActive = active;
+    this.freeRideRiding = riding;
+    if (ridingChanged) this.syncAutoOpen();
   }
 
   // A workout now owns the HUD: drop any Free Ride ride state from the HUD
@@ -113,17 +157,22 @@ export class HudLauncher {
   // load, can never keep showing/replaying a Free Ride session.
   clearRideState(): void {
     this.freeRideStateActive = false;
+    this.freeRideRiding = false;
     this.hudVisible = false;
     this.hudContext = null;
     window.caferide?.hideHud();
     window.caferide?.setHudRideState(null);
     window.caferide?.setHudIncline(null, null);
     this.syncHudButtons();
+    // A finished/cleared Free Ride resets the auto-open session so the next
+    // ride can auto-open again (an active workout keeps its session state).
+    this.syncAutoOpen();
   }
 
   dispose(): void {
     // Leaving the Ride screen / reloading the dashboard must also clear the
     // shell's cached Free Ride snapshot so reopening HUD later starts clean.
+    this.disposed = true;
     this.clearRideState();
     if (this.bound) {
       this.topBtn.removeEventListener("click", this.onToggleClick);
@@ -136,6 +185,30 @@ export class HudLauncher {
     this.hudContext = null;
     window.caferide?.hideHud();
     this.syncHudButtons();
+  }
+
+  private currentAutoOpenSessionKey(): string | null {
+    return resolveHudAutoOpenSessionKey(
+      this.store.state.workoutState,
+      this.freeRideRiding,
+    );
+  }
+
+  private syncAutoOpen(): void {
+    if (this.disposed) return;
+    const sessionKey = this.currentAutoOpenSessionKey();
+    const decision = resolveHudAutoOpen(this.autoOpenState, {
+      sessionKey,
+      preference: this.autoOpenEnabled,
+      visible: this.hudVisible,
+      allowOpen: this.screenVisible,
+    });
+    this.autoOpenState = decision.state;
+    if (decision.open && !this.hudVisible && window.caferide) {
+      // Reuse the normal manual-open path (showInactive in the shell, no focus
+      // stealing) so context, cached preferences and button labels stay in sync.
+      this.show(true);
+    }
   }
 
   private currentContext(): Exclude<HudContext, null> {

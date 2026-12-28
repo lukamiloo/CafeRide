@@ -82,10 +82,13 @@ export abstract class Window {
     this.win.setBackgroundColor(transparent ? "#00000000" : "#ffffff");
   }
 
-  // Let clicks fall through to the window underneath (unused today, available
-  // for a future read-only "lock" mode).
+  // Let clicks fall through to the window underneath (pop-out HUD click-through
+  // overlay). `forward` keeps hover/move updates flowing on macOS/Windows while
+  // clicks and drags pass through; turning it off restores full interaction.
   setClickThrough(ignore: boolean): void {
-    this.win.setIgnoreMouseEvents(ignore, { forward: true });
+    if (this.win.isDestroyed()) return;
+    if (ignore) this.win.setIgnoreMouseEvents(true, { forward: true });
+    else this.win.setIgnoreMouseEvents(false);
   }
 
   move(x: number, y: number): void {

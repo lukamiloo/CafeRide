@@ -20,6 +20,7 @@ import {
   type WorkoutStep,
 } from "@caferide/core";
 import { formatClock, formatGradePct, formatStepTargetWithMode } from "../../app/format";
+import { currentReducedMotion, watchReducedMotion } from "../../app/motion";
 import {
   distanceUnitLabel,
   formatDistanceValue,
@@ -168,8 +169,7 @@ export class WorkoutGameView {
 
   private prefs: UserPreferences = loadPreferences();
   private resizeObserver: ResizeObserver | null = null;
-  private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private reducedMotion = this.reducedQuery.matches;
+  private reducedMotion = currentReducedMotion();
   private readonly disposers: Array<() => void> = [];
 
   private readonly onPauseClick = (): void => {
@@ -193,10 +193,6 @@ export class WorkoutGameView {
 
   private readonly onVisibilityChange = (): void => {
     this.syncLoop();
-  };
-
-  private readonly onReducedMotionChange = (ev: MediaQueryListEvent): void => {
-    this.reducedMotion = ev.matches;
   };
 
   private readonly onWindowResize = (): void => {
@@ -431,10 +427,11 @@ export class WorkoutGameView {
     }
 
     this.prefs = loadPreferences();
-    this.reducedQuery.addEventListener("change", this.onReducedMotionChange);
-    this.disposers.push(() => {
-      this.reducedQuery.removeEventListener("change", this.onReducedMotionChange);
+    const motionWatch = watchReducedMotion((reduced) => {
+      this.reducedMotion = reduced;
     });
+    this.reducedMotion = motionWatch.reduced;
+    this.disposers.push(() => motionWatch.dispose());
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     this.disposers.push(() => {
       document.removeEventListener("visibilitychange", this.onVisibilityChange);

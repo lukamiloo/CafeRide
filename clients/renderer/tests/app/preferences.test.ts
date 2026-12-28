@@ -19,6 +19,7 @@ import {
   preferencesJson,
   savePreferences,
   speedUnitLabel,
+  syncPreferencesToMain,
   updatePreferences,
   weightFromKg,
   weightToKg,
@@ -83,9 +84,16 @@ describe("preference defaults", () => {
       hudNextSet: true,
       hudMetrics: true,
       hudGradientMap: true,
+      hudOpacityPct: 100,
+      hudAutoOpen: false,
+      hudClickThrough: false,
       theme: "coffee",
       density: "comfortable",
       crtEffect: false,
+      motion: "system",
+      trainerDifficultyPct: 100,
+      preventSleepDuringRides: true,
+      stravaPromptMode: "ask",
     });
   });
 });
@@ -166,6 +174,30 @@ describe("normalizePreferences", () => {
     }
   });
 
+  it("normalizes HUD overlay opacity, auto-open and click-through with safe defaults", () => {
+    expect(normalizePreferences({ hudOpacityPct: 60 }).hudOpacityPct).toBe(60);
+    expect(normalizePreferences({ hudOpacityPct: 100 }).hudOpacityPct).toBe(100);
+    expect(normalizePreferences({ hudOpacityPct: 77.6 }).hudOpacityPct).toBe(78);
+    expect(normalizePreferences({ hudOpacityPct: 10 }).hudOpacityPct).toBe(60);
+    expect(normalizePreferences({ hudOpacityPct: -25 }).hudOpacityPct).toBe(60);
+    expect(normalizePreferences({ hudOpacityPct: 999 }).hudOpacityPct).toBe(100);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, "75", null, undefined, {}]) {
+      expect(normalizePreferences({ hudOpacityPct: bad }).hudOpacityPct).toBe(100);
+    }
+
+    expect(normalizePreferences({ hudAutoOpen: true }).hudAutoOpen).toBe(true);
+    expect(normalizePreferences({ hudAutoOpen: false }).hudAutoOpen).toBe(false);
+    for (const bad of [undefined, 1, "true", null, {}]) {
+      expect(normalizePreferences({ hudAutoOpen: bad }).hudAutoOpen).toBe(false);
+    }
+
+    expect(normalizePreferences({ hudClickThrough: true }).hudClickThrough).toBe(true);
+    expect(normalizePreferences({ hudClickThrough: false }).hudClickThrough).toBe(false);
+    for (const bad of [undefined, 1, "true", null, {}]) {
+      expect(normalizePreferences({ hudClickThrough: bad }).hudClickThrough).toBe(false);
+    }
+  });
+
   it("normalizes graphics theme, density and CRT toggle with safe defaults", () => {
     expect(normalizePreferences({ theme: "coffee" }).theme).toBe("coffee");
     expect(normalizePreferences({ theme: "daylight" }).theme).toBe("daylight");
@@ -184,6 +216,48 @@ describe("normalizePreferences", () => {
     expect(normalizePreferences({ crtEffect: false }).crtEffect).toBe(false);
     for (const bad of [undefined, 1, "true", null, {}]) {
       expect(normalizePreferences({ crtEffect: bad }).crtEffect).toBe(false);
+    }
+
+    expect(normalizePreferences({ motion: "system" }).motion).toBe("system");
+    expect(normalizePreferences({ motion: "reduce" }).motion).toBe("reduce");
+    for (const bad of ["Reduce", "on", true, false, 1, null, undefined, {}]) {
+      expect(normalizePreferences({ motion: bad }).motion).toBe("system");
+    }
+  });
+
+  it("clamps and rounds trainer difficulty percentage to 50..150 with default 100", () => {
+    expect(normalizePreferences({ trainerDifficultyPct: 50 }).trainerDifficultyPct).toBe(50);
+    expect(normalizePreferences({ trainerDifficultyPct: 100 }).trainerDifficultyPct).toBe(100);
+    expect(normalizePreferences({ trainerDifficultyPct: 150 }).trainerDifficultyPct).toBe(150);
+    expect(normalizePreferences({ trainerDifficultyPct: 124.6 }).trainerDifficultyPct).toBe(125);
+    expect(normalizePreferences({ trainerDifficultyPct: 10 }).trainerDifficultyPct).toBe(50);
+    expect(normalizePreferences({ trainerDifficultyPct: -50 }).trainerDifficultyPct).toBe(50);
+    expect(normalizePreferences({ trainerDifficultyPct: 999 }).trainerDifficultyPct).toBe(150);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, "125", null, undefined, {}]) {
+      expect(normalizePreferences({ trainerDifficultyPct: bad }).trainerDifficultyPct).toBe(100);
+    }
+  });
+
+  it("defaults preventSleepDuringRides to true and accepts only explicit false to disable", () => {
+    expect(normalizePreferences({ preventSleepDuringRides: true }).preventSleepDuringRides).toBe(
+      true,
+    );
+    expect(normalizePreferences({ preventSleepDuringRides: false }).preventSleepDuringRides).toBe(
+      false,
+    );
+    for (const bad of [undefined, 0, 1, "false", "true", null, {}, []]) {
+      expect(normalizePreferences({ preventSleepDuringRides: bad }).preventSleepDuringRides).toBe(
+        true,
+      );
+    }
+  });
+
+  it("normalizes stravaPromptMode to ask/auto/skip and defaults unknown values to ask", () => {
+    expect(normalizePreferences({ stravaPromptMode: "ask" }).stravaPromptMode).toBe("ask");
+    expect(normalizePreferences({ stravaPromptMode: "auto" }).stravaPromptMode).toBe("auto");
+    expect(normalizePreferences({ stravaPromptMode: "skip" }).stravaPromptMode).toBe("skip");
+    for (const bad of ["Auto", "SKIP", "manual", "", null, undefined, true, 1, {}, []]) {
+      expect(normalizePreferences({ stravaPromptMode: bad }).stravaPromptMode).toBe("ask");
     }
   });
 
@@ -208,9 +282,16 @@ describe("normalizePreferences", () => {
       hudNextSet: true,
       hudMetrics: true,
       hudGradientMap: true,
+      hudOpacityPct: 100,
+      hudAutoOpen: false,
+      hudClickThrough: false,
       theme: "coffee",
       density: "comfortable",
       crtEffect: false,
+      motion: "system",
+      trainerDifficultyPct: 100,
+      preventSleepDuringRides: true,
+      stravaPromptMode: "ask",
     });
   });
 
@@ -221,14 +302,21 @@ describe("normalizePreferences", () => {
       "crtEffect",
       "density",
       "ftpW",
+      "hudAutoOpen",
       "hudCadeCam",
+      "hudClickThrough",
       "hudGradientMap",
       "hudMetrics",
       "hudNextSet",
+      "hudOpacityPct",
       "hudSize",
       "leaderboardOptOut",
+      "motion",
+      "preventSleepDuringRides",
       "riderName",
+      "stravaPromptMode",
       "theme",
+      "trainerDifficultyPct",
       "units",
       "visibility",
       "weightKg",
@@ -357,10 +445,12 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
       theme: "daylight",
       density: "compact",
       crtEffect: true,
+      motion: "reduce",
     });
     expect(updated.theme).toBe("daylight");
     expect(updated.density).toBe("compact");
     expect(updated.crtEffect).toBe(true);
+    expect(updated.motion).toBe("reduce");
     expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
     expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
 
@@ -369,6 +459,7 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(hudParsed?.theme).toBe("daylight");
     expect(hudParsed?.density).toBe("compact");
     expect(hudParsed?.crtEffect).toBe(true);
+    expect(hudParsed?.motion).toBe("reduce");
 
     // Legacy HUD payloads without graphics keys still parse to defaults.
     const legacyHud = parsePreferencesJson(
@@ -379,6 +470,85 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(legacyHud?.theme).toBe("coffee");
     expect(legacyHud?.density).toBe("comfortable");
     expect(legacyHud?.crtEffect).toBe(false);
+    expect(legacyHud?.motion).toBe("system");
+    expect(legacyHud?.trainerDifficultyPct).toBe(100);
+    expect(legacyHud?.preventSleepDuringRides).toBe(true);
+    expect(legacyHud?.stravaPromptMode).toBe("ask");
+  });
+
+  it("persists stravaPromptMode and mirrors it in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({ stravaPromptMode: "auto" });
+    expect(updated.stravaPromptMode).toBe("auto");
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+    expect(parsePreferencesJson(JSON.stringify(updated))?.stravaPromptMode).toBe("auto");
+
+    const skipped = updatePreferences({ stravaPromptMode: "skip" });
+    expect(skipped.stravaPromptMode).toBe("skip");
+    expect(loadPreferences().stravaPromptMode).toBe("skip");
+    expect(parsePreferencesJson(JSON.stringify(skipped))?.stravaPromptMode).toBe("skip");
+
+    // Legacy HUD payloads without the key default back to ask.
+    const legacyHud = parsePreferencesJson(JSON.stringify({ hudSize: "compact" }));
+    expect(legacyHud?.stravaPromptMode).toBe("ask");
+  });
+
+  it("persists preventSleepDuringRides and mirrors it in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({ preventSleepDuringRides: false });
+    expect(updated.preventSleepDuringRides).toBe(false);
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+    expect(parsePreferencesJson(JSON.stringify(updated))?.preventSleepDuringRides).toBe(false);
+
+    const reenabled = updatePreferences({ preventSleepDuringRides: true });
+    expect(reenabled.preventSleepDuringRides).toBe(true);
+    expect(parsePreferencesJson(JSON.stringify(reenabled))?.preventSleepDuringRides).toBe(true);
+  });
+
+  it("merges HUD overlay patches, persists them and mirrors them in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({
+      hudOpacityPct: 70,
+      hudAutoOpen: true,
+      hudClickThrough: true,
+    });
+    expect(updated.hudOpacityPct).toBe(70);
+    expect(updated.hudAutoOpen).toBe(true);
+    expect(updated.hudClickThrough).toBe(true);
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+
+    const hudParsed = parsePreferencesJson(JSON.stringify(updated));
+    expect(hudParsed?.hudOpacityPct).toBe(70);
+    expect(hudParsed?.hudAutoOpen).toBe(true);
+    expect(hudParsed?.hudClickThrough).toBe(true);
+
+    // Clamping still round-trips through storage/HUD JSON.
+    const clamped = updatePreferences({ hudOpacityPct: 5 });
+    expect(clamped.hudOpacityPct).toBe(60);
+    expect(parsePreferencesJson(JSON.stringify(clamped))?.hudOpacityPct).toBe(60);
+
+    // Legacy HUD payloads default the new overlay fields backward-compatibly.
+    const legacyHud = parsePreferencesJson(JSON.stringify({ hudSize: "compact" }));
+    expect(legacyHud?.hudOpacityPct).toBe(100);
+    expect(legacyHud?.hudAutoOpen).toBe(false);
+    expect(legacyHud?.hudClickThrough).toBe(false);
+  });
+
+  it("persists trainer difficulty patches, clamps them and mirrors them in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({ trainerDifficultyPct: 75 });
+    expect(updated.trainerDifficultyPct).toBe(75);
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+    expect(parsePreferencesJson(JSON.stringify(updated))?.trainerDifficultyPct).toBe(75);
+
+    const clamped = updatePreferences({ trainerDifficultyPct: 400 });
+    expect(clamped.trainerDifficultyPct).toBe(150);
+    expect(loadPreferences().trainerDifficultyPct).toBe(150);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(clamped));
   });
 });
 
@@ -425,6 +595,23 @@ describe("preferences JSON helpers", () => {
     });
     // Valid JSON primitives normalise to defaults rather than failing to parse.
     expect(parsePreferencesJson("null")).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it("syncPreferencesToMain pushes the stored preference document on boot", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    storage.data.set(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ preventSleepDuringRides: false, riderName: "Ada" }),
+    );
+    syncPreferencesToMain();
+    expect(syncHudPreferences).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(syncHudPreferences.mock.calls[0]?.[0] as string);
+    expect(payload.preventSleepDuringRides).toBe(false);
+    expect(payload.riderName).toBe("Ada");
+
+    // Plain browser: no bridge is a quiet no-op.
+    installWindow({ bridge: false });
+    expect(() => syncPreferencesToMain()).not.toThrow();
   });
 
   it("preferencesJson serialises the normalised stored preferences", () => {
