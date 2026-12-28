@@ -211,8 +211,9 @@ Update `clients/desktop/resources/app-config.json` for the hosted build:
 - **Manual-activity summary, not GPX/FIT/stream upload:** current code calls
   `POST /api/v3/activities` to create a manual `VirtualRide` with title, duration,
   distance and description; elevation is description-only and there are no GPS
-  tracks/streams. Full file/stream uploads to Strava would be a separate feature
-  using Strava’s `/uploads` endpoint and file generation.
+  tracks/streams. The planned replacement using Strava’s `/uploads` endpoint with
+  GPX streams is documented in
+  [`STRAVA_GPX_STREAM_UPLOADS.md`](STRAVA_GPX_STREAM_UPLOADS.md).
 - **No real Deno/Edge runtime or Strava call has been exercised:** local config
   disables Edge Functions, production compose omits them, and existing E2E used a
   fake proxy. Expect to debug runtime/response details during first live deploy.
