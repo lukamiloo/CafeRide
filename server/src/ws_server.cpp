@@ -58,10 +58,6 @@ std::string to_lower(std::string s) {
     return s;
 }
 
-bool has_header(const std::string& haystack, const std::string& needle) {
-    return to_lower(haystack).find(needle) != std::string::npos;
-}
-
 std::string header_value(const std::string& headers, const std::string& key) {
     std::string lower = to_lower(headers);
     std::string lkey  = to_lower(key);
@@ -76,7 +72,7 @@ std::string header_value(const std::string& headers, const std::string& key) {
 }
 
 // Opcodes.
-constexpr uint8_t OP_CONT = 0x0, OP_TEXT = 0x1, OP_BINARY = 0x2;
+constexpr uint8_t OP_BINARY = 0x2;
 constexpr uint8_t OP_CLOSE = 0x8, OP_PING = 0x9, OP_PONG = 0xA;
 
 } // namespace
