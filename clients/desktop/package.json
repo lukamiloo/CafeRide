@@ -19,6 +19,8 @@
     "package:dir": "npm run package:backend && electron-builder --dir",
     "package:linux": "npm run package:backend && electron-builder --linux",
     "package:mac": "npm run package:backend && electron-builder --mac",
+    "package:mac:arm64": "npm run package:backend && electron-builder --mac --arm64",
+    "package:mac:x64": "npm run package:backend && electron-builder --mac --x64",
     "package:win": "npm run package:backend && electron-builder --win"
   },
   "devDependencies": {
@@ -78,7 +80,14 @@
         "dmg"
       ],
       "category": "public.app-category.healthcare-fitness",
-      "icon": "icon.png"
+      "icon": "icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "CafeRide needs Bluetooth to connect to your cycling trainer and heart-rate strap.",
+        "NSBluetoothPeripheralUsageDescription": "CafeRide needs Bluetooth to connect to your cycling trainer and heart-rate strap."
+      }
     },
     "win": {
       "target": [

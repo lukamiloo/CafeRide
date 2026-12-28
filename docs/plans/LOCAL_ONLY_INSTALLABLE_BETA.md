@@ -1,9 +1,12 @@
 # Local-only installable beta & update infrastructure — implementation plan
 
 **Status:** **In progress** — saved 2026-12-27; packaging execution steps 1–5 are
-implemented and verified locally on Linux on branch `electronPackaging` (see
-`docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.6–§3.10). Clean-machine/real-BLE
-acceptance, macOS/Windows work and the update/signing addendum remain planned.
+implemented and verified locally on Linux on branch `electronPackaging`, and step 6
+macOS bundle/dmg configuration, Bluetooth permissions, staging/CI checks and docs are
+implemented with Linux-host verification (see `docs/PACKAGING.md` and
+`docs/ARCHITECTURE.md` §3.6–§3.11). macOS runtime/clean-machine/real-BLE/TCC/DMG and
+hardware validation, clean-machine Linux/real-BLE acceptance, Windows work and the
+update/signing addendum remain planned/unverified.
 **Scope:** Package CafeRide as a double-clickable local-only beta installer with a
 cloud-upgradeable configuration seam, then add an `electron-updater` release feed
 and update pipeline. Includes the original packaging plan and the update
@@ -170,6 +173,12 @@ resolved in main and injected as needed:
 
 ### macOS
 
+> **Status (2026-12-27):** packaging configuration, icon `.icns`, ad-hoc beta signing
+> policy, both Bluetooth Info.plist layers, relocatable backend/dylib staging,
+> `DYLD_LIBRARY_PATH` seam and macOS CI layout validation are implemented (Step 6);
+> runtime/clean-Mac hardware/Gatekeeper/TCC checks and Developer ID/notarization remain
+> open because the implementation host is Linux.
+
 - `.app` + `.dmg` for arm64 (and x64 or universal if needed).
 - Add `NSBluetoothAlwaysUsageDescription` to Electron app `Info.plist`; keep
   backend’s embedded `server/Info.plist`.
@@ -244,7 +253,11 @@ When ready to enable cloud later:
 5. **Packaged smoke tests + Linux beta acceptance — implemented locally
    (2026-12-27):** `scripts/package_smoke.mjs`/CI Xvfb smoke + unpacked/deb/AppImage
    layout and extracted runtime checks; clean-machine and real-BLE checks stay open.
-6. **macOS bundle/dmg + Bluetooth permissions + clean-machine check.**
+6. **macOS bundle/dmg + Bluetooth permissions + clean-machine check — config/staging/CI
+   implemented locally on Linux (2026-12-27):** ad-hoc `dmg` config + `icon.icns`,
+   `package:mac[:arm64|x64]`, Electron/backend Bluetooth Info.plist keys, relocatable
+   `@loader_path`/`@rpath` dylib staging, macOS CI unpacked `.app` validation and docs;
+   actual Mac `.app`/DMG/Gatekeeper/TCC/clean-machine/real-BLE checks remain open.
 7. **Windows installer later.**
 8. **Post-beta:** signing, CI, auto-update, hosted Supabase/Strava enablement.
 

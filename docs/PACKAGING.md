@@ -1,17 +1,18 @@
 # CafeRide Desktop Packaging
 
 This document covers the desktop packaging foundation, Electron backend lifecycle,
-bundled backend/SimpleBLE staging and packaged smoke verification in
-`clients/desktop`. The longer-term product and update roadmap lives in
-[`plans/LOCAL_ONLY_INSTALLABLE_BETA.md`](plans/LOCAL_ONLY_INSTALLABLE_BETA.md).
+bundled backend/SimpleBLE staging, macOS bundle/dmg configuration and packaged smoke
+verification in `clients/desktop`. The longer-term product and update roadmap lives
+in [`plans/LOCAL_ONLY_INSTALLABLE_BETA.md`](plans/LOCAL_ONLY_INSTALLABLE_BETA.md).
 
-## Current scope (Steps 1–5 — packaging foundation, backend lifecycle, bundled backend, runtime config, packaged smoke tests)
+## Current scope (Steps 1–6 — packaging foundation, backend lifecycle, bundled backend, runtime config, packaged smoke tests, macOS bundle/dmg configuration)
 
 Implemented in **Step 1**:
 
 - `electron-builder` configuration in `clients/desktop/package.json` (`build` field).
-- Linux targets configured as **AppImage** and `deb`; macOS `dmg` and Windows `nsis`
-  targets are placeholders for later platform work.
+- Linux targets configured as **AppImage** and `deb`; macOS `dmg` was a placeholder in
+  Step 1 and is configured in Step 6 below; Windows `nsis` remains a placeholder for
+  later platform work.
 - The built Electron main/preload scripts (`dist-electron/`) and production
   dependencies are packed into `resources/app.asar`.
 - The built renderer (`clients/renderer/dist`, dashboard + HUD) is copied to
@@ -113,9 +114,10 @@ Implemented in **Step 3**:
   binary shows no missing entries on the build host.
 - **Third-party notices:** `clients/desktop/resources/THIRD_PARTY_NOTICES.txt`
   includes SimpleBLE 1.4.0's BUSL-1.1 license text plus the vendored `{fmt}`,
-  `kvn` and Nanopb notices, and is copied to `resources/THIRD_PARTY_NOTICES.txt`
-  by `extraResources`. Electron/Chromium notices remain generated beside the
-  executable by electron-builder.
+  `kvn` and Nanopb notices (Step 6 adds the OpenSSL 3 Apache-2.0 notice for macOS
+  bundles that include `libcrypto`), and is copied to
+  `resources/THIRD_PARTY_NOTICES.txt` by `extraResources`. Electron/Chromium notices
+  remain generated beside the executable by electron-builder.
 
 Implemented in **Step 4**:
 
@@ -205,13 +207,74 @@ Implemented in **Step 5**:
   persistence, HUD and clean quit. Exact commands/results and remaining unverified
   items are recorded in the Step 5 verification notes below.
 
+Implemented in **Step 6** (macOS bundle/dmg configuration + Bluetooth permissions):
+
+- **electron-builder macOS product config:** `clients/desktop` builds an ad-hoc signed
+  `CafeRide.app` / `CafeRide-<version>[-arm64].dmg` (`mac.target: ["dmg"]`,
+  `category: public.app-category.healthcare-fitness`, icon `icon.icns`). The beta
+  explicitly uses `identity: "-"` (ad-hoc, no Apple Developer ID), `hardenedRuntime:
+  false` and `notarize: false`; Developer ID signing and notarization stay deferred to
+  the post-beta release/signing work. Root/desktop scripts `package:mac`,
+  `package:mac:arm64` and `package:mac:x64` build the host architecture by default or
+  an explicit Electron/backend arch (`--arm64` / `--x64`; the staged backend must
+  match the target arch, so build on a matching Mac or with matching SimpleBLE/OpenSSL
+  cross-arch prerequisites).
+- **Real `.icns` icon:** `clients/desktop/resources/icon.icns` is a valid multi-size
+  Apple icon container generated from the 512×512 `icon.png` (TOC entries for
+  128/256/512 plus 16@2x–256@2x). Linux keeps using `icon.png`. Regenerate the `.icns`
+  when `icon.png` changes (e.g. Pillow `Image.open("icon.png").save("icon.icns",
+  format="ICNS", append_images=...)` or macOS `sips`/`iconutil`); no build-time icon
+  conversion is required.
+- **Bluetooth permissions (both layers):**
+  - Electron app `Info.plist` gets `NSBluetoothAlwaysUsageDescription` and
+    `NSBluetoothPeripheralUsageDescription` via electron-builder `mac.extendInfo`.
+  - The C++ backend keeps its own embedded `server/Info.plist`
+    (`CFBundleIdentifier com.caferide.backend` + the same two Bluetooth descriptions).
+    `server/CMakeLists.txt` now embeds that plist via `-sectcreate __TEXT __info_plist`
+    on every Apple build (including mock-only packages), not only when SimpleBLE is
+    present. No App Sandbox/entitlements are used for the unsandboxed beta.
+- **macOS backend staging seam (`scripts/build_packaged_backend.mjs`):** the built
+  backend is staged at `staging/backend/darwin/caferide-backend` and copied by
+  `extraResources` into `CafeRide.app/Contents/Resources/backend/darwin/`. The script
+  resolves `otool -L` dependencies via `@loader_path`/`@executable_path`/`@rpath`
+  (`otool -l` LC_RPATH + prefix search dirs), copies every non-Apple dynamic
+  dependency (SimpleBLE-family dylibs and e.g. Homebrew OpenSSL's `libcrypto`) into
+  `staging/lib` → `Contents/Resources/lib`, rewrites backend references to
+  `@loader_path/../../lib/<lib>` and dylib-to-dylib references to `@loader_path/<lib>`,
+  sets dylib IDs to `@rpath/<lib>`, ensures the backend LC_RPATH
+  `@loader_path/../../lib`, and verifies no non-system absolute dependency remains.
+  Pure parsing/resolution helpers live in `scripts/packaged_backend_deps.mjs` and are
+  unit-tested in `clients/renderer/tests/app/packaged-backend-deps.test.ts`. Electron's
+  backend manager resolves `<resources>/backend/darwin/caferide-backend` and prepends
+  `<resources>/lib` to `DYLD_LIBRARY_PATH` (belt-and-braces beyond `@loader_path`);
+  dyld `Library not loaded` failures map to the `library_missing` banner.
+- **`scripts/bootstrap_simpleble.sh` macOS notes:** the pinned SimpleBLE 1.4.0 static
+  build works with Xcode Command Line Tools (CoreBluetooth/IOBluetooth/IOKit
+  frameworks) and does not need pkg-config or D-Bus headers on macOS; OpenSSL for the
+  backend still comes from Homebrew (`OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"`)
+  or another CMake-findable install.
+- **macOS CI validation:** the existing required job `TypeScript & desktop (macOS)`
+  keeps its name and now also runs `npm run package:dir` with the mock-only backend
+  (`CAFERIDE_DISABLE_SIMPLEBLE=1`, Homebrew OpenSSL, ad-hoc `CSC_FOR_PULL_REQUEST=true`
+  so PR builds still sign with no secrets). It asserts the unpacked `.app` executable,
+  `app.asar` entries, renderer entry pages, `resources/app-config.json` local-only
+  defaults/no secrets, `THIRD_PARTY_NOTICES.txt`, valid `icon.icns`, app `Info.plist`
+  bundle id/category/Bluetooth strings, backend embedded Bluetooth keys, mock-only
+  `--help`, no build-machine dylib paths in `otool -L`, and the
+  `@loader_path/../../lib` LC_RPATH.
+- **Unverified on the Linux implementation host:** actual macOS `.app`/`.dmg` launch
+  and Gatekeeper behavior, clean-Mac missing-library check, real BLE hardware/TCC
+  Bluetooth prompt, `package:mac` DMG creation, and Developer ID signing/notarization.
+  `docs/PACKAGING.md` and the plan status record these as open macOS validation items.
+
 Not implemented or fully verified in this step (owned by later plan steps):
 
-- `electron-updater`, release feed, signing/notarization, or installer publishing.
+- `electron-updater`, release feed, Developer ID signing/notarization, or installer
+  publishing.
 - Clean-machine Linux validation (no system dependencies, FUSE for direct AppImage
   launch, setuid sandbox without `--no-sandbox`), real BLE trainer/HR hardware
-  validation, and Windows/macOS runtime verification; those targets are config-only
-  stubs so far.
+  validation, macOS runtime/clean-machine/DMG validation and Windows packaging/runtime;
+  Windows remains a config-only stub.
 
 ## Prerequisites
 
@@ -246,6 +309,17 @@ Not implemented or fully verified in this step (owned by later plan steps):
 - Building AppImage/`.deb` installers (not just `--dir`) may require additional
   system packaging tools/libraries depending on the distro; `package:dir` needs no
   installer tooling.
+- **macOS host prerequisites:** a Mac (Apple Silicon or Intel) with Node 22+, npm 10+,
+  Xcode Command Line Tools (clang, `otool`, `install_name_tool`, `codesign`, `plutil`,
+  `hdiutil` for DMG), CMake ≥ 3.20 and OpenSSL development files (`brew install
+  openssl@3`; export `OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"`). SimpleBLE is
+  optional exactly as on Linux: `./scripts/bootstrap_simpleble.sh` installs the pinned
+  static 1.4.0 build into `.cache/simpleble/1.4.0` using CoreBluetooth/IOBluetooth/IOKit
+  (no `pkg-config`/D-Bus needed), then pass `SIMPLEBLE_PREFIX="$PWD/.cache/simpleble/1.4.0"`;
+  without it staging warns and packages a mock-only backend. Build the backend for the
+  same architecture as the desired `.app`/`.dmg` (`package:mac:arm64` / `package:mac:x64`
+  on that architecture; there is no universal backend build yet). DMG creation itself
+  requires macOS (`package:dir` only unpacks the `.app`).
 
 ## Commands
 
@@ -270,9 +344,11 @@ npm run package:smoke -- --skip-build          # reuse existing unpacked build
 npm run package:smoke -- --skip-build --app /path/to/caferide  # extracted deb/AppImage binary
 
 # Platform installers
-npm run package:linux   # AppImage + .deb (Linux host)
-npm run package:mac     # dmg (macOS host; config stub for now)
-npm run package:win     # NSIS (Windows host; config stub for now)
+npm run package:linux        # AppImage + .deb (Linux host)
+npm run package:mac          # dmg for host arch (macOS host; ad-hoc signed beta)
+npm run package:mac:arm64    # arm64 dmg (needs matching arm64 backend build host)
+npm run package:mac:x64      # x64 dmg (needs matching x64 backend build host)
+npm run package:win          # NSIS (Windows host; config stub for now)
 ```
 
 The root scripts stage the backend (`clients/desktop/staging/backend` and optional
@@ -287,6 +363,8 @@ npm run package:backend
 npm run package:dir
 npm run package:linux
 npm run package:mac
+npm run package:mac:arm64
+npm run package:mac:x64
 npm run package:win
 ```
 
@@ -386,11 +464,66 @@ clients/desktop/release/linux-unpacked/
 The current local SimpleBLE install is static, so `resources/lib` is not created in
 the Linux package; the backend's `RUNPATH` (`$ORIGIN/../../lib`) is ready if a future
 shared SimpleBLE build stages libraries there. When a shared SimpleBLE build is
-used, `staging/lib` copies those `.so`/`.dylib` files (matching the names from
-`ldd`/`otool -L`) into `resources/lib` and Electron's backend manager also prepends
-that directory to the loader path as a belt-and-braces measure. On Windows, DLLs
-would sit in `resources/lib` as well (adjacent to the backend or on the prepended
-`PATH`); that path is documented for the later Windows beta and not yet tested.
+used, `staging/lib` copies those `.so` files (matching the names from `ldd`) into
+`resources/lib` and Electron's backend manager also prepends that directory to
+`LD_LIBRARY_PATH` as a belt-and-braces measure. On Windows, DLLs would sit in
+`resources/lib` as well (adjacent to the backend or on the prepended `PATH`); that
+path is documented for the later Windows beta and not yet tested.
+
+### macOS layout, ad-hoc signing and Bluetooth permissions
+
+```text
+clients/desktop/release/mac[-arm64]/CafeRide.app/Contents/
+├── Info.plist                     # CFBundleIdentifier app.caferide.desktop + Bluetooth usage descriptions
+├── MacOS/CafeRide                 # Electron executable
+├── Frameworks/                    # Electron framework/helpers (signed ad-hoc)
+└── Resources/
+    ├── app.asar
+    ├── app-config.json
+    ├── icon.icns                  # valid multi-size icon generated from resources/icon.png
+    ├── THIRD_PARTY_NOTICES.txt
+    ├── renderer/dist/{index.html,hud.html,assets/}
+    ├── backend/darwin/caferide-backend   # embeds server/Info.plist (__TEXT,__info_plist)
+    └── lib/                       # bundled non-Apple dylibs when needed (@loader_path seam)
+```
+
+`npm run package:mac` produces the DMG (`CafeRide-<version>[-arm64].dmg`) on macOS;
+`package:dir` produces only the unpacked `.app` (`mac` on x64, `mac-arm64` on arm64
+with electron-builder's default naming). The beta build is **ad-hoc signed**, not
+Developer ID signed or notarized:
+
+- `mac.identity: "-"`, `mac.hardenedRuntime: false`, `mac.notarize: false` in
+  `clients/desktop/package.json`. Ad-hoc signing keeps the modified Electron bundle
+  and bundled backend/SimpleBLE dylibs loadable on Apple Silicon without an Apple
+  Developer account; hardened runtime is disabled because the beta has no notarized
+  Developer ID/entitlements setup. `CSC_FOR_PULL_REQUEST=true` is only used in CI so
+  ad-hoc signing also runs on PR builds (no certificates or secrets are involved).
+- **Gatekeeper:** a DMG/app downloaded from the network is quarantined. For the local
+  unsigned/ad-hoc beta, right-click → **Open** (or System Settings → Privacy &
+  Security → **Open Anyway**) on first launch, or clear quarantine with
+  `xattr -dr com.apple.quarantine /Applications/CafeRide.app`. Builds copied locally
+  from `release/` are not quarantined. Developer ID signing + notarization is deferred
+  to the post-beta release/signing work; later builds can override signing via
+  electron-builder CLI flags (e.g. `-c.mac.identity="$CSC_NAME"` and
+  `-c.mac.hardenedRuntime=true`) or config changes, with Apple notarization env vars
+  once credentials exist.
+- **Bluetooth permission strings:** the Electron app gets
+  `NSBluetoothAlwaysUsageDescription` and `NSBluetoothPeripheralUsageDescription`
+  through `mac.extendInfo` (same copy as the backend). The bundled backend executable
+  embeds `server/Info.plist` with its own bundle id `com.caferide.backend` and both
+  keys; `server/CMakeLists.txt` now adds `-sectcreate __TEXT __info_plist` on all Apple
+  builds even when SimpleBLE is absent. No App Sandbox/`com.apple.security.device.bluetooth`
+  entitlement is needed for this unsandboxed local beta.
+- **Relocatable dylibs:** on macOS `scripts/build_packaged_backend.mjs` copies every
+  non-Apple dynamic dependency of the backend (SimpleBLE-family dylibs and e.g.
+  Homebrew OpenSSL's `libcrypto`) into `staging/lib` → `Contents/Resources/lib`,
+  rewrites the backend's references to `@loader_path/../../lib/<name>` and bundled
+  dylibs' references to `@loader_path/<name>`, sets their IDs to `@rpath/<name>`,
+  ensures the backend LC_RPATH `@loader_path/../../lib`, and fails if any non-system
+  dependency is unresolved or still absolute after staging. Static SimpleBLE/OpenSSL
+  links stage nothing. The Electron backend manager also prepends
+  `Contents/Resources/lib` to `DYLD_LIBRARY_PATH` when that directory exists, and
+  dyld "Library not loaded" failures map to the `library_missing` banner.
 
 `clients/renderer/dist` is built by Vite with `base: "./"` so the `file://` load in
 packaged Electron resolves relative assets correctly.
@@ -451,6 +584,32 @@ runtime with the mock backend. Backend lifecycle/pure logic and app-config
 parsing/gating are covered by renderer Vitest specs (`backend-config.test.ts`,
 `backend-log.test.ts`, `backend-url.test.ts`, `backend-status.test.ts`,
 `app-config.test.ts`) that CI runs without Electron or BLE hardware.
+
+The macOS job (`TypeScript & desktop (macOS)`, check name unchanged) does not have
+SimpleBLE either and runs `npm run package:dir` with `CAFERIDE_DISABLE_SIMPLEBLE=1`,
+Homebrew OpenSSL (`OPENSSL_ROOT_DIR`) and ad-hoc signing enabled for PR builds. It
+asserts the unpacked `CafeRide.app` executable, `app.asar` entries, renderer pages,
+app-config defaults/no secrets, `THIRD_PARTY_NOTICES.txt`, valid `icon.icns`, app
+`Info.plist` bundle id/category/Bluetooth keys, backend embedded Bluetooth keys,
+mock-only `--help`, no `/opt/homebrew` or `/usr/local` dylib references in
+`otool -L`, and the `@loader_path/../../lib` LC_RPATH. This validates the macOS
+packaging layout/configuration without launching the GUI or building a DMG in CI.
+The new configuration/staging pure helpers are also checked on Linux via
+`clients/renderer/tests/app/macos-packaging-config.test.ts` and
+`packaged-backend-deps.test.ts`.
+
+Optional macOS verification on a Mac host:
+
+```sh
+npm run package:prepare && npm run package:dir   # or package:mac for the DMG
+APP="$(find clients/desktop/release -maxdepth 2 -name CafeRide.app -print -quit)"
+plutil -p "$APP/Contents/Info.plist" | grep -i bluetooth
+"$APP/Contents/Resources/backend/darwin/caferide-backend" --help
+otool -L "$APP/Contents/Resources/backend/darwin/caferide-backend"
+otool -l "$APP/Contents/Resources/backend/darwin/caferide-backend" \
+  | grep -A3 "cmd LC_RPATH"
+codesign --verify --deep --strict "$APP"   # ad-hoc signature check
+```
 
 ### Verification notes (Steps 1–2, 2026-12-27)
 
@@ -603,3 +762,36 @@ parsing/gating are covered by renderer Vitest specs (`backend-config.test.ts`,
   `--no-sandbox` (the extracted/unpacked `chrome-sandbox` is not root-owned mode 4755,
   so it aborts with the SUID helper error); macOS/Windows packaged runtime; code
   signing/notarization and `electron-updater`/release feed (not implemented yet).
+
+### Verification notes (Step 6, 2026-12-27 — Linux host; macOS runtime unverified)
+
+- **Checks run on Linux:** `npm run protocol:check`; `node --check
+  scripts/build_packaged_backend.mjs`; `node --check scripts/packaged_backend_deps.mjs`;
+  `bash -n scripts/bootstrap_simpleble.sh`; YAML/JSON parse checks for
+  `.github/workflows/ci.yml`, root and desktop `package.json`; renderer
+  `npx tsc --noEmit`, `npm test` (105 files / 1,187 tests passed, including new
+  `packaged-backend-deps.test.ts`, `macos-packaging-config.test.ts` and the added
+  macOS packaged-config env test in `backend-config.test.ts`) and `npm run build`;
+  desktop `npm run build`; root `npm run package:dir`; root
+  `npm run package:smoke -- --skip-build`.
+- **Linux regression:** `npm run package:dir` still stages the SimpleBLE-enabled
+  Linux backend (`runtime libs: none`), emits the unpacked Linux app, and
+  `npm run package:smoke -- --skip-build` passed **29/29 checks** against the packaged
+  backend (isolated temp home/data, dynamic loopback backend, packaged renderer/HUD,
+  history persistence, clean quits).
+- **macOS configuration checks available without a Mac:** the unit tests assert
+  `mac.target`/category/ad-hoc `identity`/`hardenedRuntime`/`notarize`, the
+  `package:mac[:arm64|x64]` scripts, valid `icon.icns` header/TOC and 512×512 source
+  PNG, matching Bluetooth strings in `mac.extendInfo` and `server/Info.plist`,
+  `__info_plist` embedding outside the SimpleBLE conditional, the unchanged
+  `TypeScript & desktop (macOS)` CI job name and the `otool -L/-l/-D` parse/resolve
+  logic (`@loader_path`, `@executable_path`, `@rpath`, absolute paths, search dirs).
+  The actual electron-builder macOS `.app`/DMG build and CI mac step were not run on
+  this Linux host.
+- **Unverified (must be done on a real Mac):** `npm run package:dir`/`package:mac`
+  producing and launching `CafeRide.app`/DMG; ad-hoc signing success and Gatekeeper
+  first-launch/quarantine behavior; TCC Bluetooth permission prompt and real
+  trainer/HR BLE (`--mock` is not hardware validation); clean-Mac resolution of
+  bundled `resources/lib` dylibs and `otool -L` verification; arm64/x64 cross-arch
+  backend builds (requires matching-arch SimpleBLE/OpenSSL); and Developer ID
+  signing/notarization (deferred).

@@ -18,11 +18,24 @@
 //
 // Runtime libraries are staged only when they are genuinely needed: a static
 // libsimpleble.a has no shared SimpleBLE runtime libraries to bundle.
+// On macOS every non-Apple dynamic dependency of the backend (SimpleBLE-family
+// dylibs and e.g. Homebrew OpenSSL's libcrypto) is copied into staging/lib and
+// rewritten to load through @loader_path/@rpath, so a clean Mac needs no build
+// machine prefix. The Electron backend manager also prepends resources/lib to
+// DYLD_LIBRARY_PATH as a fallback.
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  isAppleSystemDylib,
+  isSimplebleLibraryName,
+  parseOtoolId,
+  parseOtoolLDependencies,
+  parseOtoolRpaths,
+  resolveMachODependency,
+} from "./packaged_backend_deps.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const platform = process.platform;
@@ -54,7 +67,7 @@ function run(command, args, options = {}) {
     if (options.allowMissing) return null;
     fail(`failed to run ${command}: ${result.error.message}`);
   }
-  if (options.capture) {
+  if (options.capture && options.echo !== false) {
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
   }
@@ -163,7 +176,12 @@ if (platform !== "win32") fs.chmodSync(stagedBinary, 0o755);
 // resolves. A static libsimpleble.a needs nothing here.
 const stagedLibs = [];
 if (platform === "linux") {
-  const ldd = run("ldd", [builtBinary], { capture: true, allowMissing: true, allowFailure: true });
+  const ldd = run("ldd", [builtBinary], {
+    capture: true,
+    allowMissing: true,
+    allowFailure: true,
+    echo: false,
+  });
   if (ldd && ldd.status === 0) {
     const output = `${ldd.stdout ?? ""}\n${ldd.stderr ?? ""}`;
     if (output.includes("=> not found")) {
@@ -175,7 +193,7 @@ if (platform === "linux") {
       const match = /^\s*(\S+)\s+=>\s+(\/\S+)/.exec(line);
       if (!match) continue;
       const [, soname, resolved] = match;
-      if (!/^lib(simpleble|simplebluez|simpledbus)/i.test(soname)) continue;
+      if (!isSimplebleLibraryName(soname)) continue;
       fs.copyFileSync(resolved, path.join(stagedLibDir, soname));
       stagedLibs.push(soname);
     }
@@ -183,22 +201,191 @@ if (platform === "linux") {
     process.stderr.write("warning: ldd not available; skipped SimpleBLE runtime library inspection\n");
   }
 } else if (platform === "darwin") {
-  const otool = run("otool", ["-L", builtBinary], {
+  stageMacDependencies();
+}
+
+function runOtool(args) {
+  const result = run("otool", args, {
     capture: true,
     allowMissing: true,
     allowFailure: true,
+    echo: false,
   });
-  if (otool && otool.status === 0) {
-    for (const line of (otool.stdout ?? "").split("\n")) {
-      const match = /^\s*(\S+)\s+\(/.exec(line);
-      if (!match) continue;
-      const resolved = match[1];
-      const base = path.basename(resolved);
-      if (!/^lib(simpleble|simplebluez|simpledbus)/i.test(base)) continue;
-      if (!path.isAbsolute(resolved) || !fs.existsSync(resolved)) continue;
-      fs.copyFileSync(resolved, path.join(stagedLibDir, base));
-      stagedLibs.push(base);
+  if (!result || result.status !== 0) return null;
+  return result.stdout ?? "";
+}
+
+function runMacTool(command, args, options = {}) {
+  run(command, args, {
+    capture: true,
+    allowMissing: options.allowMissing ?? false,
+    allowFailure: options.allowFailure ?? false,
+    echo: false,
+  });
+}
+
+function stageMacDependencies() {
+  const rpathDeps = "@loader_path/../../lib";
+  const searchDirs = [];
+  const addSearchDir = (dir) => {
+    if (dir && fs.existsSync(dir) && !searchDirs.includes(dir)) searchDirs.push(dir);
+  };
+  if (simpleblePrefix.length > 0) {
+    const prefix = path.resolve(simpleblePrefix);
+    addSearchDir(path.join(prefix, "lib"));
+    addSearchDir(path.join(prefix, "lib64"));
+  }
+  const opensslRoot = (process.env.OPENSSL_ROOT_DIR ?? "").trim();
+  if (opensslRoot.length > 0) {
+    addSearchDir(path.join(opensslRoot, "lib"));
+    addSearchDir(path.join(opensslRoot, "lib64"));
+  }
+  for (const dir of [
+    "/opt/homebrew/lib",
+    "/opt/homebrew/opt/openssl@3/lib",
+    "/usr/local/lib",
+    "/usr/local/opt/openssl@3/lib",
+  ]) {
+    addSearchDir(dir);
+  }
+
+  const records = new Map();
+  const bundledByBase = new Map();
+  const queue = [];
+  const otoolLCache = new Map();
+  const otoolDCache = new Map();
+
+  const depsOf = (file) => {
+    if (!otoolLCache.has(file)) {
+      const output = runOtool(["-L", file]);
+      if (output === null) fail(`otool -L failed for ${file}`);
+      otoolLCache.set(file, parseOtoolLDependencies(output));
     }
+    return otoolLCache.get(file);
+  };
+  const idOf = (file) => {
+    if (!otoolDCache.has(file)) {
+      const output = runOtool(["-D", file]);
+      otoolDCache.set(file, output === null ? null : parseOtoolId(output));
+    }
+    return otoolDCache.get(file);
+  };
+  const rpathsOf = (file) => {
+    const output = runOtool(["-l", file]);
+    if (output === null) fail(`otool -l failed for ${file}`);
+    return parseOtoolRpaths(output);
+  };
+
+  const scan = (sourceFile, isRoot) => {
+    if (records.has(sourceFile)) return records.get(sourceFile);
+    const record = {
+      sourceFile,
+      base: path.basename(sourceFile),
+      isRoot,
+      id: idOf(sourceFile),
+      depMap: new Map(),
+    };
+    records.set(sourceFile, record);
+    for (const dep of depsOf(sourceFile)) {
+      if (!isRoot && record.id !== null && dep === record.id) continue;
+      if (isAppleSystemDylib(dep)) continue;
+      const resolved = resolveMachODependency(dep, {
+        referencingFile: sourceFile,
+        executablePath: builtBinary,
+        rpaths: rpathsOf(sourceFile),
+        searchDirs,
+        exists: (candidate) => fs.existsSync(candidate),
+      });
+      if (!resolved) {
+        fail(
+          `macOS backend dependency could not be resolved: ${dep} ` +
+            `(required by ${sourceFile}). Install SimpleBLE/OpenSSL or set ` +
+            "SIMPLEBLE_PREFIX/OPENSSL_ROOT_DIR so the build machine can find it.",
+        );
+      }
+      if (isAppleSystemDylib(resolved)) continue;
+      const base = path.basename(resolved);
+      const existing = bundledByBase.get(base);
+      if (existing && existing.sourceFile !== resolved) {
+        fail(
+          `macOS runtime library name collision for ${base}: ` +
+            `${existing.sourceFile} and ${resolved}`,
+        );
+      }
+      if (!existing) {
+        const recordForLib = scan(resolved, false);
+        bundledByBase.set(base, recordForLib);
+        queue.push(recordForLib);
+      }
+      record.depMap.set(dep, base);
+    }
+    return record;
+  };
+
+  const rootRecord = scan(builtBinary, true);
+
+  const stripSignature = (file) => {
+    runMacTool("codesign", ["--remove-signature", file], {
+      allowMissing: true,
+      allowFailure: true,
+    });
+  };
+  const ensureRpath = (file, rpath) => {
+    if (rpathsOf(file).includes(rpath)) return;
+    runMacTool("install_name_tool", ["-add_rpath", rpath, file]);
+  };
+  const rewriteDependencies = (file, depMap, prefix) => {
+    for (const [oldDep, base] of depMap) {
+      const nextDep = `${prefix}${base}`;
+      if (oldDep !== nextDep) {
+        runMacTool("install_name_tool", ["-change", oldDep, nextDep, file]);
+      }
+    }
+  };
+
+  stripSignature(stagedBinary);
+  ensureRpath(stagedBinary, rpathDeps);
+  rewriteDependencies(stagedBinary, rootRecord.depMap, "@loader_path/../../lib/");
+
+  for (const record of queue) {
+    const stagedFile = path.join(stagedLibDir, record.base);
+    fs.copyFileSync(record.sourceFile, stagedFile);
+    fs.chmodSync(stagedFile, 0o755);
+    stripSignature(stagedFile);
+    const desiredId = `@rpath/${record.base}`;
+    if (record.id !== desiredId) {
+      runMacTool("install_name_tool", ["-id", desiredId, stagedFile]);
+    }
+    rewriteDependencies(stagedFile, record.depMap, "@loader_path/");
+    stagedLibs.push(record.base);
+  }
+
+  // Verify the rewritten graph: every non-Apple dependency must live in
+  // staging/lib under a relative @loader_path reference.
+  const verifyStaged = (file, isRoot) => {
+    const deps = depsOf(file);
+    const id = isRoot ? null : idOf(file);
+    for (const dep of deps) {
+      if (!isRoot && id !== null && dep === id) continue;
+      if (isAppleSystemDylib(dep)) continue;
+      if (!dep.startsWith("@loader_path/")) {
+        fail(
+          `macOS backend has a non-relocatable dependency after staging: ${dep} (${file})`,
+        );
+      }
+      const located = resolveMachODependency(dep, {
+        referencingFile: file,
+        executablePath: stagedBinary,
+        exists: (candidate) => fs.existsSync(candidate),
+      });
+      if (!located) {
+        fail(`staged macOS dependency is missing: ${dep} (required by ${file})`);
+      }
+    }
+  };
+  verifyStaged(stagedBinary, true);
+  for (const base of stagedLibs) {
+    verifyStaged(path.join(stagedLibDir, base), false);
   }
 }
 

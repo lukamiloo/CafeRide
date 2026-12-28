@@ -10,9 +10,12 @@
 #
 # Defaults to SimpleBLE 1.4.0 (tag v1.4.0, commit
 # 53625c90ff922256baf1a1081b9dcee263390298) installed under
-# .cache/simpleble/1.4.0. Needs git, CMake >= 3.21, a C/C++ compiler, pkg-config
-# and the D-Bus development package (libdbus-1-dev on Debian/Ubuntu) for the
-# Linux backend. Requires network access only when the source/prefix is missing.
+# .cache/simpleble/1.4.0. Needs git, CMake >= 3.21 and a C/C++ compiler:
+#   - Linux: pkg-config and the D-Bus development package (libdbus-1-dev on
+#     Debian/Ubuntu) for the BlueZ/D-Bus backend.
+#   - macOS: Xcode Command Line Tools (clang plus the CoreBluetooth, IOBluetooth
+#     and IOKit frameworks); no pkg-config or D-Bus headers are needed.
+# Requires network access only when the source/prefix is missing.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -70,7 +73,8 @@ cmake -S "$SOURCE_DIR/simpleble" -B "$BUILD_DIR" \
   -DBUILD_SHARED_LIBS=OFF \
   -DSIMPLEBLE_TEST=OFF \
   -DSIMPLEBLE_INSTALL=ON
-cmake --build "$BUILD_DIR" --parallel "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+JOBS="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+cmake --build "$BUILD_DIR" --parallel "$JOBS"
 cmake --install "$BUILD_DIR"
 
 echo "==> SimpleBLE $VERSION installed at $PREFIX"

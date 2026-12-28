@@ -282,6 +282,37 @@ describe("backend runtime config resolution", () => {
     expect(noLibs.LD_LIBRARY_PATH).toBe("/system/lib");
     expect(managedBackendWsUrl(12345)).toBe("ws://127.0.0.1:12345");
   });
+
+  it("resolves the packaged macOS backend, resources/lib and DYLD_LIBRARY_PATH seam", () => {
+    const macResources = "/Applications/CafeRide.app/Contents/Resources";
+    const config = resolveBackendRuntimeConfig(
+      baseInput({
+        isPackaged: true,
+        platform: "darwin",
+        resourcesPath: macResources,
+      }),
+    );
+    expect(config.mode).toBe("managed");
+    expect(config.binaryPath).toBe(
+      path.join(macResources, "backend", "darwin", "caferide-backend"),
+    );
+    expect(config.libDir).toBe(path.join(macResources, "lib"));
+
+    const macEnv = buildBackendEnvironment({
+      config,
+      baseEnv: { DYLD_LIBRARY_PATH: "/old/lib" },
+      platform: "darwin",
+      libDirExists: true,
+    });
+    expect(macEnv.DYLD_LIBRARY_PATH).toBe(
+      `${path.join(macResources, "lib")}:${"/old/lib"}`,
+    );
+    expect(
+      classifyFatalBackendFailure({
+        stderrTail: "dyld[123]: Library not loaded: @rpath/libsimpleble.1.dylib",
+      }),
+    ).toBe("library_missing");
+  });
 });
 
 describe("backend port selection", () => {

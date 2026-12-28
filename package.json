@@ -18,6 +18,8 @@
     "package:smoke": "node scripts/package_smoke.mjs",
     "package:linux": "npm run package:prepare && npm run package:linux -w caferide-desktop",
     "package:mac": "npm run package:prepare && npm run package:mac -w caferide-desktop",
+    "package:mac:arm64": "npm run package:prepare && npm run package:mac:arm64 -w caferide-desktop",
+    "package:mac:x64": "npm run package:prepare && npm run package:mac:x64 -w caferide-desktop",
     "package:win": "npm run package:prepare && npm run package:win -w caferide-desktop"
   }
 }
