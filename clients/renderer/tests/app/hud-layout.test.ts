@@ -247,7 +247,11 @@ describe("HUD bounds placement and preset changes", () => {
 
 describe("parseHudPreferences", () => {
   it("defaults to standard size with every section visible for null/corrupt input", () => {
-    const expected = { size: "standard", visibility: DEFAULT_HUD_VISIBILITY };
+    const expected = {
+      size: "standard",
+      visibility: DEFAULT_HUD_VISIBILITY,
+      clickThrough: false,
+    };
     expect(parseHudPreferences(null)).toEqual(expected);
     expect(parseHudPreferences(undefined)).toEqual(expected);
     expect(parseHudPreferences("{not json")).toEqual(expected);
@@ -263,6 +267,7 @@ describe("parseHudPreferences", () => {
         hudCadeCam: false,
         hudNextSet: false,
         hudMetrics: false,
+        hudClickThrough: true,
         units: "imperial",
       }),
     );
@@ -273,9 +278,10 @@ describe("parseHudPreferences", () => {
       nextSet: false,
       metrics: false,
     });
+    expect(parsed.clickThrough).toBe(true);
   });
 
-  it("treats only explicit false as hidden and unknown sizes as standard", () => {
+  it("treats only explicit false as hidden, explicit true as click-through and unknown sizes as standard", () => {
     const parsed = parseHudPreferences(
       JSON.stringify({ hudSize: "giant", hudGradientMap: 0, hudMetrics: true }),
     );
@@ -286,5 +292,17 @@ describe("parseHudPreferences", () => {
       nextSet: true,
       metrics: true,
     });
+    expect(parsed.clickThrough).toBe(false);
+  });
+
+  it("reads only a strict boolean true as click-through", () => {
+    expect(parseHudPreferences(JSON.stringify({ hudClickThrough: true })).clickThrough).toBe(
+      true,
+    );
+    for (const bad of [false, 1, "true", null, undefined]) {
+      expect(
+        parseHudPreferences(JSON.stringify({ hudClickThrough: bad })).clickThrough,
+      ).toBe(false);
+    }
   });
 });

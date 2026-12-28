@@ -27,6 +27,10 @@ import {
   TRAINER_DIFFICULTY_DEFAULT_PCT,
   clampTrainerDifficultyPct,
 } from "./trainer-client";
+import {
+  HUD_OPACITY_DEFAULT_PCT,
+  normalizeHudOpacityPct,
+} from "./hud-overlay";
 
 export type Units = "metric" | "imperial";
 export type HudSize = "compact" | "standard" | "large";
@@ -46,6 +50,11 @@ export interface UserPreferences {
   hudNextSet: boolean;
   hudMetrics: boolean;
   hudGradientMap: boolean;
+  // Settings → Ride → Pop-out HUD overlay: CSS opacity percentage (60..100),
+  // automatic pop-out on ride/workout start, and click-through over videos.
+  hudOpacityPct: number;
+  hudAutoOpen: boolean;
+  hudClickThrough: boolean;
   // Settings → Graphics: theme palette, interface density, CRT scanline
   // overlay and reduced-motion override applied to both the dashboard and the
   // pop-out HUD (plus canvas/scene consumers through app/motion).
@@ -74,6 +83,9 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hudNextSet: true,
   hudMetrics: true,
   hudGradientMap: true,
+  hudOpacityPct: HUD_OPACITY_DEFAULT_PCT,
+  hudAutoOpen: false,
+  hudClickThrough: false,
   theme: DEFAULT_THEME,
   density: DEFAULT_DENSITY,
   crtEffect: false,
@@ -133,6 +145,9 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     hudNextSet: r.hudNextSet !== false,
     hudMetrics: r.hudMetrics !== false,
     hudGradientMap: r.hudGradientMap !== false,
+    hudOpacityPct: normalizeHudOpacityPct(r.hudOpacityPct),
+    hudAutoOpen: r.hudAutoOpen === true,
+    hudClickThrough: r.hudClickThrough === true,
     theme,
     density,
     crtEffect: r.crtEffect === true,

@@ -150,6 +150,17 @@ CafeRide/
   `ActivityService`, which lazily opens the store and converts validation/storage/open
   failures into typed `{ ok: false, error }` results (it never rejects or throws into the
   ride flow). Plain browser dev has no bridge and capture saves are silent no-ops.
+- **Pop-out HUD overlay controls:** `app/hud-overlay.ts` owns pure HUD opacity
+  normalization/root application (`--hud-opacity`, `data-hud-opacity`,
+  `data-hud-click-through`); `HudScreen` applies each existing `hud:preferences` JSON
+  payload live while the HUD window body stays transparent. `app/hud-auto-open.ts` +
+  `HudLauncher` auto-open once per Free Ride/workout session without focus stealing,
+  suppress after manual hide, and reset on idle/finish/new session. On the main side,
+  `hud-layout.ts` `parseHudPreferences` reads `clickThrough`; `HudSession` (with an
+  injectable window factory for tests) applies `HudWindow`/`Window.setClickThrough`
+  (`setIgnoreMouseEvents`) on creation, reopen and live preferences updates, and the
+  dashboard Settings switch turns it off to regain control. No new IPC channels or
+  protocol fields; details in `docs/GRAPHICS_SETTINGS.md`.
 - **Schema & sync readiness:** versioned SQLite migrations now reach v5 — v2 adds
   activity `origin`/`cloud_updated_at`/`synced_at`/`claimed_at` for cloud merge and
   account claiming, v3 adds gear `brand`/`model`/`color`/owner/provenance/`deleted_at`

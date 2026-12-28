@@ -17,6 +17,9 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-density");
   document.documentElement.removeAttribute("data-crt");
   document.documentElement.removeAttribute("data-motion");
+  document.documentElement.removeAttribute("data-hud-opacity");
+  document.documentElement.removeAttribute("data-hud-click-through");
+  document.documentElement.style.removeProperty("--hud-opacity");
 });
 
 describe("HUD graphics sync", () => {

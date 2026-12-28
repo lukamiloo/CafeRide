@@ -19,6 +19,7 @@ import {
 } from "@caferide/core";
 import { formatClock, formatStepTargetWithMode } from "../app/format";
 import { applyGraphicsPreferences } from "../app/graphics";
+import { applyHudOverlayPreferences } from "../app/hud-overlay";
 import {
   currentReducedMotion,
   watchReducedMotion,
@@ -464,6 +465,7 @@ export class HudScreen {
   private applyPreferences(prefs: UserPreferences): void {
     this.prefs = prefs;
     applyGraphicsPreferences(prefs);
+    applyHudOverlayPreferences(prefs);
     this.motionWatch?.refresh();
     this.speedUnitEl.textContent = speedUnitLabel(prefs.units);
     this.distUnitEl.textContent = distanceUnitLabel(prefs.units);

@@ -64,6 +64,10 @@ textarea,
   flex-direction: column;
   gap: var(--hud-gap);
   position: relative;
+  /* Settings → Ride → HUD opacity (60..100%, default 100%). CSS-based so it
+     is cross-platform; the HUD window/body itself stays transparent and the
+     measured layout is unchanged. */
+  opacity: var(--hud-opacity, 1);
   background: linear-gradient(165deg, #182238 0%, #0c1220 100%);
   border: 2px solid rgba(246, 200, 95, 0.35);
   border-radius: 12px;

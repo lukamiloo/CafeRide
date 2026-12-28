@@ -5,6 +5,13 @@ import {
 } from "@caferide/core";
 import { MOTION_OPTIONS, THEMES, applyGraphicsPreferences } from "../app/graphics";
 import {
+  HUD_OPACITY_DEFAULT_PCT,
+  HUD_OPACITY_MAX_PCT,
+  HUD_OPACITY_MIN_PCT,
+  HUD_OPACITY_STEP_PCT,
+  applyHudOverlayPreferences,
+} from "../app/hud-overlay";
+import {
   loadPreferences,
   onPreferencesChange,
   updatePreferences,
@@ -67,6 +74,10 @@ export class SettingsScreen {
   private readonly hudCadeInput: HTMLInputElement;
   private readonly hudNextInput: HTMLInputElement;
   private readonly hudMetricsInput: HTMLInputElement;
+  private readonly hudOpacityInput: HTMLInputElement;
+  private readonly hudOpacityValue: HTMLElement;
+  private readonly hudAutoOpenInput: HTMLInputElement;
+  private readonly hudClickThroughInput: HTMLInputElement;
   private readonly trainerDifficultyInput: HTMLInputElement;
   private readonly trainerDifficultyValue: HTMLElement;
 
@@ -179,6 +190,44 @@ export class SettingsScreen {
                   <button type="button" data-hud-size="large" aria-pressed="false">Large</button>
                 </div>
               </div>
+              <div class="settings-row settings-row--stack">
+                <div class="settings-row-label">
+                  <label for="set-hud-opacity">HUD opacity</label>
+                  <span id="set-hud-opacity-hint">Fade the whole floating HUD over videos; the HUD window body stays transparent and the layout does not move</span>
+                </div>
+                <div class="difficulty-control">
+                  <input id="set-hud-opacity" type="range"
+                    min="${HUD_OPACITY_MIN_PCT}" max="${HUD_OPACITY_MAX_PCT}"
+                    step="${HUD_OPACITY_STEP_PCT}" value="${HUD_OPACITY_DEFAULT_PCT}"
+                    aria-describedby="set-hud-opacity-hint set-hud-opacity-scale"
+                    aria-valuetext="${HUD_OPACITY_DEFAULT_PCT}%" />
+                  <output id="set-hud-opacity-value" for="set-hud-opacity" aria-live="polite">${HUD_OPACITY_DEFAULT_PCT}%</output>
+                </div>
+                <div class="difficulty-scale" id="set-hud-opacity-scale" aria-hidden="true">
+                  <span>${HUD_OPACITY_MIN_PCT}% · Translucent</span>
+                  <span>${HUD_OPACITY_MAX_PCT}% · Solid</span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-auto-open">Auto-open when a ride starts</label>
+                  <span>Pop out the HUD automatically when a Free Ride or workout starts, without stealing focus. If you hide it during that ride it stays hidden until the next ride or workout</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-auto-open" type="checkbox" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-hud-click-through">Click-through overlay</label>
+                  <span id="set-hud-click-through-hint">HUD ignores mouse clicks and dragging so it floats over videos. Turn this off here in Settings to regain control and use the HUD controls again</span>
+                </div>
+                <label class="switch">
+                  <input id="set-hud-click-through" type="checkbox" aria-describedby="set-hud-click-through-hint" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
               <div class="settings-row">
                 <div class="settings-row-label">
                   <label for="set-hud-gradient">Gradient map</label>
@@ -276,6 +325,10 @@ export class SettingsScreen {
     this.hudCadeInput = q("#set-hud-cade") as HTMLInputElement;
     this.hudNextInput = q("#set-hud-next") as HTMLInputElement;
     this.hudMetricsInput = q("#set-hud-metrics") as HTMLInputElement;
+    this.hudOpacityInput = q("#set-hud-opacity") as HTMLInputElement;
+    this.hudOpacityValue = q("#set-hud-opacity-value") as HTMLElement;
+    this.hudAutoOpenInput = q("#set-hud-auto-open") as HTMLInputElement;
+    this.hudClickThroughInput = q("#set-hud-click-through") as HTMLInputElement;
     this.trainerDifficultyInput = q("#set-trainer-difficulty") as HTMLInputElement;
     this.trainerDifficultyValue = q("#set-trainer-difficulty-value") as HTMLElement;
 
@@ -285,12 +338,14 @@ export class SettingsScreen {
     this.buildGroups(q(".sensors"));
     this.bindPreferences();
     applyGraphicsPreferences(this.prefs);
+    applyHudOverlayPreferences(this.prefs);
 
     this.disposers.push(
       store.watch(["connected", "devices"], () => this.renderSensors()),
       onPreferencesChange((prefs) => {
         this.prefs = prefs;
         applyGraphicsPreferences(prefs);
+        applyHudOverlayPreferences(prefs);
         this.syncFromPrefs();
       }),
     );
@@ -462,6 +517,39 @@ export class SettingsScreen {
       this.hudMetricsInput.removeEventListener("change", onHudMetricsChange),
     );
 
+    const onHudOpacityInput = (): void => {
+      const hudOpacityPct = Number(this.hudOpacityInput.value);
+      if (
+        !Number.isFinite(hudOpacityPct) ||
+        hudOpacityPct === this.prefs.hudOpacityPct
+      ) {
+        return;
+      }
+      this.prefs = updatePreferences({ hudOpacityPct });
+    };
+    this.hudOpacityInput.addEventListener("input", onHudOpacityInput);
+    this.disposers.push(() =>
+      this.hudOpacityInput.removeEventListener("input", onHudOpacityInput),
+    );
+
+    const onHudAutoOpenChange = (): void => {
+      this.prefs = updatePreferences({ hudAutoOpen: this.hudAutoOpenInput.checked });
+    };
+    this.hudAutoOpenInput.addEventListener("change", onHudAutoOpenChange);
+    this.disposers.push(() =>
+      this.hudAutoOpenInput.removeEventListener("change", onHudAutoOpenChange),
+    );
+
+    const onHudClickThroughChange = (): void => {
+      this.prefs = updatePreferences({
+        hudClickThrough: this.hudClickThroughInput.checked,
+      });
+    };
+    this.hudClickThroughInput.addEventListener("change", onHudClickThroughChange);
+    this.disposers.push(() =>
+      this.hudClickThroughInput.removeEventListener("change", onHudClickThroughChange),
+    );
+
     const onTrainerDifficultyInput = (): void => {
       const trainerDifficultyPct = Number(this.trainerDifficultyInput.value);
       if (
@@ -506,6 +594,11 @@ export class SettingsScreen {
     this.hudCadeInput.checked = prefs.hudCadeCam;
     this.hudNextInput.checked = prefs.hudNextSet;
     this.hudMetricsInput.checked = prefs.hudMetrics;
+    this.hudOpacityInput.value = String(prefs.hudOpacityPct);
+    this.hudOpacityInput.setAttribute("aria-valuetext", `${prefs.hudOpacityPct}%`);
+    this.hudOpacityValue.textContent = `${prefs.hudOpacityPct}%`;
+    this.hudAutoOpenInput.checked = prefs.hudAutoOpen;
+    this.hudClickThroughInput.checked = prefs.hudClickThrough;
     this.trainerDifficultyInput.value = String(prefs.trainerDifficultyPct);
     this.trainerDifficultyInput.setAttribute(
       "aria-valuetext",

@@ -83,6 +83,9 @@ describe("preference defaults", () => {
       hudNextSet: true,
       hudMetrics: true,
       hudGradientMap: true,
+      hudOpacityPct: 100,
+      hudAutoOpen: false,
+      hudClickThrough: false,
       theme: "coffee",
       density: "comfortable",
       crtEffect: false,
@@ -168,6 +171,30 @@ describe("normalizePreferences", () => {
     }
   });
 
+  it("normalizes HUD overlay opacity, auto-open and click-through with safe defaults", () => {
+    expect(normalizePreferences({ hudOpacityPct: 60 }).hudOpacityPct).toBe(60);
+    expect(normalizePreferences({ hudOpacityPct: 100 }).hudOpacityPct).toBe(100);
+    expect(normalizePreferences({ hudOpacityPct: 77.6 }).hudOpacityPct).toBe(78);
+    expect(normalizePreferences({ hudOpacityPct: 10 }).hudOpacityPct).toBe(60);
+    expect(normalizePreferences({ hudOpacityPct: -25 }).hudOpacityPct).toBe(60);
+    expect(normalizePreferences({ hudOpacityPct: 999 }).hudOpacityPct).toBe(100);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, "75", null, undefined, {}]) {
+      expect(normalizePreferences({ hudOpacityPct: bad }).hudOpacityPct).toBe(100);
+    }
+
+    expect(normalizePreferences({ hudAutoOpen: true }).hudAutoOpen).toBe(true);
+    expect(normalizePreferences({ hudAutoOpen: false }).hudAutoOpen).toBe(false);
+    for (const bad of [undefined, 1, "true", null, {}]) {
+      expect(normalizePreferences({ hudAutoOpen: bad }).hudAutoOpen).toBe(false);
+    }
+
+    expect(normalizePreferences({ hudClickThrough: true }).hudClickThrough).toBe(true);
+    expect(normalizePreferences({ hudClickThrough: false }).hudClickThrough).toBe(false);
+    for (const bad of [undefined, 1, "true", null, {}]) {
+      expect(normalizePreferences({ hudClickThrough: bad }).hudClickThrough).toBe(false);
+    }
+  });
+
   it("normalizes graphics theme, density and CRT toggle with safe defaults", () => {
     expect(normalizePreferences({ theme: "coffee" }).theme).toBe("coffee");
     expect(normalizePreferences({ theme: "daylight" }).theme).toBe("daylight");
@@ -229,6 +256,9 @@ describe("normalizePreferences", () => {
       hudNextSet: true,
       hudMetrics: true,
       hudGradientMap: true,
+      hudOpacityPct: 100,
+      hudAutoOpen: false,
+      hudClickThrough: false,
       theme: "coffee",
       density: "comfortable",
       crtEffect: false,
@@ -244,10 +274,13 @@ describe("normalizePreferences", () => {
       "crtEffect",
       "density",
       "ftpW",
+      "hudAutoOpen",
       "hudCadeCam",
+      "hudClickThrough",
       "hudGradientMap",
       "hudMetrics",
       "hudNextSet",
+      "hudOpacityPct",
       "hudSize",
       "leaderboardOptOut",
       "motion",
@@ -409,6 +442,36 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(legacyHud?.crtEffect).toBe(false);
     expect(legacyHud?.motion).toBe("system");
     expect(legacyHud?.trainerDifficultyPct).toBe(100);
+  });
+
+  it("merges HUD overlay patches, persists them and mirrors them in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({
+      hudOpacityPct: 70,
+      hudAutoOpen: true,
+      hudClickThrough: true,
+    });
+    expect(updated.hudOpacityPct).toBe(70);
+    expect(updated.hudAutoOpen).toBe(true);
+    expect(updated.hudClickThrough).toBe(true);
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+
+    const hudParsed = parsePreferencesJson(JSON.stringify(updated));
+    expect(hudParsed?.hudOpacityPct).toBe(70);
+    expect(hudParsed?.hudAutoOpen).toBe(true);
+    expect(hudParsed?.hudClickThrough).toBe(true);
+
+    // Clamping still round-trips through storage/HUD JSON.
+    const clamped = updatePreferences({ hudOpacityPct: 5 });
+    expect(clamped.hudOpacityPct).toBe(60);
+    expect(parsePreferencesJson(JSON.stringify(clamped))?.hudOpacityPct).toBe(60);
+
+    // Legacy HUD payloads default the new overlay fields backward-compatibly.
+    const legacyHud = parsePreferencesJson(JSON.stringify({ hudSize: "compact" }));
+    expect(legacyHud?.hudOpacityPct).toBe(100);
+    expect(legacyHud?.hudAutoOpen).toBe(false);
+    expect(legacyHud?.hudClickThrough).toBe(false);
   });
 
   it("persists trainer difficulty patches, clamps them and mirrors them in HUD JSON", () => {

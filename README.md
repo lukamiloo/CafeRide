@@ -135,6 +135,16 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ### 2026-12-28
 
+- **Pop-out HUD overlay controls** — **Settings → Ride** now adds **HUD opacity**
+  (60–100% in 5% steps, default 100%, applied live with CSS so the HUD window stays
+  transparent and its layout doesn't move), **Auto-open when a ride starts** (default
+  off; pops the HUD out without stealing focus once per Free Ride/workout and stays
+  hidden for that session if you hide it manually) and **Click-through overlay**
+  (default off; the HUD ignores mouse clicks and dragging so it floats over videos —
+  turn it off in dashboard **Settings → Ride** to regain control). Changes persist
+  between launches and sync live to an open HUD through the existing preferences
+  bridge. (Verified with unit and mock/Electron runtime checks; real BLE hardware is
+  not required.)
 - **No Cade cam during No-nonsense workouts** — the pop-out HUD's **Cade live cam**
   card now hides itself for the whole classic/No-nonsense workout (running, paused
   and completion), reflows the strip without a gap and reappears for Free Ride, Game

@@ -179,7 +179,7 @@ export class RideScreen {
     // ERG controls live inside the game frame in Free Ride (and the slot can
     // later host workout controls when workouts are rendered in-game).
     this.ergPod.mount(this.freeRide.ergSlot);
-    this.hud = new HudLauncher(store, barEl, this.freeRide.hudSlot);
+    this.hud = new HudLauncher(store, barEl, this.freeRide.hudSlot, this.prefs);
 
     this.disposers.push(
       // Heartbeat (uptimeS) only refreshes the status text.
@@ -195,6 +195,7 @@ export class RideScreen {
         const difficultyChanged =
           prefs.trainerDifficultyPct !== this.prefs.trainerDifficultyPct;
         this.prefs = prefs;
+        this.hud.setAutoOpenEnabled(prefs.hudAutoOpen);
         for (const card of this.cards.values()) card.setUnits(prefs.units);
         this.ergPod.setTrainerDifficultyPct(prefs.trainerDifficultyPct);
         this.freeRide.refreshPicker();
@@ -207,6 +208,7 @@ export class RideScreen {
 
   onShow(): void {
     this.screenVisible = true;
+    this.hud.setScreenVisible(true);
     this.freeRide.show(true);
     // Re-apply the workout layout so a game-mode workout resumes its stage
     // (and pauses its RAF while the Ride screen was hidden) and end with the
@@ -216,6 +218,7 @@ export class RideScreen {
 
   onHide(): void {
     this.screenVisible = false;
+    this.hud.setScreenVisible(false);
     // A pending launch choice that never turned into an active workout is
     // dropped on leaving the screen; an active session keeps its choice so
     // returning to the Ride screen restores the same stage.
@@ -332,7 +335,7 @@ export class RideScreen {
     });
     // Track whether Free Ride currently owns the HUD ride state so a workout
     // taking over can drop it without re-sending nulls on every store update.
-    this.hud.markFreeRideRideState(state.riding || state.finished);
+    this.hud.markFreeRideRideState(state.riding || state.finished, state.riding);
     if (state.finished) {
       // Finishing a trail leaves the trainer neutral immediately; Ride again
       // re-enters simulation once the new ride's grade signal arrives.

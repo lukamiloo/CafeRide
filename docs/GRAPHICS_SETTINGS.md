@@ -112,6 +112,56 @@ so the label stays honest about what the trainer receives. Scaling is Free
 Ride trail resistance only; workout SIM steps remain authored/backend-driven.
 No protocol or desktop IPC changes were required.
 
+## Settings → Ride: Pop-out HUD overlay controls
+
+Three persisted overlay preferences live in the same `UserPreferences` document
+and HUD JSON payload (backward-compatible defaults for older saved files;
+unknown fields are still filtered out):
+
+- **HUD opacity** — `hudOpacityPct` (`60..100`, default `100`, normalized to a
+  whole percentage). Settings → Ride renders a labelled keyboard-accessible
+  range slider (`60`–`100`, step `5`) with a live percent `<output>`,
+  `aria-valuetext`, hint and 60/100 scale labels; it writes live on `input` and
+  rehydrates/syncs on external changes. `app/hud-overlay.ts` applies the value
+  as `--hud-opacity: 0.6..1` plus `data-hud-opacity="60..100"` on the document
+  root for both the dashboard (Settings) and the pop-out HUD (via each
+  `hud:preferences` payload). `styles/hud.css` sets
+  `.hud { opacity: var(--hud-opacity, 1); }`; the HUD window/body stays
+  transparent, height measurement/shrink-wrap and card layout are unchanged,
+  and opacity is intentionally CSS-based rather than Electron `setOpacity` so
+  behavior is consistent across Linux/macOS/Windows. Reduced-motion behavior
+  is unaffected.
+- **Auto-open HUD when a ride/workout starts** — `hudAutoOpen` (default
+  `false`). Pure `app/hud-auto-open.ts` resolves a session key (running/paused
+  workout wins over Free Ride riding; finished/idle resets) and the
+  once-per-session decision. `HudLauncher` evaluates it from store/Free Ride
+  lifecycle updates only while the Ride screen is visible and opens via the
+  normal `showHud(preferencesJson())` path, which shows the HUD with
+  `showInactive()` (no focus stealing). If the rider hides the HUD manually
+  during a session, auto-open is suppressed for the rest of that Free
+  Ride/workout; idle/finish/new ride sessions reset it so the next session
+  can auto-open again. Manual open/hide and the existing `Hide HUD` button
+  keep working; toggling the preference mid-session never force-opens or
+  closes the HUD.
+- **Click-through overlay** — `hudClickThrough` (default `false`, strict
+  boolean). `hud-layout.ts` `parseHudPreferences` reads `clickThrough`;
+  `HudSession` calls `HudWindow.setClickThrough` (which uses
+  `BrowserWindow.setIgnoreMouseEvents` through the shared `Window` base) on
+  new-window creation, reopen from cached preferences and every live
+  `hud:preferences` update. When on, the HUD ignores mouse clicks/drags and
+  cannot be interacted with (including pause/controls or moving it) so it
+  floats over videos; the dashboard **Settings → Ride → Click-through overlay**
+  switch (with an explicit hint) turns it off to regain control. No separate
+  lock-position toggle was added because click-through already locks
+  interaction; turning it off restores dragging/controls and live updates are
+  covered by session/unit tests.
+
+All three controls write through `updatePreferences`, persist in
+`caferide.preferences.v1` and sync live to an already-open HUD over the existing
+`hud:preferences` JSON bridge; no protocol, backend or new IPC channel was
+added. The HUD root receives `data-hud-click-through="on|off"` so both windows
+reflect the live state.
+
 ## UI & accessibility
 
 The Graphics panel (`clients/renderer/src/screens/settings.ts`) contains:
@@ -155,8 +205,9 @@ notifies consumers when either changes.
 - `clients/renderer/tests/app/graphics.test.ts` — theme/density/motion catalog,
   id guards and `applyGraphicsPreferences` dataset writes.
 - `clients/renderer/tests/app/preferences.test.ts` — new defaults, normalisation
-  of theme/density/CRT/motion/trainer difficulty, known-field filtering, legacy
-  backward compatibility, localStorage + HUD JSON round-trip.
+  of theme/density/CRT/motion/trainer difficulty and HUD overlay opacity/
+  auto-open/click-through, known-field filtering, legacy backward compatibility,
+  localStorage + HUD JSON round-trip.
 - `clients/renderer/tests/app/motion.test.ts` — OR resolution of system
   reduced motion vs manual override, live system/preference change events,
   HUD-style `getMotion` + `refresh()` path, listener disposal, CSS override
@@ -168,6 +219,27 @@ notifies consumers when either changes.
   live application, Trainer difficulty slider attributes/live percent readout
   and persistence/hydration, stored preferences hydrated on mount, external
   preference updates synced live, Ride controls still working.
+- `clients/renderer/tests/app/settings-hud-overlay.test.ts` — jsdom Settings →
+  Ride overlay controls: HUD opacity slider range/step/default/`output`/
+  `aria-valuetext`/hint/scale, live input persistence + HUD bridge sync,
+  external update sync, auto-open and click-through switch labels/ARIA/hints,
+  stored hydration/root state and existing HUD controls intact.
+- `clients/renderer/tests/app/hud-overlay.test.ts` — opacity normalization,
+  root CSS variable/data-attribute application, HUD startup hydration and live
+  `hud:preferences` application (opacity/click-through + layout/visibility
+  preservation), legacy defaults and transparent-body CSS checks.
+- `clients/renderer/tests/app/hud-auto-open.test.ts` — pure auto-open session
+  state machine (once per session, pref off/visible/hidden screen, manual-hide
+  suppression, idle/new-session reset) and `HudLauncher` wiring for Free
+  Ride/workout starts, hide suppression and new-ride auto-open.
+- `clients/renderer/tests/app/hud-session-click-through.test.ts` — main-process
+  `HudSession` with injected fake HUD windows: click-through applied on
+  creation/legacy default off, live `hud:preferences` updates without
+  recreating the window, remembered while hidden/reopen and clean dispose.
+- `clients/renderer/tests/app/hud-layout.test.ts` — HUD layout presets,
+  visibility-aware height estimates, work-area clamps, bounds restore/preset
+  resize/content fit and `parseHudPreferences` for size/visibility/click-through
+  toggles.
 - `clients/renderer/tests/app/trainer-client.test.ts` — difficulty clamping,
   post-scale ±20% grade clamping, send/throttle/retry/confirmation against the
   scaled grade, live difficulty-change throttling, and ERG/workout takeover and
@@ -247,6 +319,34 @@ notifies consumers when either changes.
   behavior with `System default`, and clean console in both windows.
 - Not exercised: packaged app rebuild/runtime for this check, macOS/Windows, and
   real BLE trainer/heart-rate hardware (mock backend only).
+
+### Pop-out HUD overlay controls verification (2026-12-28)
+
+- Renderer: `npx tsc --noEmit`, full `npm test` (122 files / 1,305 tests,
+  including new `hud-overlay`, `settings-hud-overlay`, `hud-auto-open` and
+  `hud-session-click-through` suites plus updated preferences/settings/HUD
+  layout tests), `npm run build`; desktop `npm run build`; root
+  `npm run protocol:check` — all passed.
+- Isolated dev Electron/mock-backend runtime check against a Vite preview of
+  the built renderer (`:5173`) and `build/bin/caferide-backend 9002 --mock`
+  with temp HOME/XDG/workouts/DB/`--user-data-dir` and CDP `:9333` (real
+  `~/.caferide` untouched; launched with `--no-sandbox` and
+  `--ozone-platform=x11` so the Linux X11 input shape could be inspected):
+  **23/23 checks passed** — Settings → Ride control defaults/ARIA/labels/hints
+  and existing HUD/trainer controls intact; opacity 60% live + persisted +
+  dashboard/HUD rehydrate; auto-open on Free Ride start with HUD
+  `document.hasFocus() === false`; manual hide closes HUD and stays hidden
+  through ongoing ride ticks; discard → new trail resets and auto-opens again;
+  HUD computed opacity 0.6 over transparent html/body with 1120×184 layout and
+  5 cards; click-through enabled in Settings reaches the HUD and empties the
+  X11 input shape (1px area); turning click-through off in dashboard Settings
+  restores the X11 input shape to the full window; classic No-nonsense workout
+  HUD hides Cade (`hide-cade`) while keeping Step card + 60% opacity; game-mode
+  workout HUD shows Cade + gradient map + 60% opacity; dashboard and every HUD
+  renderer console clean.
+- Not exercised: native Wayland click-through inspection (the XShape check
+  required X11), macOS/Windows, packaged app rebuild/runtime, and real BLE
+  trainer/heart-rate hardware (mock backend only).
 
 ### Free Ride map fix verification (2026-12-28)
 

@@ -289,7 +289,7 @@
   opacity: 0.78;
 }
 
-/* ---- Trainer difficulty slider (Settings → Ride) ---- */
+/* ---- Trainer difficulty + HUD opacity sliders (Settings → Ride) ---- */
 .settings-panel .settings-card + .settings-card { margin-top: 0.9rem; }
 .difficulty-control {
   display: flex;
@@ -307,7 +307,7 @@
   outline-offset: 3px;
   border-radius: 0.2rem;
 }
-#set-trainer-difficulty-value {
+.difficulty-control output {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
   font-size: 0.85rem;
