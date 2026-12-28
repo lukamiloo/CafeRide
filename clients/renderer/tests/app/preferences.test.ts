@@ -19,6 +19,7 @@ import {
   preferencesJson,
   savePreferences,
   speedUnitLabel,
+  syncPreferencesToMain,
   updatePreferences,
   weightFromKg,
   weightToKg,
@@ -91,6 +92,7 @@ describe("preference defaults", () => {
       crtEffect: false,
       motion: "system",
       trainerDifficultyPct: 100,
+      preventSleepDuringRides: true,
     });
   });
 });
@@ -235,6 +237,20 @@ describe("normalizePreferences", () => {
     }
   });
 
+  it("defaults preventSleepDuringRides to true and accepts only explicit false to disable", () => {
+    expect(normalizePreferences({ preventSleepDuringRides: true }).preventSleepDuringRides).toBe(
+      true,
+    );
+    expect(normalizePreferences({ preventSleepDuringRides: false }).preventSleepDuringRides).toBe(
+      false,
+    );
+    for (const bad of [undefined, 0, 1, "false", "true", null, {}, []]) {
+      expect(normalizePreferences({ preventSleepDuringRides: bad }).preventSleepDuringRides).toBe(
+        true,
+      );
+    }
+  });
+
   it("keeps existing saved preferences backward compatible with HUD defaults", () => {
     const legacy = normalizePreferences({
       riderName: "Ada",
@@ -264,6 +280,7 @@ describe("normalizePreferences", () => {
       crtEffect: false,
       motion: "system",
       trainerDifficultyPct: 100,
+      preventSleepDuringRides: true,
     });
   });
 
@@ -284,6 +301,7 @@ describe("normalizePreferences", () => {
       "hudSize",
       "leaderboardOptOut",
       "motion",
+      "preventSleepDuringRides",
       "riderName",
       "theme",
       "trainerDifficultyPct",
@@ -442,6 +460,20 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(legacyHud?.crtEffect).toBe(false);
     expect(legacyHud?.motion).toBe("system");
     expect(legacyHud?.trainerDifficultyPct).toBe(100);
+    expect(legacyHud?.preventSleepDuringRides).toBe(true);
+  });
+
+  it("persists preventSleepDuringRides and mirrors it in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({ preventSleepDuringRides: false });
+    expect(updated.preventSleepDuringRides).toBe(false);
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+    expect(parsePreferencesJson(JSON.stringify(updated))?.preventSleepDuringRides).toBe(false);
+
+    const reenabled = updatePreferences({ preventSleepDuringRides: true });
+    expect(reenabled.preventSleepDuringRides).toBe(true);
+    expect(parsePreferencesJson(JSON.stringify(reenabled))?.preventSleepDuringRides).toBe(true);
   });
 
   it("merges HUD overlay patches, persists them and mirrors them in HUD JSON", () => {
@@ -532,6 +564,23 @@ describe("preferences JSON helpers", () => {
     });
     // Valid JSON primitives normalise to defaults rather than failing to parse.
     expect(parsePreferencesJson("null")).toEqual(DEFAULT_PREFERENCES);
+  });
+
+  it("syncPreferencesToMain pushes the stored preference document on boot", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    storage.data.set(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ preventSleepDuringRides: false, riderName: "Ada" }),
+    );
+    syncPreferencesToMain();
+    expect(syncHudPreferences).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(syncHudPreferences.mock.calls[0]?.[0] as string);
+    expect(payload.preventSleepDuringRides).toBe(false);
+    expect(payload.riderName).toBe("Ada");
+
+    // Plain browser: no bridge is a quiet no-op.
+    installWindow({ bridge: false });
+    expect(() => syncPreferencesToMain()).not.toThrow();
   });
 
   it("preferencesJson serialises the normalised stored preferences", () => {

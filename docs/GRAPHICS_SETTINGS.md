@@ -162,6 +162,58 @@ All three controls write through `updatePreferences`, persist in
 added. The HUD root receives `data-hud-click-through="on|off"` so both windows
 reflect the live state.
 
+## Settings → Ride: Keep display awake during rides
+
+`preventSleepDuringRides` (default `true`) is a persisted `UserPreferences`
+boolean. `normalizePreferences` accepts only an explicit `false` to disable it,
+so older saved preference files and malformed values fall back to the default
+(backward-compatible; unknown fields are still filtered out). The default is
+on because an active ride/workout is exactly the long session a display sleep
+would interrupt, while the blocker only ever runs during an active session —
+never while idle, browsing the dashboard, or after a finish. Settings → Ride
+renders a **Display** card with a labelled, keyboard-accessible
+**Keep display awake during rides** switch, `aria-describedby` help text
+explaining the active states and release points, live change handling and
+rehydration from stored/external preference updates; it says desktop app only
+because plain browser dev has no Electron power-save bridge.
+
+**Active definition.** Pure `clients/renderer/src/app/display-sleep.ts`
+(`isRideActiveForDisplaySleep`) treats a session as active only when:
+
+- a **Free Ride** is actually riding (not the trail picker, finished overlay,
+  idle/closed or leaving the Ride screen), or
+- a **workout** is running or paused (a brief pause, including trainer
+  auto-pause, is still a live session).
+
+Finished workouts and finished/closed Free Rides, idle states and leaving the
+Ride screen are inactive, so the blocker is released immediately. The
+renderer's `RideScreen` deduplicates transitions and reports the flag to the
+Electron main process through the narrow preload bridge
+`window.caferide.setRideActive(active)` → literal IPC channel
+`power:ride-active` (shared `power-contract.ts` guard `asRideActive`). Startup
+reports `false`; `dispose()`/renderer unload reports `false`. The preference
+document is forwarded to main at dashboard boot (`syncPreferencesToMain()`)
+and on every save through the existing `hud:preferences` JSON bridge, so main
+knows `preventSleepDuringRides` before the HUD opens or a ride starts. Main
+parses the preference from that JSON (`parsePreventSleepDuringRides`, missing
+or corrupt payloads default on) on both `hud:preferences` and `hud:show`.
+
+**Main-process lifecycle.** `clients/desktop/electron/power-save.ts` owns pure
+`DisplaySleepController` around Electron's `powerSaveBlocker` (injected so
+tests use a mock) and `power-runtime.ts` wires it to `ipcMain` and the existing
+preference JSON. The controller starts at most one
+`powerSaveBlocker.start("prevent-display-sleep")` only while the preference is
+enabled **and** a ride/workout is active, and stops it on finish/idle/leaving
+ride, live preference toggle-off, renderer reload/crash (`did-start-loading`/
+`render-process-gone`/`destroyed` reset activity), main-window close, and
+`before-quit`/dispose. Repeated active/preference updates never start a second
+blocker; blocker start/stop/query errors are caught and logged (with tracked id
+cleared on stop failures), invalid ids are rejected, and an externally stopped
+tracker is detected and replaced on the next reconcile. Because the dashboard
+reports active state directly to main over IPC, this works even when the
+pop-out HUD window was never opened; the HUD renderer does not report activity.
+No protocol or backend changes were made.
+
 ## UI & accessibility
 
 The Graphics panel (`clients/renderer/src/screens/settings.ts`) contains:
@@ -256,6 +308,22 @@ notifies consumers when either changes.
   Coffee/Daylight → open Free Ride (trail picker/start trail) theme state plus
   static checks that every Free Ride/Pixel Trail and trail-picker override in
   `themes.css` is scoped to non-default themes and uses theme tokens.
+- `clients/renderer/tests/app/display-sleep.test.ts` — pure active-state rules
+  (Free Ride riding vs idle/finished, workout running/paused vs finished/idle)
+  and `RideScreen` reporting/dedup/teardown of `setRideActive`.
+- `clients/renderer/tests/app/settings-display-sleep.test.ts` — jsdom Settings
+  → Ride **Keep display awake during rides** switch default/label/ARIA/help,
+  live persistence/HUD-preference sync, external updates and stored hydration.
+- `clients/renderer/tests/app/power-save.test.ts` — `DisplaySleepController`
+  with mocked `powerSaveBlocker`: single blocker, preference/active
+  reconciliation, legacy defaults, stop/restart, dispose, error/invalid-id/
+  external-stop recovery and multi-window/reload no-duplicate behavior.
+- `clients/renderer/tests/app/power-runtime.test.ts` — `createPowerRuntime`
+  with mocked `powerSaveBlocker` + fake IPC: narrow ride-active payload guard,
+  preference JSON live toggle-off/on, renderer reset, listener cleanup/dispose.
+- `clients/renderer/tests/app/display-sleep-wiring.test.ts` — static contract
+  checks for the `power:ride-active` channel/preload, main `powerSaveBlocker`/
+  preference/reset/quit wiring and renderer Settings/RideScreen wiring.
 
 ## Verification notes (2026-12-28)
 
@@ -347,6 +415,31 @@ notifies consumers when either changes.
 - Not exercised: native Wayland click-through inspection (the XShape check
   required X11), macOS/Windows, packaged app rebuild/runtime, and real BLE
   trainer/heart-rate hardware (mock backend only).
+
+### Prevent display sleep during rides verification (2026-12-28)
+
+- Renderer: `npx tsc --noEmit`, full `npm test` (127 files / 1,337 tests,
+  including new `display-sleep`, `settings-display-sleep`, `power-save`,
+  `power-runtime` and `display-sleep-wiring` suites plus updated preferences
+  tests), `npm run build`; desktop `npm run build`; root `npm run protocol:check`
+  — all passed.
+- Isolated dev Electron/mock-backend runtime check against Vite preview (`:5173`)
+  and `build/bin/caferide-backend 9002 --mock` with temp HOME/XDG/workouts/DB/
+  backend-log/`--user-data-dir` and CDP `:9333` (real `~/.caferide` untouched;
+  launched with `--no-sandbox`): **15/15 checks passed** — Settings → Ride switch
+  default on with label/help/ARIA, toggle off persists and rehydrates after
+  reload, preference off starts no blocker during a Free Ride, preference on
+  starts one main-process `powerSaveBlocker` (`prevent-display-sleep`) with the
+  HUD window **not** open, live preference off through the existing
+  `hud:preferences` IPC releases it immediately and on restarts a new blocker
+  mid-ride, renderer reload releases the blocker and does not auto-restart, a
+  fresh ride starts one new blocker, closing/quitting exits cleanly after
+  releasing, and both renderer console and main display-sleep log are clean.
+- Not exercised: actual OS display-sleep/suspend suppression (only Electron
+  `powerSaveBlocker` start/stop ids and main logs were observed), workout
+  runtime transitions in Electron (covered by unit/RideScreen tests),
+  macOS/Windows, packaged app rebuild/runtime, and real BLE trainer/heart-rate
+  hardware (mock backend only).
 
 ### Free Ride map fix verification (2026-12-28)
 

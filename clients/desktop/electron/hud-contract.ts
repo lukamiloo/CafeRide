@@ -87,6 +87,9 @@ export interface CaferideBridge {
   syncHudPreferences(preferencesJson: HudPreferencesJson): void;
   setHudIncline(pct: number | null, trailId: string | null): void;
   setHudRideState(stateJson: HudRideStateJson | null): void;
+  // Narrow active ride/workout signal for main-process display-sleep control
+  // (combined there with the preventSleepDuringRides preference).
+  setRideActive(active: boolean): void;
   toggleFullscreen(): void;
   exitFullscreen(): void;
   // Runtime backend connection address + managed-process status from main.

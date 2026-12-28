@@ -80,6 +80,7 @@ export class SettingsScreen {
   private readonly hudClickThroughInput: HTMLInputElement;
   private readonly trainerDifficultyInput: HTMLInputElement;
   private readonly trainerDifficultyValue: HTMLElement;
+  private readonly preventSleepInput: HTMLInputElement;
 
   private prefs: UserPreferences = loadPreferences();
   private activeTab: TabId = "graphics";
@@ -294,6 +295,22 @@ export class SettingsScreen {
                 </div>
               </div>
             </div>
+            <div class="settings-card">
+              <header class="settings-card-head">
+                <h2>Display</h2>
+                <p>Keep your screen on while you ride. Changes apply live, including mid-ride in the desktop app.</p>
+              </header>
+              <div class="settings-row">
+                <div class="settings-row-label">
+                  <label for="set-prevent-sleep">Keep display awake during rides</label>
+                  <span id="set-prevent-sleep-hint">Prevents your computer's display from sleeping while a Free Ride is riding or a workout is running or paused. Released when the ride finishes, goes idle, you leave, or quit CafeRide. Desktop app only.</span>
+                </div>
+                <label class="switch">
+                  <input id="set-prevent-sleep" type="checkbox" aria-describedby="set-prevent-sleep-hint" />
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
           </section>
 
           <section class="settings-panel" id="settings-panel-sensors" role="tabpanel"
@@ -331,6 +348,7 @@ export class SettingsScreen {
     this.hudClickThroughInput = q("#set-hud-click-through") as HTMLInputElement;
     this.trainerDifficultyInput = q("#set-trainer-difficulty") as HTMLInputElement;
     this.trainerDifficultyValue = q("#set-trainer-difficulty-value") as HTMLElement;
+    this.preventSleepInput = q("#set-prevent-sleep") as HTMLInputElement;
 
     this.buildThemeOptions(q("#set-theme"));
     this.buildTabs();
@@ -564,6 +582,16 @@ export class SettingsScreen {
     this.disposers.push(() =>
       this.trainerDifficultyInput.removeEventListener("input", onTrainerDifficultyInput),
     );
+
+    const onPreventSleepChange = (): void => {
+      this.prefs = updatePreferences({
+        preventSleepDuringRides: this.preventSleepInput.checked,
+      });
+    };
+    this.preventSleepInput.addEventListener("change", onPreventSleepChange);
+    this.disposers.push(() =>
+      this.preventSleepInput.removeEventListener("change", onPreventSleepChange),
+    );
   }
 
   private syncFromPrefs(): void {
@@ -605,6 +633,7 @@ export class SettingsScreen {
       `${prefs.trainerDifficultyPct}%`,
     );
     this.trainerDifficultyValue.textContent = `${prefs.trainerDifficultyPct}%`;
+    this.preventSleepInput.checked = prefs.preventSleepDuringRides;
   }
 
   // ---- Sensors --------------------------------------------------------------

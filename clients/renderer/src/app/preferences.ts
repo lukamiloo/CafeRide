@@ -7,6 +7,10 @@ import {
   type HudPreferencesJson,
 } from "../../../desktop/electron/hud-contract";
 import {
+  PREVENT_SLEEP_DURING_RIDES_DEFAULT,
+  normalizePreventSleepDuringRides,
+} from "../../../desktop/electron/power-contract";
+import {
   DEFAULT_APPEARANCE,
   normalizeAppearance,
   type RiderAppearance,
@@ -65,6 +69,10 @@ export interface UserPreferences {
   // Settings → Ride: percentage (50..150, default 100) scaling only the grade
   // sent to FTMS simulation mode; routes, HUD grade and ride stats stay true.
   trainerDifficultyPct: number;
+  // Settings → Ride: keep the display awake via Electron main-process
+  // powerSaveBlocker only while a Free Ride is riding or a workout is
+  // running/paused (default on; released on finish/idle/quit).
+  preventSleepDuringRides: boolean;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -91,6 +99,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   crtEffect: false,
   motion: DEFAULT_MOTION,
   trainerDifficultyPct: TRAINER_DIFFICULTY_DEFAULT_PCT,
+  preventSleepDuringRides: PREVENT_SLEEP_DURING_RIDES_DEFAULT,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -153,6 +162,7 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     crtEffect: r.crtEffect === true,
     motion,
     trainerDifficultyPct,
+    preventSleepDuringRides: normalizePreventSleepDuringRides(r.preventSleepDuringRides),
   };
 }
 
@@ -198,6 +208,13 @@ export function onPreferencesChange(cb: (prefs: UserPreferences) => void): () =>
 
 export function preferencesJson(): HudPreferencesJson {
   return JSON.stringify(loadPreferences());
+}
+
+// Push the stored preference document to the Electron main process at boot so
+// shell-level consumers (display-sleep prevention) know the saved preference
+// before the HUD opens or a ride starts. No-op in a plain browser.
+export function syncPreferencesToMain(): void {
+  window.caferide?.syncHudPreferences(preferencesJson());
 }
 
 export function parsePreferencesJson(value: unknown): UserPreferences | null {

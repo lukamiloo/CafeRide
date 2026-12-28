@@ -135,6 +135,14 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ### 2026-12-28
 
+- **Keep display awake during rides** — the desktop app's **Settings → Ride** now
+  includes a **Display** card with a **Keep display awake during rides** switch
+  (default on). While a Free Ride is riding or a workout is running or paused,
+  CafeRide asks the system not to put the display to sleep; the request is released
+  when the ride finishes, goes idle, you leave the ride, turn the switch off, reload
+  or quit, and it works even when the pop-out HUD is closed. (Verified with unit
+  checks and an isolated mock/Electron run; actual OS display-sleep behavior across
+  platforms has not been observed.)
 - **Pop-out HUD overlay controls** — **Settings → Ride** now adds **HUD opacity**
   (60–100% in 5% steps, default 100%, applied live with CSS so the HUD window stays
   transparent and its layout doesn't move), **Auto-open when a ride starts** (default

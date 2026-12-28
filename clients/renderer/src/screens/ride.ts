@@ -30,6 +30,7 @@ import { connectionStatusText } from "../app/status";
 import type { AppStore } from "../app/store";
 import { TrainerClient } from "../app/trainer-client";
 import { resolveHudWorkoutTrailId } from "../app/hud-biome";
+import { isRideActiveForDisplaySleep } from "../app/display-sleep";
 import {
   loadLastWorkoutTrailId,
   resolveGameWorkoutTrailId,
@@ -101,6 +102,9 @@ export class RideScreen {
   private readonly telemetry = new RiderTelemetry();
   private prefs: UserPreferences = loadPreferences();
   private screenVisible = false;
+  private freeRideRiding = false;
+  // Last activity flag reported to the main process for display-sleep control.
+  private lastDisplaySleepActive: boolean | null = null;
   private disposed = false;
 
   constructor(
@@ -229,6 +233,8 @@ export class RideScreen {
     this.freeRide.show(false);
     this.gameView.setVisible(false);
     this.standardHudTrailId = null;
+    this.freeRideRiding = false;
+    this.syncDisplaySleep();
     this.hud.clearRideState();
     if (this.isWorkoutActive()) {
       // An active workout owns the trainer; only drop any queued manual target
@@ -310,6 +316,9 @@ export class RideScreen {
     this.freeRide.dispose();
     this.hud.dispose();
     this.trainerClient.dispose();
+    // Renderer teardown/reload must release any display-sleep prevention the
+    // shell started for this session.
+    this.reportDisplaySleep(false, true);
   }
 
   // ---- Orchestration -------------------------------------------------------
@@ -317,6 +326,8 @@ export class RideScreen {
   private handlePickerOpen(): void {
     // Opening the picker releases both manual ERG and active simulation.
     this.trainerClient.release(this.isTrainerActive());
+    this.freeRideRiding = false;
+    this.syncDisplaySleep();
     this.hud.clearRideState();
     this.standardHudTrailId = null;
     this.syncTrainerResistance();
@@ -333,6 +344,8 @@ export class RideScreen {
       elapsedS: state.elapsedS,
       elevationGainM: state.elevationGainM,
     });
+    this.freeRideRiding = state.riding;
+    this.syncDisplaySleep();
     // Track whether Free Ride currently owns the HUD ride state so a workout
     // taking over can drop it without re-sending nulls on every store update.
     this.hud.markFreeRideRideState(state.riding || state.finished, state.riding);
@@ -434,7 +447,25 @@ export class RideScreen {
     if (wantStandardHud) this.pushStandardWorkoutHudTrail();
     this.workoutView.update();
     this.hud.syncLifecycle();
+    this.syncDisplaySleep();
     this.syncTrainerResistance();
+  }
+
+  // Report active ride/workout state to the Electron main process, which owns
+  // the display-sleep blocker and the rider preference. Deduplicated so steady
+  // ride ticks don't spam IPC; transitions and teardown always land.
+  private syncDisplaySleep(): void {
+    const active = isRideActiveForDisplaySleep({
+      workoutState: this.store.state.workoutState,
+      freeRideRiding: this.freeRideRiding,
+    });
+    this.reportDisplaySleep(active);
+  }
+
+  private reportDisplaySleep(active: boolean, force = false): void {
+    if (!force && this.lastDisplaySleepActive === active) return;
+    this.lastDisplaySleepActive = active;
+    window.caferide?.setRideActive?.(active);
   }
 
   // Classic/no-nonsense workouts have no map of their own; point the HUD at the
