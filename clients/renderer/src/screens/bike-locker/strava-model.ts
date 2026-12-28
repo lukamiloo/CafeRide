@@ -202,7 +202,7 @@ export function stravaAccountModel(input: {
       headline: unavailable ? "Unavailable without an account server" : "Not configured in this build",
       detail: unavailable
         ? "Strava upload needs a CafeRide account server. Rides stay on this device."
-        : "Set CAFERIDE_STRAVA_CLIENT_ID and deploy the Strava functions on your account server to enable uploads. Rides stay on this device.",
+        : "Set CAFERIDE_STRAVA_CLIENT_ID or enable Strava in the app config, and deploy the Strava functions on your account server, to enable uploads. Rides stay on this device.",
       uploadSummary,
       statusNote,
     };

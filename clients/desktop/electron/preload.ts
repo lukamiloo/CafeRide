@@ -19,6 +19,10 @@ import type {
   CaferideAuthBridge,
 } from "./auth-contract";
 import type {
+  BackendState,
+  CaferideBackendBridge,
+} from "./backend-contract";
+import type {
   CaferideGearBridge,
   GearChannel,
 } from "./gear-contract";
@@ -102,6 +106,75 @@ const CH_WINDOW_TOGGLE_MAXIMIZE: WindowChannel = "window:toggle-maximize";
 const CH_WINDOW_CLOSE: WindowChannel = "window:close";
 const CH_WINDOW_GET_STATE: WindowChannel = "window:get-state";
 const CH_WINDOW_STATE_CHANGED: WindowChannel = "window:state-changed";
+const CH_BACKEND_GET_STATE = "backend:get-state";
+const CH_BACKEND_GET_STATE_SYNC = "backend:get-state-sync";
+const CH_BACKEND_STATE_CHANGED = "backend:state-changed";
+
+// Sandboxed preloads cannot load local modules at runtime, so validate the
+// small backend status snapshot inline against the shared contract's shape.
+function asBackendState(value: unknown): BackendState | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Partial<BackendState>;
+  const statuses = ["external", "starting", "ready", "restarting", "error", "stopped"];
+  const errors = [
+    "binary_missing",
+    "binary_not_executable",
+    "library_missing",
+    "port_conflict",
+    "start_failed",
+    "crashed_repeatedly",
+  ];
+  if (typeof raw.status !== "string" || !statuses.includes(raw.status)) return null;
+  if (typeof raw.managed !== "boolean") return null;
+  if (typeof raw.wsUrl !== "string" || raw.wsUrl.length > 512) return null;
+  if (raw.error !== null && (typeof raw.error !== "string" || !errors.includes(raw.error))) {
+    return null;
+  }
+  if (
+    typeof raw.restartAttempt !== "number" ||
+    !Number.isInteger(raw.restartAttempt) ||
+    raw.restartAttempt < 0 ||
+    raw.restartAttempt > 100
+  ) {
+    return null;
+  }
+  return {
+    status: raw.status as BackendState["status"],
+    managed: raw.managed,
+    wsUrl: raw.wsUrl,
+    error: raw.error as BackendState["error"],
+    restartAttempt: raw.restartAttempt,
+  };
+}
+
+const fallbackBackendState: BackendState = {
+  status: "external",
+  managed: false,
+  wsUrl: "",
+  error: null,
+  restartAttempt: 0,
+};
+const initialBackendState =
+  asBackendState(ipcRenderer.sendSync(CH_BACKEND_GET_STATE_SYNC)) ??
+  fallbackBackendState;
+
+const backend: CaferideBackendBridge = {
+  initialState: initialBackendState,
+  getState: async (): Promise<BackendState> => {
+    const state = asBackendState(await ipcRenderer.invoke(CH_BACKEND_GET_STATE));
+    return state ?? initialBackendState;
+  },
+  onChange: (callback: (state: BackendState) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, raw: unknown): void => {
+      const state = asBackendState(raw);
+      if (state) callback(state);
+    };
+    ipcRenderer.on(CH_BACKEND_STATE_CHANGED, listener);
+    return () => {
+      ipcRenderer.removeListener(CH_BACKEND_STATE_CHANGED, listener);
+    };
+  },
+};
 
 const activities: CaferideActivitiesBridge = {
   record: (summary) => ipcRenderer.invoke(CH_ACTIVITY_RECORD, summary),
@@ -239,6 +312,7 @@ const windowControls: CaferideWindowControlsBridge = {
 const bridge: CaferideBridge = {
   platform: process.platform,
   windowControls,
+  backend,
   showHud: (preferencesJson?: HudPreferencesJson): void =>
     ipcRenderer.send(CH_SHOW, preferencesJson),
   hideHud: (): void => ipcRenderer.send(CH_HIDE),

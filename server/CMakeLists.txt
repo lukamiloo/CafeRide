@@ -41,15 +41,17 @@ if(simpleble_FOUND)
     target_link_libraries(caferide-backend PRIVATE simpleble::simpleble)
     target_compile_definitions(caferide-backend PRIVATE HAVE_SIMPLEBLE=1)
     message(STATUS "SimpleBLE found: real BLE source enabled")
-
-    # A bare CLI has no bundle Info.plist; without one CoreBluetooth reports
-    # "Bluetooth is not enabled" on macOS even when it is on.
-    if(APPLE)
-        target_link_options(caferide-backend PRIVATE
-            "-sectcreate" "__TEXT" "__info_plist" "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist")
-    endif()
 else()
     message(STATUS "SimpleBLE not found: mock-only build")
+endif()
+
+# A bare CLI has no bundle Info.plist; without one CoreBluetooth reports
+# "Bluetooth is not enabled" on macOS even when it is on. Embed it on every
+# macOS build (including mock-only packages) so the packaged binary always
+# carries its own bundle identifier and Bluetooth usage descriptions.
+if(APPLE)
+    target_link_options(caferide-backend PRIVATE
+        "-sectcreate" "__TEXT" "__info_plist" "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist")
 endif()
 
 if(MSVC)

@@ -1,0 +1,193 @@
+name: Release Builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-builds-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  # electron-builder downloads the exact Electron distribution it packages.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+jobs:
+  linux:
+    name: Build Linux installers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git pkg-config libssl-dev libdbus-1-dev
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Protocol freshness check
+        run: npm run protocol:check
+
+      - name: Build SimpleBLE 1.4.0 (pinned)
+        run: ./scripts/bootstrap_simpleble.sh
+
+      - name: Determine build version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(node -p "require('./clients/desktop/package.json').version")"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "error: invalid version label: $VERSION" >&2
+            exit 1
+          fi
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Package Linux AppImage + .deb
+        env:
+          SIMPLEBLE_PREFIX: ${{ github.workspace }}/.cache/simpleble/1.4.0
+          CAFERIDE_REQUIRE_SIMPLEBLE: "1"
+        run: npm run package:linux
+
+      - name: Verify Linux artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh bin/release
+          test -f bin/release/linux-unpacked/resources/app.asar
+          test -x bin/release/linux-unpacked/resources/backend/linux/caferide-backend
+          bin/release/linux-unpacked/resources/backend/linux/caferide-backend --help \
+            | grep -q "BLE support:.*SimpleBLE"
+          ls bin/release/*.AppImage >/dev/null
+          ls bin/release/*.deb >/dev/null
+          cd bin/release
+          sha256sum ./*.AppImage ./*.deb > SHA256SUMS-linux.txt
+          cat SHA256SUMS-linux.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caferide-linux-${{ steps.version.outputs.value }}
+          path: |
+            bin/release/*.AppImage
+            bin/release/*.deb
+            bin/release/SHA256SUMS-linux.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: Build macOS dmg
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Protocol freshness check
+        run: npm run protocol:check
+
+      - name: Build SimpleBLE 1.4.0 (pinned)
+        run: ./scripts/bootstrap_simpleble.sh
+
+      - name: Determine build version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(node -p "require('./clients/desktop/package.json').version")"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "error: invalid version label: $VERSION" >&2
+            exit 1
+          fi
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Package macOS dmg (ad-hoc unsigned beta)
+        env:
+          SIMPLEBLE_PREFIX: ${{ github.workspace }}/.cache/simpleble/1.4.0
+          CAFERIDE_REQUIRE_SIMPLEBLE: "1"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          CSC_FOR_PULL_REQUEST: "true"
+        run: |
+          set -euo pipefail
+          OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || true)"
+          if [ ! -d "$OPENSSL_PREFIX" ]; then
+            brew install openssl@3
+            OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          fi
+          export OPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+          npm run package:mac
+
+      - name: Verify macOS artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh bin/release
+          ls bin/release/*.dmg >/dev/null
+          BACKEND="$(find bin/release -type f -path '*/backend/darwin/caferide-backend' -print -quit)"
+          test -n "$BACKEND"
+          "$BACKEND" --help | grep -q "BLE support:.*SimpleBLE"
+          cd bin/release
+          shasum -a 256 ./*.dmg > SHA256SUMS-macos.txt
+          cat SHA256SUMS-macos.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caferide-macos-${{ steps.version.outputs.value }}
+          path: |
+            bin/release/*.dmg
+            bin/release/SHA256SUMS-macos.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release (tag builds)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.dmg
+            dist/SHA256SUMS-*.txt
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

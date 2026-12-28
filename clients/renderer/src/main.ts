@@ -1,6 +1,7 @@
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/window-titlebar.css";
+import "./styles/backend-status.css";
 import "./styles/home.css";
 import "./styles/ride.css";
 import "./styles/workouts.css";
@@ -23,6 +24,7 @@ import { AppStore } from "./app/store";
 import { startProfileSync } from "./app/profile-client";
 import { localStravaBridge } from "./app/strava-bridge";
 import { mountWindowTitlebar } from "./app/window-chrome";
+import { mountBackendStatus } from "./app/backend-status";
 import { createTelemetryClient } from "./app/telemetry";
 import {
   summarizeWorkoutForLaunch,
@@ -40,6 +42,7 @@ import { WorkoutsScreen } from "./screens/workouts";
 
 const root = document.getElementById("app") as HTMLElement;
 const windowTitlebar = mountWindowTitlebar(window.caferide);
+const backendStatus = mountBackendStatus(window.caferide?.backend, document.body);
 // Mirror rider profile + appearance between localStorage preferences and main
 // (owner-scoped SQLite + cloud sync); hydrates Settings/Home/HUD/game live.
 startProfileSync();
@@ -311,6 +314,7 @@ router = new Router(
 const mainDisposers: Array<() => void> = [];
 mainDisposers.push(
   () => windowTitlebar?.dispose(),
+  () => backendStatus.dispose(),
   store.watch(["workoutState", "sourceConnected"], (state, prev) => {
     if (state.workoutState !== prev.workoutState) rideScreen.clearError();
     updateSensorPopup();

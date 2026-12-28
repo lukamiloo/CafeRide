@@ -114,6 +114,7 @@ export type SocialErrorCode =
   | "unauthorized"
   | "network"
   | "unavailable"
+  | "disabled"
   | "storage_error"
   | "rejected"
   | "unknown";

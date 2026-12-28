@@ -22,6 +22,7 @@ import {
   type HudSize,
   type HudVisibility,
 } from "./hud-layout";
+import { rendererDistDir } from "./renderer-assets";
 import { Window } from "./window";
 
 export interface HudWindowOptions {
@@ -138,7 +139,7 @@ export class HudWindow extends Window {
     if (url) {
       void this.win.loadURL(url);
     } else {
-      void this.win.loadFile(path.join(__dirname, "../../renderer/dist/hud.html"));
+      void this.win.loadFile(path.join(rendererDistDir(), "hud.html"));
     }
   }
 
