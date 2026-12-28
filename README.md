@@ -76,10 +76,12 @@ handcrafted routes.
   upload retries on its own, and guest rides, gear and rider/appearance edits are
   claimed the next time you sign in. Everything works fully offline without an account.
   **Strava upload** is optional in Account when your server has Strava upload
-  configured: connect your own Strava account and after every saved ride choose
-  **Upload to Strava** or **Skip** (only when connected; nothing uploads or prompts
-  otherwise); uploaded/queued/failed status appears in History and Account, and
-  encrypted Strava tokens stay on the CafeRide server, never in the app. The fifth Home card
+  configured: connect your own Strava account and choose what happens after each saved
+  ride — **Ask after each ride** (Upload to Strava or Skip), **Always upload saved
+  rides**, or **Always skip** (a local device preference; only active while connected,
+  and nothing uploads or prompts while signed out or disconnected); uploaded/queued/
+  failed status appears in History and Account, manual Upload/Retry stays available,
+  and encrypted Strava tokens stay on the CafeRide server, never in the app. The fifth Home card
   opens **Friends**: send and answer friend requests, manage friends and blocked riders,
   follow a **friends-only leaderboard** for distance, time, climbing, training load or
   rides across weekly, monthly and all-time periods, and control your **privacy**
@@ -135,6 +137,15 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ### 2026-12-28
 
+- **Strava saved-ride behaviour** — **Bike Locker → Account → Strava upload** now lets
+  you choose **Ask after each ride** (default; the usual Upload/Skip dialog), **Always
+  upload saved rides** (saved rides upload automatically with no dialog, with failures
+  shown honestly with a retry option), or **Always skip** (no prompt or auto-upload;
+  manual Upload/Retry in History and Account still works). The choice is a local-only
+  device preference that only takes effect while signed in with an active Strava
+  connection, applies to subsequent saved rides, never uploads discarded or duplicate
+  rides, and leaves connection/token handling unchanged. (Verified with unit checks;
+  real Strava network/OAuth and live Edge Functions were not exercised.)
 - **Keep display awake during rides** — the desktop app's **Settings → Ride** now
   includes a **Display** card with a **Keep display awake during rides** switch
   (default on). While a Free Ride is riding or a workout is running or paused,

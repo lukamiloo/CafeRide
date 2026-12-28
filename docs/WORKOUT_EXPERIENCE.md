@@ -138,17 +138,23 @@ Use explicit labels while this is still being designed:
   OAuth), see connection status and upload summary, disconnect, or retry uploads;
   unconfigured/unavailable/signed-out states show local-only copy and never fake a
   connection. Expanded History ride rows show uploaded/queued/failed/not-uploaded Strava
-  status with Upload/Retry while connected. Details and decisions live in
-  `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
-- **Post-ride Strava prompt** — after a saved ride (natural workout finish, natural Free
-  Ride finish, or **End & Save** for unfinished workouts/Free Rides), a signed-in rider
-  with an active Strava connection gets an in-app **Upload ride to Strava?** dialog
-  with **Skip** and **Upload to Strava**. Discarded rides (Exit without saving / Stop)
-  never prompt, signed-out/unconfigured/disconnected states never prompt, and one saved
-  activity UUID prompts at most once (Loop forever re-saving the same ride does not
-  prompt again). The dialog sits above the workout/Free Ride completion overlays and
-  reports uploading, uploaded, queued-for-retry or failed states honestly without
-  losing the finish screen.
+  status with Upload/Retry while connected. The same card has a local-only **After each
+  saved ride** preference: **Ask after each ride** (default), **Always upload saved
+  rides** or **Always skip** (stored on this device, not synced to your account).
+  Details and decisions live in `docs/ACCOUNTS_AND_BIKE_LOCKER.md` §17.
+- **Post-ride Strava behaviour** — after a saved ride (natural workout finish, natural
+  Free Ride finish, or **End & Save** for unfinished workouts/Free Rides), a signed-in
+  rider with an active Strava connection follows their saved-ride preference. **Ask**
+  (default) opens the in-app **Upload ride to Strava?** dialog with **Skip** and
+  **Upload to Strava**; **Always upload** sends the saved ride automatically with no
+  dialog (failures still show an honest error dialog with retry when allowed); **Always
+  skip** neither prompts nor auto-uploads and leaves manual Upload/Retry in History and
+  Account available. Discarded rides (Exit without saving / Stop) never prompt or
+  upload, signed-out/unconfigured/disconnected states never upload, and one saved
+  activity UUID is processed at most once (Loop forever re-saving the same ride does
+  not prompt or upload again). The dialog sits above the workout/Free Ride completion
+  overlays and reports uploading, uploaded, queued-for-retry or failed states honestly
+  without losing the finish screen.
 - **Friends** — top-level screen opened from the fifth Home card with **Friends**,
   **Leaderboards** and **Privacy** tabs. Friends sends requests by rider handle
   (trimmed, case-insensitive, inline validation and clean domain errors), lists
@@ -470,11 +476,14 @@ Ride saving (Step 1 implementation, local summaries only — see
    samples, calories/TSS or derived progression are persisted yet.
 4. Stop/Exit without saving discards the in-progress capture with no write.
 5. After the save IPC resolves successfully, a signed-in rider with an active Strava
-   connection is prompted **Upload ride to Strava?** (**Skip** / **Upload to Strava**).
-   The prompt is shown once per saved activity UUID and never for discarded rides or
+   connection follows the local **After each saved ride** preference: **Ask** prompts
+   **Upload ride to Strava?** (**Skip** / **Upload to Strava**), **Always upload** sends
+   the ride automatically with no dialog, and **Always skip** does nothing post-ride.
+   Each saved activity UUID is processed once per mode and never for discarded rides or
    when Strava is unconfigured, signed out or disconnected; the same hook covers natural
-   workout finishes, Free Ride finishes and End & Save (the prompt opens after leaving
-   the ride). Uploaded/queued/failed status is visible in History and Account.
+   workout finishes, Free Ride finishes and End & Save (the prompt, when used, opens
+   after leaving the ride). Uploaded/queued/failed status is visible in History and
+   Account, where manual Upload/Retry stays available.
 
 ### 3.4 Leave while a workout is active
 
@@ -482,9 +491,11 @@ Ride saving (Step 1 implementation, local summaries only — see
   **Cancel** / **Exit without saving** / **End & Save**. A finished workout is already
   saved automatically; its modal offers **Cancel** / **Leave** only.
 - End & Save writes the ride summary once and lets navigation continue cleanly; when
-  an active Strava connection exists, the post-ride Upload/Skip prompt opens over the
-  destination screen after the save resolves. The finished-ride Leave modal does not
-  re-save or re-prompt (the completed ride was already saved/prompted at finish).
+  an active Strava connection exists, the saved-ride Strava preference applies after
+  the save resolves (the Upload/Skip prompt opens over the destination screen in Ask
+  mode, automatic upload runs silently in Always upload mode, and Always skip leaves
+  the ride for manual upload). The finished-ride Leave modal does not re-save or
+  re-prompt (the completed ride was already processed at finish).
 - Exit without saving ends the workout and discards the in-progress capture explicitly
   (no write/switched-off session and no Strava prompt); late runner state frames for
   that stopping session are suppressed and never auto-save.
@@ -2051,6 +2062,7 @@ sync_state (entity, last_pulled_at / cursor)
 
 | Date | Decision | Status / notes |
 |---|---|---|
+| 2026-12-28 | **Strava saved-ride prompt preference (local device preference):** added persisted `stravaPromptMode: "ask" \| "auto" \| "skip"` (default `"ask"`, strict normalization, backward-compatible known-field filtering) in `caferide.preferences.v1`, with an accessible labelled **After each saved ride** segmented control in Bike Locker → Account → Strava upload, live persistence/hydration and mode-aware card detail/hints (disabled honest copy where Strava is unavailable/unconfigured; signed-out card stays hidden). `StravaUploadPrompt` applies the mode live: Ask keeps the Upload/Skip modal once per saved UUID; Always upload uploads saved rides silently (success/pending rely on History/Account status, failures show the honest error dialog with Try again when retryable, already-uploaded/pending UUIDs skipped, re-save/Loop forever idempotent, discarded/unconnected/unconfigured/signed-out never upload); Always skip suppresses prompt/auto-upload and leaves manual History/Account Upload/Retry available. Preference changes affect subsequent saved rides and resolve open/queued prompts sensibly (switching an open ask to skip closes without uploading; to auto starts silent upload; in-flight/result dialogs finish honestly). Local-only/device-level: no account sync, cloud schema, protocol or IPC changes; connection/token gating unchanged. Verified with renderer `npx tsc --noEmit`, full `npm test` (127 files / 1,347 tests), `npm run build`, root `npm run protocol:check`; real Strava network/OAuth and live Edge Functions were not exercised. | Implemented (`clients/renderer/src/app/{strava-prompt-mode,preferences}.ts`, `screens/bike-locker/{strava-model,account-view}.ts`, `screens/ride/strava-upload-prompt.ts`, `styles/bike-locker.css`, `tests/app/{preferences,strava-model,strava-prompt,strava-ui,strava-wiring}.test.ts`, docs/README) |
 | 2026-12-28 | **Prevent display sleep during rides (Settings → Ride → Display):** added persisted `preventSleepDuringRides` (default on; only explicit `false` disables, legacy/malformed JSON defaults on, known-field filtering intact) with an accessible **Keep display awake during rides** switch, hint and live persistence/HUD-preferences sync; pure `app/display-sleep.ts` marks active only for Free Ride riding or workout running/paused (finished/idle/leaving inactive), and `RideScreen` dedupes and reports transitions to main via `window.caferide.setRideActive` → literal `power:ride-active` IPC (startup false, dispose false), while renderer boot pushes stored prefs through `syncPreferencesToMain` → existing `hud:preferences`. Main `power-contract.ts`/`power-save.ts`/`power-runtime.ts` inject Electron `powerSaveBlocker` into `DisplaySleepController` (at most one `prevent-display-sleep` blocker only when enabled && active; stops on toggle-off/finish/idle/reload/crash/window close/quit; error-safe, invalid-id/external-stop recovery, works with HUD closed). Verified renderer `npx tsc --noEmit`, full `npm test` (127 files / 1,337 tests), `npm run build`, desktop `npm run build`, root `npm run protocol:check`, and isolated Electron/mock-backend runtime check (15/15: Settings default/label/ARIA, persistence/reload, pref off no blocker, pref on single blocker with HUD closed, live IPC off/on release+restart, reload release without auto-restart, new-ride blocker, clean quit release, clean console; see `docs/GRAPHICS_SETTINGS.md`); actual OS display-sleep behavior across Linux/macOS/Windows was not observed and real BLE hardware was not tested. Docs: `docs/GRAPHICS_SETTINGS.md`, `docs/ARCHITECTURE.md`, `docs/WORKOUT_EXPERIENCE.md`, README | Implemented (`clients/desktop/electron/{power-contract,power-save,power-runtime,main,main-window,preload,hud-contract}.ts`, `clients/renderer/src/app/{preferences,display-sleep}.ts`, `clients/renderer/src/screens/{settings,ride}.ts`, `clients/renderer/src/main.ts`, `tests/app/{preferences,settings-display-sleep,display-sleep,power-save,power-runtime,display-sleep-wiring}.test.ts`, docs/README) |
 | 2026-12-28 | **Pop-out HUD overlay controls (Settings → Ride):** added persisted `hudOpacityPct` (60–100, 5% step, default 100, normalized), `hudAutoOpen` (default off) and `hudClickThrough` (default off) to `caferide.preferences.v1` + HUD JSON with backward-compatible defaults/known-field filtering; Settings → Ride renders an accessible opacity range slider with live `<output>`/`aria-valuetext`/hint/scale plus auto-open and click-through switches with labels/hints, all live-applied/persisted/synced. `app/hud-overlay.ts` applies `--hud-opacity`/`data-hud-opacity`/`data-hud-click-through` to dashboard + HUD roots; `.hud` opacity is CSS-based (transparent HUD body, no layout/height change, cross-platform vs Electron setOpacity). `app/hud-auto-open.ts` + `HudLauncher` auto-open once per Free Ride riding / running-paused workout session when enabled (uses `showHud` → `showInactive`, no focus steal), suppress reopen after manual hide for that session, reset on idle/finish/new session and wait for Ride screen visibility. `hud-layout.ts` parses strict `clickThrough`; `HudSession` applies `setClickThrough` (`Window.setClickThrough` → `setIgnoreMouseEvents`) on creation/reopen and live `hud:preferences` updates; click-through disables HUD dragging/controls, and the dashboard Settings switch turns it off to regain control (no separate lock-position toggle; click-through locks interaction). Verified renderer `npx tsc --noEmit`, full `npm test` (122 files / 1,305 tests), `npm run build`, desktop `npm run build`, root `npm run protocol:check`, and an isolated Electron/mock-backend runtime check (23/23: Settings controls/ARIA/live persistence/reload, auto-open Free Ride without focus steal, manual hide suppression + new-ride reopen, opacity 60% on HUD with transparent body/intact layout, click-through X11 input-shape disabled/restored, dashboard Settings regain control, classic Cade-hidden + game-mode Cade-visible HUDs, clean consoles); native Wayland, macOS/Windows, packaged app and real BLE hardware not verified. Docs: `docs/GRAPHICS_SETTINGS.md`, `docs/WORKOUT_EXPERIENCE.md`, README | Implemented (`clients/renderer/src/app/{hud-overlay,hud-auto-open,preferences}.ts`, `screens/{settings,hud}.ts`, `screens/ride.ts`, `screens/ride/hud-launcher.ts`, `styles/{hud,settings}.css`, `clients/desktop/electron/{hud-layout,hud-session,hud-window,window}.ts`, `tests/app/{hud-overlay,settings-hud-overlay,hud-auto-open,hud-session-click-through}.test.ts`, updated `preferences`/`hud-layout`/`settings-graphics`/`hud-graphics` tests, docs/README) |
 | 2026-12-28 | **Trainer difficulty / grade scale (Settings → Ride):** added persisted `trainerDifficultyPct` (default `100`, normalized to a whole `50..150` with backward-compatible fallback; still stored in `caferide.preferences.v1` and mirrored in HUD JSON) plus a labelled keyboard-accessible range slider in Settings → Ride (50/150 bounds, 5% steps, live percent `<output>`/`aria-valuetext`, hint and 50/100/150 labels) that writes live on `input` and rehydrates/syncs on external preference changes. `TrainerClient.syncSimulationGrade` accepts `difficultyPct` and scales ONLY the grade sent to FTMS `Set Indoor Bike Simulation Parameters` via `scaleSimGradePct` before `quantizeSimGradeCentiPct` clamps it to ±20% (`±2000` centi-percent); route/HUD grade, physics, progress, distance/elevation, manual ERG and workout targets stay unscaled, while expected-grade confirmation/retry/throttle/release track the scaled grade actually sent. RideScreen re-syncs live on difficulty changes and guards ERG/workout takeovers; PixelTrail preference refreshes no longer re-emit a riding signal (avoiding stale-difficulty sends); the ERG pod shows the backend-confirmed applied SIM grade and appends `(N% difficulty)` when not 100% (honest applied value rather than a predicted/route value). No protocol, backend or desktop IPC changes were needed; Free Ride trail SIM only (workout SIM steps remain authored/backend-driven). Verified renderer `npx tsc --noEmit`, full `npm test` (117 files / 1,270 tests), `npm run build`, root `npm run protocol:check`, and an isolated Electron/Chromium/mock-backend runtime check (14/14: slider/ARIA/keyboard, live persistence/reload, 50%/150% SIM status suffixes, plain 100% label, unscaled route HUD, clean console); real BLE trainer hardware not validated. Docs: `docs/GRAPHICS_SETTINGS.md`, `docs/WORKOUT_EXPERIENCE.md`, README | Implemented (`clients/renderer/src/app/{preferences,trainer-client}.ts`, `screens/settings.ts`, `screens/ride.ts`, `screens/ride/erg-pod-view.ts`, `game/pixel-trail/pixel-trail.ts`, `styles/settings.css`, `tests/app/{preferences,settings-graphics,trainer-client,erg-pod-view,ride-trainer-difficulty}.test.ts`, docs/README) |

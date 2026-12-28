@@ -93,6 +93,7 @@ describe("preference defaults", () => {
       motion: "system",
       trainerDifficultyPct: 100,
       preventSleepDuringRides: true,
+      stravaPromptMode: "ask",
     });
   });
 });
@@ -251,6 +252,15 @@ describe("normalizePreferences", () => {
     }
   });
 
+  it("normalizes stravaPromptMode to ask/auto/skip and defaults unknown values to ask", () => {
+    expect(normalizePreferences({ stravaPromptMode: "ask" }).stravaPromptMode).toBe("ask");
+    expect(normalizePreferences({ stravaPromptMode: "auto" }).stravaPromptMode).toBe("auto");
+    expect(normalizePreferences({ stravaPromptMode: "skip" }).stravaPromptMode).toBe("skip");
+    for (const bad of ["Auto", "SKIP", "manual", "", null, undefined, true, 1, {}, []]) {
+      expect(normalizePreferences({ stravaPromptMode: bad }).stravaPromptMode).toBe("ask");
+    }
+  });
+
   it("keeps existing saved preferences backward compatible with HUD defaults", () => {
     const legacy = normalizePreferences({
       riderName: "Ada",
@@ -281,6 +291,7 @@ describe("normalizePreferences", () => {
       motion: "system",
       trainerDifficultyPct: 100,
       preventSleepDuringRides: true,
+      stravaPromptMode: "ask",
     });
   });
 
@@ -303,6 +314,7 @@ describe("normalizePreferences", () => {
       "motion",
       "preventSleepDuringRides",
       "riderName",
+      "stravaPromptMode",
       "theme",
       "trainerDifficultyPct",
       "units",
@@ -461,6 +473,25 @@ describe("loadPreferences / savePreferences / updatePreferences", () => {
     expect(legacyHud?.motion).toBe("system");
     expect(legacyHud?.trainerDifficultyPct).toBe(100);
     expect(legacyHud?.preventSleepDuringRides).toBe(true);
+    expect(legacyHud?.stravaPromptMode).toBe("ask");
+  });
+
+  it("persists stravaPromptMode and mirrors it in HUD JSON", () => {
+    const { storage, syncHudPreferences } = installWindow();
+    const updated = updatePreferences({ stravaPromptMode: "auto" });
+    expect(updated.stravaPromptMode).toBe("auto");
+    expect(JSON.parse(storage.data.get(PREFERENCES_STORAGE_KEY) ?? "null")).toEqual(updated);
+    expect(syncHudPreferences).toHaveBeenLastCalledWith(JSON.stringify(updated));
+    expect(parsePreferencesJson(JSON.stringify(updated))?.stravaPromptMode).toBe("auto");
+
+    const skipped = updatePreferences({ stravaPromptMode: "skip" });
+    expect(skipped.stravaPromptMode).toBe("skip");
+    expect(loadPreferences().stravaPromptMode).toBe("skip");
+    expect(parsePreferencesJson(JSON.stringify(skipped))?.stravaPromptMode).toBe("skip");
+
+    // Legacy HUD payloads without the key default back to ask.
+    const legacyHud = parsePreferencesJson(JSON.stringify({ hudSize: "compact" }));
+    expect(legacyHud?.stravaPromptMode).toBe("ask");
   });
 
   it("persists preventSleepDuringRides and mirrors it in HUD JSON", () => {

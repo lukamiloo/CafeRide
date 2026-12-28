@@ -6,6 +6,11 @@ import type {
   StravaUploadStatus,
 } from "../../../../desktop/electron/strava-contract";
 import { syncRelativeTime, type SyncTone } from "./sync-model";
+import {
+  STRAVA_PROMPT_MODE_DEFAULT,
+  normalizeStravaPromptMode,
+  type StravaPromptMode,
+} from "../../app/strava-prompt-mode";
 
 export type StravaTone = SyncTone;
 export type StravaRequestBusy = "connect" | "disconnect" | "retry" | null;
@@ -130,6 +135,73 @@ export interface StravaAccountModel {
   retryBusy: boolean;
   uploadSummary: string;
   statusNote: string | null;
+  promptMode: StravaPromptMode;
+  promptModeDisabled: boolean;
+  promptHint: string;
+}
+
+function stravaDisconnectedDetail(mode: StravaPromptMode): string {
+  if (mode === "auto") {
+    return "Connect your own Strava account to upload saved rides automatically. Strava upload is optional — rides still stay in CafeRide.";
+  }
+  if (mode === "skip") {
+    return "Connect your own Strava account to upload rides manually from History or Account. Strava upload is optional — rides still stay in CafeRide.";
+  }
+  return "Connect your own Strava account to get an Upload or Skip prompt after each saved ride. Strava upload is optional — rides still stay in CafeRide.";
+}
+
+function stravaConnectedDetail(mode: StravaPromptMode): string {
+  if (mode === "auto") {
+    return "Saved rides upload automatically after they save. Only your own rides are uploaded; CafeRide never imports rides from Strava.";
+  }
+  if (mode === "skip") {
+    return "Saved rides won't prompt or upload automatically — upload manually from History or Account when you want. Only your own rides are uploaded; CafeRide never imports rides from Strava.";
+  }
+  return "Choose Upload or Skip after each saved ride. Only your own rides are uploaded; CafeRide never imports rides from Strava.";
+}
+
+function stravaPromptHint(
+  mode: StravaPromptMode,
+  state:
+    | "unavailable"
+    | "unconfigured"
+    | "signed_out"
+    | "checking"
+    | "pending"
+    | "inactive"
+    | "connected"
+    | "disconnected",
+): string {
+  switch (state) {
+    case "unavailable":
+      return "Strava upload is unavailable in this build. This local device setting won't upload any rides.";
+    case "unconfigured":
+      return "Strava upload isn't configured in this build. This local device setting won't upload any rides.";
+    case "signed_out":
+      return "Sign in to connect Strava. This local device setting only applies while you're signed in and connected.";
+    case "checking":
+      return "This local device setting applies once Strava is connected. Nothing uploads while checking.";
+    case "pending":
+      return "Applies once Strava finishes connecting. Nothing uploads while authorization is pending.";
+    case "inactive":
+      return "Applies once Strava is reconnected. Nothing uploads while the connection is inactive.";
+    case "connected":
+      if (mode === "auto") {
+        return "Saved rides upload automatically after they save. If an upload fails, CafeRide shows the error with a retry option; History and Account also show status.";
+      }
+      if (mode === "skip") {
+        return "CafeRide won't prompt or upload saved rides automatically. You can still upload or retry manually from History or Account while connected.";
+      }
+      return "After each saved ride, CafeRide asks whether to upload. Skipped or discarded rides are never uploaded.";
+    case "disconnected":
+      if (mode === "auto") {
+        return "Applies once Strava is connected: saved rides upload automatically. Nothing uploads while disconnected.";
+      }
+      if (mode === "skip") {
+        return "Applies once Strava is connected: no prompts or automatic uploads. Nothing uploads while disconnected; manual Upload/Retry in History and Account still works after you connect.";
+      }
+      return "Applies once Strava is connected: CafeRide asks whether to upload each saved ride. Nothing uploads while disconnected.";
+  }
 }
 
 export function stravaAccountModel(input: {
@@ -138,13 +210,16 @@ export function stravaAccountModel(input: {
   authStatus: "unavailable" | "signed_out" | "signed_in" | null;
   requestBusy: StravaRequestBusy;
   nowMs: number;
+  promptMode?: StravaPromptMode;
 }): StravaAccountModel {
   const busy = input.requestBusy;
+  const promptMode = normalizeStravaPromptMode(
+    input.promptMode ?? STRAVA_PROMPT_MODE_DEFAULT,
+  );
   const base: StravaAccountModel = {
     tone: "local",
     headline: "Not connected",
-    detail:
-      "Connect your own Strava account to get an Upload or Skip prompt after each saved ride. Strava upload is optional — rides still stay in CafeRide.",
+    detail: stravaDisconnectedDetail(promptMode),
     checking: false,
     showConnect: false,
     connectLabel: "Connect Strava",
@@ -160,6 +235,9 @@ export function stravaAccountModel(input: {
     retryBusy: busy === "retry",
     uploadSummary: "",
     statusNote: null,
+    promptMode,
+    promptModeDisabled: false,
+    promptHint: stravaPromptHint(promptMode, "disconnected"),
   };
 
   if (!input.hasBridge) {
@@ -169,6 +247,8 @@ export function stravaAccountModel(input: {
       headline: "Unavailable in this build",
       detail:
         "Strava upload is available in the desktop app when connected to a CafeRide account server. Rides stay on this device.",
+      promptModeDisabled: true,
+      promptHint: stravaPromptHint(promptMode, "unavailable"),
     };
   }
   if (input.authStatus !== "signed_in") {
@@ -178,6 +258,8 @@ export function stravaAccountModel(input: {
       headline: "Sign in to connect Strava",
       detail:
         "Strava upload is optional after you sign in. Without an account, rides stay on this device.",
+      promptModeDisabled: true,
+      promptHint: stravaPromptHint(promptMode, "signed_out"),
     };
   }
   if (!input.state) {
@@ -187,6 +269,7 @@ export function stravaAccountModel(input: {
       headline: "Checking Strava connection…",
       detail: "Reading your Strava connection status.",
       checking: true,
+      promptHint: stravaPromptHint(promptMode, "checking"),
     };
   }
   const state = input.state;
@@ -205,6 +288,11 @@ export function stravaAccountModel(input: {
         : "Set CAFERIDE_STRAVA_CLIENT_ID or enable Strava in the app config, and deploy the Strava functions on your account server, to enable uploads. Rides stay on this device.",
       uploadSummary,
       statusNote,
+      promptModeDisabled: true,
+      promptHint: stravaPromptHint(
+        promptMode,
+        unavailable ? "unavailable" : "unconfigured",
+      ),
     };
   }
 
@@ -219,6 +307,7 @@ export function stravaAccountModel(input: {
       showCancel: true,
       uploadSummary,
       statusNote,
+      promptHint: stravaPromptHint(promptMode, "pending"),
     };
   }
 
@@ -245,6 +334,7 @@ export function stravaAccountModel(input: {
       disconnectBusy: busy === "disconnect",
       uploadSummary,
       statusNote,
+      promptHint: stravaPromptHint(promptMode, "inactive"),
     };
   }
 
@@ -253,8 +343,7 @@ export function stravaAccountModel(input: {
       ...base,
       tone: "ok",
       headline: "Connected to Strava",
-      detail:
-        "Choose Upload or Skip after each saved ride. Only your own rides are uploaded; CafeRide never imports rides from Strava.",
+      detail: stravaConnectedDetail(promptMode),
       showDisconnect: true,
       disconnectDisabled: busy !== null,
       disconnectBusy: busy === "disconnect",
@@ -263,6 +352,7 @@ export function stravaAccountModel(input: {
       retryBusy: busy === "retry",
       uploadSummary,
       statusNote,
+      promptHint: stravaPromptHint(promptMode, "connected"),
     };
   }
 
@@ -276,6 +366,7 @@ export function stravaAccountModel(input: {
     connectBusy: busy === "connect",
     uploadSummary,
     statusNote,
+    promptHint: stravaPromptHint(promptMode, "disconnected"),
   };
 }
 

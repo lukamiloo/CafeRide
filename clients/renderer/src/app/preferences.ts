@@ -35,6 +35,11 @@ import {
   HUD_OPACITY_DEFAULT_PCT,
   normalizeHudOpacityPct,
 } from "./hud-overlay";
+import {
+  STRAVA_PROMPT_MODE_DEFAULT,
+  normalizeStravaPromptMode,
+  type StravaPromptMode,
+} from "./strava-prompt-mode";
 
 export type Units = "metric" | "imperial";
 export type HudSize = "compact" | "standard" | "large";
@@ -73,6 +78,9 @@ export interface UserPreferences {
   // powerSaveBlocker only while a Free Ride is riding or a workout is
   // running/paused (default on; released on finish/idle/quit).
   preventSleepDuringRides: boolean;
+  // Bike Locker → Account → Strava upload: local-only device preference for
+  // saved rides while an active Strava connection exists (ask/auto/skip).
+  stravaPromptMode: StravaPromptMode;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -100,6 +108,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   motion: DEFAULT_MOTION,
   trainerDifficultyPct: TRAINER_DIFFICULTY_DEFAULT_PCT,
   preventSleepDuringRides: PREVENT_SLEEP_DURING_RIDES_DEFAULT,
+  stravaPromptMode: STRAVA_PROMPT_MODE_DEFAULT,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -163,6 +172,7 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     motion,
     trainerDifficultyPct,
     preventSleepDuringRides: normalizePreventSleepDuringRides(r.preventSleepDuringRides),
+    stravaPromptMode: normalizeStravaPromptMode(r.stravaPromptMode),
   };
 }
 

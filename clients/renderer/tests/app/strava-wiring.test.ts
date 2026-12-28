@@ -109,6 +109,11 @@ describe("Strava post-ride prompt wiring", () => {
     expect(promptTs).toContain("state.connected === true");
     expect(promptTs).toContain('state.connection.status === "active"');
     expect(promptTs).toContain("this.prompted.has(id)");
+    expect(promptTs).toContain("stravaPromptMode");
+    expect(promptTs).toContain('"auto"');
+    expect(promptTs).toContain('"skip"');
+    expect(accountViewTs).toContain('data-strava-prompt-mode');
+    expect(accountViewTs).toContain("data-strava-prompt-hint");
     expect(promptTs).toContain('"strava-prompt-skip"');
     expect(promptTs).toContain('"strava-prompt-upload"');
     expect(promptTs).toContain("Upload to Strava");
