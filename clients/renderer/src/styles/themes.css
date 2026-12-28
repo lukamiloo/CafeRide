@@ -607,6 +607,211 @@
 :root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-choice-profile {
   background: var(--surface-nested-3);
 }
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-picker-top .back {
+  background: var(--surface-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: var(--shadow-pixel-sm);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-picker-top .back:hover {
+  background: var(--surface-soft-3);
+  color: var(--cream);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-choice-preview {
+  background: var(--surface-solid);
+  border-right-color: var(--line);
+}
+
+/* Free Ride / Pixel Trail stage chrome. The component CSS paints the in-game
+   HUD surfaces with dark Coffee values; these scoped overrides give Daylight
+   and High Contrast proper map surfaces and readable tokens. Coffee falls back
+   to the base component styles, so switching back restores it immediately. */
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stage {
+  background: var(--bg);
+  border-color: var(--line);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-menubar {
+  background: linear-gradient(
+    180deg,
+    var(--surface-chrome) 0%,
+    color-mix(in srgb, var(--surface-chrome) 60%, transparent) 78%,
+    transparent 100%
+  );
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-menu-btn {
+  background: var(--surface-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: var(--shadow-pixel-sm);
+  color: var(--accent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-menu-btn:hover {
+  background: var(--surface-soft-3);
+  border-color: var(--accent);
+  color: var(--cream);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-menu-hud {
+  background: var(--surface-soft);
+  border-color: color-mix(in srgb, var(--amber) 60%, transparent);
+  color: var(--amber);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-menu-hud:hover {
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+  border-color: color-mix(in srgb, var(--amber) 65%, transparent);
+  color: var(--cream);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-menu-hud.on {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 65%, transparent);
+  color: var(--danger);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-conn-dot {
+  background: var(--hud-status-off);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-conn-dot.online {
+  background: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 0 0.4rem color-mix(in srgb, var(--accent) 65%, transparent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-conn-dot.offline {
+  background: var(--danger);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-chip {
+  background: var(--surface-chrome);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-pixel-sm);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-biome-chip {
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-pass-chip {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-next-chip {
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stamps-chip {
+  border-color: var(--line-strong);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-biome-icon {
+  background: var(--surface-soft);
+  border-color: var(--line);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-xp-bar,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stat-bar,
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-biome-bar {
+  background: var(--surface-nested-2);
+  border-color: var(--line);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-mug-cup {
+  background: var(--surface-solid);
+  border-color: var(--cream);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-mug-handle {
+  border-color: var(--cream);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-mug-steam {
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  box-shadow:
+    0.32rem -0.2rem 0 color-mix(in srgb, var(--muted) 40%, transparent),
+    -0.26rem -0.14rem 0 color-mix(in srgb, var(--muted) 34%, transparent);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stamp {
+  background: var(--surface-soft);
+  border-color: var(--line-strong);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stamp.filled {
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+  border-color: var(--amber);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-elevation {
+  background: var(--surface-chrome);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-pixel-sm);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-erg-slot .erg {
+  background: var(--surface-chrome);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-pixel-sm);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-telemetry {
+  background: var(--surface-chrome);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-pixel);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stat {
+  border-left-color: var(--line);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stat.dist {
+  --stat-color: var(--cream);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-stat-marker {
+  box-shadow: 0 0 0 1px var(--surface-solid);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .trail-stat.power.on-target
+  .trail-stat-marker {
+  background: var(--amber);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"])
+  body
+  .trail-stat.grade
+  .trail-stat-bar::after {
+  background: var(--line-strong);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-caption {
+  background: linear-gradient(
+    0deg,
+    var(--surface-chrome) 0%,
+    color-mix(in srgb, var(--surface-chrome) 70%, transparent) 72%,
+    transparent 100%
+  );
+  border-top-color: var(--line);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-loop-toggle {
+  background: var(--surface-soft);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-loop-toggle:hover {
+  border-color: var(--amber);
+  color: var(--cream);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-loop-toggle.on {
+  background: var(--amber);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-pixel-sm);
+  color: var(--amber-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-toast {
+  border-color: var(--surface-solid);
+  box-shadow: var(--shadow-pixel), 0 0 0 2px var(--amber);
+  color: var(--amber-ink);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-offline {
+  background: var(--surface-chrome);
+  border-color: var(--amber);
+  box-shadow: var(--shadow-pixel-sm);
+  color: var(--amber);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-finish {
+  background: radial-gradient(circle at 50% 42%, var(--backdrop-a), var(--backdrop-b));
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-finish-card {
+  background: linear-gradient(165deg, var(--panel-grad-a) 0%, var(--panel-grad-b) 100%);
+  border-color: var(--amber);
+  box-shadow: var(--lift-shadow);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-finish-tagline {
+  color: var(--muted);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-finish-stats div {
+  background: var(--surface-nested);
+}
+:root:is([data-theme="daylight"], [data-theme="contrast"]) body .trail-finish-btn {
+  background: var(--surface-soft);
+}
 
 /* Workout launch + game-mode overlays */
 :root:is([data-theme="daylight"], [data-theme="contrast"]) body .wl-overlay,
