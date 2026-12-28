@@ -192,7 +192,7 @@ export class SettingsScreen {
               <div class="settings-row">
                 <div class="settings-row-label">
                   <label for="set-hud-cade">Cade live cam</label>
-                  <span>Animated Cade cam beside the HUD stats</span>
+                  <span>Animated Cade cam beside the HUD stats (hidden during No-nonsense mode workouts)</span>
                 </div>
                 <label class="switch">
                   <input id="set-hud-cade" type="checkbox" />

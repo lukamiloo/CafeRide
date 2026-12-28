@@ -26,7 +26,9 @@ import {
 } from "../app/motion";
 import {
   hudCadePedaling,
+  isHudClassicWorkoutContext,
   resolveHudActivityPhase,
+  resolveHudCadeVisible,
   resolveHudProgressLine,
   type HudActivityPhase,
 } from "../app/hud-activity";
@@ -90,9 +92,10 @@ class HudDistanceTracker {
 }
 
 // HUD — compact, always-on-top overlay. Wide, short cockpit strip of aligned
-// equal-height cards: step/timer + combined Target & Power + gradient map +
-// next set + compact Cade cam, with a full-width metrics row and idle/Free Ride
-// status line in the footer.
+// equal-height cards: step/timer + combined Target & Power + next set +
+// gradient map + compact Cade cam (hidden for classic/No-nonsense workouts and
+// whenever the Cade-cam preference is off), with a full-width metrics row and
+// idle/Free Ride status line in the footer.
 export interface HudCallbacks {
   onSetPaused(paused: boolean): void;
 }
@@ -246,6 +249,7 @@ export class HudScreen {
             </div>
           </section>
         </div>
+        <section class="hud-card hud-next" id="hud-next" role="group" hidden></section>
         <section class="hud-card hud-gradient" id="hud-gradient" role="group" aria-label="Gradient map" hidden>
           <div class="hud-card-head">
             <span class="hud-card-kicker hud-gradient-kicker">Gradient map</span>
@@ -255,7 +259,6 @@ export class HudScreen {
           <canvas id="hud-gradient-canvas" class="hud-gradient-canvas" width="320" height="76"
             role="img" aria-label="Gradient map"></canvas>
         </section>
-        <section class="hud-card hud-next" id="hud-next" role="group" hidden></section>
         <section class="hud-card hud-cade" aria-label="${CHARACTER_NAME} live cam">
           <div class="hud-card-head">
             <span class="hud-card-kicker hud-cade-kicker">${CHARACTER_NAME} live</span>
@@ -367,13 +370,16 @@ export class HudScreen {
     });
     if (offPreferences) this.disposers.push(offPreferences);
     const offIncline = window.caferideHud?.onIncline((pct, trailId) => {
+      const wasClassic = isHudClassicWorkoutContext(this.routeInclinePct, this.routeTrailId);
       const trailChanged = trailId !== this.routeTrailId;
       const cleared = pct === null && trailId === null && this.routeInclinePct !== null;
       this.routeInclinePct = pct;
       this.routeTrailId = trailId;
-      // Trail/biome changes repaint the gradient map promptly; pure grade ticks
-      // keep flowing through the frame loop without extra DOM work.
-      if (trailChanged || cleared) {
+      const nowClassic = isHudClassicWorkoutContext(pct, trailId);
+      // Trail/biome changes and classic ↔ Free Ride/game-mode transitions
+      // repaint promptly (including Cade-cam visibility and height); pure grade
+      // ticks keep flowing through the frame loop without extra DOM work.
+      if (trailChanged || cleared || wasClassic !== nowClassic) {
         this.lastBiomeId = null;
         this.render();
       }
@@ -462,11 +468,9 @@ export class HudScreen {
     this.speedUnitEl.textContent = speedUnitLabel(prefs.units);
     this.distUnitEl.textContent = distanceUnitLabel(prefs.units);
     this.el.dataset.size = prefs.hudSize;
-    this.el.classList.toggle("hide-cade", !prefs.hudCadeCam);
     this.el.classList.toggle("hide-metrics", !prefs.hudMetrics);
     this.el.classList.toggle("hide-next", !prefs.hudNextSet);
     this.el.classList.toggle("hide-gradient-map", !prefs.hudGradientMap);
-    this.cadeEl.hidden = !prefs.hudCadeCam;
     // Refresh displayed speed/dist with the new units on the next samples;
     // clear stale numbers now so the old unit never sits beside the new label.
     const spd = this.valueEls[METRIC_SPEED];
@@ -499,14 +503,20 @@ export class HudScreen {
     const online = state.connected && state.sourceConnected;
     const phase = resolveHudActivityPhase(state.workoutState, this.routeRide);
     const pedaling = hudCadePedaling(phase, online);
+    // Classic / No-nonsense workouts hide the Cade live cam card entirely;
+    // skip its scene animation/drawing while hidden, but keep route distance
+    // fresh so the Incline metric fallback still advances.
+    const cadeVisible = this.cadeVisible();
 
     if (pedaling) {
-      // Sensor-speed mode ignores grade/weight; power/cadence/speed easing,
-      // offline relax and crank/wheel phases all come from RiderTelemetry.
-      this.telemetry.updateOnline(dt, 0, 0);
-      this.animTimeS += dt;
       this.sceneDistanceM = this.distance.distanceM;
-    } else {
+      if (cadeVisible) {
+        // Sensor-speed mode ignores grade/weight; power/cadence/speed easing,
+        // offline relax and crank/wheel phases all come from RiderTelemetry.
+        this.telemetry.updateOnline(dt, 0, 0);
+        this.animTimeS += dt;
+      }
+    } else if (cadeVisible) {
       // Ride/workout paused, finished, closed or offline: ease telemetry down
       // without advancing crank/wheel angles, scene time or road scroll so
       // Cade coasts to a stop instead of continuing the ride visuals.
@@ -516,6 +526,11 @@ export class HudScreen {
     const distanceM = this.sceneDistanceM;
     const inclinePct = this.currentInclinePct(phase);
     this.updateInclineUi(inclinePct);
+
+    if (!cadeVisible) {
+      this.rafId = requestAnimationFrame(this.frame);
+      return;
+    }
 
     // The HUD cam pulses off the raw latest HR reading (not the game's
     // smoothed HR), matching its pre-shared-model visual behaviour. Passing
@@ -527,17 +542,15 @@ export class HudScreen {
       this.cadeTagEl.textContent = biome.name;
       this.cadeCanvas.dataset.biome = biome.id;
     }
-    if (!this.cadeEl.hidden) {
-      drawHudCadeScene(
-        this.cadeCtx,
-        biome,
-        visual,
-        inclinePct,
-        distanceM * VISUAL_PX_PER_M,
-        this.animTimeS,
-        this.prefs.appearance,
-      );
-    }
+    drawHudCadeScene(
+      this.cadeCtx,
+      biome,
+      visual,
+      inclinePct,
+      distanceM * VISUAL_PX_PER_M,
+      this.animTimeS,
+      this.prefs.appearance,
+    );
 
     if (now - this.lastAria > 500) {
       this.lastAria = now;
@@ -554,6 +567,24 @@ export class HudScreen {
     }
     this.rafId = requestAnimationFrame(this.frame);
   };
+
+  private cadeVisible(): boolean {
+    return resolveHudCadeVisible({
+      cadeCam: this.prefs.hudCadeCam,
+      inclinePct: this.routeInclinePct,
+      trailId: this.routeTrailId,
+    });
+  }
+
+  // Apply the shared Cade-cam visibility rule (user preference + classic
+  // No-nonsense workout context) to the card and root layout hook. Hiding the
+  // card removes it from the flex row so remaining cards reflow and the
+  // Electron window shrink-wraps via the scheduled height sync.
+  private paintCadeVisibility(): void {
+    const visible = this.cadeVisible();
+    this.el.classList.toggle("hide-cade", !visible);
+    this.cadeEl.hidden = !visible;
+  }
 
   private currentBiome(): Biome {
     const trail = this.routeTrailId ? getTrail(this.routeTrailId) : undefined;
@@ -657,8 +688,8 @@ export class HudScreen {
     this.statusDotEl.classList.toggle("on", state.sourceConnected);
     this.workoutBlockEl.hidden = !active;
     if (!active) {
-      // Next set sits beside the gradient map/Cade cam now, so hide it
-      // explicitly whenever no workout owns the HUD (idle/finished/Free Ride).
+      // Next set sits beside the gradient map/Cade cam; hide it explicitly
+      // whenever no workout owns the HUD (idle/finished/Free Ride).
       this.nextEl.hidden = true;
       this.nextEl.removeAttribute("aria-label");
     }
@@ -668,6 +699,7 @@ export class HudScreen {
     // hidden so the window shrinks instead of leaving an empty strip.
     this.footerEl.hidden = !this.prefs.hudMetrics && this.progressEl.hidden;
     this.hudEndedEl.hidden = !(finishedWorkout || finishedRide);
+    this.paintCadeVisibility();
     this.paintGradientMap();
 
     if (active && workoutState) {

@@ -434,10 +434,11 @@ export class RideScreen {
     this.syncTrainerResistance();
   }
 
-  // Classic/no-nonsense workouts have no map of their own; point the HUD Cade
-  // cam at the last chosen workout map (validated) or a deterministic fallback
-  // biome derived from the workout id. Grade stays null so the HUD's rolling
-  // incline fallback keeps animating the road tilt.
+  // Classic/no-nonsense workouts have no map of their own; point the HUD at the
+  // last chosen workout map (validated) or a deterministic fallback biome
+  // derived from the workout id. Grade stays null so the HUD's rolling incline
+  // fallback keeps animating the road tilt, and `(null, trailId)` is also the
+  // HUD's explicit classic-mode signal to hide the Cade live cam card.
   private pushStandardWorkoutHudTrail(): void {
     const st = this.store.state.workoutState;
     const activeWorkoutId = st && st.status !== WORKOUT_STATUS_IDLE ? st.workoutId : undefined;

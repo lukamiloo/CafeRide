@@ -135,6 +135,13 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ### 2026-12-28
 
+- **No Cade cam during No-nonsense workouts** — the pop-out HUD's **Cade live cam**
+  card now hides itself for the whole classic/No-nonsense workout (running, paused
+  and completion), reflows the strip without a gap and reappears for Free Ride, Game
+  mode and idle when **Cade live cam** is enabled in **Settings → Ride**.
+- **Pop-out HUD card order** — the **Next set** card now sits before the **Gradient
+  map** card in the floating HUD, with the same widths, visibility toggles and
+  shrink-wrap sizing.
 - **Installable local-only desktop beta** — CafeRide now packages as a self-contained
   app with its C++ sensor backend bundled: Linux AppImage and `.deb` installers are
   built and smoke-tested (unpacked, extracted `.deb` and AppImage layouts), macOS
