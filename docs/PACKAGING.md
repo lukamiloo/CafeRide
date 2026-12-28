@@ -412,6 +412,26 @@ Not implemented or fully verified in this step (owned by later plan steps):
 
 ## Commands
 
+### Interactive helper
+
+`scripts/build.sh` asks which build you want, installs JS dependencies with
+`npm ci` when `node_modules` is missing, lets you choose the SimpleBLE mode for
+packaged builds, then runs the matching command:
+
+```sh
+./scripts/build.sh
+```
+
+On Linux the menu offers unpacked build, AppImage + `.deb` installers, packaged
+runtime smoke test, build-only preparation, cleaning generated packaging output,
+and quit. macOS offers unpacked `.app`, `.dmg` (host/arm64/x64), build-only and
+clean; Windows offers unpacked, NSIS (once the backend Windows port is ready) and
+build-only. Cleaning asks for confirmation and removes only generated packaging
+output (`clients/desktop/release`, `clients/desktop/staging`,
+`build/packaged-backend`).
+
+### Direct commands
+
 Run from the repository root unless noted:
 
 ```sh
