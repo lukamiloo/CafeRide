@@ -54,6 +54,9 @@ jobs:
       - name: Protocol freshness check
         run: npm run protocol:check
 
+      - name: Release version metadata check
+        run: npm run release:version:check
+
       - name: Configure backend (mock-only; no SimpleBLE)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
@@ -156,6 +159,9 @@ jobs:
 
       - name: Protocol freshness check
         run: npm run protocol:check
+
+      - name: Release version metadata check
+        run: npm run release:version:check
 
       - name: Renderer typecheck
         working-directory: clients/renderer

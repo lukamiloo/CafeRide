@@ -2,8 +2,19 @@
 
 This is the hands-on checklist for promoting a validated release to `main`,
 building its installers and publishing the GitHub Release. It follows
+[`RELEASE_VERSIONING.md`](RELEASE_VERSIONING.md),
 [`BRANCHING_AND_RELEASES.md`](BRANCHING_AND_RELEASES.md) and
 [`PACKAGING.md`](PACKAGING.md).
+
+## Release numbering quick reference
+
+CafeRide uses SemVer 2.0.0: `MAJOR.MINOR.PATCH[-alpha.N|-beta.N|-rc.N]` with
+tags `v<version>` (e.g. `v0.2.0-beta.1`, `v0.2.0`). While pre-1.0 (`0.x`),
+bump MINOR for a feature/UX release batch (`0.1.0` → `0.2.0`) and PATCH for
+fixes/hotfixes (`0.2.0` → `0.2.1`); all workspace `package.json` files and
+`package-lock.json` must carry the same version. See
+[`RELEASE_VERSIONING.md`](RELEASE_VERSIONING.md) for prerelease ordering,
+branch naming, hotfix rules and examples.
 
 ## 1. Get `release` current
 
@@ -29,14 +40,27 @@ git switch -c release/v0.1.0
 
 ### Version metadata
 
+Choose the version using [`RELEASE_VERSIONING.md`](RELEASE_VERSIONING.md)
+(examples: `npm run release:version:next -- minor` for `0.1.0 -> 0.2.0`,
+`node scripts/release_version.mjs next beta --core 0.2.0` for
+`0.2.0-beta.1`, `npm run release:version:next -- beta` to advance a beta,
+`npm run release:version:next -- rc`, then `-- stable`).
+
 Make sure package versions match the release tag before building. Upgrade the
-version in the workspace `package.json` files that carry it (currently root
-`package.json`, `clients/desktop/package.json`, `clients/renderer/package.json`
-and other workspace packages if applicable) and refresh the lockfile without
-installing new dependencies:
+version in every workspace `package.json` file that carries it (currently root
+`package.json`, `clients/desktop/package.json`, `clients/renderer/package.json`,
+`packages/core/package.json`, and any additional workspace packages) and refresh
+the lockfile without installing new dependencies:
 
 ```sh
 npm install --package-lock-only
+npm run release:version:check
+```
+
+Confirm a candidate tag matches before pushing any tag:
+
+```sh
+node scripts/release_version.mjs check --tag v0.2.0
 ```
 
 Commit version bumps with the standard 3-sentence commit format:
@@ -110,6 +134,10 @@ git pull --ff-only origin main
 git tag -a v0.1.0 -m "CafeRide v0.1.0"
 git push origin v0.1.0
 ```
+
+The tag must exactly match the package version (`v` + version, e.g. package
+`0.2.0` → tag `v0.2.0`; prerelease package `0.2.0-beta.1` → tag
+`v0.2.0-beta.1`). `Release Builds` validates this before packaging.
 
 Pushing a `v*` tag triggers `.github/workflows/release-build.yml`:
 

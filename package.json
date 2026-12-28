@@ -21,6 +21,8 @@
   "scripts": {
     "protocol:gen": "node scripts/gen_protocol.mjs",
     "protocol:check": "node scripts/gen_protocol.mjs --check",
+    "release:version:check": "node scripts/release_version.mjs check",
+    "release:version:next": "node scripts/release_version.mjs next",
     "test": "npm run test -w caferide-renderer",
     "package:backend": "node scripts/build_packaged_backend.mjs",
     "package:prepare": "npm run package:backend && npm run build -w caferide-renderer && npm run build -w caferide-desktop",

@@ -11,7 +11,9 @@ For the click-by-click GitHub setup and rollout checklist, see
 
 For the step-by-step release creation checklist (`release/vX.Y.Z -> main`, version
 bump, validation, tag and GitHub Release), see
-[`RELEASE_BUILD_CREATION.md`](RELEASE_BUILD_CREATION.md).
+[`RELEASE_BUILD_CREATION.md`](RELEASE_BUILD_CREATION.md). Release numbering,
+prerelease channels and increment rules are defined in
+[`RELEASE_VERSIONING.md`](RELEASE_VERSIONING.md).
 
 ## 1. Branch roles
 
