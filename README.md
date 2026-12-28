@@ -34,11 +34,13 @@ handcrafted routes.
 - **Never stop riding** — loop any route endlessly with distance, time, postcards,
   coffee beans, XP and Trail Pass levels carrying across laps.
 - **Rewards that reward effort** — grade-aware brown coffee-bean pickups (+25 XP
-  each) cluster on steep climbs; Trail Pass levels unlock cosmetics like the mint
-  helmet, pixel bell, sunset jersey, golden tires and trail flag.
+  each) cluster on steep climbs; Trail Pass levels climb through milestones like the
+  mint helmet, pixel bell, sunset jersey, golden tires and trail flag.
 - **Trainer-true physics** — speed and progress are modelled from your power against
   rolling, aero and gravity resistance. Trainers with FTMS simulation follow the
-  route grade, while ERG workout targets keep priority.
+  route grade, while ERG workout targets keep priority; a connected dedicated cadence
+  sensor owns cadence, otherwise your trainer's built-in cadence takes over
+  automatically.
 - **Workouts your way** — pick from 38 ready-to-ride sessions spanning recovery, base,
   tempo, sweet spot, threshold, VO2 max, sprint, climb and mixed race days (5 to 120
   minutes) in a split-pane library: search as you type, browse categories and their
@@ -56,22 +58,25 @@ handcrafted routes.
   30 days or all time, see total distance, time, climbing and average power, watch a
   distance chart fill in, and expand any ride for full stats including the gear used.
   The **Rider** tab edits your name, FTP, weight, units, default visibility and
-  leaderboard participation in sync with Settings and the HUD. The **Gear** tab tracks
+  leaderboard participation, feeding the HUD, Home greeting, workout difficulty and
+  account profile. The **Gear** tab tracks
   bikes, shoes, trainers and other gear with brand/model, colour swatches,
   Default/Retired badges, mileage and ride counts, plus add/edit, Set default,
   Retire/Reactivate and confirmed delete; new rides link to your default gear
   automatically. The **Appearance** tab customises Cade's jersey, helmet and shorts and
   your bike's frame, accent and wheels with palette swatches or hex colours, live
   preview, and colours applied live in Free Ride, game mode and the pop-out HUD. The
-  **Account** tab creates an account or signs you in with email and password, a one-time
-  email link or Google where configured, shows your rider handle and cloud profile,
-  keeps you signed in between launches and signs out cleanly. While you're signed in,
-  finished rides, gear, rider details and appearance back up to your account
-  automatically and show up on your other computers, with sync status lines and **Sync
-  now** in History, Gear, Appearance, Rider and Account; anything that couldn't upload
-  retries on its own, and guest rides, gear and rider edits are claimed the next time
-  you sign in. Everything works fully offline without an account. **Strava upload** is
-  optional in Account: connect your own Strava account and after every saved ride choose
+  **Account** tab, when accounts are configured for your server (otherwise it explains
+  that local mode is active), creates an account or signs you in with email and
+  password, a one-time email link or Google where configured, shows your rider handle
+  and cloud profile, keeps you signed in between launches and signs out cleanly. While
+  you're signed in, finished rides, gear, rider details and appearance back up to your
+  account automatically and show up on your other computers, with sync status lines and
+  **Sync now** in History, Gear, Appearance, Rider and Account; anything that couldn't
+  upload retries on its own, and guest rides, gear and rider/appearance edits are
+  claimed the next time you sign in. Everything works fully offline without an account.
+  **Strava upload** is optional in Account when your server has Strava upload
+  configured: connect your own Strava account and after every saved ride choose
   **Upload to Strava** or **Skip** (only when connected; nothing uploads or prompts
   otherwise); uploaded/queued/failed status appears in History and Account, and
   encrypted Strava tokens stay on the CafeRide server, never in the app. The fifth Home card
@@ -82,28 +87,38 @@ handcrafted routes.
 
 ## Quick start
 
-You'll need CMake and Node.js. Build and launch the whole app with one command:
+Run from source with CMake and Node.js:
 
 ```sh
 ./scripts/dev.sh
 ```
+
+Or build a packaged desktop beta: `npm run package:linux` builds AppImage and `.deb`
+installers in `bin/release/`, and `npm run package:mac` builds an ad-hoc signed `.dmg`
+on a Mac. Packaged builds bundle the sensor backend and launch local-only with accounts,
+Friends and Strava off until `resources/app-config.json` points at a hosted server;
+`./scripts/build.sh` offers an interactive build menu.
 
 - **macOS:** grant Bluetooth access on first launch.
 - A trainer paired to another app can't connect at the same time — disconnect it
   there first.
 - **Docs:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ·
   [`docs/WORKOUT_EXPERIENCE.md`](docs/WORKOUT_EXPERIENCE.md) (see §5.6 for Pixel Trail) ·
+  [`docs/ACCOUNTS_AND_BIKE_LOCKER.md`](docs/ACCOUNTS_AND_BIKE_LOCKER.md) ·
+  [`docs/PACKAGING.md`](docs/PACKAGING.md) ·
+  [`docs/SUPABASE_SELF_HOSTING.md`](docs/SUPABASE_SELF_HOSTING.md) ·
   [`docs/protocol.md`](docs/protocol.md)
 
 ## Project layout
 
 ```
-server/              C++ backend (BLE → WebSocket)
+server/              C++ backend (BLE → WebSocket, workout runner)
 clients/renderer/    Vite + TypeScript UI (dashboard, pop-out HUD, Pixel Trail)
-clients/desktop/     Electron shell (windows, preloads)
+clients/desktop/     Electron shell (windows, preloads, backend lifecycle, packaging)
 packages/core/       @caferide/core — protocol, telemetry client, effort palette
-docs/                architecture, wire protocol, workout experience
-scripts/             launch runner and protocol tools
+supabase/ & infra/   accounts schema/migrations, Edge Function scaffold, self-host stack
+docs/                architecture, wire protocol, workout experience, accounts, packaging
+scripts/             launch, build/package and protocol tools
 ```
 
 Trails are data-driven: [`clients/renderer/src/game/pixel-trail/trails.json`](clients/renderer/src/game/pixel-trail/trails.json)
@@ -115,6 +130,41 @@ difficulty.
 Copyright (C) 2026 Luka Milosevic. All rights reserved.
 
 ## Latest updates
+
+### 2026-12-28
+
+- **Installable local-only desktop beta** — CafeRide now packages as a self-contained
+  app with its C++ sensor backend bundled: Linux AppImage and `.deb` installers are
+  built and smoke-tested (unpacked, extracted `.deb` and AppImage layouts), macOS
+  `.app`/`.dmg` packaging is configured with ad-hoc signing and Bluetooth usage
+  descriptions, and Windows NSIS packaging is configured but still needs the backend's
+  Windows socket port before an installer can be built. Packaged builds start and
+  recover the backend automatically on a local port, log to a rotating file, show clear
+  startup/error banners, enforce a single instance and quit cleanly; they ship
+  third-party notices and read `resources/app-config.json` (local-only by default:
+  accounts, Friends and Strava off, no server secrets). Build with
+  `npm run package:linux`, `package:mac` (on a Mac) or `package:dir`; `./scripts/build.sh`
+  wraps the same commands. (macOS/Windows runtime, clean-machine installs, signing and
+  real BLE hardware remain unverified.)
+- **Release builds workflow** — a new **Actions → Release Builds** GitHub Actions
+  workflow (manual run or `v*` tag) builds Linux AppImage/`.deb` and macOS `.dmg`
+  artifacts with pinned SimpleBLE, uploads SHA-256 checksums, and publishes tagged
+  builds as a GitHub Release (prerelease for `-` tags). It has not yet run on
+  GitHub-hosted runners, and Windows packaging remains blocked on the backend port.
+- **Trainer grade resistance** — Free Ride routes drive FTMS simulation-mode
+  resistance on compatible smart trainers via `Set Indoor Bike Simulation Parameters`
+  (`0x11`) with fixed wind/rolling/aero constants and grade clamped to ±20%; ERG
+  workouts and manual ERG keep priority, and leaving, finishing or switching to ERG
+  releases the trainer back to neutral. Speed and progress still come from the in-app
+  power versus rolling/aero/gravity model. (Verified with unit, mock and Electron
+  checks; real trainer hardware has not been validated.)
+- **Trainer cadence fallback + Linux Wayland fix** — a connected dedicated cadence
+  sensor exclusively owns cadence and stays live if the trainer link drops; otherwise
+  the trainer's built-in FTMS/CPS/CSC cadence takes over automatically with
+  deterministic precedence and fresh crank baselines, and Settings shows the active
+  source. On Linux native Wayland, fractional scaling is disabled to stop a mixed-DPI
+  external-monitor maximize/restore freeze; macOS keeps its native frame and is
+  unaffected.
 
 ### 2026-12-27
 
@@ -130,7 +180,8 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   arcade café look — a hand-built pixel-art **CafeRide** wordmark, pixel-mono kicker,
   tagline and menu titles, a clean standalone Cade cup logo, numbered menu tiles — and
   the bottom row (**Settings** and **Friends**) is centered under **Free Ride**,
-  **Workouts** and **Bike Locker**, stacking cleanly on narrow windows. Motion pauses
+  **Workouts** and **Bike Locker**, stacking cleanly on narrow windows. The kicker and
+  tagline read “Indoor cycling, freshly brewed” and “Spin, sip, repeat.” Motion pauses
   whenever Home or the window is hidden and freezes on a single frame with reduced
   motion enabled.
 - **Strava upload** — connect your own Strava account in **Bike Locker → Account** and
@@ -142,7 +193,8 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   History rows show per-ride Strava status with manual Upload/Retry. Uploads are
   summary-only for your own rides (no GPX/streams/import), idempotent per ride,
   retry automatically on connection blips, and Strava tokens are encrypted and refreshed
-  on the CafeRide server rather than stored in the app. (Real Strava uploads require
+  server-side by the Strava Edge Functions rather than stored in the app. (Those
+  functions are a deployable scaffold; real Strava uploads require deploying them with
   Strava API credentials configured on the CafeRide server.)
 - **Friends, leaderboards & privacy** — Home's fifth card opens a dedicated **Friends**
   screen with **Friends**, **Leaderboards** and **Privacy** tabs. Add friends by their
@@ -179,8 +231,9 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   Gear, account isolation, and automatic retry on connection blips.
 - **Linux and Windows window controls** — the desktop app now draws its own compact
   **CafeRide** titlebar on Linux and Windows with Minimize, Maximize/Restore and Close
-  controls, a draggable bar and double-click-to-maximize, while macOS keeps its native
-  traffic-light window frame.
+  controls, a draggable bar and double-click-to-maximize; it reserves space so page
+  content, dialogs and full-viewport stages stay clear of it and hides in fullscreen,
+  while macOS keeps its native traffic-light window frame.
 
 ### 2026-12-26
 
@@ -211,8 +264,8 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   readings show as a dash, never a fake zero. Progress totals for **7 days**,
   **30 days** or **All time** cover rides, distance, time, climbing and average power,
   with a crisp distance chart that redraws as you switch periods. **Rider** edits your
-  name, FTP, weight and Metric / Imperial units and stays in lockstep with Settings,
-  the Home greeting, the HUD and History. Rides and rider details stay on this
+  name, FTP, weight and Metric / Imperial units and stays in lockstep with the Home
+  greeting, the HUD, workout targets and History. Rides and rider details stay on this
   computer without an account (sign in to sync rides) — gear, appearance and friends
   arrive later.
 - **Home, ready for five cards** — Home now shows **Free Ride**, **Workouts** and
@@ -262,7 +315,7 @@ Copyright (C) 2026 Luka Milosevic. All rights reserved.
   long ride, tempo surges, 2×15 / over-under / staircase sweet spot, 2×20 and ramp
   threshold sets, 4×4 and 40/20 VO2 micros, neuromuscular sprints, microbursts, a
   mountain up-and-down SIM climb and a mixed ERG + SIM low-cadence grind, alongside the
-  existing favorites. **Difficulty labels now adapt to your FTP** (Settings → Rider):
+  existing favorites. **Difficulty labels now adapt to your FTP** (Bike Locker → Rider):
   each workout is rated from its actual targets relative to your FTP, with stricter
   Easy / Moderate / Hard / Extreme tiers, live card and filter re-rating and live
   per-tier counts in the library sidebar plus an `IF` / `Peak % FTP` / `Load` summary.
