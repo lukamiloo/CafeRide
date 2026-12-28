@@ -1,11 +1,11 @@
 # CafeRide Desktop Packaging
 
-This document covers the desktop packaging foundation, Electron backend lifecycle
-and bundled backend/SimpleBLE staging in `clients/desktop`. The longer-term product
-and update roadmap lives in
+This document covers the desktop packaging foundation, Electron backend lifecycle,
+bundled backend/SimpleBLE staging and packaged smoke verification in
+`clients/desktop`. The longer-term product and update roadmap lives in
 [`plans/LOCAL_ONLY_INSTALLABLE_BETA.md`](plans/LOCAL_ONLY_INSTALLABLE_BETA.md).
 
-## Current scope (Steps 1–4 — packaging foundation, backend lifecycle, bundled backend, runtime config)
+## Current scope (Steps 1–5 — packaging foundation, backend lifecycle, bundled backend, runtime config, packaged smoke tests)
 
 Implemented in **Step 1**:
 
@@ -163,20 +163,67 @@ Implemented in **Step 4**:
   service-role key or Strava client secret in `app-config.json`; those stay on the
   server/Edge Functions.
 
-Not implemented in this step (owned by later plan steps):
+Implemented in **Step 5**:
+
+- **Repeatable packaged smoke test:** `scripts/package_smoke.mjs` (root
+  `npm run package:smoke`) builds or reuses the unpacked Linux app (`--skip-build`;
+  `--app <executable>` points at another packaged layout such as an extracted `.deb` or
+  AppImage) and launches it with fully isolated temp data: temp `HOME`, `XDG_*`, `TMPDIR`,
+  `--user-data-dir`, `CAFERIDE_DB_FILE`, `CAFERIDE_WORKOUTS_FILE`,
+  `CAFERIDE_BACKEND_LOG_FILE` and `CAFERIDE_BACKEND_ARGS=--mock`. Inherited
+  `CAFERIDE_*`/Supabase overrides are stripped so the packaged local-only config runs,
+  and the script refuses to use the real home directory as temp `HOME`. On headless
+  Linux it starts a private `Xvfb` automatically when `DISPLAY`/`WAYLAND_DISPLAY` is
+  unset (CI installs `xvfb`); otherwise it fails with setup guidance. The test harness
+  passes `--no-sandbox --disable-gpu --disable-dev-shm-usage` for ad-hoc/headless runs.
+- **What the smoke test verifies (29 checks):** through CDP with renderer console
+  collection it checks that the packaged renderer loads from
+  `resources/renderer/dist/index.html` via `file:`, the bundled backend spawns from
+  `resources/backend/linux/caferide-backend` on a dynamic loopback port with `--mock`
+  and reaches `Ready · 5 sensors`, the backend log records spawn/readiness/clean stop
+  with no failures, no backend error banner appears, and dashboard reduced-motion CSS
+  applies. It records a ride through `window.caferide.activities`, checks list/stats
+  and the Bike Locker History UI, opens the pop-out HUD, verifies packaged
+  `hud.html` loading, cached snapshot replay (size, progress line, elapsed, incline,
+  gradient map), the HUD backend bridge, live IPC preferences/incline/ride-state
+  updates, reduced-motion CSS and clean hide, and asserts both renderer consoles are
+  error-free. Closing the dashboard window must exit Electron cleanly, stop the backend
+  and leave no isolated processes; a relaunch on the same temp data must spawn a fresh
+  managed backend, retain the ride in IPC + History UI, keep the console clean and quit
+  cleanly again (two clean managed lifecycles in the backend log).
+- **Guaranteed cleanup:** a `finally` path plus SIGINT/SIGTERM handling closes CDP
+  sockets, terminates leftover isolated processes/process groups, stops private Xvfb
+  and removes the temp tree even on failure (verified with launch-failure and SIGINT
+  probes); diagnostic excerpts are printed before cleanup on failure.
+- **CI:** the existing Ubuntu job (`Build & test (Ubuntu)`, check names unchanged)
+  installs `xvfb` + Electron runtime libraries and, after the existing unpacked
+  packaging smoke, runs `npm run package:smoke -- --skip-build`. CI has no SimpleBLE,
+  so it exercises the mock-only backend package with `CAFERIDE_BACKEND_ARGS=--mock`.
+- **Linux beta acceptance:** locally verified unpacked, extracted `.deb` and extracted
+  AppImage layout/runtime smoke (all 29/29 checks), local-only `app-config.json`,
+  SimpleBLE-enabled packaged backend `--help`, no renderer console errors, history
+  persistence, HUD and clean quit. Exact commands/results and remaining unverified
+  items are recorded in the Step 5 verification notes below.
+
+Not implemented or fully verified in this step (owned by later plan steps):
 
 - `electron-updater`, release feed, signing/notarization, or installer publishing.
-- Clean-machine Linux runtime validation, real BLE hardware validation, and
-  Windows/macOS runtime verification; those targets are config-only stubs so far.
+- Clean-machine Linux validation (no system dependencies, FUSE for direct AppImage
+  launch, setuid sandbox without `--no-sandbox`), real BLE trainer/HR hardware
+  validation, and Windows/macOS runtime verification; those targets are config-only
+  stubs so far.
 
 ## Prerequisites
 
 - Node.js 22+ and npm 10+ (repo uses npm workspaces from the root).
-- A desktop Linux machine (X11/Wayland) for packaging and launching; CI verifies the
-  unpacked layout only. Locally, launching the unprivileged `linux-unpacked/caferide`
-  binary on a machine without a setuid `chrome-sandbox` requires `--no-sandbox` for
-  ad-hoc development runs (AppImage/installer sandbox behaviour is tracked in later
-  packaging work).
+- A desktop Linux machine (X11/Wayland) or an installed `Xvfb` for packaging and
+  launching; CI verifies the unpacked layout and runs the packaged runtime smoke under
+  a private `Xvfb` with the mock backend. Locally, launching the unprivileged
+  `linux-unpacked/caferide` binary on a machine without a setuid `chrome-sandbox`
+  requires `--no-sandbox` for ad-hoc development runs (the smoke script passes it;
+  AppImage/installer sandbox behaviour is tracked in later packaging work). Direct
+  AppImage execution also needs FUSE (`libfuse.so.2`/`fusermount`), which is absent on
+  this host; `--appimage-extract` works and the extracted app runs via the smoke test.
 - Network access on first run: `electron-builder` downloads the Electron distribution
   if it is not already cached, and `npm ci`/`npm install` installs workspace deps.
   Electron is pinned to an exact version (`45.7.0`) in `clients/desktop/package.json`
@@ -217,6 +264,11 @@ npm run package:prepare
 # Unpacked packaged app for the current platform (fast development spike)
 npm run package:dir
 
+# Automated packaged runtime smoke (builds package:dir first)
+npm run package:smoke
+npm run package:smoke -- --skip-build          # reuse existing unpacked build
+npm run package:smoke -- --skip-build --app /path/to/caferide  # extracted deb/AppImage binary
+
 # Platform installers
 npm run package:linux   # AppImage + .deb (Linux host)
 npm run package:mac     # dmg (macOS host; config stub for now)
@@ -237,6 +289,18 @@ npm run package:linux
 npm run package:mac
 npm run package:win
 ```
+
+### Packaged smoke test (`scripts/package_smoke.mjs`)
+
+`npm run package:smoke` runs `package:dir` unless `--skip-build` is passed, then
+launches the packaged executable in an isolated temp environment and drives it over
+the Chrome DevTools Protocol. It never touches `~/.caferide`, the user's Electron
+profile or the real workout/DB files, and always cleans up temp data and processes on
+success, failure or SIGINT/SIGTERM. `--app <executable>` runs the same checks against
+an extracted `.deb` (`opt/CafeRide/caferide`), extracted AppImage
+(`squashfs-root/caferide`) or AppImage build. On a headless host with `Xvfb` installed
+it starts a private display automatically; without a display or `Xvfb` it exits with
+clear setup guidance.
 
 ### Staging & SimpleBLE environment variables
 
@@ -363,6 +427,7 @@ npm run build
 
 cd ../..
 npm run package:prepare && npm run package:dir
+npm run package:smoke -- --skip-build
 # Check resources/renderer/dist/{index.html,hud.html}, resources/app.asar,
 # resources/app-config.json, resources/backend/<platform>/caferide-backend,
 # resources/THIRD_PARTY_NOTICES.txt and dist-electron/{app-config,backend-*}.js
@@ -380,11 +445,12 @@ mock-only warning and packages a mock-only backend; CI runs `npm run package:dir
 checks the unpacked output contains the executable, renderer entry pages, `app.asar`
 (including `app-config.js`), `resources/app-config.json` with the local-only defaults
 and no secret material, `resources/backend/linux/caferide-backend` (executable,
-`--help` reports mock-only), and `resources/THIRD_PARTY_NOTICES.txt`. Backend
-lifecycle/pure logic and app-config parsing/gating are covered by renderer Vitest
-specs (`backend-config.test.ts`, `backend-log.test.ts`, `backend-url.test.ts`,
-`backend-status.test.ts`, `app-config.test.ts`) that CI runs without Electron or BLE
-hardware.
+`--help` reports mock-only), and `resources/THIRD_PARTY_NOTICES.txt`. The same job then
+runs `npm run package:smoke -- --skip-build` under `Xvfb` to verify the packaged
+runtime with the mock backend. Backend lifecycle/pure logic and app-config
+parsing/gating are covered by renderer Vitest specs (`backend-config.test.ts`,
+`backend-log.test.ts`, `backend-url.test.ts`, `backend-status.test.ts`,
+`app-config.test.ts`) that CI runs without Electron or BLE hardware.
 
 ### Verification notes (Steps 1–2, 2026-12-27)
 
@@ -484,3 +550,56 @@ hardware.
   bridge state, and sign-in flows remain covered by existing renderer/Electron E2E
   tests in dev), real hosted Supabase/Strava enablement, macOS/Windows packaged
   runtime, and real BLE hardware.
+
+### Verification notes (Step 5, 2026-12-27)
+
+- **Checks run:** `npm run protocol:check`; `node --check scripts/package_smoke.mjs`;
+  `bash -n scripts/dev.sh`; renderer `npx tsc --noEmit`, `npm test` (103 files / 1,175
+  tests passed) and `npm run build`; desktop `npm run build`; root
+  `npm run package:prepare`, `npm run package:dir`, `npm run package:smoke`,
+  `npm run package:smoke -- --skip-build` (repeated runs) and `npm run package:linux`.
+- **Packaged unpacked runtime (`npm run package:smoke`, also `--skip-build`):**
+  **29/29 checks passed** on Linux against the SimpleBLE-enabled packaged backend
+  launched with `CAFERIDE_BACKEND_ARGS=--mock` and isolated temp HOME/XDG/user-data/DB/
+  workouts/backend-log:
+  - packaged `resources/renderer/dist/index.html` loaded via `file:`; bundled
+    `resources/backend/linux/caferide-backend` spawned on a dynamic loopback port,
+    logged readiness/no failures and ran as the only backend process; dashboard
+    reached `Ready · 5 sensors` over WebSocket with no backend error banner.
+  - dashboard and HUD `prefers-reduced-motion` emulation reported matching media query
+    with zero transition duration / no animation; both renderer consoles collected
+    zero errors via CDP (dashboard before/after restart, HUD after reload).
+  - `window.caferide.activities.record` created a 12.5 km / 1,800 s ride in the temp
+    SQLite DB, list/stats included it and Bike Locker History rendered “London Trail”;
+    after closing the window, relaunching on the same temp data spawned a fresh
+    managed backend on a new dynamic port and retained the ride in IPC + History UI.
+  - pop-out HUD loaded packaged `resources/renderer/dist/hud.html` via `file:`,
+    replayed cached compact prefs/progress/elapsed/incline/gradient state, reported the
+    same backend bridge URL, accepted live IPC preference/incline/ride-state updates
+    (size, progress line, elapsed, gradient map title) and hid cleanly.
+  - closing the dashboard window exited both Electron runs with code 0, left zero
+    isolated backend/Electron processes, and the backend log recorded two clean
+    ready/stop lifecycles.
+  - cleanup verified with a launch-failure probe (`--app /bin/false`, exit 1) and a
+    mid-run SIGINT probe (exit 1): no `/tmp/caferide-pkg-smoke-*` dirs or matching
+    processes remained.
+- **Installer layouts (`npm run package:linux`):** produced
+  `clients/desktop/release/CafeRide-0.1.0.AppImage` (124 MiB) and
+  `clients/desktop/release/caferide-desktop_0.1.0_amd64.deb` (99 MiB, `Depends:
+  libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0,
+  libuuid1, libsecret-1-0`, desktop entry `caferide.desktop` + 512×512
+  `caferide.png`). AppImage `--appimage-extract` and `dpkg-deb -x` both contain
+  `resources/{app.asar,app-config.json,THIRD_PARTY_NOTICES.txt,renderer/dist/index.html,
+  renderer/dist/hud.html,backend/linux/caferide-backend}`; `app-config.json` has the
+  local-only defaults and the packaged backend `--help` reports
+  `BLE support: SimpleBLE (real BLE enabled)`. Running
+  `node scripts/package_smoke.mjs --skip-build --app <deb-extracted>/opt/CafeRide/caferide`
+  and `--app <appimage-extracted>/squashfs-root/caferide` each passed **29/29 checks**.
+- **Unverified / limitations:** physical BLE trainer/HR hardware (all runtime checks
+  use `--mock`; SimpleBLE is only exercised by the binary/`--help` build); clean-machine
+  Linux install without system libraries (`libdbus-1.so.3`, `libcrypto.so.3`) or without
+  `Xvfb`; direct AppImage launch on this host (blocked by missing `libfuse.so.2` —
+  `--appimage-extract` + extracted runtime worked); AppImage launch without
+  `--no-sandbox` (the extracted/unpacked `chrome-sandbox` is not root-owned mode 4755,
+  so it aborts with the SUID helper error); macOS/Windows packaged runtime; code
+  signing/notarization and `electron-updater`/release feed (not implemented yet).

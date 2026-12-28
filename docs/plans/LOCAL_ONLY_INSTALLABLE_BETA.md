@@ -1,6 +1,9 @@
 # Local-only installable beta & update infrastructure — implementation plan
 
-**Status:** **Planned** (not implemented) — saved 2026-12-27 for later implementation.
+**Status:** **In progress** — saved 2026-12-27; packaging execution steps 1–5 are
+implemented and verified locally on Linux on branch `electronPackaging` (see
+`docs/PACKAGING.md` and `docs/ARCHITECTURE.md` §3.6–§3.10). Clean-machine/real-BLE
+acceptance, macOS/Windows work and the update/signing addendum remain planned.
 **Scope:** Package CafeRide as a double-clickable local-only beta installer with a
 cloud-upgradeable configuration seam, then add an `electron-updater` release feed
 and update pipeline. Includes the original packaging plan and the update
@@ -193,7 +196,8 @@ resolved in main and injected as needed:
   - Backend process start/stop/restart and port selection.
   - Config feature flags and disabled cloud states.
   - Runtime backend URL passed to renderer.
-- Add packaged smoke test script:
+- Add packaged smoke test script — **implemented** as `scripts/package_smoke.mjs`
+  (`npm run package:smoke`; see `docs/PACKAGING.md` Step 5):
   - Build unpacked app, launch with temp `HOME`/`--user-data-dir`, mock or no
     hardware, verify backend spawns, WS connects, history saves, HUD works, quit
     leaves no processes.
@@ -237,7 +241,9 @@ When ready to enable cloud later:
 3. **Bundle backend + SimpleBLE on Linux:** AppImage/deb, clean-machine test.
 4. **Config module + local-only feature flags:** packaged beta defaults, env dev
    overrides.
-5. **Packaged smoke tests + Linux beta acceptance.**
+5. **Packaged smoke tests + Linux beta acceptance — implemented locally
+   (2026-12-27):** `scripts/package_smoke.mjs`/CI Xvfb smoke + unpacked/deb/AppImage
+   layout and extracted runtime checks; clean-machine and real-BLE checks stay open.
 6. **macOS bundle/dmg + Bluetooth permissions + clean-machine check.**
 7. **Windows installer later.**
 8. **Post-beta:** signing, CI, auto-update, hosted Supabase/Strava enablement.

@@ -117,6 +117,7 @@ CafeRide/
     ├── gen_protocol.mjs     ← generates C++/TS constants from protocol/spec.json
     ├── dev.sh               ← protocol check + build + test + run the whole stack
     ├── protocol_smoke.mjs   ← end-to-end protocol smoke test (loads protocol/spec.json)
+    ├── package_smoke.mjs    ← isolated Linux packaged-app runtime smoke (CDP + mock backend)
     ├── build_packaged_backend.mjs ← Release backend build + electron-builder staging
     └── bootstrap_simpleble.sh ← pinned SimpleBLE 1.4.0 local install for packaging
 ```
@@ -345,9 +346,10 @@ CafeRide/
   dev server flow.
 - **Scope:** this step is packaging foundation only; backend process management,
   bundled `caferide-backend`/SimpleBLE libraries (Steps 2–3, §3.7–3.8), packaged
-  runtime config/feature flags (Step 4, §3.9), updater, signing and Windows/macOS
-  runtime verification remain subsequent plan steps. See [`PACKAGING.md`](PACKAGING.md)
-  for commands, prerequisites and output layout.
+  runtime config/feature flags (Step 4, §3.9), packaged smoke tests/Linux beta
+  acceptance (Step 5, §3.10) were added next, while updater, signing and
+  Windows/macOS runtime verification remain subsequent plan steps. See
+  [`PACKAGING.md`](PACKAGING.md) for commands, prerequisites and output layout.
 
 ### 3.7 Electron backend lifecycle & runtime connection seam (2026-12-27)
 
@@ -470,6 +472,45 @@ CafeRide/
   `clients/renderer/tests/app/app-config.test.ts` plus disabled-state cases in
   `social-service.test.ts`/`friends-view.test.ts`; details are in
   [`PACKAGING.md`](PACKAGING.md) and `docs/SUPABASE_SELF_HOSTING.md`.
+
+### 3.10 Packaged smoke test & Linux beta acceptance (2026-12-27)
+
+- **Smoke test script:** `scripts/package_smoke.mjs` (root `npm run package:smoke`,
+  `--skip-build`, `--app <executable>`) launches the packaged Linux app with fully
+  isolated temp data: temp `HOME`, `XDG_*`, `TMPDIR`, `--user-data-dir`,
+  `CAFERIDE_DB_FILE`, `CAFERIDE_WORKOUTS_FILE`, `CAFERIDE_BACKEND_LOG_FILE` and
+  `CAFERIDE_BACKEND_ARGS=--mock`, stripping inherited `CAFERIDE_*`/Supabase overrides so
+  the bundled local-only config runs. On headless Linux it starts a private `Xvfb`
+  automatically when no `DISPLAY`/`WAYLAND_DISPLAY` exists. It passes
+  `--no-sandbox --disable-gpu --disable-dev-shm-usage` for ad-hoc/headless runs and
+  never touches the real `~/.caferide` or user Electron profile.
+- **CDP checks (29):** attaches to the dashboard and HUD targets with renderer console
+  error collection, reloads once to capture startup console output (guarded by a
+  document marker), and evaluates the preload bridges/DOM. It verifies packaged
+  `resources/renderer/dist/{index,hud}.html` `file:` loads, the bundled backend on a
+  dynamic loopback port with `--mock` reaching `Ready · 5 sensors`, backend log and
+  isolated process identity, absence of backend error banner, dashboard/HUD
+  reduced-motion CSS, local SQLite history record/list/stats + History UI + persistence
+  across a relaunch, pop-out HUD snapshot replay + live IPC
+  preferences/incline/ride-state updates + backend bridge + clean hide, clean
+  window-close quit with zero orphan isolated processes, and two clean managed backend
+  lifecycles. The HUD's rAF-driven canvas loop may be throttled after a CDP reload in
+  the non-focused test window, so live IPC updates are asserted via callback-driven DOM
+  fields (size, progress line, elapsed, gradient map title) while the initial snapshot
+  check also covers incline display.
+- **Cleanup & CI:** `finally` plus SIGINT/SIGTERM handling closes CDP sockets, kills
+  leftover isolated processes/process groups, stops private Xvfb and removes the temp
+  tree even on failure. The Ubuntu CI job (`Build & test (Ubuntu)`, required check names
+  unchanged) installs `xvfb` + Electron runtime libraries and runs
+  `npm run package:smoke -- --skip-build` after the unpacked packaging smoke against
+  CI's mock-only backend package.
+- **Linux beta acceptance scope:** unpacked, extracted `.deb` and extracted AppImage
+  layouts/runtime smoke passed 29/29 checks locally with the packaged SimpleBLE-enabled
+  backend answering mock data and local-only config. Direct AppImage launch (missing
+  `libfuse.so.2` on this host), launching without `--no-sandbox` (unpacked/extracted
+  `chrome-sandbox` not setuid root), clean-machine installs without system libraries,
+  real BLE hardware, macOS/Windows runtime, signing/notarization and auto-update remain
+  unverified. Exact commands/results live in [`PACKAGING.md`](PACKAGING.md).
 
 ---
 

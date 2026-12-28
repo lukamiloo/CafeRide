@@ -36,7 +36,17 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev
+          # xvfb + Electron runtime libraries for the packaged runtime smoke.
+          # Ubuntu 24.04+ renamed several libraries with the t64 suffix; fall
+          # back to the pre-t64 names for older runners.
+          sudo apt-get install -y --no-install-recommends libssl-dev xvfb \
+            libnss3 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libxshmfence1 libx11-xcb1 libxss1 libxtst6 \
+            libgtk-3-0t64 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
+            || sudo apt-get install -y --no-install-recommends libssl-dev xvfb \
+            libnss3 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libxshmfence1 libx11-xcb1 libxss1 libxtst6 \
+            libgtk-3-0 libasound2 libatk1.0-0 libatk-bridge2.0-0 libcups2
 
       - name: Install JS dependencies
         run: npm ci
@@ -125,6 +135,9 @@ jobs:
           # mock-only fallback and still run --help without missing libraries.
           clients/desktop/release/linux-unpacked/resources/backend/linux/caferide-backend --help | grep -q "BLE support:.*mock-only"
           node -e "const a=require('@electron/asar');const f=a.listPackage('clients/desktop/release/linux-unpacked/resources/app.asar');for(const p of ['/dist-electron/main.js','/dist-electron/preload.js','/dist-electron/preload-hud.js','/dist-electron/app-config.js','/dist-electron/backend-process.js','/dist-electron/backend-config.js','/dist-electron/backend-contract.js','/dist-electron/backend-log.js'])if(!f.includes(p)){console.error('missing '+p);process.exit(1)}"
+
+      - name: Desktop packaged runtime smoke (Linux)
+        run: npm run package:smoke -- --skip-build
 
   macos:
     name: TypeScript & desktop (macOS)

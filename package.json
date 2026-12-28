@@ -15,6 +15,7 @@
     "package:backend": "node scripts/build_packaged_backend.mjs",
     "package:prepare": "npm run package:backend && npm run build -w caferide-renderer && npm run build -w caferide-desktop",
     "package:dir": "npm run package:prepare && npm run package:dir -w caferide-desktop",
+    "package:smoke": "node scripts/package_smoke.mjs",
     "package:linux": "npm run package:prepare && npm run package:linux -w caferide-desktop",
     "package:mac": "npm run package:prepare && npm run package:mac -w caferide-desktop",
     "package:win": "npm run package:prepare && npm run package:win -w caferide-desktop"
