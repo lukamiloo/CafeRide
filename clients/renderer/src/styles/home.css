@@ -367,3 +367,14 @@
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
   .home-card:hover .card-arrow { transform: translateY(-50%); }
 }
+
+html[data-motion="reduce"] .home-card,
+html[data-motion="reduce"] .card-icon,
+html[data-motion="reduce"] .card-arrow { transition: none; }
+html[data-motion="reduce"] .home-card:hover { transform: none; }
+html[data-motion="reduce"] .home-card:hover .card-icon { transform: none; }
+html[data-motion="reduce"] .home-card:hover .card-arrow { transform: none; }
+html[data-motion="reduce"] .home-card:active { transform: none; }
+@media (max-width: 760px) {
+  html[data-motion="reduce"] .home-card:hover .card-arrow { transform: translateY(-50%); }
+}

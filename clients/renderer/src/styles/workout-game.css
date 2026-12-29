@@ -1246,3 +1246,20 @@
   .wg-btn:hover:not(:disabled) { transform: none; }
   .wg-telemetry.has-hr .wg-heart { animation: none; }
 }
+html[data-motion="reduce"] .wl-overlay,
+html[data-motion="reduce"] .wg-complete,
+html[data-motion="reduce"] .wg-banner { animation: none; }
+html[data-motion="reduce"] .wl-mode-body,
+html[data-motion="reduce"] .wl-mode-body::after,
+html[data-motion="reduce"] .wl-map,
+html[data-motion="reduce"] .wl-cancel,
+html[data-motion="reduce"] .wg-btn,
+html[data-motion="reduce"] .wg-canvas,
+html[data-motion="reduce"] .wg-bar-fill,
+html[data-motion="reduce"] .wg-stat-bar > span:first-child,
+html[data-motion="reduce"] .wg-stat-read b { transition: none; }
+html[data-motion="reduce"] .wl-mode:hover .wl-mode-body,
+html[data-motion="reduce"] .wl-map:hover,
+html[data-motion="reduce"] .wl-cancel:hover,
+html[data-motion="reduce"] .wg-btn:hover:not(:disabled) { transform: none; }
+html[data-motion="reduce"] .wg-telemetry.has-hr .wg-heart { animation: none; }

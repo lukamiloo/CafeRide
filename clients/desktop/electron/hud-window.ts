@@ -149,6 +149,14 @@ export class HudWindow extends Window {
     this.showInactive();
   }
 
+  // Click-through overlay: HUD ignores mouse events so clicks/drags reach the
+  // video or app underneath. HudSession drives this from preferences on
+  // startup, reopen and live hud:preferences updates; the dashboard Settings
+  // toggle turns it back off to regain control.
+  setClickThrough(ignore: boolean): void {
+    super.setClickThrough(ignore);
+  }
+
   private lockAboveVideo(): void {
     this.setAlwaysOnTop("screen-saver");
     if (process.platform === "linux" || process.platform === "darwin") {

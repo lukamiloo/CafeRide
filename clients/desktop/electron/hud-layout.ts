@@ -35,6 +35,9 @@ export interface HudVisibility {
 export interface HudPreferencesSummary {
   size: HudSize;
   visibility: HudVisibility;
+  // When true the HUD window ignores mouse events (click-through overlay) and
+  // the rider regains control by turning the setting off in dashboard Settings.
+  clickThrough: boolean;
 }
 
 export const HUD_DEFAULT_SIZE: HudSize = "standard";
@@ -142,6 +145,7 @@ export function parseHudPreferences(
       nextSet: raw.hudNextSet !== false,
       metrics: raw.hudMetrics !== false,
     },
+    clickThrough: raw.hudClickThrough === true,
   };
 }
 

@@ -242,4 +242,87 @@ describe("Strava Account model", () => {
     expect(stravaPromptRideLine("Sweet Spot")).toContain("Strava");
     expect(STRAVA_PROMPT_NOTE).toContain("Only this saved ride");
   });
+
+  it("updates Account copy and prompt hints for ask/auto/skip modes", () => {
+    const connected = { connected: true, connection: connection() };
+    const ask = stravaAccountModel({
+      state: state(connected),
+      hasBridge: true,
+      authStatus: "signed_in",
+      requestBusy: null,
+      nowMs: NOW,
+      promptMode: "ask",
+    });
+    const auto = stravaAccountModel({
+      state: state(connected),
+      hasBridge: true,
+      authStatus: "signed_in",
+      requestBusy: null,
+      nowMs: NOW,
+      promptMode: "auto",
+    });
+    const skip = stravaAccountModel({
+      state: state(connected),
+      hasBridge: true,
+      authStatus: "signed_in",
+      requestBusy: null,
+      nowMs: NOW,
+      promptMode: "skip",
+    });
+    expect(ask.detail).toContain("Choose Upload or Skip after each saved ride");
+    expect(auto.detail).toContain("upload automatically");
+    expect(skip.detail).toContain("won't prompt or upload automatically");
+    expect(ask.promptMode).toBe("ask");
+    expect(auto.promptMode).toBe("auto");
+    expect(skip.promptMode).toBe("skip");
+    expect(ask.promptModeDisabled).toBe(false);
+    expect(auto.promptHint).toContain("If an upload fails");
+    expect(skip.promptHint).toContain("manually from History or Account");
+    expect(ask.promptHint).toContain("asks whether to upload");
+
+    const disconnectedAuto = stravaAccountModel({
+      state: state({ connected: false, connection: null }),
+      hasBridge: true,
+      authStatus: "signed_in",
+      requestBusy: null,
+      nowMs: NOW,
+      promptMode: "auto",
+    });
+    expect(disconnectedAuto.detail).toContain("upload saved rides automatically");
+    expect(disconnectedAuto.promptModeDisabled).toBe(false);
+    expect(disconnectedAuto.promptHint).toContain("Nothing uploads while disconnected");
+
+    const unconfigured = stravaAccountModel({
+      state: state({ configured: false }),
+      hasBridge: true,
+      authStatus: "signed_in",
+      requestBusy: null,
+      nowMs: NOW,
+      promptMode: "auto",
+    });
+    expect(unconfigured.promptModeDisabled).toBe(true);
+    expect(unconfigured.promptHint).toContain("won't upload any rides");
+
+    const noBridge = stravaAccountModel({
+      state: null,
+      hasBridge: false,
+      authStatus: "signed_in",
+      requestBusy: null,
+      nowMs: NOW,
+      promptMode: "skip",
+    });
+    expect(noBridge.promptModeDisabled).toBe(true);
+    expect(noBridge.promptHint).toContain("unavailable in this build");
+
+    const signedOut = stravaAccountModel({
+      state: null,
+      hasBridge: true,
+      authStatus: "signed_out",
+      requestBusy: null,
+      nowMs: NOW,
+      promptMode: "ask",
+    });
+    expect(signedOut.promptModeDisabled).toBe(true);
+    expect(signedOut.promptHint).toContain("Sign in to connect Strava");
+  });
 });

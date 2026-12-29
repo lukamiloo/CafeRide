@@ -22,7 +22,7 @@ textarea,
 /* ---- HUD shell + size presets (Settings → Ride → Pop-out HUD) ----
    Wide, short cockpit strip built from one card system: consistent padding,
    radius, border, header row and type scale across step/countdown, combined
-   Target & Power, gradient map, next set and the small Cade cam, with a
+   Target & Power, next set, gradient map and the small Cade cam, with a
    full-width metrics row + status chip in the footer. Electron targets compact
    920px, standard 1120px and large 1280px wide windows; height shrink-wraps. */
 .hud {
@@ -64,6 +64,10 @@ textarea,
   flex-direction: column;
   gap: var(--hud-gap);
   position: relative;
+  /* Settings → Ride → HUD opacity (60..100%, default 100%). CSS-based so it
+     is cross-platform; the HUD window/body itself stays transparent and the
+     measured layout is unchanged. */
+  opacity: var(--hud-opacity, 1);
   background: linear-gradient(165deg, #182238 0%, #0c1220 100%);
   border: 2px solid rgba(246, 200, 95, 0.35);
   border-radius: 12px;
@@ -749,3 +753,6 @@ html[data-crt="on"] .hud::after {
   .hud *::before,
   .hud *::after { transition: none !important; animation: none !important; }
 }
+html[data-motion="reduce"] .hud *,
+html[data-motion="reduce"] .hud *::before,
+html[data-motion="reduce"] .hud *::after { transition: none !important; animation: none !important; }

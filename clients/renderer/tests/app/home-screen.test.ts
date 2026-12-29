@@ -261,7 +261,10 @@ describe("Home screen source + styling contracts", () => {
 
     expect(homeTs).toContain("drawHomeBackdrop(");
     expect(homeTs).toContain("this.appearance = prefs.appearance");
-    expect(homeTs).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
+    expect(homeTs).toContain('from "../app/motion"');
+    expect(homeTs).toContain("currentReducedMotion()");
+    expect(homeTs).toContain("watchReducedMotion(");
+    expect(homeTs).not.toContain('matchMedia("(prefers-reduced-motion: reduce)")');
     expect(homeTs).toContain("if (this.reducedMotion) return;");
     expect(homeTs).toContain("this.visible = false;");
     expect(homeTs).toContain("this.visible = true;");
@@ -329,11 +332,15 @@ describe("Home screen source + styling contracts", () => {
     );
   });
 
-  it("disables Home transitions and hover motion under prefers-reduced-motion", () => {
+  it("disables Home transitions and hover motion under prefers-reduced-motion and the manual override", () => {
     const reduced = atRuleBody(homeCss, "@media (prefers-reduced-motion: reduce)");
     expect(reduced).toContain(".home-card, .card-icon, .card-arrow { transition: none; }");
     expect(reduced).toContain(".home-card:hover { transform: none; }");
     expect(reduced).toContain(".home-card:hover .card-icon { transform: none; }");
     expect(reduced).toContain(".home-card:hover .card-arrow { transform: none; }");
+    expect(homeCss).toContain('html[data-motion="reduce"] .home-card:hover { transform: none; }');
+    expect(homeCss).toContain(
+      'html[data-motion="reduce"] .home-card:hover .card-icon { transform: none; }',
+    );
   });
 });

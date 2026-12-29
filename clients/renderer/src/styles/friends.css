@@ -402,3 +402,9 @@
   .friends-view .locker-seg button,
   .friends-view .locker-spinner { transition: none; animation: none; }
 }
+html[data-motion="reduce"] .friends-panel { animation: none; }
+html[data-motion="reduce"] .friends-tab,
+html[data-motion="reduce"] .friends-view .locker-btn,
+html[data-motion="reduce"] .friends-view .primary,
+html[data-motion="reduce"] .friends-view .locker-seg button,
+html[data-motion="reduce"] .friends-view .locker-spinner { transition: none; animation: none; }

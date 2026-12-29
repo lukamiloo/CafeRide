@@ -7,8 +7,27 @@ import type {
   HudPreferencesJson,
   HudRideStateJson,
 } from "./hud-contract";
-import { parseHudPreferences, type HudSize } from "./hud-layout";
-import { HudWindow } from "./hud-window";
+import { parseHudPreferences, type HudSize, type HudVisibility } from "./hud-layout";
+import { HudWindow, type HudWindowOptions } from "./hud-window";
+
+// The subset of HudWindow the session drives; injectable for pure unit tests
+// without creating real Electron BrowserWindow instances.
+export interface HudWindowLike {
+  getSize(): HudSize;
+  getBounds(): Rectangle;
+  applyPreset(size: HudSize, visibility?: HudVisibility): void;
+  setClickThrough(ignore: boolean): void;
+  sendPreferences(preferencesJson: HudPreferencesJson): void;
+  sendIncline(incline: HudIncline): void;
+  sendRideState(stateJson: HudRideStateJson | null): void;
+  setContentHeight(height: number): void;
+  onReady(callback: () => void): void;
+  onClose(callback: () => void): void;
+  onClosed(callback: () => void): void;
+  load(): void;
+  show(): void;
+  close(): void;
+}
 
 export interface HudSessionSnapshot {
   preferencesJson: HudPreferencesJson | null;
@@ -73,16 +92,20 @@ export interface HudSessionOptions {
   // Anchor the first pop-out to the dashboard's display.
   anchorBounds?: () => Rectangle | null;
   cache?: HudSessionCache;
+  // Test seam: create a fake HUD window without Electron's BrowserWindow.
+  createWindow?: (options: HudWindowOptions) => HudWindowLike;
 }
 
 export class HudSession {
-  private hud: HudWindow | null = null;
+  private hud: HudWindowLike | null = null;
   private readonly cache: HudSessionCache;
   private readonly getAnchorBounds: () => Rectangle | null;
+  private readonly createWindow: (options: HudWindowOptions) => HudWindowLike;
 
   constructor(options: HudSessionOptions = {}) {
     this.cache = options.cache ?? new HudSessionCache();
     this.getAnchorBounds = options.anchorBounds ?? (() => null);
+    this.createWindow = options.createWindow ?? ((options) => new HudWindow(options));
   }
 
   // Show the HUD (creating it lazily) and optionally update preferences first.
@@ -93,6 +116,7 @@ export class HudSession {
       const preferences = parseHudPreferences(preferencesJson);
       if (this.hud) {
         this.hud.applyPreset(preferences.size, preferences.visibility);
+        this.hud.setClickThrough(preferences.clickThrough);
         this.hud.sendPreferences(preferencesJson);
       }
     }
@@ -101,7 +125,7 @@ export class HudSession {
       return;
     }
     const preferences = parseHudPreferences(this.cache.getPreferencesJson());
-    const created = new HudWindow({
+    const created = this.createWindow({
       size: preferences.size,
       visibility: preferences.visibility,
       restoreBounds: this.cache.getRestoreBounds(),
@@ -113,6 +137,7 @@ export class HudSession {
       if (this.hud === created) this.replaySnapshot(created);
     });
     created.load();
+    created.setClickThrough(preferences.clickThrough);
     created.show();
   }
 
@@ -131,6 +156,7 @@ export class HudSession {
       // Resize to the new preset before the renderer reflows and reports its
       // measured content height, so the width/height swap lands together.
       this.hud.applyPreset(preferences.size, preferences.visibility);
+      this.hud.setClickThrough(preferences.clickThrough);
       this.hud.sendPreferences(preferencesJson);
     }
   }
@@ -157,7 +183,7 @@ export class HudSession {
     hud.close();
   }
 
-  private attach(hud: HudWindow): void {
+  private attach(hud: HudWindowLike): void {
     hud.onClose(() => {
       if (this.hud === hud) this.cache.setRestoreBounds(hud.getBounds(), hud.getSize());
     });
@@ -167,7 +193,7 @@ export class HudSession {
     this.hud = hud;
   }
 
-  private replaySnapshot(hud: HudWindow): void {
+  private replaySnapshot(hud: HudWindowLike): void {
     const snapshot = this.cache.snapshot();
     if (snapshot.preferencesJson !== null) {
       hud.sendPreferences(snapshot.preferencesJson);

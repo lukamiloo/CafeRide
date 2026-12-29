@@ -24,6 +24,11 @@ import type {
   StravaUploadStatus,
 } from "../../../desktop/electron/strava-contract";
 import type { CaferideSyncBridge, SyncStatus } from "../../../desktop/electron/sync-contract";
+import {
+  PREFERENCES_STORAGE_KEY,
+  loadPreferences,
+  updatePreferences,
+} from "../../src/app/preferences";
 import { AccountView } from "../../src/screens/bike-locker/account-view";
 import { HistoryView } from "../../src/screens/bike-locker/history-view";
 import { makeActivity, nextRideId } from "./bike-locker-fixtures";
@@ -44,6 +49,7 @@ afterEach(() => {
     view?.el.remove();
   }
   document.body.innerHTML = "";
+  window.localStorage.clear();
   delete (window as { caferide?: unknown }).caferide;
   vi.restoreAllMocks();
 });
@@ -234,7 +240,10 @@ function setBridge(parts: {
   strava?: CaferideStravaBridge;
   activities?: CaferideActivitiesBridge;
 }): void {
-  (window as { caferide?: unknown }).caferide = parts;
+  (window as { caferide?: unknown }).caferide = {
+    syncHudPreferences: vi.fn(),
+    ...parts,
+  };
 }
 
 function mountAccount(): AccountView {
@@ -431,6 +440,164 @@ describe("Account Strava card (jsdom)", () => {
     view.onShow();
     await until(() => q(view.el, "[data-strava-headline]").textContent === "Connected to Strava");
     expect(strava.refresh.mock.calls.length).toBe(before + 1);
+  });
+
+  it("renders an accessible saved-ride mode control, persists live and updates card copy", async () => {
+    const auth = makeAuthBridge(signedInAuth());
+    const strava = makeStravaBridge(connectedState());
+    setBridge({ auth: auth.bridge, sync: makeSyncBridge(), strava: strava.bridge });
+    const view = mountAccount();
+    await until(() => q(view.el, "[data-strava-headline]").textContent === "Connected to Strava");
+
+    const group = q<HTMLElement>(view.el, ".strava-prompt-modes");
+    expect(group.getAttribute("role")).toBe("group");
+    expect(group.getAttribute("aria-labelledby")).toBe("locker-strava-prompt-label");
+    expect(group.getAttribute("aria-describedby")).toBe("locker-strava-prompt-hint");
+    expect(q(view.el, "#locker-strava-prompt-label").textContent).toBe("After each saved ride");
+    expect(q(view.el, "[data-strava-preference]").textContent).toContain("Saved on this device");
+    const buttons = [
+      ...view.el.querySelectorAll<HTMLButtonElement>("[data-strava-prompt-mode]"),
+    ];
+    expect(buttons.map((btn) => btn.dataset.stravaPromptMode)).toEqual([
+      "ask",
+      "auto",
+      "skip",
+    ]);
+    expect(buttons.map((btn) => btn.textContent)).toEqual([
+      "Ask after each ride",
+      "Always upload saved rides",
+      "Always skip",
+    ]);
+    expect(buttons.map((btn) => btn.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+      "false",
+    ]);
+    expect(buttons.every((btn) => !btn.disabled)).toBe(true);
+    expect(q(view.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "asks whether to upload",
+    );
+    expect(q(view.el, "[data-strava-detail]").textContent).toContain(
+      "Choose Upload or Skip after each saved ride",
+    );
+
+    buttons[1]!.click();
+    expect(loadPreferences().stravaPromptMode).toBe("auto");
+    expect(
+      JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? "null").stravaPromptMode,
+    ).toBe("auto");
+    expect(buttons.map((btn) => btn.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+      "false",
+    ]);
+    expect(buttons[1]!.classList.contains("active")).toBe(true);
+    expect(q(view.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "upload automatically",
+    );
+    expect(q(view.el, "[data-strava-detail]").textContent).toContain("upload automatically");
+
+    buttons[2]!.click();
+    expect(loadPreferences().stravaPromptMode).toBe("skip");
+    expect(q(view.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "manually from History or Account",
+    );
+    expect(q(view.el, "[data-strava-detail]").textContent).toContain(
+      "won't prompt or upload automatically",
+    );
+
+    // External preference changes rehydrate the control live.
+    updatePreferences({ stravaPromptMode: "ask" });
+    expect(buttons[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(q(view.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "asks whether to upload",
+    );
+  });
+
+  it("hydrates a stored Strava prompt mode and handles disconnected/unconfigured/signed-out states honestly", async () => {
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ stravaPromptMode: "skip" }),
+    );
+    const auth = makeAuthBridge(signedInAuth());
+    const strava = makeStravaBridge(disconnectedState());
+    strava.upload.mockResolvedValue({ ok: true, state: disconnectedState(), message: "Uploaded." });
+    setBridge({ auth: auth.bridge, sync: makeSyncBridge(), strava: strava.bridge });
+    const view = mountAccount();
+    await until(() => q(view.el, "[data-strava-headline]").textContent === "Not connected");
+    const buttons = [
+      ...view.el.querySelectorAll<HTMLButtonElement>("[data-strava-prompt-mode]"),
+    ];
+    expect(buttons[2]!.getAttribute("aria-pressed")).toBe("true");
+    expect(buttons[2]!.classList.contains("active")).toBe(true);
+    expect(q(view.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "Nothing uploads while disconnected",
+    );
+    expect(buttons.every((btn) => !btn.disabled)).toBe(true);
+
+    // A configured but disconnected account can still pre-set the local
+    // preference; no upload is attempted or promised while disconnected.
+    buttons[1]!.click();
+    expect(loadPreferences().stravaPromptMode).toBe("auto");
+    expect(q(view.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "Applies once Strava is connected",
+    );
+    expect(strava.upload).not.toHaveBeenCalled();
+
+    // Unconfigured builds show honest disabled copy instead of pretending to
+    // upload; the stored preference is still hydrated.
+    view.dispose();
+    views.pop();
+    const unconfigured = makeStravaBridge(disconnectedState({ configured: false }));
+    setBridge({ auth: auth.bridge, sync: makeSyncBridge(), strava: unconfigured.bridge });
+    const unconfiguredView = mountAccount();
+    await until(
+      () =>
+        q(unconfiguredView.el, "[data-strava-headline]").textContent ===
+        "Not configured in this build",
+    );
+    const unconfiguredButtons = [
+      ...unconfiguredView.el.querySelectorAll<HTMLButtonElement>("[data-strava-prompt-mode]"),
+    ];
+    expect(unconfiguredButtons.every((btn) => btn.disabled)).toBe(true);
+    expect(unconfiguredButtons[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(q(unconfiguredView.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "won't upload any rides",
+    );
+    unconfiguredButtons[0]!.click();
+    expect(loadPreferences().stravaPromptMode).toBe("auto");
+
+    // Without a desktop bridge the preference is disabled with unavailable copy.
+    unconfiguredView.dispose();
+    views.pop();
+    setBridge({ auth: auth.bridge, sync: makeSyncBridge() });
+    const noBridgeView = mountAccount();
+    await until(
+      () =>
+        q(noBridgeView.el, "[data-strava-headline]").textContent === "Unavailable in this build",
+    );
+    const noBridgeButtons = [
+      ...noBridgeView.el.querySelectorAll<HTMLButtonElement>("[data-strava-prompt-mode]"),
+    ];
+    expect(noBridgeButtons.every((btn) => btn.disabled)).toBe(true);
+    expect(q(noBridgeView.el, "[data-strava-prompt-hint]").textContent).toContain(
+      "unavailable in this build",
+    );
+
+    // Signed-out Account hides the Strava card entirely (no preference or
+    // upload actions are offered) and points to signing in first.
+    noBridgeView.dispose();
+    views.pop();
+    const signedOutAuth = makeAuthBridge(revokedAuth());
+    setBridge({
+      auth: signedOutAuth.bridge,
+      sync: makeSyncBridge(),
+      strava: makeStravaBridge(disconnectedState()).bridge,
+    });
+    const signedOutView = mountAccount();
+    await until(() => signedOutView.el.dataset.accountState === "signed_out");
+    expect(q<HTMLElement>(signedOutView.el, '[data-account-panel="signed_in"]').hidden).toBe(true);
+    expect(signedOutView.el.textContent).toContain("Strava upload is optional after you sign in");
   });
 });
 

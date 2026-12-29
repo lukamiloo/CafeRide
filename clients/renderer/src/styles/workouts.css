@@ -1150,3 +1150,8 @@
 @media (prefers-reduced-motion: reduce) {
   .workout-item, .library-cat, .library-sub, .library-select, .library-search-input { transition: none; }
 }
+html[data-motion="reduce"] .workout-item,
+html[data-motion="reduce"] .library-cat,
+html[data-motion="reduce"] .library-sub,
+html[data-motion="reduce"] .library-select,
+html[data-motion="reduce"] .library-search-input { transition: none; }

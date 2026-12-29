@@ -937,3 +937,18 @@ html[data-crt="on"] body::after {
 @media (prefers-reduced-motion: reduce) {
   html[data-crt="on"] body::after { opacity: var(--crt-opacity); }
 }
+html[data-motion="reduce"][data-crt="on"] body::after { opacity: var(--crt-opacity); }
+
+/* Manual Reduce motion override (Settings → Graphics → Motion): shorten any
+   remaining UI transitions/animations across the dashboard, modals/overlays
+   and pop-out HUD in addition to the per-screen rest-pose rules. */
+html[data-motion="reduce"] *,
+html[data-motion="reduce"] *::before,
+html[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}

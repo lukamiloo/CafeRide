@@ -23,6 +23,7 @@ import { Router, type ScreenName } from "./app/router";
 import { RideLeaveController } from "./app/ride-leave";
 import { AppStore } from "./app/store";
 import { startProfileSync } from "./app/profile-client";
+import { syncPreferencesToMain } from "./app/preferences";
 import { localStravaBridge } from "./app/strava-bridge";
 import { mountWindowTitlebar } from "./app/window-chrome";
 import { mountBackendStatus } from "./app/backend-status";
@@ -47,6 +48,9 @@ const backendStatus = mountBackendStatus(window.caferide?.backend, document.body
 // Mirror rider profile + appearance between localStorage preferences and main
 // (owner-scoped SQLite + cloud sync); hydrates Settings/Home/HUD/game live.
 startProfileSync();
+// Forward stored shell-relevant preferences (e.g. display-sleep prevention) to
+// the main process on startup/reload before any ride or HUD window opens.
+syncPreferencesToMain();
 const store = new AppStore();
 // Post-ride Strava prompt: only opens when main projects an active Strava
 // connection, and only after activities:record succeeds (never on discard).

@@ -7,6 +7,10 @@ import {
   type HudPreferencesJson,
 } from "../../../desktop/electron/hud-contract";
 import {
+  PREVENT_SLEEP_DURING_RIDES_DEFAULT,
+  normalizePreventSleepDuringRides,
+} from "../../../desktop/electron/power-contract";
+import {
   DEFAULT_APPEARANCE,
   normalizeAppearance,
   type RiderAppearance,
@@ -14,12 +18,28 @@ import {
 import type { ProfileVisibility } from "../../../desktop/electron/profile-contract";
 import {
   DEFAULT_DENSITY,
+  DEFAULT_MOTION,
   DEFAULT_THEME,
   isInterfaceDensity,
+  isMotionPreference,
   isThemeId,
   type InterfaceDensity,
+  type MotionPreference,
   type ThemeId,
 } from "./graphics";
+import {
+  TRAINER_DIFFICULTY_DEFAULT_PCT,
+  clampTrainerDifficultyPct,
+} from "./trainer-client";
+import {
+  HUD_OPACITY_DEFAULT_PCT,
+  normalizeHudOpacityPct,
+} from "./hud-overlay";
+import {
+  STRAVA_PROMPT_MODE_DEFAULT,
+  normalizeStravaPromptMode,
+  type StravaPromptMode,
+} from "./strava-prompt-mode";
 
 export type Units = "metric" | "imperial";
 export type HudSize = "compact" | "standard" | "large";
@@ -39,11 +59,28 @@ export interface UserPreferences {
   hudNextSet: boolean;
   hudMetrics: boolean;
   hudGradientMap: boolean;
-  // Settings → Graphics: theme palette, interface density and CRT scanline
-  // overlay applied to both the dashboard and the pop-out HUD.
+  // Settings → Ride → Pop-out HUD overlay: CSS opacity percentage (60..100),
+  // automatic pop-out on ride/workout start, and click-through over videos.
+  hudOpacityPct: number;
+  hudAutoOpen: boolean;
+  hudClickThrough: boolean;
+  // Settings → Graphics: theme palette, interface density, CRT scanline
+  // overlay and reduced-motion override applied to both the dashboard and the
+  // pop-out HUD (plus canvas/scene consumers through app/motion).
   theme: ThemeId;
   density: InterfaceDensity;
   crtEffect: boolean;
+  motion: MotionPreference;
+  // Settings → Ride: percentage (50..150, default 100) scaling only the grade
+  // sent to FTMS simulation mode; routes, HUD grade and ride stats stay true.
+  trainerDifficultyPct: number;
+  // Settings → Ride: keep the display awake via Electron main-process
+  // powerSaveBlocker only while a Free Ride is riding or a workout is
+  // running/paused (default on; released on finish/idle/quit).
+  preventSleepDuringRides: boolean;
+  // Bike Locker → Account → Strava upload: local-only device preference for
+  // saved rides while an active Strava connection exists (ask/auto/skip).
+  stravaPromptMode: StravaPromptMode;
 }
 
 export const PREFERENCES_STORAGE_KEY = "caferide.preferences.v1";
@@ -62,9 +99,16 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hudNextSet: true,
   hudMetrics: true,
   hudGradientMap: true,
+  hudOpacityPct: HUD_OPACITY_DEFAULT_PCT,
+  hudAutoOpen: false,
+  hudClickThrough: false,
   theme: DEFAULT_THEME,
   density: DEFAULT_DENSITY,
   crtEffect: false,
+  motion: DEFAULT_MOTION,
+  trainerDifficultyPct: TRAINER_DIFFICULTY_DEFAULT_PCT,
+  preventSleepDuringRides: PREVENT_SLEEP_DURING_RIDES_DEFAULT,
+  stravaPromptMode: STRAVA_PROMPT_MODE_DEFAULT,
 };
 
 const KM_PER_MILE = 1.609344;
@@ -99,6 +143,13 @@ export function normalizePreferences(raw: unknown): UserPreferences {
   const density: InterfaceDensity = isInterfaceDensity(r.density)
     ? r.density
     : DEFAULT_DENSITY;
+  const motion: MotionPreference = isMotionPreference(r.motion)
+    ? r.motion
+    : DEFAULT_MOTION;
+  const trainerDifficultyPct =
+    typeof r.trainerDifficultyPct === "number" && Number.isFinite(r.trainerDifficultyPct)
+      ? clampTrainerDifficultyPct(r.trainerDifficultyPct)
+      : TRAINER_DIFFICULTY_DEFAULT_PCT;
   return {
     riderName: name,
     units: r.units === "imperial" ? "imperial" : "metric",
@@ -112,9 +163,16 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     hudNextSet: r.hudNextSet !== false,
     hudMetrics: r.hudMetrics !== false,
     hudGradientMap: r.hudGradientMap !== false,
+    hudOpacityPct: normalizeHudOpacityPct(r.hudOpacityPct),
+    hudAutoOpen: r.hudAutoOpen === true,
+    hudClickThrough: r.hudClickThrough === true,
     theme,
     density,
     crtEffect: r.crtEffect === true,
+    motion,
+    trainerDifficultyPct,
+    preventSleepDuringRides: normalizePreventSleepDuringRides(r.preventSleepDuringRides),
+    stravaPromptMode: normalizeStravaPromptMode(r.stravaPromptMode),
   };
 }
 
@@ -160,6 +218,13 @@ export function onPreferencesChange(cb: (prefs: UserPreferences) => void): () =>
 
 export function preferencesJson(): HudPreferencesJson {
   return JSON.stringify(loadPreferences());
+}
+
+// Push the stored preference document to the Electron main process at boot so
+// shell-level consumers (display-sleep prevention) know the saved preference
+// before the HUD opens or a ride starts. No-op in a plain browser.
+export function syncPreferencesToMain(): void {
+  window.caferide?.syncHudPreferences(preferencesJson());
 }
 
 export function parsePreferencesJson(value: unknown): UserPreferences | null {

@@ -1,5 +1,6 @@
 import { TRAINER_MODE_ERG } from "@caferide/core";
 import { serializeHudRideState, type HudRideState } from "../../app/hud-state";
+import { currentReducedMotion, watchReducedMotion } from "../../app/motion";
 import {
   loadPreferences,
   onPreferencesChange,
@@ -53,9 +54,7 @@ export class PixelTrail {
   private lastHudTrailId: string | null = null;
 
   private prefs: UserPreferences = loadPreferences();
-
-  private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private reducedMotion = this.reducedQuery.matches;
+  private reducedMotion = currentReducedMotion();
 
   private sessionActive = false;
   private rideState: PixelTrailRideStatus = "idle";
@@ -122,10 +121,6 @@ export class PixelTrail {
     this.syncLoop();
   };
 
-  private readonly onReducedMotionChange = (ev: MediaQueryListEvent): void => {
-    this.reducedMotion = ev.matches;
-  };
-
   private readonly onWindowResize = (): void => {
     this.resizeCanvas();
   };
@@ -159,10 +154,11 @@ export class PixelTrail {
     this.prefs = loadPreferences();
     this.hud.applyUnits(this.prefs);
 
-    this.reducedQuery.addEventListener("change", this.onReducedMotionChange);
-    this.disposers.push(() =>
-      this.reducedQuery.removeEventListener("change", this.onReducedMotionChange),
-    );
+    const motionWatch = watchReducedMotion((reduced) => {
+      this.reducedMotion = reduced;
+    });
+    this.reducedMotion = motionWatch.reduced;
+    this.disposers.push(() => motionWatch.dispose());
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     this.disposers.push(() =>
       document.removeEventListener("visibilitychange", this.onVisibilityChange),
@@ -182,7 +178,10 @@ export class PixelTrail {
       onPreferencesChange((prefs) => {
         this.prefs = prefs;
         this.hud.applyUnits(prefs);
-        this.updateHud(this.session.info);
+        // Preference changes refresh displayed units/telemetry but must not
+        // re-emit a riding grade signal with stale consumer state (e.g. trainer
+        // difficulty updates are synced by RideScreen from the new preferences).
+        this.updateHud(this.session.info, false);
       }),
     );
 
@@ -385,7 +384,7 @@ export class PixelTrail {
     }
   }
 
-  private updateHud(info: WorldInfo): void {
+  private updateHud(info: WorldInfo, emitSignal = true): void {
     this.hud.updateRoute(
       info,
       this.session.distanceM,
@@ -414,7 +413,7 @@ export class PixelTrail {
       // Refresh the HUD ride state at HUD cadence so the pop-out gradient map
       // marker follows the rider in real time (distance/climb/elapsed).
       this.pushHudRideState("riding");
-      this.emitRideSignal("riding");
+      if (emitSignal) this.emitRideSignal("riding");
     }
   }
 

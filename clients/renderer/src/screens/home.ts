@@ -1,3 +1,4 @@
+import { currentReducedMotion, watchReducedMotion } from "../app/motion";
 import { loadPreferences, onPreferencesChange } from "../app/preferences";
 import type { AppStore } from "../app/store";
 import { BIKE_LOCKER_ICON } from "./bike-locker/icon";
@@ -121,8 +122,7 @@ export class HomeScreen {
   private readonly bgCanvas: HTMLCanvasElement;
   private readonly bgCtx: CanvasRenderingContext2D;
   private readonly bgBuffer: HTMLCanvasElement;
-  private readonly reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  private reducedMotion = this.reducedQuery.matches;
+  private reducedMotion = currentReducedMotion();
   private appearance = loadPreferences().appearance;
   private visible = false;
   private bgRaf = 0;
@@ -207,16 +207,14 @@ export class HomeScreen {
     this.bgBuffer.width = HOME_BG_WIDTH;
     this.bgBuffer.height = HOME_BG_HEIGHT;
     this.renderBackdrop();
-    const onReducedMotionChange = (ev: MediaQueryListEvent): void => {
-      this.reducedMotion = ev.matches;
+    const motionWatch = watchReducedMotion((reduced) => {
+      this.reducedMotion = reduced;
       if (this.reducedMotion) this.stopBackdrop();
       this.renderBackdrop();
       if (!this.reducedMotion && this.visible) this.startBackdrop();
-    };
-    this.reducedQuery.addEventListener("change", onReducedMotionChange);
-    this.disposers.push(() =>
-      this.reducedQuery.removeEventListener("change", onReducedMotionChange),
-    );
+    });
+    this.reducedMotion = motionWatch.reduced;
+    this.disposers.push(() => motionWatch.dispose());
     const onVisibilityChange = (): void => {
       if (document.hidden) {
         this.stopBackdrop();
